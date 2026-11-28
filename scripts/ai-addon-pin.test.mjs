@@ -14,7 +14,8 @@ import * as P from './ai-addon-pin.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha = buf => crypto.createHash('sha256').update(buf).digest('hex');
 const fresh = name => fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
-const read = rel => fs.readFileSync(path.join(root, rel), 'utf-8');
+// Git on a Windows runner checks files out with CRLF line endings.
+const read = rel => fs.readFileSync(path.join(root, rel), 'utf-8').replace(/\r\n/g, '\n');
 
 function pinFor(version, bytes) {
   return {

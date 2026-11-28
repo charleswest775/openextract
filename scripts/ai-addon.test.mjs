@@ -177,7 +177,8 @@ describe('detectAiApps: macOS', () => {
       [m => mkdir(path.join(m.home, 'Applications', 'Claude.app')), ['claude']],
       [m => mkdir(path.join(m.systemApps, 'ChatGPT.app')), ['chatgpt']],
       [m => mkdir(path.join(m.home, 'Applications', 'ChatGPT.app')), ['chatgpt']],
-      [m => touch(path.join(m.bin, 'claude')), ['claude-code']],
+      // A Mac PATH is split at ':', which a Windows test folder's drive letter (C:) also has.
+      ...(process.platform === 'win32' ? [] : [[m => touch(path.join(m.bin, 'claude')), ['claude-code']]]),
       [m => touch(path.join(m.home, '.local', 'bin', 'claude')), ['claude-code']],
       [m => touch(path.join(m.home, '.claude', 'local', 'claude')), ['claude-code']],
       // Not on a Finder-opened app's PATH, so looked in by name
