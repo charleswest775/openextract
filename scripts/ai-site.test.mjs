@@ -15,7 +15,7 @@ const read = rel => fs.readFileSync(path.join(site, rel), 'utf8');
 const SITE = 'https://www.openextract.app';
 
 const PRODUCT = 'ai.html';
-const GUIDE = 'use-cases/ask-claude-about-your-iphone-backup.html';
+const GUIDE = 'use-cases/ask-ai-about-your-iphone-backup.html';
 const POST = 'blog/introducing-openextract-ai.html';
 const NEW_PAGES = [PRODUCT, GUIDE, POST];
 
@@ -106,12 +106,12 @@ test('the pages say plainly where what the AI reads goes, and that passwords nev
 });
 
 test('the guide and the post are linked from their lists, the buy page and each other', () => {
-  assert.match(read('guides.html'), /href="\/use-cases\/ask-claude-about-your-iphone-backup"/);
-  assert.match(read('guides.html'), /"url": "https:\/\/www\.openextract\.app\/use-cases\/ask-claude-about-your-iphone-backup"/);
+  assert.match(read('guides.html'), /href="\/use-cases\/ask-ai-about-your-iphone-backup"/);
+  assert.match(read('guides.html'), /"url": "https:\/\/www\.openextract\.app\/use-cases\/ask-ai-about-your-iphone-backup"/);
   assert.match(read('blog.html'), /href="\/blog\/introducing-openextract-ai"/);
-  assert.match(read('ai/buy.html'), /href="\/use-cases\/ask-claude-about-your-iphone-backup"/);
+  assert.match(read('ai/buy.html'), /href="\/use-cases\/ask-ai-about-your-iphone-backup"/);
   assert.match(read(PRODUCT), /href="\/ai\/buy"/);
-  assert.match(read(PRODUCT), /href="\/use-cases\/ask-claude-about-your-iphone-backup"/);
+  assert.match(read(PRODUCT), /href="\/use-cases\/ask-ai-about-your-iphone-backup"/);
   assert.match(read(GUIDE), /href="\/ai"/);
   const llms = read('llms.txt');
   assert.ok(llms.includes(`${SITE}/ai)`) && llms.includes(urlOf(GUIDE)), 'llms.txt lists /ai and the guide');
