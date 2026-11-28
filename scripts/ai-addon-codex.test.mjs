@@ -19,6 +19,8 @@ const BLOCK = [
   '[mcp_servers.openextract]',
   `command = "${CMD}"`,
   'args = []',
+  'startup_timeout_sec = 60',
+  'tool_timeout_sec = 600',
   '',
 ].join('\n');
 const crlf = s => s.replace(/\n/g, '\r\n');
@@ -27,12 +29,12 @@ function edit(text, command = CMD) {
   const r = A.withCodexBlock(text, command);
   assert.equal(r.ok, true, r.error);
   // Whatever is written reads back as exactly one openextract block running this command.
-  assert.deepEqual(A.codexEntry(r.text), { state: 'block', command });
+  assert.deepEqual(A.codexEntry(r.text), { state: 'block', command, timeouts: true });
   return r.text;
 }
 
 describe('the block', () => {
-  test('is exactly the four lines FRIENDS-BUILD.md gives', () => {
+  test('is the program to run, with time limits long enough for its first start and a typed password', () => {
     assert.equal(A.codexBlock(CMD), BLOCK);
     assert.equal(A.codexBlock(CMD, '\r\n'), crlf(BLOCK));
   });
@@ -41,7 +43,7 @@ describe('the block', () => {
     const win = 'C:\\Users\\Sam "Q" Lee\\AppData\\Roaming\\OpenExtract AI\\program\\0.2.0\\openextract-ai.exe';
     assert.equal(A.tomlString(win), '"C:\\\\Users\\\\Sam \\"Q\\" Lee\\\\AppData\\\\Roaming\\\\OpenExtract AI\\\\program\\\\0.2.0\\\\openextract-ai.exe"');
     const text = edit('', win);
-    assert.deepEqual(A.codexEntry(text), { state: 'block', command: win });
+    assert.deepEqual(A.codexEntry(text), { state: 'block', command: win, timeouts: true });
     assert.equal(A.tomlString('tab\there\u0001'), '"tab\\there\\u0001"');
   });
 });
@@ -227,8 +229,15 @@ describe('leaving it alone', () => {
 
   test('connected = the block is there', () => {
     assert.deepEqual(A.codexEntry(''), { state: 'absent' });
-    assert.deepEqual(A.codexEntry(`x = 1\n${BLOCK}`), { state: 'block', command: CMD });
-    assert.deepEqual(A.codexEntry('[mcp_servers.openextract]\nargs = []\n'), { state: 'block', command: null });
+    assert.deepEqual(A.codexEntry(`x = 1\n${BLOCK}`), { state: 'block', command: CMD, timeouts: true });
+    assert.deepEqual(A.codexEntry('[mcp_servers.openextract]\nargs = []\n'), { state: 'block', command: null, timeouts: false });
+  });
+
+  test('an entry from before the time limits reads as one without them, and is replaced by the whole block', () => {
+    const before = ['# Added by OpenExtract. Delete these lines to disconnect.', '[mcp_servers.openextract]', `command = "${CMD}"`, 'args = []', ''].join('\n');
+    assert.deepEqual(A.codexEntry(before), { state: 'block', command: CMD, timeouts: false });
+    assert.deepEqual(A.codexEntry(before.replace('args = []', 'args = []\nstartup_timeout_sec = 60')), { state: 'block', command: CMD, timeouts: false });
+    assert.equal(edit(`model = "o3"\n\n${before}`), `model = "o3"\n\n${BLOCK}`);
   });
 });
 

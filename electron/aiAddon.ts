@@ -1019,8 +1019,19 @@ export function tomlString(value: string): string {
   return `${out}"`;
 }
 
+/**
+ * ChatGPT gives a server 10 seconds to start and a tool 60 seconds to answer unless told
+ * otherwise. The add-on's first start after it's installed took 9.9 s on an M-series Mac, and
+ * open_backup waits for the person to type an encrypted backup's password (its box gives up
+ * after 5 minutes) and then unlocks the backup.
+ */
+export const CODEX_TIMEOUTS = { startup_timeout_sec: 60, tool_timeout_sec: 600 };
+
 export function codexBlock(command: string, eol = '\n'): string {
-  return [CODEX_COMMENT, '[mcp_servers.openextract]', `command = ${tomlString(command)}`, 'args = []'].join(eol) + eol;
+  return [
+    CODEX_COMMENT, '[mcp_servers.openextract]', `command = ${tomlString(command)}`, 'args = []',
+    ...Object.entries(CODEX_TIMEOUTS).map(([key, value]) => `${key} = ${value}`),
+  ].join(eol) + eol;
 }
 
 /**
@@ -1239,7 +1250,8 @@ const same = (a: string[], b: string[]) => a.length === b.length && startsWith(a
 
 export type CodexEntry =
   | { state: 'absent' }
-  | { state: 'block'; command: string | null }
+  /** `timeouts`: it sets both of CODEX_TIMEOUTS' keys (an entry from before they were added doesn't). */
+  | { state: 'block'; command: string | null; timeouts: boolean }
   /** openextract is in the file some other way (a dotted key, an inline table, twice): left alone. */
   | { state: 'other' }
   | { state: 'unreadable' };
@@ -1262,6 +1274,7 @@ function find(text: string): Found {
   let header: number | undefined;
   let other = false;
   let command: string | null = null;
+  const keys = new Set<string>();
   items.forEach((item, k) => {
     if (item.kind === 'header') {
       table = item.key!;
@@ -1276,6 +1289,7 @@ function find(text: string): Found {
       // value (an inline table), or sets openextract's keys from outside its table, is the other way.
       if (startsWith(table, OURS)) {
         if (same(table, OURS) && same(item.key!, ['command']) && item.text !== undefined) command = item.text;
+        if (same(table, OURS) && item.key!.length === 1) keys.add(item.key![0]);
       } else if (startsWith(full, OURS) || same(full, ['mcp_servers'])) {
         other = true;
       }
@@ -1283,7 +1297,8 @@ function find(text: string): Found {
   });
   if (other) return { entry: { state: 'other' }, items };
   if (header === undefined) return { entry: { state: 'absent' }, items };
-  return { entry: { state: 'block', command }, items, header };
+  const timeouts = Object.keys(CODEX_TIMEOUTS).every(key => keys.has(key));
+  return { entry: { state: 'block', command, timeouts }, items, header };
 }
 
 /** Whether ChatGPT's settings file has the openextract entry, and what it runs. */

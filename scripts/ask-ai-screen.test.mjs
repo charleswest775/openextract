@@ -487,7 +487,7 @@ describe('the Ask AI screen', () => {
     button(r.out(), 'How to set it up and use it').props.onClick();
     button(r.out(), 'About OpenExtract AI').props.onClick();
     assert.deepEqual(r.calls('openExternal'), [
-      ['openExternal', 'https://www.openextract.app/use-cases/ask-claude-about-your-iphone-backup'],
+      ['openExternal', 'https://www.openextract.app/use-cases/ask-ai-about-your-iphone-backup'],
       ['openExternal', 'https://www.openextract.app/ai'],
     ]);
   });

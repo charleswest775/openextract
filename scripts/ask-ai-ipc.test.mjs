@@ -312,6 +312,12 @@ describe('Ask AI on', () => {
     // An entry from an older version shows as connected but not current.
     fs.writeFileSync(file, A.codexBlock('/old/openextract-ai'));
     assert.deepEqual((await a.invoke('ask-ai:state')).chatgpt, { connected: true, current: false, settingsFile: path.join('~', '.codex', 'config.toml') });
+    // So does one from before the time limits were added, and Connect writes them in.
+    fs.writeFileSync(file, `[mcp_servers.openextract]\ncommand = ${A.tomlString(command)}\nargs = []\n`);
+    assert.equal((await a.invoke('ask-ai:state')).chatgpt.current, false);
+    assert.deepEqual(await a.invoke('ask-ai:connect-chatgpt', true), { ok: true });
+    assert.equal(fs.readFileSync(file, 'utf-8'), A.codexBlock(command));
+    assert.equal((await a.invoke('ask-ai:state')).chatgpt.current, true);
   });
 
   test('ChatGPT: a settings file OpenExtract can\'t follow is left alone, with a plain error', { skip: !hasHostTool && 'no unzip here' }, async t => {

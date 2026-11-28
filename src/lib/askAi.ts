@@ -106,7 +106,7 @@ export function howToSteps(apps: AiAppId[]): string[] {
 
 /** Pages on openextract.app the screen links to (the browser opens them). */
 export const AI_PAGE_URL = 'https://www.openextract.app/ai';
-export const AI_GUIDE_URL = 'https://www.openextract.app/use-cases/ask-claude-about-your-iphone-backup';
+export const AI_GUIDE_URL = 'https://www.openextract.app/use-cases/ask-ai-about-your-iphone-backup';
 export const AI_BUY_URL = 'https://www.openextract.app/ai/buy';
 
 // Said after PRICE_LINE and KEYS_LINE by a copy carrying the unrestricted edition: the person sees how
