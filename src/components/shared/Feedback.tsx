@@ -1,11 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Heart, MessageSquare } from 'lucide-react';
+import { Heart, MessageSquare, X } from 'lucide-react';
 import {
-  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, SITE_URL, formatDiagnostics, fullReport, githubIssueUrl, newReportToken,
-  type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
+  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, SITE_URL, diagnosticsWithActivity, formatDiagnostics, fullReport,
+  githubIssueUrl, newReportToken,
+  type DetailPart, type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
 } from '../../lib/feedback';
 import { SUPPORT_PAY_URL, onOpenThanks, showAsk } from '../../lib/payItForward';
-import type { KnownFix } from '../../types';
+import { activityText, summaryText } from '../../lib/activity';
+import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
+import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
 
 /**
  * In-app feedback. Any component can open the form with useFeedback(), or show
@@ -16,6 +19,14 @@ import type { KnownFix } from '../../types';
  *
  * openFeedback({ kind: 'thanks' }) opens a short "Say thanks" form instead: an
  * optional message and email, no diagnostics, and nothing to follow up on.
+ *
+ * Both can include part of the activity log (electron/activityLog.ts): a report offers
+ * what was done just before (included, since it explains most problems), a thank-you what
+ * OpenExtract was used for (left out until the person includes it).
+ *
+ * Everything is shown as it reads to a person (ReportPreview.tsx): Charles by name where it
+ * matters (who makes it, who reads it, the send button) but not in every line, cards in
+ * everyday words, any part can be left out, and the exact text one click away.
  */
 
 const FeedbackContext = createContext<{ openFeedback: (req?: FeedbackRequest) => void }>({
@@ -79,13 +90,20 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   const [kind, setKind] = useState<FeedbackKind>(request.kind ?? 'broken');
   const [area, setArea] = useState<FeedbackArea>(request.area ?? 'general');
   const [details, setDetails] = useState('');
-  const [diagnostics, setDiagnostics] = useState<string | null>(null);
+  // The facts for a report, once the main process has them ('none' if it couldn't say).
+  const [diag, setDiag] = useState<FeedbackDiagnostics | 'loading' | 'none'>('loading');
+  // The parts of those facts the person chose to leave out.
+  const [omit, setOmit] = useState<ReadonlySet<DetailPart>>(new Set());
   const [email, setEmail] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [copied, setCopied] = useState(false);
   const [quote, setQuote] = useState(false);
+  // The activity log (see the comment above), whether to include it, and lines taken out of it.
+  const [log, setLog] = useState<ActivityState | null>(null);
+  const [includeActivity, setIncludeActivity] = useState(request.kind !== 'thanks');
+  const [leftOut, setLeftOut] = useState<ReadonlySet<number>>(new Set());
   const thanks = kind === 'thanks';
   // Opened straight to "Say thanks" (from a card after an export): skip the list of problem kinds.
   const thanksOnly = request.kind === 'thanks';
@@ -97,14 +115,17 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     let cancelled = false;
     const api = window.openextract?.feedback;
     api?.savedEmail?.().then(saved => { if (!cancelled && saved) setEmail(e => e || saved); }).catch(() => {});
+    window.openextract?.activity?.get()
+      .then((a: ActivityState) => { if (!cancelled && a.enabled) setLog(a); })
+      .catch(() => {});
     const load = api?.getDiagnostics;
     if (!load || request.kind === 'thanks') {
-      setDiagnostics('');
+      setDiag('none');
       return;
     }
     load(request.error)
-      .then(d => { if (!cancelled) setDiagnostics(formatDiagnostics(d)); })
-      .catch(() => { if (!cancelled) setDiagnostics(''); });
+      .then(d => { if (!cancelled) setDiag(d); })
+      .catch(() => { if (!cancelled) setDiag('none'); });
     return () => { cancelled = true; };
   }, [request.error, request.kind]);
 
@@ -115,11 +136,32 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // A problem offers what was done just before, included; a thank-you what OpenExtract was
+  // used for, not included. Switching between the two offers the other one, afresh.
+  useEffect(() => {
+    setIncludeActivity(!thanks);
+    setLeftOut(new Set());
+  }, [thanks]);
+
+  const recent = (log?.recent ?? []).filter((_, i) => !leftOut.has(i));
+  const summaryKeep = (log?.summary.lines ?? []).map((_, i) => !leftOut.has(i));
+  const activity = !includeActivity || !log ? null
+    : thanks ? summaryText(log.summary, summaryKeep) || null
+    : recent.length ? activityText(recent) : null;
+  const facts = typeof diag === 'object' ? formatDiagnostics(diag, omit) : '';
   const form: FeedbackForm = thanks
-    ? { kind, area, details, diagnostics: '', quote: quote && details.trim().length > 0 }
-    : { kind, area, details, diagnostics: diagnostics ?? '' };
+    ? { kind, area, details, diagnostics: '', quote: quote && details.trim().length > 0, activity: activity ?? undefined }
+    : { kind, area, details, diagnostics: diagnosticsWithActivity(facts, activity) };
   // A thank-you can be sent without a message.
-  const ready = !sending && (thanks || (details.trim().length > 0 && diagnostics !== null));
+  const ready = !sending && (thanks || (details.trim().length > 0 && diag !== 'loading'));
+
+  const toggle = (part: DetailPart) => setOmit(prev => {
+    const next = new Set(prev);
+    if (next.has(part)) next.delete(part);
+    else next.add(part);
+    return next;
+  });
+  const leaveOut = (index: number) => setLeftOut(prev => new Set(prev).add(index));
 
   const copyReport = async () => {
     try {
@@ -140,8 +182,8 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
       else setSendError(result.error);
     } catch {
       setSendError(thanks
-        ? "Your thanks couldn't be sent right now. Please try again later."
-        : "The report couldn't be sent. Copy it, or post it on GitHub instead.");
+        ? "Your thanks couldn't be sent just now. Please try again in a little while."
+        : "Your report couldn't be sent just now. You can copy it, or post it on GitHub instead.");
     } finally {
       setSending(false);
     }
@@ -159,12 +201,12 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   if (done?.via === 'app' && thanks) {
     return (
       <Shell onClose={onClose} thanks>
-        <p className="text-sm text-text-primary mb-1">Thank you. Your message was sent.</p>
-        <p className="text-xs text-text-secondary leading-relaxed mb-2">
+        <p className="text-[15px] text-text-primary mb-2">Thank you. Charles will read every word.</p>
+        <p className="text-sm text-text-secondary leading-relaxed mb-2">
           Hearing that OpenExtract helped is what keeps it going. If you know someone who could use it,
           passing on the link helps them find it.
         </p>
-        <p className="text-xs text-text-secondary leading-relaxed mb-4">
+        <p className="text-sm text-text-secondary leading-relaxed mb-5">
           And if it was worth something to you and you can afford it, pay what it was worth. If you
           can't, your thank-you is plenty. <span className="text-text-primary whitespace-nowrap">— Charles</span>
         </p>
@@ -204,23 +246,24 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   if (done?.via === 'app') {
     return (
       <Shell onClose={onClose}>
-        <p className="text-sm text-text-primary mb-1">Thanks. Your report was sent.</p>
-        <p className="text-xs text-text-secondary mb-3">
-          Reference <span className="font-mono text-text-primary select-text">{done.reference}</span>
+        <p className="text-[15px] text-text-primary mb-2">Thank you. Charles has your report.</p>
+        <p className="text-sm text-text-secondary leading-relaxed mb-2">
+          Every report makes OpenExtract better for everyone who uses it, so this really helps.
         </p>
-        <p className="text-xs text-text-secondary leading-relaxed mb-4">
+        <p className="text-sm text-text-secondary leading-relaxed mb-4">
           {email.trim()
-            ? "We'll write to you if we need anything else. "
+            ? "You'll hear back if anything else would help. "
             : ''}
-          OpenExtract will let you know here when it's fixed.
+          OpenExtract will let you know right here when it's fixed. If you write about it again,
+          your reference is <span className="font-mono text-text-primary select-text">{done.reference}</span>.
         </p>
         {done.knownFixes.length > 0 && (
-          <div className="rounded-lg border border-border-default bg-surface p-3 mb-4">
-            <div className="hearth-eyebrow mb-2">This might help right now</div>
+          <div className="rounded-xl border border-border-default bg-surface px-4 py-3 mb-4">
+            <div className="text-sm font-medium text-text-primary mb-2">While you wait, this might help</div>
             {done.knownFixes.map(fix => (
-              <div key={fix.id || fix.title} className="mb-2 last:mb-0">
+              <div key={fix.id || fix.title} className="mb-3 last:mb-0">
                 <div className="text-sm text-text-primary mb-0.5">{fix.title}</div>
-                <p className="text-xs text-text-secondary leading-relaxed whitespace-pre-line">{fix.text}</p>
+                <p className="text-[13px] text-text-secondary leading-relaxed whitespace-pre-line">{fix.text}</p>
                 {fix.url && (
                   <button className="text-xs text-accent hover:underline mt-1" onClick={() => window.openextract.openExternal(fix.url!)}>
                     Read more
@@ -241,10 +284,10 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     return (
       <Shell onClose={onClose}>
         <p className="text-sm text-text-primary mb-2">
-          Your browser should now show the report on GitHub. Check it over, then click "Create" to send it.
+          Your browser should now show the report on GitHub. Look it over, then click "Create" to send it.
           If GitHub asks you to sign in, you'll come back to the report afterwards.
         </p>
-        <p className="text-xs text-text-secondary mb-4">
+        <p className="text-[13px] text-text-secondary mb-4">
           {done.shortened
             ? 'The report was too long for a link, so part of it was left out. The whole report is on your clipboard: paste it in to include the rest.'
             : 'A copy of the report is also on your clipboard, in case nothing opened.'}
@@ -257,23 +300,33 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     );
   }
 
+  const field = 'calm-field w-full text-sm rounded-lg border border-border-default bg-base px-3 py-2 text-text-primary';
+
   return (
-    <Shell onClose={onClose} thanks={thanksOnly}>
-      {thanksOnly ? (
-        <p className="text-sm text-text-secondary leading-relaxed mb-4">
-          OpenExtract is free, made by an independent developer with help from contributors. A few
-          words about how it helped mean a lot.
+    <Shell onClose={onClose} thanks={thanks}>
+      {thanks ? (
+        <p className="text-sm text-text-secondary leading-relaxed mb-5">
+          OpenExtract is free. Charles makes it and reads every note that comes in. The aim is the best iPhone backup tool there is, and the easiest to use. Hearing how it
+          helped you shows what's working, and means a lot.
         </p>
       ) : (
-        <fieldset className="mb-4">
-          <legend className="hearth-eyebrow mb-2">What kind of feedback?</legend>
+        <p className="text-sm text-text-secondary leading-relaxed mb-5">
+          Charles makes OpenExtract and reads every report personally. The aim is the best iPhone backup
+          tool there is, and the easiest to use, and reports like yours are how it gets there. They're
+          hugely valuable.
+        </p>
+      )}
+
+      {!thanksOnly && !thanks && (
+        <fieldset className="mb-5">
+          <legend className="text-sm font-medium text-text-primary mb-2">What's going on?</legend>
           <div className="grid grid-cols-2 gap-2">
-            {FEEDBACK_KINDS.map(k => (
+            {FEEDBACK_KINDS.filter(k => k.id !== 'thanks').map(k => (
               <label
                 key={k.id}
-                className={`p-2.5 rounded-lg border cursor-pointer text-left transition-colors focus-within:ring-2 focus-within:ring-accent ${
-                  kind === k.id ? 'border-accent bg-surface' : 'border-border-default hover:border-border-strong'
-                } ${k.id === 'thanks' ? 'col-span-2' : ''}`}
+                className={`p-3 rounded-xl border cursor-pointer text-left transition-colors focus-within:shadow-focus ${
+                  kind === k.id ? 'border-accent-line bg-accent-wash' : 'border-border-default hover:border-border-strong'
+                }`}
               >
                 <input type="radio" name="feedback-kind" className="sr-only" checked={kind === k.id} onChange={() => setKind(k.id)} />
                 <div className="text-sm text-text-primary leading-snug">{k.label}</div>
@@ -281,85 +334,154 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
               </label>
             ))}
           </div>
+          <p className="text-xs text-text-secondary mt-2">
+            Did it work after all?{' '}
+            <button type="button" className="text-accent hover:underline" onClick={() => setKind('thanks')}>
+              Say thanks instead
+            </button>
+          </p>
         </fieldset>
       )}
 
+      {!thanksOnly && thanks && (
+        <p className="text-xs text-text-secondary -mt-3 mb-4">
+          Something not right?{' '}
+          <button type="button" className="text-accent hover:underline" onClick={() => setKind('broken')}>
+            Report a problem instead
+          </button>
+        </p>
+      )}
+
       {!thanks && (
-        <label className="block mb-4">
-          <span className="hearth-eyebrow block mb-1.5">Which part of OpenExtract?</span>
-          <select
-            className="w-full text-sm rounded-md border border-border-default bg-base px-2.5 py-1.5 text-text-primary"
-            value={area}
-            onChange={e => setArea(e.target.value as FeedbackArea)}
-          >
+        <label className="block mb-5">
+          <span className="block text-sm font-medium text-text-primary mb-1.5">Where in OpenExtract?</span>
+          <select className={field} value={area} onChange={e => setArea(e.target.value as FeedbackArea)}>
             {FEEDBACK_AREAS.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
         </label>
       )}
 
-      <label className="block mb-4">
-        <span className="hearth-eyebrow block mb-1.5">{thanks ? 'Your message (optional)' : 'What happened?'}</span>
+      <label className="block mb-5">
+        <span className="block text-sm font-medium text-text-primary mb-1.5">
+          {thanks ? 'Your note (optional)' : 'What happened?'}
+        </span>
         <textarea
           ref={detailsRef}
-          className="w-full h-24 text-sm rounded-md border border-border-default bg-base px-2.5 py-2 text-text-primary resize-y"
+          className={`${field} h-24 resize-y`}
           placeholder={thanks
             ? 'What did OpenExtract help you do?'
             : kind === 'idea'
               ? 'What would you like OpenExtract to do, and what would it help you with?'
-              : 'What did you do, what did you expect, and what happened instead?'}
+              : 'In your own words: what were you doing, and what did you expect to happen?'}
           value={details}
           onChange={e => setDetails(e.target.value)}
         />
-        <span className="text-xs text-text-tertiary">
-          Please don't include message text, names or phone numbers from your backup.
+        <span className="block text-xs text-text-tertiary mt-1">
+          Please leave out names, phone numbers and messages from your backup. They aren't needed.
         </span>
       </label>
 
       {thanks && (
-        <label className="flex items-start gap-2 mb-4 text-xs text-text-secondary cursor-pointer">
-          <input type="checkbox" className="mt-0.5" checked={quote} onChange={e => setQuote(e.target.checked)} />
-          <span>OK to quote what I wrote on openextract.app, without my name</span>
+        <label className="flex items-start gap-2 mb-5 text-[13px] text-text-secondary cursor-pointer">
+          <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={quote} onChange={e => setQuote(e.target.checked)} />
+          <span>It's OK to share what I wrote on openextract.app, without my name</span>
         </label>
+      )}
+
+      {thanks && log && log.summary.lines.length > 0 && (
+        <div className="mb-5">
+          <PartCard
+            title="What you used OpenExtract for"
+            included={includeActivity}
+            onToggle={() => setIncludeActivity(v => !v)}
+          >
+            <p className="mb-1.5">
+              This shows what people really use OpenExtract for, which helps decide what to make better next. {log.summary.days === 1 ? 'From today:' : `From the last ${log.summary.days} days:`}
+            </p>
+            <ul className="flex flex-col gap-0.5">
+              {log.summary.lines.map((line, i) => !leftOut.has(i) && (
+                <li key={i} className="group flex items-baseline gap-2">
+                  <span className="text-text-tertiary" aria-hidden="true">•</span>
+                  <span className="flex-1">{line}</span>
+                  <button
+                    type="button"
+                    onClick={() => leaveOut(i)}
+                    className="text-text-tertiary opacity-40 group-hover:opacity-100 focus:opacity-100 hover:text-text-primary"
+                    aria-label={`Leave out: ${line}`}
+                    title="Leave this out"
+                  >
+                    <X size={13} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </PartCard>
+          {!includeActivity && (
+            <p className="text-xs text-text-tertiary mt-1.5">
+              Only actions and counts, never names, messages or what you searched for. Click "Left out" to include it.
+            </p>
+          )}
+        </div>
       )}
 
       {!thanks && (
-        <label className="block mb-4">
-          <span className="hearth-eyebrow block mb-1.5">Details we'll include (you can edit or delete any of it)</span>
-          <textarea
-            className="w-full h-32 text-xs font-mono rounded-md border border-border-default bg-surface px-2.5 py-2 text-text-secondary resize-y"
-            value={diagnostics ?? 'Gathering details…'}
-            disabled={diagnostics === null}
-            onChange={e => setDiagnostics(e.target.value)}
-            spellCheck={false}
-          />
-          <span className="text-xs text-text-tertiary">
-            App and system versions, your phone's model and iOS version, and recent errors. Your
-            folder names, device name, email addresses and phone numbers are replaced with
-            placeholders. Nothing from inside your backup is included.
-          </span>
-        </label>
+        <div className="mb-5">
+          <h2 className="text-sm font-medium text-text-primary mb-1">What else is included</h2>
+          <p className="text-[13px] text-text-secondary leading-relaxed mb-2.5">
+            These help work out exactly what went wrong, so it can be fixed properly, for you and for
+            everyone else. Nothing from inside your backup is included, and you can leave out any part.
+          </p>
+          {diag === 'loading' && <p className="text-[13px] text-text-tertiary">Getting these ready…</p>}
+          <div className="flex flex-col gap-2">
+            {typeof diag === 'object' && <DetailCards d={diag} omit={omit} onToggle={toggle} />}
+            {log && log.recent.length > 0 && (
+              <PartCard
+                title="What you did just before"
+                included={includeActivity}
+                onToggle={() => setIncludeActivity(v => !v)}
+              >
+                <p className="mb-2">From the list OpenExtract keeps on this computer. Click × to leave out a line.</p>
+                <ActivityList
+                  items={log.recent.map((item, i) => (leftOut.has(i) ? null : item)).filter(Boolean) as ActivityItem[]}
+                  onLeaveOut={visibleIndex => {
+                    // The list shows only the lines still in, so find the one clicked among all.
+                    const kept = log.recent.map((_, i) => i).filter(i => !leftOut.has(i));
+                    leaveOut(kept[visibleIndex]);
+                  }}
+                />
+              </PartCard>
+            )}
+          </div>
+        </div>
       )}
 
-      <label className="block mb-4">
-        <span className="hearth-eyebrow block mb-1.5">Your email (optional)</span>
+      <label className="block mb-5">
+        <span className="block text-sm font-medium text-text-primary mb-1.5">Your email (optional)</span>
         <input
           type="email"
-          className="w-full text-sm rounded-md border border-border-default bg-base px-2.5 py-1.5 text-text-primary"
-          placeholder="Only if you'd like a reply"
+          className={field}
+          placeholder="If you'd like a reply"
           value={email}
           onChange={e => setEmail(e.target.value)}
           autoComplete="email"
         />
-        <span className="text-[11px] text-text-tertiary">
-          {thanks ? 'Only used to write back to you.' : 'Only used to write to you about this report.'}
-          {' '}It's never shared or added to a mailing list.
+        <span className="block text-xs text-text-tertiary mt-1">
+          {thanks ? 'Only used to write back to you.' : 'Only used to write to you about this.'}
+          {' '}Never shared, and never added to a mailing list.
         </span>
       </label>
 
-      <p className="text-xs text-text-secondary mb-4">
+      <div className="mb-4">
+        <SentText text={thanks
+          ? [details.trim() || '(No note, just thanks.)', ...(activity ? ['', activity] : [])].join('\n')
+          : fullReport(form)}
+        />
+      </div>
+
+      <p className="text-[13px] text-text-secondary leading-relaxed mb-4">
         {thanks
-          ? "Send delivers your message privately to OpenExtract's developer. Nothing about your computer or your backup is included, and you don't need an account."
-          : "Send delivers this report privately to OpenExtract's developer. It isn't posted anywhere public, and you don't need an account. While it's open, OpenExtract checks on it every few days and tells you here when it's fixed."}
+          ? `It's private. ${activity ? 'Nothing else about your computer or your backup is sent' : 'Nothing about your computer or your backup is sent'}, and you don't need an account.`
+          : "It's private: it isn't posted anywhere, and you don't need an account. While it's open, OpenExtract checks on it every few days and lets you know here when it's fixed."}
         {' '}
         <button className="text-accent hover:underline" onClick={() => window.openextract.openExternal(PRIVACY_URL)}>
           How this works
@@ -367,8 +489,8 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
       </p>
 
       {sendError && (
-        <div role="alert" className="rounded-lg border border-border-strong bg-surface p-3 mb-4">
-          <p className={`text-xs text-text-primary leading-relaxed ${thanks ? '' : 'mb-2'}`}>{sendError}</p>
+        <div role="alert" className="rounded-xl border border-border-strong bg-surface px-4 py-3 mb-4">
+          <p className={`text-[13px] text-text-primary leading-relaxed ${thanks ? '' : 'mb-2'}`}>{sendError}</p>
           {!thanks && (
             <button className="text-xs text-accent hover:underline" disabled={!ready} onClick={() => openOnGitHub()}>
               Post it on GitHub instead (public, needs a GitHub account)
@@ -389,11 +511,11 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
               }
             }}
           >
-            {copied ? 'Copied' : 'Copy report'}
+            {copied ? 'Copied' : 'Copy it instead'}
           </button>
         )}
         <button className="hearth-primary-btn" disabled={!ready} onClick={() => send()}>
-          {sending ? 'Sending…' : sendError ? 'Try again' : thanks ? 'Send thanks' : 'Send report'}
+          {sending ? 'Sending…' : sendError ? 'Try again' : thanks ? 'Send thanks' : 'Send to Charles'}
         </button>
       </div>
     </Shell>
@@ -407,15 +529,17 @@ function Shell({ onClose, thanks = false, children }: { onClose: () => void; tha
         role="dialog"
         aria-modal="true"
         aria-labelledby="feedback-title"
-        className="bg-base rounded-xl shadow-xl w-[560px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6"
+        className="bg-base rounded-2xl shadow-xl w-[580px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6"
         onClick={e => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 mb-5">
+        <div className="flex items-center gap-3 mb-4">
           <div className="w-10 h-10 rounded-full bg-elevated flex items-center justify-center">
             {thanks ? <Heart className="text-accent" size={18} /> : <MessageSquare className="text-text-secondary" size={18} />}
           </div>
-          <div id="feedback-title" className="flex-1 text-sm font-medium text-text-primary">{thanks ? 'Say thanks' : 'Send feedback'}</div>
-          <button onClick={onClose} className="text-text-tertiary hover:text-text-primary" aria-label="Close">×</button>
+          <div id="feedback-title" className="flex-1 text-xl text-text-primary">
+            {thanks ? 'Say thanks to Charles' : 'Tell Charles what happened'}
+          </div>
+          <button onClick={onClose} className="text-text-tertiary hover:text-text-primary text-xl leading-none" aria-label="Close">×</button>
         </div>
         {children}
       </div>

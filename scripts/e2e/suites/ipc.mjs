@@ -17,7 +17,9 @@ export const BRIDGE = [
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
   'feedback.markAnnounced', 'feedback.onFixed', 'feedback.optOutOfExportCheck',
-  'feedback.onExportCheck', 'copyText',
+  'feedback.onExportCheck', 'feedback.lastTimeCrashed', 'feedback.windowError', 'copyText',
+  // The activity log (electron/activityLog.ts)
+  'activity.screen', 'activity.get', 'activity.setEnabled', 'activity.clear',
   // Media in the window (MediaAttachment.tsx, electron/localMedia.ts)
   'mediaThumbnail',
   // Older backups to the Trash (electron/olderBackups.ts)
@@ -185,6 +187,26 @@ export default {
       check('feedback.savedEmail', typeof (await app.api('feedback.savedEmail')).value === 'string');
       check('feedback.fixedReports', Array.isArray((await app.api('feedback.fixedReports')).value));
       await app.api('feedback.markAnnounced', 'none');
+      check('feedback.lastTimeCrashed: nothing on a fresh profile', (await app.api('feedback.lastTimeCrashed')).value === null);
+      await app.api('feedback.windowError', `TypeError in a test at ${b.dir}`);
+      const withErr = (await app.api('feedback.getDiagnostics')).value;
+      check('feedback.windowError reaches the report, scrubbed',
+        withErr?.recentErrors?.some(e => e.method === 'app:window' && e.message.includes('TypeError')) && !JSON.stringify(withErr).includes(b.dir), withErr);
+
+      // The activity log: actions and counts only, never the backup's folder or anything in it.
+      await app.api('activity.screen', 'photos');
+      await app.api('activity.screen', b.dir);
+      const act = (await app.api('activity.get')).value;
+      const actText = JSON.stringify(act);
+      check('activity.get lists what was done, and none of the backup\'s folder', act?.enabled === true && act.entries > 0
+        && act.all.some(i => i.text === 'Looked at Photos') && !actText.includes(b.dir) && !actText.includes(path.basename(b.dir)), act);
+      await app.api('activity.clear');
+      check('activity.clear empties it', (await app.api('activity.get')).value?.entries === 0);
+      await app.api('activity.setEnabled', false);
+      await app.api('activity.screen', 'photos');
+      const off = (await app.api('activity.get')).value;
+      check('activity.setEnabled(false) stops it', off?.enabled === false && off.entries === 0, off);
+      await app.api('activity.setEnabled', true);
 
       // Updates: state only; a fresh profile never checks by itself.
       const u = (await app.api('updates.getState')).value;

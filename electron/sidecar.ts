@@ -48,6 +48,9 @@ export class PythonSidecar {
   // The most that calls behind a given-up one wait for the engine to finish it (startClock).
   private readonly MAX_WAIT_AFTER_TIMEOUT_MS = 300000;
   private logPath: string;
+  // Engines stop() ended. Their exit isn't a crash, whatever its code (on Windows a killed
+  // process exits with code 1), so the log says "stopped" and a report doesn't take it for one.
+  private stopped = new WeakSet<object>();
 
   /**
    * Called for every JSON-RPC *notification* received from the sidecar.
@@ -111,7 +114,7 @@ export class PythonSidecar {
 
       proc.on('exit', (code: number) => {
         console.log(`Python sidecar exited with code ${code}`);
-        require('fs').appendFileSync(this.logPath, `[EXIT] code ${code}\n`);
+        require('fs').appendFileSync(this.logPath, this.stopped.has(proc) ? '[EXIT] stopped\n' : `[EXIT] code ${code}\n`);
         // `killed` stays false when the engine exits on its own (a crash), so
         // without this, later calls would be written to a dead process and
         // hang until their timeout instead of failing right away.
@@ -281,6 +284,7 @@ export class PythonSidecar {
 
   stop(): void {
     if (this.process && !this.process.killed) {
+      this.stopped.add(this.process);
       this.process.stdin.end();
       this.process.kill();
       this.process = null;

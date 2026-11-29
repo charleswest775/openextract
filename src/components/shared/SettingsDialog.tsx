@@ -3,7 +3,8 @@ import { useUpdates, releaseNotesUrl } from '../../hooks/useUpdates';
 import { SettingsIcon } from './Icons';
 import { useFeedback } from './Feedback';
 import { showAsk } from '../../lib/payItForward';
-import type { TextSize, UpdateStatus } from '../../types';
+import { ActivityList } from './ReportPreview';
+import type { ActivityState, TextSize, UpdateStatus } from '../../types';
 import AskAiSetting from '../ai/AskAiSetting';
 
 const TEXT_SIZES: { id: TextSize; label: string }[] = [
@@ -44,7 +45,7 @@ export default function SettingsDialog({ onClose }: Props) {
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Settings" className="bg-base rounded-xl shadow-xl w-[480px] p-6" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Settings" className="bg-base rounded-xl shadow-xl w-[480px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-3 mb-5">
           <div className="w-10 h-10 rounded-full bg-elevated flex items-center justify-center">
             <SettingsIcon className="text-text-secondary" size={20} />
@@ -118,6 +119,8 @@ export default function SettingsDialog({ onClose }: Props) {
           </div>
         )}
 
+        <ActivitySettings />
+
         <div className="hearth-eyebrow mb-2">About</div>
         <div className="flex flex-wrap gap-2">
           <button className="hearth-ghost-btn" onClick={() => open(WEBSITE_URL)}>Website</button>
@@ -174,4 +177,57 @@ function StatusLine({ status, onUpdate, onRestart, onNotes, onWebsite }: {
     default:
       return null;
   }
+}
+
+/**
+ * Settings > Activity on this computer: the activity log (electron/activityLog.ts), in full,
+ * with Clear and an off switch. It only goes to Charles inside a report or a thank-you, when
+ * the person includes it there.
+ */
+function ActivitySettings() {
+  const [log, setLog] = useState<ActivityState | null>(null);
+  const [shown, setShown] = useState(false);
+  const api = window.openextract.activity;
+  const reload = () => api?.get().then(setLog).catch(() => {});
+
+  useEffect(() => { reload(); }, []);
+
+  if (!api || !log) return null;
+  return (
+    <div className="mb-6">
+      <div className="hearth-eyebrow mb-2">What you've done in OpenExtract</div>
+      <label className="flex items-start gap-2.5 mb-1 cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-0.5 accent-[var(--accent)]"
+          checked={log.enabled}
+          onChange={async e => { await api.setEnabled(e.target.checked); reload(); }}
+        />
+        <span className="text-sm text-text-primary">Keep a short diary of what I do in OpenExtract</span>
+      </label>
+      <p className="text-xs text-text-tertiary leading-relaxed mb-3 pl-[26px]">
+        Just what you did and how many, like "Saved 3 conversations as a PDF". Never names, messages or what
+        you searched for. If something goes wrong, it shows exactly what happened, which makes it much easier
+        to fix. It stays on this computer for {log.keepDays} days, and it only goes to Charles if you
+        choose to include it when you write. Turning this off deletes it.
+      </p>
+      {log.enabled && (
+        <div className="pl-[26px]">
+          <div className="flex items-center gap-2 mb-2">
+            <button className="hearth-ghost-btn" onClick={() => { setShown(v => !v); reload(); }} aria-expanded={shown}>
+              {shown ? 'Hide it' : log.entries ? 'Show it' : 'Show it (nothing yet)'}
+            </button>
+            <button className="hearth-ghost-btn" disabled={!log.entries} onClick={async () => { await api.clear(); reload(); }}>
+              Clear it
+            </button>
+          </div>
+          {shown && (
+            <div className="rounded-xl border border-border-default bg-surface px-4 py-3" aria-label="What you've done in OpenExtract">
+              <ActivityList items={log.all} maxHeight="max-h-64" />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
