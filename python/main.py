@@ -1077,7 +1077,10 @@ class SidecarServer:
               "params": { "phase": str, "percent": int,
                           "files_done": int, "files_total": int,
                           "bytes_done": int (received from the iPhone so far,
-                                             also sent once a second while it grows) } }
+                                             also sent once a second while it grows),
+                          "steps": [str] (before files copy: the setup steps the iPhone has
+                                      asked for so far, "last_backup", "free_space", "folder";
+                                      left out when there are none) } }
 
         Phases: "negotiating" → "waiting" (for the iPhone; still 0%) → "passcode"
         (if it asks for its passcode to allow the backup) → "preparing" (the prompt closed; the
@@ -1091,14 +1094,18 @@ class SidecarServer:
         encrypted = params.get("encrypted", False)
         password = params.get("password")
 
-        def _notify(phase: str, percent: int, files_done: int, files_total: int, bytes_done: int = 0) -> None:
-            self.send_notification("backup.progress", {
+        def _notify(phase: str, percent: int, files_done: int, files_total: int, bytes_done: int = 0,
+                    steps: "list[str] | None" = None) -> None:
+            params = {
                 "phase": phase,
                 "percent": percent,
                 "files_done": files_done,
                 "files_total": files_total,
                 "bytes_done": bytes_done,
-            })
+            }
+            if steps:
+                params["steps"] = steps
+            self.send_notification("backup.progress", params)
 
         return self.device_backup_manager.start_backup(
             udid=udid,
