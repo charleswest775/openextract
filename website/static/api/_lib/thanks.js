@@ -19,7 +19,7 @@ const REQUIRED_LABELS = ['thanks', 'ok-to-quote', 'published'];
 const NO_MESSAGE = '_No message, just a thank-you._';
 // The headings issueBody() in feedback.js writes after the message. The message ends at
 // whichever comes first. Same rule as scripts/save-thanks.cjs in the feedback repo.
-const AFTER_MESSAGE = ['### OK to quote on openextract.app', '### Diagnostics', '### Reply to'];
+const AFTER_MESSAGE = ['### OK to quote on openextract.app', '### What they used OpenExtract for', '### Diagnostics', '### Reply to'];
 const MAX_PAGES = 10; // 1,000 thank-yous; past that the count is "at least".
 const CACHE_SECONDS = 600;
 

@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Heart, MessageSquare } from 'lucide-react';
 import {
-  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, SITE_URL, formatDiagnostics, fullReport, githubIssueUrl, newReportToken,
+  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, SITE_URL, diagnosticsWithActivity, formatDiagnostics, fullReport,
+  githubIssueUrl, newReportToken,
   type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
 } from '../../lib/feedback';
 import { SUPPORT_PAY_URL, onOpenThanks, showAsk } from '../../lib/payItForward';
-import type { KnownFix } from '../../types';
+import type { ActivityState, KnownFix } from '../../types';
 
 /**
  * In-app feedback. Any component can open the form with useFeedback(), or show
@@ -16,6 +17,10 @@ import type { KnownFix } from '../../types';
  *
  * openFeedback({ kind: 'thanks' }) opens a short "Say thanks" form instead: an
  * optional message and email, no diagnostics, and nothing to follow up on.
+ *
+ * Both can include part of the activity log (electron/activityLog.ts), shown in full
+ * in its own box first: a report offers what was done just before (ticked, since it's
+ * what explains most problems), a thank-you what OpenExtract was used for (not ticked).
  */
 
 const FeedbackContext = createContext<{ openFeedback: (req?: FeedbackRequest) => void }>({
@@ -86,6 +91,10 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   const [done, setDone] = useState<Done | null>(null);
   const [copied, setCopied] = useState(false);
   const [quote, setQuote] = useState(false);
+  // The activity log as words for this form, and whether to include it (see the comment above).
+  const [log, setLog] = useState<ActivityState | null>(null);
+  const [activity, setActivity] = useState('');
+  const [includeActivity, setIncludeActivity] = useState(request.kind !== 'thanks');
   const thanks = kind === 'thanks';
   // Opened straight to "Say thanks" (from a card after an export): skip the list of problem kinds.
   const thanksOnly = request.kind === 'thanks';
@@ -97,6 +106,9 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     let cancelled = false;
     const api = window.openextract?.feedback;
     api?.savedEmail?.().then(saved => { if (!cancelled && saved) setEmail(e => e || saved); }).catch(() => {});
+    window.openextract?.activity?.get()
+      .then((a: ActivityState) => { if (!cancelled && a.enabled) setLog(a); })
+      .catch(() => {});
     const load = api?.getDiagnostics;
     if (!load || request.kind === 'thanks') {
       setDiagnostics('');
@@ -115,9 +127,17 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // A problem offers what was done just before, ticked; a thank-you what OpenExtract was used
+  // for, not ticked. Picking the other kind in the form offers the other one, afresh.
+  useEffect(() => {
+    setActivity(log ? (thanks ? log.summary : log.recent) : '');
+    setIncludeActivity(!thanks);
+  }, [log, thanks]);
+
+  const steps = includeActivity && activity.trim() ? activity : null;
   const form: FeedbackForm = thanks
-    ? { kind, area, details, diagnostics: '', quote: quote && details.trim().length > 0 }
-    : { kind, area, details, diagnostics: diagnostics ?? '' };
+    ? { kind, area, details, diagnostics: '', quote: quote && details.trim().length > 0, activity: steps ?? undefined }
+    : { kind, area, details, diagnostics: diagnosticsWithActivity(diagnostics ?? '', steps) };
   // A thank-you can be sent without a message.
   const ready = !sending && (thanks || (details.trim().length > 0 && diagnostics !== null));
 
@@ -322,6 +342,34 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
         </label>
       )}
 
+      {(thanks ? log?.summary : log?.recent)?.trim() && (
+        <div className="mb-4">
+          <label className="flex items-start gap-2 text-xs text-text-secondary cursor-pointer mb-1.5">
+            <input type="checkbox" className="mt-0.5" checked={includeActivity} onChange={e => setIncludeActivity(e.target.checked)} />
+            <span>
+              {thanks
+                ? 'Include what I used OpenExtract for, to help the developer see what people need'
+                : 'Include what I did just before, from the activity log on this computer'}
+            </span>
+          </label>
+          {includeActivity && (
+            <>
+              <textarea
+                aria-label={thanks ? 'What you used OpenExtract for' : 'What you did just before'}
+                className="w-full h-28 text-xs font-mono rounded-md border border-border-default bg-surface px-2.5 py-2 text-text-secondary resize-y"
+                value={activity}
+                onChange={e => setActivity(e.target.value)}
+                spellCheck={false}
+              />
+              <span className="text-xs text-text-tertiary">
+                Only actions and counts: which screens you opened and what you saved, never names, messages,
+                searches or folders. This is exactly what will be sent; edit or delete any of it.
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       {!thanks && (
         <label className="block mb-4">
           <span className="hearth-eyebrow block mb-1.5">Details we'll include (you can edit or delete any of it)</span>
@@ -333,7 +381,8 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
             spellCheck={false}
           />
           <span className="text-xs text-text-tertiary">
-            App and system versions, your phone's model and iOS version, and recent errors. Your
+            App and system versions, your computer's memory and free space, your phone's model and iOS
+            version, what was slow, and recent errors. Your
             folder names, device name, email addresses and phone numbers are replaced with
             placeholders. Nothing from inside your backup is included.
           </span>
@@ -358,7 +407,9 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
 
       <p className="text-xs text-text-secondary mb-4">
         {thanks
-          ? "Send delivers your message privately to OpenExtract's developer. Nothing about your computer or your backup is included, and you don't need an account."
+          ? steps
+            ? "Send delivers your message privately to OpenExtract's developer, with the list above. Nothing else about your computer or your backup is included, and you don't need an account."
+            : "Send delivers your message privately to OpenExtract's developer. Nothing about your computer or your backup is included, and you don't need an account."
           : "Send delivers this report privately to OpenExtract's developer. It isn't posted anywhere public, and you don't need an account. While it's open, OpenExtract checks on it every few days and tells you here when it's fixed."}
         {' '}
         <button className="text-accent hover:underline" onClick={() => window.openextract.openExternal(PRIVACY_URL)}>

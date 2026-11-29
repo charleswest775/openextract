@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Activity on this computer: OpenExtract keeps a list of what you do in it, actions and counts only (which screens you opened, what you saved, in which format, how many, how long it took, what failed), never names, messages, searches or folders. Each entry is made only of numbers and words from a fixed list, so nothing else can get in. It stays on the computer for 30 days; Settings shows all of it and can clear it or turn it off
+- Feedback reports can include what you did just before the problem, from that list, in a box of its own that shows exactly what will be sent (ticked to start with). A thank-you can include a summary of what you used OpenExtract for (not ticked to start with)
+- If OpenExtract, its window or the part that reads backups stopped unexpectedly, the next start says so and offers to report it. A screen that crashes now shows what happened and a Report this problem button instead of a blank window
+- Feedback reports now say how much memory and free space the computer has, whether the backup is on this computer's drive, another drive or a synced folder, which parts of the app were slow, and errors in the app itself, not only in the part that reads backups. Those errors are kept across a restart, so a report sent after a crash includes them
+
+### Fixed
+- Feedback reports: a crash code on Windows (such as 3221225477) is no longer replaced with "<phone>" as if it were a phone number
+
 ## [0.22.0] - 2026-11-28
 
 A backup deleted from the computer no longer stays in Your backups, and on Mac and Windows each backup there now has a ⋯ menu to show it in Finder or File Explorer, move it to the Trash or Recycle Bin, or take it off the list. Back up my iPhone warns when the chosen folder is in OneDrive, iCloud Drive, Dropbox or Google Drive. Saving photos from an encrypted backup no longer needs the whole library's size free on this computer's own drive, a photo that can't be shown now says so, and attachments saved with a Messages webpage keep their message's date.

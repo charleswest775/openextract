@@ -82,6 +82,8 @@ export interface FeedbackForm {
   diagnostics: string;
   /** Thank-yous only: the sender is OK with their words being quoted on openextract.app, without their name. */
   quote?: boolean;
+  /** Thank-yous only: what OpenExtract was used for (the activity log, added up), as the sender left it. */
+  activity?: string;
 }
 
 // GitHub rejects issue URLs much over 8 KB.
@@ -105,6 +107,14 @@ function fence(text: string): string {
 export function formatDiagnostics(d: FeedbackDiagnostics): string {
   const lines: string[] = [];
   lines.push(`App: OpenExtract ${d.appVersion} on ${d.os}`);
+  const env = d.environment;
+  if (env) {
+    const parts = [
+      typeof env.memoryGB === 'number' ? `${env.memoryGB} GB memory` : undefined,
+      typeof env.freeGBAppDrive === 'number' ? `${env.freeGBAppDrive} GB free for OpenExtract's copies` : undefined,
+    ].filter(Boolean);
+    if (parts.length) lines.push(`Computer: ${parts.join(' · ')}`);
+  }
 
   if (d.backup) {
     const b = d.backup;
@@ -117,11 +127,19 @@ export function formatDiagnostics(d: FeedbackDiagnostics): string {
       b.missingFiles ? `${b.missingFiles} ${b.missingFiles === 1 ? 'file' : 'files'} missing from its folder` : undefined,
     ].filter(Boolean);
     lines.push(`Backup: ${parts.join(' · ') || 'details unknown'}`);
+    const where = [
+      env?.backupLocation ? `on ${env.backupLocation}` : undefined,
+      typeof env?.freeGBBackupDrive === 'number' ? `${env.freeGBBackupDrive} GB free there` : undefined,
+    ].filter(Boolean);
+    if (where.length) lines.push(`Backup folder: ${where.join(' · ')}`);
   } else {
     lines.push('Backup: none open');
   }
   if (d.loaded.length) lines.push(`Loaded OK: ${d.loaded.join(', ')}`);
   if (d.failed.length) lines.push(`Failed: ${d.failed.join(', ')}`);
+  if (d.slowCalls?.length) {
+    lines.push(`Slow: ${d.slowCalls.map(c => `${c.method} ${(c.ms / 1000).toFixed(1)} s${c.count > 1 ? ` (×${c.count})` : ''}`).join(', ')}`);
+  }
 
   if (d.reportedError) {
     lines.push('', 'Error shown:', fence(d.reportedError));
@@ -141,6 +159,16 @@ export function formatDiagnostics(d: FeedbackDiagnostics): string {
   }
 
   return lines.join('\n');
+}
+
+/** Heading of the report's activity section, so whoever reads it can tell it from the diagnostics. */
+export const ACTIVITY_HEADING = 'What I did before (from the activity log on this computer):';
+
+/** The diagnostics to send: what the box holds, plus the activity section if it's included. */
+export function diagnosticsWithActivity(diagnostics: string, activity: string | null): string {
+  const steps = activity?.trim();
+  if (!steps) return diagnostics;
+  return `${diagnostics.trim()}\n\n${ACTIVITY_HEADING}\n${fence(steps)}`;
 }
 
 /** Issue title: area plus the start of what the user wrote, so the issue list is scannable. */

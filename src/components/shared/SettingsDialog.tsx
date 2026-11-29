@@ -3,7 +3,7 @@ import { useUpdates, releaseNotesUrl } from '../../hooks/useUpdates';
 import { SettingsIcon } from './Icons';
 import { useFeedback } from './Feedback';
 import { showAsk } from '../../lib/payItForward';
-import type { TextSize, UpdateStatus } from '../../types';
+import type { ActivityState, TextSize, UpdateStatus } from '../../types';
 
 const TEXT_SIZES: { id: TextSize; label: string }[] = [
   { id: 'default', label: 'Default' },
@@ -43,7 +43,7 @@ export default function SettingsDialog({ onClose }: Props) {
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Settings" className="bg-base rounded-xl shadow-xl w-[480px] p-6" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Settings" className="bg-base rounded-xl shadow-xl w-[480px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-3 mb-5">
           <div className="w-10 h-10 rounded-full bg-elevated flex items-center justify-center">
             <SettingsIcon className="text-text-secondary" size={20} />
@@ -115,6 +115,8 @@ export default function SettingsDialog({ onClose }: Props) {
           </div>
         )}
 
+        <ActivitySettings />
+
         <div className="hearth-eyebrow mb-2">About</div>
         <div className="flex flex-wrap gap-2">
           <button className="hearth-ghost-btn" onClick={() => open(WEBSITE_URL)}>Website</button>
@@ -171,4 +173,59 @@ function StatusLine({ status, onUpdate, onRestart, onNotes, onWebsite }: {
     default:
       return null;
   }
+}
+
+/**
+ * Settings > Activity on this computer: the activity log (electron/activityLog.ts), in full,
+ * with Clear and an off switch. It's only ever sent inside a report or a thank-you, when the
+ * person includes it there.
+ */
+function ActivitySettings() {
+  const [log, setLog] = useState<ActivityState | null>(null);
+  const [shown, setShown] = useState(false);
+  const api = window.openextract.activity;
+  const reload = () => api?.get().then(setLog).catch(() => {});
+
+  useEffect(() => { reload(); }, []);
+
+  if (!api || !log) return null;
+  return (
+    <div className="mb-6">
+      <div className="hearth-eyebrow mb-2">Activity on this computer</div>
+      <label className="flex items-start gap-2.5 mb-1 cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-0.5 accent-[var(--accent)]"
+          checked={log.enabled}
+          onChange={async e => { await api.setEnabled(e.target.checked); reload(); }}
+        />
+        <span className="text-sm text-text-primary">Keep a list of what I do in OpenExtract</span>
+      </label>
+      <p className="text-xs text-text-tertiary mb-3 pl-[26px]">
+        Only actions and counts, like "Saved conversations as PDF: 3 saved", never names, messages, searches
+        or folders. It stays on this computer for {log.keepDays} days. It's sent only if you include it in a
+        report or a thank-you, where you see it first. Turning this off deletes it.
+      </p>
+      {log.enabled && (
+        <div className="pl-[26px]">
+          <div className="flex items-center gap-2 mb-2">
+            <button className="hearth-ghost-btn" onClick={() => { setShown(v => !v); reload(); }} aria-expanded={shown}>
+              {shown ? 'Hide the list' : `Show the list (${log.entries.toLocaleString()})`}
+            </button>
+            <button className="hearth-ghost-btn" disabled={!log.entries} onClick={async () => { await api.clear(); reload(); }}>
+              Clear it
+            </button>
+          </div>
+          {shown && (
+            <textarea
+              readOnly
+              aria-label="Activity on this computer"
+              className="w-full h-40 text-xs font-mono rounded-md border border-border-default bg-surface px-2.5 py-2 text-text-secondary resize-y"
+              value={log.full || 'Nothing yet.'}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

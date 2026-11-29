@@ -6,7 +6,8 @@ import { PythonSidecar } from './sidecar';
 import { initUpdater } from './updater';
 import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs } from './pdfExport';
 import { safeBaseName, writeNewFile } from './newFile';
-import { FeedbackRecorder } from './feedback';
+import { FeedbackRecorder, appErrorLine } from './feedback';
+import { ActivityLog, describeCall, formatActivity, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
 import { FeedbackReports } from './feedbackReports';
 import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } from './installFolder';
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
@@ -152,7 +153,39 @@ const store = new JsonStore({
   feedbackReports: [],
   feedbackEmail: '',
   feedbackLastCheck: 0,
+  // Settings > Activity on this computer: keep the list of what was done in the app
+  // (activityLog.ts). It never leaves the computer unless the person includes it in a
+  // report or a thank-you, after seeing it.
+  activityLogOn: true,
 });
+
+// ── Errors in OpenExtract itself ─────────────────────────────────────────
+// The main process, the window and Chromium's helpers can fail without the engine knowing.
+// Each goes in the engine log as an "[APP ERROR] …" line, so a report can show it even after
+// a crash (feedback.ts), in the report's list of recent errors, and in the activity log as
+// a bare "OpenExtract hit an error". Set once the log is ready (app.whenReady below).
+let appErrorSink: ((where: string, message: string) => void) | null = null;
+function logAppError(where: string, message: string) {
+  try {
+    appErrorSink?.(where, message);
+  } catch {
+    // Reporting an error must never cause another.
+  }
+}
+// The process-wide listeners go on once, and reach whichever main.ts loaded last (the tests
+// load it many times in one process).
+const ERROR_HOOK = Symbol.for('openextract.appErrors');
+(globalThis as any)[ERROR_HOOK] = logAppError;
+if (!(process as any)[ERROR_HOOK]) {
+  (process as any)[ERROR_HOOK] = true;
+  const hook = (where: string, e: any) => (globalThis as any)[ERROR_HOOK]?.(where, e?.stack || String(e));
+  // "Monitor" sees an uncaught exception without changing what happens next (Electron's own dialog).
+  process.on('uncaughtExceptionMonitor', (err: any) => hook('main', err));
+  process.on('unhandledRejection', (reason: any) => {
+    console.error('Unhandled promise rejection:', reason);
+    hook('promise', reason);
+  });
+}
 
 // Asks about open feedback reports this long after startup, if a check is due.
 const FEEDBACK_CHECK_DELAY_MS = 15_000;
@@ -226,6 +259,7 @@ function createWindow() {
   });
 
   mainWindow.on('page-title-updated', (e: any) => e.preventDefault());
+  mainWindow.on('unresponsive', () => logAppError('not-responding', 'The window stopped responding.'));
 
   mainWindow.webContents.on('did-finish-load', applyTextSize);
 
@@ -397,6 +431,15 @@ const EARLIER_UNCHANGED = "The backup that was already in that folder hasn't bee
 // handler). python/tests/test_fake_iphone_search.py checks the engine's own limits fit inside it.
 const LIST_DEVICES_TIMEOUT_MS = 90_000;
 
+// How many of the latest activity log entries a feedback report offers to include.
+const RECENT_IN_REPORT = 40;
+
+/** A saved file's extension as one of the activity log's formats ("pdf", "csv", …), or undefined. */
+function savedFormat(extension: string): any {
+  const ext = String(extension).replace(/^\./, '').toLowerCase();
+  return (FORMATS as readonly string[]).includes(ext) ? ext : undefined;
+}
+
 app.whenReady().then(async () => {
   // Belt and braces for the spellcheck: false above: with no languages set,
   // the default session has no dictionary to fetch. No-op on macOS.
@@ -419,6 +462,37 @@ app.whenReady().then(async () => {
   // Before the engine starts and writes to the log: it is kept one file per time the app
   // is opened, so a report carries this time's errors and not ones from versions ago (#298).
   feedback.beginSession();
+
+  const activity = new ActivityLog(path.join(app.getPath('userData'), 'activity-log.jsonl'),
+    () => store.get('activityLogOn', true) !== false);
+  activity.record({ t: Date.now(), e: 'app.started', version: app.getVersion() });
+
+  appErrorSink = (where: string, message: string) => {
+    appendLog(logPath, appErrorLine(where, message));
+    feedback.recordAppError(where, message);
+    activity.record({ t: Date.now(), e: 'app.error', where: where as any });
+  };
+  // A window's page crashed or was killed. The main window's is "window-gone" (it went
+  // blank); a hidden one printing a PDF, "child-gone".
+  app.on('render-process-gone', (_e: any, contents: any, details: any) => {
+    if (details?.reason === 'clean-exit') return;
+    const main = mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents;
+    logAppError(main ? 'window-gone' : 'child-gone', `${details?.reason} (code ${details?.exitCode})`);
+  });
+  app.on('child-process-gone', (_e: any, details: any) => {
+    if (details?.reason === 'clean-exit' || details?.reason === 'killed') return;
+    logAppError('child-gone', `${details?.type} ${details?.reason} (code ${details?.exitCode})`);
+  });
+
+  /** After every engine call (and the main process's own saves): the report's facts and the activity log. */
+  const noteCall = (method: string, params: any, outcome: CallOutcome, ms?: number) => {
+    feedback.recordCall(method, params, outcome, ms);
+    try {
+      activity.record(describeCall(method, params, outcome, ms));
+    } catch {
+      // The activity log must never get in the way of the call.
+    }
+  };
 
   sidecar.notificationHandler = (notification: any) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -453,6 +527,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('sidecar:call', async (_event: any, method: string, params: any) => {
     const awake = method === 'backup.start' ? keepAwakeDuringBackup(logPath) : null;
     if (method === 'backup.start') backupsRunning++;
+    const started = Date.now();
     try {
       // Backups and saves send progress reports, and each one starts the time limit
       // over (sidecar.ts), so these limits are how long they may go without one.
@@ -467,7 +542,7 @@ app.whenReady().then(async () => {
         : method === 'backup.list_devices' ? LIST_DEVICES_TIMEOUT_MS
         : undefined;
       const result = await sidecar.call(method, params, timeoutMs);
-      feedback.recordCall(method, params, { ok: true, result });
+      noteCall(method, params, { ok: true, result }, Date.now() - started);
       if (method === 'open_backup' && (result as any)?.status !== 'password_required') {
         // Info.plist's ID when the engine has it: a newer backup beside an older one has a
         // dated folder name, but it's still the same iPhone.
@@ -491,7 +566,7 @@ app.whenReady().then(async () => {
       // Space in OneDrive's online account doesn't count, which people expect it to (OE-212).
       // Said here, where the folder is known: a report shows the error but never the folder.
       if (method === 'backup.start') message = withSyncedFolderNote(message, syncedFolderAt(params?.output_dir));
-      feedback.recordCall(method, params, { ok: false, error: message });
+      noteCall(method, params, { ok: false, error: message }, Date.now() - started);
       if (method === 'open_backup') {
         const ts = new Date().toTimeString().slice(0, 8);
         fs.appendFileSync(logPath,
@@ -530,7 +605,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('backup:trashOlder', async (_event: any, udid: unknown, backupDir: unknown) => {
     const params = { udid, backup_dir: backupDir };
     try {
-      return await trashOlderBackup({
+      const result = await trashOlderBackup({
         platform: process.platform,
         lock: () => takeMoveLock(process.platform),
         check: async (id, dir) => {
@@ -542,6 +617,8 @@ app.whenReady().then(async () => {
         trashItem: moveToTrash,
         exists: stillThere,
       }, udid, backupDir);
+      if (result?.status === 'moved') activity.record({ t: Date.now(), e: 'backup.trashed', ok: true });
+      return result;
     } catch (error: any) {
       const message = String(error?.message ?? error);
       console.error('Checking an older backup failed', error);
@@ -555,7 +632,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('backup:trash', async (_event: any, backupDir: unknown) => {
     const params = { backup_dir: backupDir };
     try {
-      return await trashBackup({
+      const result = await trashBackup({
         platform: process.platform,
         lock: () => takeMoveLock(process.platform),
         backingUp: () => backupsRunning > 0,
@@ -571,6 +648,8 @@ app.whenReady().then(async () => {
         trashItem: moveToTrash,
         exists: stillThere,
       }, backupDir);
+      if (result?.status === 'moved') activity.record({ t: Date.now(), e: 'backup.trashed', ok: true });
+      return result;
     } catch (error: any) {
       const message = String(error?.message ?? error);
       console.error('Checking a backup to move failed', error);
@@ -582,28 +661,32 @@ app.whenReady().then(async () => {
   // ── PDF export of conversations (#91) ───────────────────────────────────
   removeStaleStagingDirs();
   ipcMain.handle('export:pdf', async (_event: any, method: PdfExportMethod, params: any) => {
+    const started = Date.now();
     try {
       const data = await exportMessagesPdf(sidecar, method, params, step => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
         }
       });
+      noteCall(`pdf:${method}`, params, { ok: true, result: data }, Date.now() - started);
       return { success: true, data };
     } catch (error: any) {
       console.error('PDF export failed', error);
-      feedback.recordCall(`pdf:${method}`, params, { ok: false, error: String(error?.message ?? error) });
+      noteCall(`pdf:${method}`, params, { ok: false, error: String(error?.message ?? error) }, Date.now() - started);
       return { success: false, error: error?.message || String(error) };
     }
   });
   // A page the window built (the Timeline), printed the same way. Only the folder is
   // recorded for feedback, never the page: it holds the backup's messages.
   ipcMain.handle('export:pdf-html', async (_event: any, html: string, outputDir: string, baseName: string) => {
+    const started = Date.now();
     try {
       const data = await exportHtmlToPdf(html, outputDir, baseName);
+      noteCall('pdf:page', { output_dir: outputDir }, { ok: true, result: null }, Date.now() - started);
       return { success: true, data };
     } catch (error: any) {
       console.error('PDF export failed', error);
-      feedback.recordCall('pdf:page', { output_dir: outputDir }, { ok: false, error: String(error?.message ?? error) });
+      noteCall('pdf:page', { output_dir: outputDir }, { ok: false, error: String(error?.message ?? error) }, Date.now() - started);
       return { success: false, error: error?.message || String(error) };
     }
   });
@@ -722,11 +805,14 @@ app.whenReady().then(async () => {
   // A save into a chosen folder uses fs:writeNewFile, and shows the path that returns.
   ipcMain.handle('fs:writeFile', async (_event: any, filePath: string, content: string) => {
     fs.writeFileSync(filePath, content, 'utf-8');
+    activity.record({ t: Date.now(), e: 'saved', kind: 'file', format: savedFormat(path.extname(String(filePath))), ok: true });
   });
   ipcMain.handle('fs:writeNewFile', async (_event: any, folder: string, baseName: string, extension: string, content: string) => {
     if (typeof folder !== 'string' || !folder) throw new Error('Choose a folder to save in.');
     if (!/^[a-z0-9]{1,8}$/i.test(extension)) throw new Error(`Can't save a .${extension} file.`);
-    return writeNewFile(path.join(folder, `${safeBaseName(baseName)}.${extension}`), content);
+    const written = await writeNewFile(path.join(folder, `${safeBaseName(baseName)}.${extension}`), content);
+    activity.record({ t: Date.now(), e: 'saved', kind: 'file', format: savedFormat(extension), ok: true });
+    return written;
   });
 
   // ── App state persistence ───────────────────────────────────────────────
@@ -778,8 +864,41 @@ app.whenReady().then(async () => {
   // Returns the scrubbed facts for the feedback form. The renderer shows them to
   // the user, who can edit them before clicking Send.
   ipcMain.handle('feedback:get-diagnostics', (_event: any, reportedError?: string) => {
-    return feedback.diagnostics(typeof reportedError === 'string' ? reportedError : undefined);
+    return feedback.diagnostics(
+      typeof reportedError === 'string' ? reportedError : undefined,
+      feedback.environment(app.getPath('userData'), syncedFolderAt),
+    );
   });
+  // What stopped the time before (this version only), for "OpenExtract closed unexpectedly". Asked once a start.
+  const lastTimeCrashed = feedback.lastTimeCrashed();
+  ipcMain.handle('feedback:last-time-crashed', () => lastTimeCrashed);
+  // An error in the window (its own handlers and the screen that catches a crash, App.tsx).
+  ipcMain.on('app:window-error', (_event: any, message: unknown) => {
+    if (typeof message === 'string') logAppError('window', message.slice(0, 4000));
+  });
+
+  // ── The activity log (activityLog.ts) ───────────────────────────────────
+  // The window says which screen it shows; the main process notes everything else itself.
+  ipcMain.on('activity:screen', (_event: any, screen: unknown) => {
+    if ((SCREENS as readonly unknown[]).includes(screen)) activity.record({ t: Date.now(), e: 'screen', screen: screen as any });
+  });
+  // The log as words: all of it (Settings), the last part (a report), and added up (a thank-you).
+  ipcMain.handle('activity:get', () => {
+    const all = activity.list();
+    return {
+      enabled: activity.enabled,
+      keepDays: KEEP_DAYS,
+      entries: all.length,
+      full: formatActivity(all),
+      recent: formatActivity(activity.recent(RECENT_IN_REPORT)),
+      summary: summarizeActivity(all),
+    };
+  });
+  ipcMain.handle('activity:set-enabled', (_event: any, on: unknown) => {
+    store.set('activityLogOn', on === true);
+    if (on !== true) activity.clear();
+  });
+  ipcMain.handle('activity:clear', () => activity.clear());
 
   // Development builds can point the form at a local copy of the site's API.
   const feedbackSite = isDev && process.env.OPENEXTRACT_FEEDBACK_SITE ? process.env.OPENEXTRACT_FEEDBACK_SITE : undefined;

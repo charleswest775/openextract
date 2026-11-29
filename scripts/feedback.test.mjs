@@ -339,6 +339,12 @@ test('extractLogExcerpt keeps the last four errors and says which are from an ea
   assert.doesNotMatch(main.extractLogExcerpt(text), /START|2026/);
 });
 
+test('a crash\'s exit code is not mistaken for a phone number', () => {
+  const out = main.scrubText('[EXIT] code 3221225477\nCall me on 415 555 0132', new Map());
+  assert.match(out, /\[EXIT\] code 3221225477/);
+  assert.match(out, /Call me on <phone>/);
+});
+
 test('the [START] line is not mistaken for a phone number or a known problem', () => {
   // scrubText replaces long runs of digits. "0.17.1 2026-11" was one, which is why the line says "at".
   for (const version of ['0.9.1', '0.17.1', '0.17.10', '1.0.0', '12.34.56']) {
@@ -1292,4 +1298,171 @@ test('send, fix, and the app finds out: the whole loop', async () => {
   const calls = gh.calls.length;
   await app.checkIfDue(Date.now() + 20 * day);
   assert.equal(gh.calls.length, calls);
+});
+
+// ── Errors in the app itself, crashes, slowness, the computer (phase 1) ────
+
+test('errors in the app itself go in the log excerpt, one line each', () => {
+  const line = main.appErrorLine('window', 'TypeError: x is undefined\n    at Photos (index.js:1:2)');
+  assert.equal(line, '[APP ERROR] window: TypeError: x is undefined at Photos (index.js:1:2)');
+  const excerpt = main.extractLogExcerpt([
+    '[START] OpenExtract 0.23.0 at 2026-11-29T10:00:00Z',
+    '[10:00:01] [Electron] open_backup → status=ok',
+    line,
+    '[APP ERROR] window-gone: crashed (code 5)',
+  ].join('\n'));
+  assert.match(excerpt, /\[APP ERROR\] window: TypeError/);
+  assert.match(excerpt, /\[APP ERROR\] window-gone: crashed/);
+  assert.doesNotMatch(excerpt, /open_backup/);
+});
+
+test('crashIn tells a crash from a normal quit', () => {
+  assert.equal(main.crashIn('[START] x\n[EXIT] code null\n'), null);
+  assert.equal(main.crashIn('[EXIT] code 0\n[EXIT] stopped\n'), null);
+  assert.equal(main.crashIn('[APP ERROR] window: TypeError\n[APP ERROR] promise: x\n[APP ERROR] not-responding: y'), null,
+    'an error the app went on from is for a report, not a "closed unexpectedly"');
+  assert.equal(main.crashIn('[EXIT] code 3221225477\n'), 'engine');
+  assert.equal(main.crashIn('[EXIT] code 1\n[APP ERROR] window-gone: crashed (code 5)\n'), 'window');
+  assert.equal(main.crashIn('[APP ERROR] window-gone: oom\n[APP ERROR] main: Error: boom\n'), 'app');
+});
+
+test('an engine the app stopped (code 1 on Windows) is not a crash, in the log or a report', () => {
+  const sidecar = fs.readFileSync(path.join(root, 'electron/sidecar.ts'), 'utf-8');
+  assert.match(sidecar, /'\[EXIT\] stopped\\n'/);
+  assert.equal(main.extractLogExcerpt('[START] OpenExtract 0.23.0 at 2026-11-29T10:00:00Z\n[EXIT] stopped\n'), '');
+});
+
+test('the crash notice is asked once, about the time before, and only for this version', () => {
+  const dir = fs.mkdtempSync(path.join(tmp, 'crash-'));
+  const logPath = path.join(dir, 'python_log.txt');
+  const run = (version, lines) => {
+    const rec = new main.FeedbackRecorder(logPath, version);
+    rec.beginSession(new Date('2026-11-29T10:00:00Z'));
+    for (const l of lines) fs.appendFileSync(logPath, `${l}\n`);
+    return rec;
+  };
+  run('0.23.0', ['[EXIT] code 3221225477']);
+  assert.equal(run('0.23.0', []).lastTimeCrashed(), 'engine');
+  assert.equal(run('0.23.0', []).lastTimeCrashed(), null, 'the run after that was fine');
+  run('0.22.0', ['[APP ERROR] main: Error: boom']);
+  assert.equal(run('0.23.0', []).lastTimeCrashed(), null, 'an older version crashed: an update may have fixed it');
+});
+
+test('a report lists slow calls, slowest first, with how many times', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'slow-log.txt'), '0.23.0');
+  rec.recordCall('list_calls', {}, { ok: true, result: [] }, 200);
+  rec.recordCall('list_photos', {}, { ok: true, result: [] }, 12_400);
+  rec.recordCall('get_backup_stats', {}, { ok: true, result: {} }, 5_100);
+  rec.recordCall('get_backup_stats', {}, { ok: true, result: {} }, 3_200);
+  const d = rec.diagnostics();
+  assert.deepEqual(d.slowCalls, [
+    { method: 'list_photos', ms: 12_400, count: 1 },
+    { method: 'get_backup_stats', ms: 5_100, count: 2 },
+  ]);
+  assert.match(lib.formatDiagnostics(d), /^Slow: list_photos 12\.4 s, get_backup_stats 5\.1 s \(×2\)$/m);
+});
+
+test('app errors show in the report\'s recent errors, scrubbed', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'apperr-log.txt'), '0.23.0');
+  rec.recordAppError('window', `TypeError at ${os.homedir()}/app.asar/index.js`);
+  const [err] = rec.diagnostics().recentErrors;
+  assert.equal(err.method, 'app:window');
+  assert.ok(!err.message.includes(os.homedir()));
+});
+
+test('where a backup is, said without its name', () => {
+  assert.equal(main.backupLocation('/Users/jane/Library/Application Support/MobileSync/Backup/x', 'darwin'), "this computer's drive");
+  assert.equal(main.backupLocation('/Volumes/Passport/Backups/x', 'darwin'), 'another drive');
+  assert.equal(main.backupLocation('C:\\Users\\jane\\Apple\\MobileSync\\Backup\\x', 'win32', 'C:'), "this computer's drive");
+  assert.equal(main.backupLocation('E:\\Backups\\x', 'win32', 'C:'), 'another drive');
+  assert.equal(main.backupLocation('\\\\nas\\share\\x', 'win32', 'C:'), 'a network folder');
+  assert.equal(main.backupLocation('/media/jane/disk/x', 'linux'), 'another drive');
+  assert.equal(main.backupLocation('/home/jane/x', 'linux'), "this computer's drive");
+});
+
+test('a report says how much memory and space there is, and where the backup is', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'env-log.txt'), '0.23.0');
+  rec.recordCall('open_backup', { udid: 'abcd1234efgh', backup_dir: tmp }, {
+    ok: true, result: { status: 'ok', info: { product_type: 'iPhone14,2', product_version: '18.1', backup_dir: tmp } },
+  });
+  const env = rec.environment(tmp, () => 'OneDrive');
+  assert.equal(typeof env.memoryGB, 'number');
+  assert.equal(typeof env.freeGBBackupDrive, 'number');
+  assert.equal(typeof env.freeGBAppDrive, 'number');
+  assert.equal(env.backupLocation, 'OneDrive');
+  const text = lib.formatDiagnostics(rec.diagnostics(undefined, env));
+  assert.match(text, /^Computer: \d+ GB memory · [\d.]+ GB free for OpenExtract's copies$/m);
+  assert.match(text, /^Backup folder: on OneDrive · [\d.]+ GB free there$/m);
+  assert.ok(!text.includes(tmp));
+  assert.equal(rec.environment(tmp, () => null).backupLocation, "this computer's drive");
+});
+
+// ── The activity log in reports and thank-yous (phase 2) ──────────────────
+
+const STEPS = '- 10:02 Opened a backup (iPhone14,2, iOS 18, encrypted, 64 GB)\n- 10:04 Saved conversations as PDF: 3 chosen, 0 saved';
+
+test('a report carries the activity section under its own heading, after the diagnostics', () => {
+  const d = lib.formatDiagnostics(diag);
+  assert.equal(lib.diagnosticsWithActivity(d, null), d);
+  assert.equal(lib.diagnosticsWithActivity(d, '  '), d);
+  const both = lib.diagnosticsWithActivity(d, STEPS);
+  assert.ok(both.startsWith(d.trim()));
+  assert.ok(both.includes(`${lib.ACTIVITY_HEADING}\n\`\`\`\n${STEPS}\n\`\`\``));
+  assert.equal((both.match(/```/g) || []).length % 2, 0);
+});
+
+test('activity lines bring up no known fix by themselves', () => {
+  const lines = [
+    STEPS,
+    '- 10:05 Something failed (list_photos)', '- 10:06 Something failed (backup.start)', '- 10:07 Something failed (list_whatsapp_chats)',
+    '- 10:08 OpenExtract hit an error (window-gone)', '- 10:09 Looked for iPhones to back up: 0 iPhones found (40.1 s)',
+    '- 10:10 Entered a backup password that was wrong',
+    '- 10:12 Tried to save WhatsApp chats as PDF, and it failed', '- 10:13 Saved photos: 0 saved, 1,200 not in the backup',
+  ].join('\n');
+  const report = site.validateReport(goodReport({
+    details: 'It went wrong',
+    diagnostics: lib.diagnosticsWithActivity('App: OpenExtract 0.23.0 on macOS 15.1 (arm64)\nBackup: none open', lines),
+  })).report;
+  assert.deepEqual(site.matchKnownFixes(report).map(f => f.id), []);
+  // Files missing from the backup folder do bring up their fix, as the diagnostics' own line does.
+  const missing = site.validateReport(goodReport({
+    details: 'It went wrong',
+    diagnostics: lib.diagnosticsWithActivity('App: OpenExtract 0.23.0 on macOS 15.1 (arm64)', "- 10:11 Checked the backup's files: 3,200 files missing from its folder"),
+  })).report;
+  assert.deepEqual(site.matchKnownFixes(missing).map(f => f.id), ['files-missing-from-backup-folder']);
+});
+
+test('a thank-you carries what it was used for only when sent, under its own heading after "OK to quote"', () => {
+  const used = 'Over 2 days:\n- Opened a backup (iOS 18)\n- Saved conversations as PDF ×2';
+  const plain = site.validateReport(goodReport({ kind: 'thanks', details: 'Thank you!' })).report;
+  assert.equal(plain.activity, '');
+  assert.ok(!site.issueBody(plain).includes('What they used'));
+
+  const withUse = site.validateReport(goodReport({ kind: 'thanks', details: 'Thank you!\n### not a heading', quote: true, activity: `  ${used}  ` })).report;
+  const body = site.issueBody(withUse);
+  const quoteAt = body.indexOf('### OK to quote on openextract.app');
+  const usedAt = body.indexOf('### What they used OpenExtract for');
+  assert.ok(quoteAt > 0 && usedAt > quoteAt && usedAt < body.indexOf('### Diagnostics'));
+  assert.ok(body.includes(`\`\`\`\n${used}\n\`\`\``));
+  // The quote on the site is still only what they wrote.
+  const thanksApi = require(path.join(root, 'website/static/api/_lib/thanks.js'));
+  assert.equal(thanksApi.thanksMessage({ body }), 'Thank you!\n### not a heading');
+
+  // A report never has one: it carries the steps in its diagnostics.
+  assert.equal(site.validateReport(goodReport({ activity: used })).report.activity, '');
+  assert.match(site.validateReport(goodReport({ kind: 'thanks', activity: 'x'.repeat(6001) })).error, /too long/);
+});
+
+test('the app sends the thank-you\'s activity only as the form left it', async () => {
+  const sentBodies = [];
+  const app = new reports.FeedbackReports(memoryStore(), async (_url, init) => {
+    sentBodies.push(JSON.parse(init.body));
+    return reply(200, { number: 3, reference: 'OE-3', knownFixes: [] });
+  }, '0.23.0');
+  await app.send(goodReport({ kind: 'thanks', details: 'x', activity: ' Over 1 day:\n- Searched ' }));
+  await app.send(goodReport({ kind: 'thanks', details: 'x', activity: '   ' }));
+  await app.send(goodReport({ activity: 'Over 1 day' }));
+  assert.equal(sentBodies[0].activity, 'Over 1 day:\n- Searched');
+  assert.equal('activity' in sentBodies[1], false);
+  assert.equal('activity' in sentBodies[2], false);
 });

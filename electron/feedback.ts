@@ -32,10 +32,29 @@ export interface RecentFailure {
   count: number;
 }
 
+export interface SlowCall {
+  method: string;
+  ms: number;
+  count: number;
+}
+
+/** About the computer, as far as it helps explain a problem. No names or folders. */
+export interface EnvironmentFacts {
+  memoryGB?: number;
+  /** Free space where the open backup is, and where OpenExtract keeps its copies, GB. */
+  freeGBBackupDrive?: number;
+  freeGBAppDrive?: number;
+  /** Where the open backup is: "this computer's drive", "another drive", "a network folder", or a synced service ("OneDrive"). */
+  backupLocation?: string;
+}
+
 export interface FeedbackDiagnostics {
   appVersion: string;
   os: string;
+  environment?: EnvironmentFacts;
   backup: BackupFacts | null;
+  /** Engine calls that took a while, slowest first (names and times only). */
+  slowCalls?: SlowCall[];
   /** Engine calls made for the open backup, by outcome (names only). */
   loaded: string[];
   failed: string[];
@@ -48,6 +67,9 @@ export interface FeedbackDiagnostics {
 // Params that carry folders the user chose; their values are scrubbed if they show up in errors.
 const FOLDER_PARAMS = ['backup_dir', 'path', 'output_dir', 'output_path', 'dest_dir', 'export_dir'];
 const MAX_FAILURES = 15;
+// Calls slower than this are listed in a report: slowness is a problem people report too (OE-132).
+const SLOW_CALL_MS = 3000;
+const MAX_SLOW_CALLS = 6;
 const LOG_TAIL_BYTES = 256 * 1024;
 const MAX_LOG_ENTRIES = 4;
 const MAX_LINES_PER_ENTRY = 18;
@@ -66,6 +88,33 @@ const MAX_LINES_PER_ENTRY = 18;
 // (#298), which misled the reply and can bring up the known fix for a problem long gone.
 const SESSION_MARK = /^\[START\] OpenExtract (\S+) at \S+$/;
 const SESSION_MARK_MAX_BYTES = 256;
+// Errors in OpenExtract itself, written to the same log by the main process (logAppError), so
+// they outlast a crash: "[APP ERROR] window: …", "[APP ERROR] window-gone: crashed (code 5)".
+const APP_ERROR = /^\[APP ERROR\] /;
+// The ones that mean the app, its window or its engine stopped: worth asking about at the next start.
+const CRASH_LINE = /^\[APP ERROR\] (?:main|window-gone):|^\[EXIT\] code (?!null$|0$)\S+$/;
+
+/** A line for the engine log saying OpenExtract hit an error in `where`. One line, so the log stays one entry per line. */
+export function appErrorLine(where: string, message: string): string {
+  const text = String(message ?? '').replace(/\s+/g, ' ').trim().slice(0, 1500);
+  return `[APP ERROR] ${where}: ${text}`;
+}
+
+/**
+ * What stopped the time before, if anything did: 'app' (OpenExtract itself), 'window' or
+ * 'engine'. Read from that time's log, so it's only asked once, at the next start.
+ */
+export function crashIn(logText: string): 'app' | 'window' | 'engine' | null {
+  let found: 'app' | 'window' | 'engine' | null = null;
+  for (const line of logText.split(/\r?\n/)) {
+    if (!CRASH_LINE.test(line)) continue;
+    if (line.startsWith('[APP ERROR] main:')) return 'app';
+    if (line.startsWith('[APP ERROR] window-gone:')) found = 'window';
+    else if (!found) found = 'engine';
+  }
+  return found;
+}
+
 // Above the errors in a report, when some are from the time before.
 const LOG_LAST_TIME = 'The last time OpenExtract was open:';
 const LOG_THIS_TIME = 'This time:';
@@ -94,7 +143,8 @@ function pathVariants(p: string): string[] {
 
 /** Long digit runs that look like phone numbers, but not dates, times or sizes. */
 function scrubPhoneNumbers(text: string): string {
-  return text.replace(/(?<![\w.:/-])\+?\d[\d ().-]{7,}\d(?![\w.:/])/g, (match) => {
+  // "[EXIT] code 3221225477" is how a crash on Windows reads (0xC0000005), not a phone number.
+  return text.replace(/(?<![\w.:/-])(?<!\bcode )\+?\d[\d ().-]{7,}\d(?![\w.:/])/g, (match) => {
     const digits = match.replace(/\D/g, '');
     if (digits.length < 10 || digits.length > 15) return match;
     if (/\d{4}-\d{2}-\d{2}/.test(match) || /\d{1,2}:\d{2}/.test(match)) return match;
@@ -167,7 +217,7 @@ export function extractLogExcerpt(logText: string): string {
       session += 1;
       return;
     }
-    if (head.startsWith('[RPC ERROR]') || head.startsWith('[ERROR STARTING]')) {
+    if (head.startsWith('[RPC ERROR]') || head.startsWith('[ERROR STARTING]') || APP_ERROR.test(head)) {
       wanted.push({ lines: entry, session });
       return;
     }
@@ -258,6 +308,8 @@ export class FeedbackRecorder {
   private failures: RecentFailure[] = [];
   private outcomes = new Map<string, 'ok' | 'failed'>();
   private backup: BackupFacts | null = null;
+  private backupDir: string | null = null;
+  private slow = new Map<string, SlowCall>();
   private secrets = new Map<string, string>();
   /** Where this time's entries start in the log: 0 unless an older log couldn't be moved out of the way. */
   private sessionStart = 0;
@@ -329,8 +381,42 @@ export class FeedbackRecorder {
     if (typeof value === 'string' && value.trim().length >= 4) this.secrets.set(value.trim(), token);
   }
 
-  /** Called by the sidecar bridge after every engine call. Params are read for folders and ids only, never stored. */
-  recordCall(method: string, params: any, outcome: { ok: true; result: any } | { ok: false; error: string }) {
+  /** An error in OpenExtract itself (not the engine): `where` is main, window, window-gone, … */
+  recordAppError(where: string, message: string) {
+    this.addFailure(`app:${where}`, String(message ?? '').slice(0, 2000));
+  }
+
+  /**
+   * What stopped the time before (see crashIn), when that time was this version: a crash
+   * fixed by an update since isn't worth asking about.
+   */
+  lastTimeCrashed(): 'app' | 'window' | 'engine' | null {
+    if (!this.previousLog) return null;
+    const mark = firstSessionMark(this.previousLog);
+    if (!mark || mark.match(SESSION_MARK)?.[1] !== this.appVersion) return null;
+    return crashIn(readLogTail(this.previousLog));
+  }
+
+  private addFailure(method: string, message: string) {
+    const last = this.failures[this.failures.length - 1];
+    if (last && last.method === method && last.message === message) {
+      last.count += 1;
+      last.at = new Date().toISOString();
+      return;
+    }
+    this.failures.push({ at: new Date().toISOString(), method, message, count: 1 });
+    if (this.failures.length > MAX_FAILURES) this.failures.shift();
+  }
+
+  /**
+   * Called by the sidecar bridge after every engine call. Params are read for folders and ids
+   * only, never stored. `ms` is how long the call took.
+   */
+  recordCall(method: string, params: any, outcome: { ok: true; result: any } | { ok: false; error: string }, ms?: number) {
+    if (typeof ms === 'number' && ms >= SLOW_CALL_MS) {
+      const was = this.slow.get(method);
+      this.slow.set(method, { method, ms: Math.max(ms, was?.ms ?? 0), count: (was?.count ?? 0) + 1 });
+    }
     for (const key of FOLDER_PARAMS) this.addSecret(params?.[key], key === 'backup_dir' ? '<backup folder>' : '<folder>');
     this.addSecret(params?.udid, '<udid>');
 
@@ -339,6 +425,8 @@ export class FeedbackRecorder {
       this.addSecret(info.device_name, '<device name>');
       this.addSecret(info.backup_dir, '<backup folder>');
       this.addSecret(info.udid, '<udid>');
+      const dir = typeof info.backup_dir === 'string' ? info.backup_dir : params?.backup_dir;
+      this.backupDir = typeof dir === 'string' && dir ? dir : null;
       this.backup = {
         model: typeof info.product_type === 'string' ? info.product_type : undefined,
         iosVersion: typeof info.product_version === 'string' ? info.product_version : undefined,
@@ -371,19 +459,23 @@ export class FeedbackRecorder {
     }
 
     this.outcomes.set(method, error ? 'failed' : 'ok');
-    if (!error) return;
-
-    const last = this.failures[this.failures.length - 1];
-    if (last && last.method === method && last.message === error) {
-      last.count += 1;
-      last.at = new Date().toISOString();
-      return;
-    }
-    this.failures.push({ at: new Date().toISOString(), method, message: error, count: 1 });
-    if (this.failures.length > MAX_FAILURES) this.failures.shift();
+    if (error) this.addFailure(method, error);
   }
 
-  diagnostics(reportedError?: string): FeedbackDiagnostics {
+  /** `appDataDir`: where OpenExtract keeps its copies (userData). `synced` names the synced service a folder is in, if any. */
+  environment(appDataDir?: string, synced?: (folder: string) => string | null): EnvironmentFacts {
+    const env: EnvironmentFacts = {};
+    const total = os.totalmem();
+    if (total) env.memoryGB = Math.round(total / 1024 ** 3);
+    if (this.backupDir) {
+      env.freeGBBackupDrive = freeGB(this.backupDir);
+      env.backupLocation = (synced && safely(() => synced(this.backupDir!))) || backupLocation(this.backupDir);
+    }
+    if (appDataDir) env.freeGBAppDrive = freeGB(appDataDir);
+    return env;
+  }
+
+  diagnostics(reportedError?: string, environment?: EnvironmentFacts): FeedbackDiagnostics {
     const scrub = (s: string) => scrubText(s, this.secrets);
     const byOutcome = (want: 'ok' | 'failed') =>
       Array.from(this.outcomes.entries()).filter(([, o]) => o === want).map(([m]) => m).sort();
@@ -391,7 +483,9 @@ export class FeedbackRecorder {
     return {
       appVersion: this.appVersion,
       os: `${osName()} ${systemVersion()} (${process.arch})`,
+      ...(environment ? { environment } : {}),
       backup: this.backup ? { ...this.backup } : null,
+      slowCalls: Array.from(this.slow.values()).sort((a, b) => b.ms - a.ms).slice(0, MAX_SLOW_CALLS),
       loaded: byOutcome('ok'),
       failed: byOutcome('failed'),
       recentErrors: this.failures.map(f => ({ ...f, message: scrub(f.message) })),
@@ -399,6 +493,33 @@ export class FeedbackRecorder {
       reportedError: reportedError ? scrub(String(reportedError)).slice(0, 2000) : undefined,
     };
   }
+}
+
+function safely<T>(f: () => T): T | undefined {
+  try {
+    return f();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Free space on the drive `folder` is on, GB to one decimal; undefined if it can't be told. */
+function freeGB(folder: string): number | undefined {
+  const st = safely(() => fs.statfsSync(folder));
+  if (!st) return undefined;
+  return Math.round((Number(st.bavail) * Number(st.bsize)) / 1024 ** 3 * 10) / 10;
+}
+
+/** Where a folder is, in words that say nothing about its name. */
+export function backupLocation(folder: string, platform: string = process.platform, systemDrive = process.env.SystemDrive): string {
+  if (platform === 'win32') {
+    if (/^(?:\\\\|\/\/)/.test(folder)) return 'a network folder';
+    const drive = folder.match(/^([A-Za-z]):/)?.[1]?.toUpperCase();
+    const system = (systemDrive || 'C:').slice(0, 1).toUpperCase();
+    return drive && drive !== system ? 'another drive' : "this computer's drive";
+  }
+  if (platform === 'darwin') return /^\/Volumes\//.test(folder) ? 'another drive' : "this computer's drive";
+  return /^\/(?:media|mnt|run\/media)\//.test(folder) ? 'another drive' : "this computer's drive";
 }
 
 /** macOS/Windows version as users know it (os.release() is the Darwin kernel version on a Mac). */
