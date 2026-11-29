@@ -14,15 +14,27 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-feedback-test-'));
 
-/** Transpile one TS file to CommonJS in a temp dir and require it. */
+/**
+ * Transpile a TS file to CommonJS in a temp dir, beside the same folders it has in the repo,
+ * along with the files it imports by relative path, and require it.
+ */
 function load(rel) {
-  const src = fs.readFileSync(path.join(root, rel), 'utf-8');
-  const out = ts.transpileModule(src, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
-  }).outputText;
-  const file = path.join(tmp, rel.replace(/[\\/]/g, '_') + '.cjs');
-  fs.writeFileSync(file, out);
-  return require(file);
+  const write = r => {
+    const file = path.join(tmp, r.replace(/\.tsx?$/, '.js'));
+    if (fs.existsSync(file)) return file;
+    const src = fs.readFileSync(path.join(root, r), 'utf-8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, out);
+    for (const m of out.matchAll(/require\("(\.{1,2}\/[^"]+)"\)/g)) {
+      const dep = path.join(path.dirname(r), m[1]);
+      for (const ext of ['.ts', '.tsx']) if (fs.existsSync(path.join(root, dep + ext))) write(dep + ext);
+    }
+    return file;
+  };
+  return require(write(rel));
 }
 
 const main = load('electron/feedback.ts');
@@ -1356,8 +1368,8 @@ test('a report lists slow calls, slowest first, with how many times', () => {
   rec.recordCall('get_backup_stats', {}, { ok: true, result: {} }, 3_200);
   const d = rec.diagnostics();
   assert.deepEqual(d.slowCalls, [
-    { method: 'list_photos', ms: 12_400, count: 1 },
-    { method: 'get_backup_stats', ms: 5_100, count: 2 },
+    { method: 'list_photos', ms: 12_400, count: 1, area: 'Photos' },
+    { method: 'get_backup_stats', ms: 5_100, count: 2, area: 'Backup details' },
   ]);
   assert.match(lib.formatDiagnostics(d), /^Slow: list_photos 12\.4 s, get_backup_stats 5\.1 s \(×2\)$/m);
 });
@@ -1465,4 +1477,61 @@ test('the app sends the thank-you\'s activity only as the form left it', async (
   assert.equal(sentBodies[0].activity, 'Over 1 day:\n- Searched');
   assert.equal('activity' in sentBodies[1], false);
   assert.equal('activity' in sentBodies[2], false);
+});
+
+// ── The same details in everyday words, and leaving parts out ─────────────
+
+test('the computer and the backup, in a sentence', () => {
+  assert.equal(lib.systemWords('macOS 26.7.3 (arm64)'), 'a Mac with macOS 26.7.3 and an Apple chip');
+  assert.equal(lib.systemWords('macOS 15.1 (x64)'), 'a Mac with macOS 15.1 and an Intel chip');
+  assert.equal(lib.systemWords('Windows 10.0.26300 (x64)'), 'a Windows 11 PC');
+  assert.equal(lib.systemWords('Windows 10.0.19045 (x64)'), 'a Windows 10 PC');
+  assert.equal(lib.systemWords('Linux 6.8.0 (x64)'), 'a computer with Linux 6.8.0');
+  const d = {
+    ...diag, os: 'macOS 26.7.3 (arm64)',
+    environment: { memoryGB: 16, freeGBAppDrive: 21.2, backupLocation: 'OneDrive', freeGBBackupDrive: 3.5 },
+    backup: { model: 'iPhone17,1', iosVersion: '26.5', encrypted: false, sizeGB: 12.5, missingFiles: 3200 },
+  };
+  assert.equal(lib.computerWords(d), 'A Mac with macOS 26.7.3 and an Apple chip, 16 GB of memory and 21.2 GB of free space');
+  assert.equal(lib.backupWords(d),
+    "An iPhone (iPhone17,1), on iOS 26.5, not encrypted, 12.5 GB. It's on OneDrive, with 3.5 GB free there. 3,200 of its files aren't in its folder.");
+  assert.equal(lib.backupWords({ ...d, backup: null }), null);
+  assert.equal(lib.howLong(12_400), 'about 12 seconds');
+  assert.equal(lib.howLong(150_000), 'about 3 minutes');
+});
+
+test('a report\'s details leave out the parts the person left out, never the app line', () => {
+  const d = {
+    ...diag,
+    environment: { memoryGB: 16, freeGBAppDrive: 21.2 },
+    slowCalls: [{ method: 'list_photos', ms: 12_400, count: 1 }],
+  };
+  const all = lib.formatDiagnostics(d);
+  for (const line of [/^App: /m, /^Computer: /m, /^Backup: /m, /^Loaded OK: /m, /^Failed: /m, /^Slow: /m, /Error shown:/, /Recent errors:/, /Engine log/]) {
+    assert.match(all, line);
+  }
+  const none = lib.formatDiagnostics(d, new Set(['computer', 'backup', 'shown', 'trouble', 'slow', 'worked', 'log']));
+  assert.equal(none, 'App: OpenExtract 0.9.0 on macOS 14.3.0 (arm64)');
+  const some = lib.formatDiagnostics(d, new Set(['log', 'shown']));
+  assert.doesNotMatch(some, /Engine log|Error shown/);
+  assert.match(some, /Recent errors:/);
+});
+
+test('reports name the parts of the app people know', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'areas-log.txt'), '0.23.0');
+  rec.recordCall('list_photos', {}, { ok: true, result: [] });
+  rec.recordCall('get_photo_thumbnail', {}, { ok: true, result: {} });
+  rec.recordCall('export_calls', {}, { ok: true, result: {} });
+  rec.recordCall('list_voicemails', {}, { ok: false, error: 'boom' });
+  const d = rec.diagnostics();
+  assert.deepEqual(d.loadedAreas, ['Photos'], 'saving is not a part of the app that "opened fine"');
+  assert.deepEqual(d.failedAreas, ['Voicemail']);
+  assert.equal(d.recentErrors[0].area, 'Voicemail');
+});
+
+test('the form names Charles and never "the developer"', () => {
+  for (const rel of ['src/components/shared/Feedback.tsx', 'src/components/shared/ReportPreview.tsx', 'src/components/shared/CrashNotice.tsx', 'src/components/shared/SettingsDialog.tsx']) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf-8');
+    assert.doesNotMatch(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), /\bthe developer\b|OpenExtract's developer/i, rel);
+  }
 });

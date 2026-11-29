@@ -3,6 +3,7 @@ import { useUpdates, releaseNotesUrl } from '../../hooks/useUpdates';
 import { SettingsIcon } from './Icons';
 import { useFeedback } from './Feedback';
 import { showAsk } from '../../lib/payItForward';
+import { ActivityList } from './ReportPreview';
 import type { ActivityState, TextSize, UpdateStatus } from '../../types';
 
 const TEXT_SIZES: { id: TextSize; label: string }[] = [
@@ -177,8 +178,8 @@ function StatusLine({ status, onUpdate, onRestart, onNotes, onWebsite }: {
 
 /**
  * Settings > Activity on this computer: the activity log (electron/activityLog.ts), in full,
- * with Clear and an off switch. It's only ever sent inside a report or a thank-you, when the
- * person includes it there.
+ * with Clear and an off switch. It only goes to Charles inside a report or a thank-you, when
+ * the person includes it there.
  */
 function ActivitySettings() {
   const [log, setLog] = useState<ActivityState | null>(null);
@@ -191,7 +192,7 @@ function ActivitySettings() {
   if (!api || !log) return null;
   return (
     <div className="mb-6">
-      <div className="hearth-eyebrow mb-2">Activity on this computer</div>
+      <div className="hearth-eyebrow mb-2">What you've done in OpenExtract</div>
       <label className="flex items-start gap-2.5 mb-1 cursor-pointer">
         <input
           type="checkbox"
@@ -199,30 +200,28 @@ function ActivitySettings() {
           checked={log.enabled}
           onChange={async e => { await api.setEnabled(e.target.checked); reload(); }}
         />
-        <span className="text-sm text-text-primary">Keep a list of what I do in OpenExtract</span>
+        <span className="text-sm text-text-primary">Keep a short diary of what I do in OpenExtract</span>
       </label>
-      <p className="text-xs text-text-tertiary mb-3 pl-[26px]">
-        Only actions and counts, like "Saved conversations as PDF: 3 saved", never names, messages, searches
-        or folders. It stays on this computer for {log.keepDays} days. It's sent only if you include it in a
-        report or a thank-you, where you see it first. Turning this off deletes it.
+      <p className="text-xs text-text-tertiary leading-relaxed mb-3 pl-[26px]">
+        Just what you did and how many, like "Saved 3 conversations as a PDF". Never names, messages or what
+        you searched for. If something goes wrong, it shows exactly what happened, which makes it much easier
+        to fix. It stays on this computer for {log.keepDays} days, and it only goes to Charles if you
+        choose to include it when you write. Turning this off deletes it.
       </p>
       {log.enabled && (
         <div className="pl-[26px]">
           <div className="flex items-center gap-2 mb-2">
             <button className="hearth-ghost-btn" onClick={() => { setShown(v => !v); reload(); }} aria-expanded={shown}>
-              {shown ? 'Hide the list' : `Show the list (${log.entries.toLocaleString()})`}
+              {shown ? 'Hide it' : log.entries ? 'Show it' : 'Show it (nothing yet)'}
             </button>
             <button className="hearth-ghost-btn" disabled={!log.entries} onClick={async () => { await api.clear(); reload(); }}>
               Clear it
             </button>
           </div>
           {shown && (
-            <textarea
-              readOnly
-              aria-label="Activity on this computer"
-              className="w-full h-40 text-xs font-mono rounded-md border border-border-default bg-surface px-2.5 py-2 text-text-secondary resize-y"
-              value={log.full || 'Nothing yet.'}
-            />
+            <div className="rounded-xl border border-border-default bg-surface px-4 py-3" aria-label="What you've done in OpenExtract">
+              <ActivityList items={log.all} maxHeight="max-h-64" />
+            </div>
           )}
         </div>
       )}

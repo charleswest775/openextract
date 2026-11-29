@@ -1630,9 +1630,10 @@ describe('activity log', () => {
     const state = await m.invoke('activity:get');
     assert.equal(state.enabled, true);
     assert.equal(state.entries, 4);
-    assert.match(state.full, /Saved conversations as PDF: 2 chosen, 2 saved/);
-    assert.match(state.recent, /Searched Messages: 1 result/);
-    assert.match(state.summary, /^Over 1 day:/);
+    assert.equal(state.all.at(-1).text, 'Saved 2 conversations as a PDF');
+    assert.equal(state.recent.at(-2).text, 'Searched Messages and found 1');
+    assert.deepEqual(state.summary, { days: 1, lines: ['Looked at Messages', 'Searched', 'Saved conversations as a PDF', 'Saved 2 things in all'] });
+    for (const p of PRIVATE) assert.ok(!JSON.stringify(state).includes(p));
   });
 
   test('the engine call\'s time reaches the report\'s recorder', async () => {

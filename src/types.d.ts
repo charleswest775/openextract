@@ -143,14 +143,17 @@ export interface FeedbackDiagnostics {
   environment?: {
     memoryGB?: number; freeGBBackupDrive?: number; freeGBAppDrive?: number; backupLocation?: string;
   };
-  slowCalls?: { method: string; ms: number; count: number }[];
+  slowCalls?: { method: string; ms: number; count: number; area?: string }[];
   backup: {
     model?: string; iosVersion?: string; encrypted?: boolean; sizeGB?: number | null; unfinished?: boolean;
     missingFiles?: number;
   } | null;
   loaded: string[];
   failed: string[];
-  recentErrors: { at: string; method: string; message: string; count: number }[];
+  /** loaded/failed as the parts of the app people see ("Photos"), each once. */
+  loadedAreas?: string[];
+  failedAreas?: string[];
+  recentErrors: { at: string; method: string; message: string; count: number; area?: string }[];
   logExcerpt: string;
   reportedError?: string;
 }
@@ -162,16 +165,30 @@ export type ActivityScreen =
   | 'home' | 'dashboard' | 'people' | 'timeline' | 'year' | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls'
   | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
 
+/** One entry of the activity log, as a sentence (electron/activityLog.ts ActivityItem). */
+export interface ActivityItem {
+  t: number;
+  text: string;
+  /** Something went wrong here. */
+  trouble?: boolean;
+}
+
+/** The log added up for a thank-you: over how many days, and a line per kind of thing done. */
+export interface ActivitySummary {
+  days: number;
+  lines: string[];
+}
+
 export interface ActivityState {
   enabled: boolean;
   keepDays: number;
   entries: number;
-  /** Every entry, as lines. */
-  full: string;
+  /** Every entry (Settings). */
+  all: ActivityItem[];
   /** The latest entries, for a report. */
-  recent: string;
+  recent: ActivityItem[];
   /** Added up with no times, for a thank-you. */
-  summary: string;
+  summary: ActivitySummary;
 }
 
 // ─── Feedback reports (mirror electron/feedbackReports.ts) ───────────────────

@@ -4,9 +4,9 @@ import NoticeCard from './NoticeCard';
 import { useFeedback } from './Feedback';
 
 const WHAT_STOPPED: Record<'app' | 'window' | 'engine', string> = {
-  app: 'OpenExtract ran into an error and had to stop.',
+  app: 'OpenExtract ran into a problem and had to stop.',
   window: "OpenExtract's window stopped working.",
-  engine: 'The part of OpenExtract that reads backups stopped unexpectedly.',
+  engine: 'The part of OpenExtract that reads your backup stopped without warning.',
 };
 
 /**
@@ -26,9 +26,10 @@ export default function CrashNotice() {
   const dismiss = () => setWhat(null);
 
   return (
-    <NoticeCard title="Last time, something went wrong" icon={<AlertTriangle size={16} />} onClose={dismiss}>
+    <NoticeCard title="Sorry about last time" icon={<AlertTriangle size={16} />} onClose={dismiss}>
       <p className="text-xs text-text-secondary leading-relaxed mb-3">
-        {WHAT_STOPPED[what]} A report helps get it fixed. You'll see everything in it before it's sent.
+        {WHAT_STOPPED[what]} Your backup is fine. A quick note about what you were doing helps get it
+        fixed. You'll see everything before it's sent.
       </p>
       <div className="flex justify-end gap-2">
         <button className="hearth-ghost-btn" onClick={dismiss}>Not now</button>
@@ -36,7 +37,7 @@ export default function CrashNotice() {
           className="hearth-primary-btn"
           onClick={() => { dismiss(); openFeedback({ kind: 'broken', area: 'general' }); }}
         >
-          Report it
+          Tell Charles
         </button>
       </div>
     </NoticeCard>
@@ -80,14 +81,15 @@ class ScreenCrashCatcher extends Component<{ onReport: () => void; children: Rea
     return (
       <div className="h-screen flex items-center justify-center bg-base p-6">
         <div role="alert" className="max-w-md text-center">
-          <h1 className="text-lg font-medium text-text-primary mb-2">Something went wrong on this screen</h1>
-          <p className="text-sm text-text-secondary leading-relaxed mb-5">
-            OpenExtract hit an error it didn't expect. Your backup is fine: OpenExtract only reads it.
-            Reporting this helps get it fixed; you'll see the report before it's sent.
+          <h1 className="text-2xl text-text-primary mb-3">Sorry, something went wrong here</h1>
+          <p className="text-sm text-text-secondary leading-relaxed mb-6">
+            This screen hit a problem OpenExtract didn't expect. Your backup is fine: OpenExtract only
+            ever reads it. A quick note about what you were doing helps get it fixed. You'll see
+            everything before it's sent.
           </p>
           <div className="flex justify-center gap-2">
             <button className="hearth-ghost-btn" onClick={() => window.location.reload()}>Start over</button>
-            <button className="hearth-primary-btn" onClick={this.props.onReport}>Report this problem</button>
+            <button className="hearth-primary-btn" onClick={this.props.onReport}>Tell Charles</button>
           </div>
         </div>
       </div>

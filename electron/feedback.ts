@@ -1,5 +1,6 @@
 export {};
 const os = require('os');
+import { engineArea, engineAreas } from './engineAreas';
 const fs = require('fs');
 const path = require('path');
 
@@ -30,12 +31,16 @@ export interface RecentFailure {
   method: string;
   message: string;
   count: number;
+  /** The part of the app, as people see it, for the form. */
+  area?: string;
 }
 
 export interface SlowCall {
   method: string;
   ms: number;
   count: number;
+  /** The part of the app, as people see it ("Photos"), for the form (engineAreas.ts). */
+  area?: string;
 }
 
 /** About the computer, as far as it helps explain a problem. No names or folders. */
@@ -58,6 +63,9 @@ export interface FeedbackDiagnostics {
   /** Engine calls made for the open backup, by outcome (names only). */
   loaded: string[];
   failed: string[];
+  /** The same as loaded/failed, as the parts of the app people see ("Photos"), each once. */
+  loadedAreas?: string[];
+  failedAreas?: string[];
   recentErrors: RecentFailure[];
   logExcerpt: string;
   /** The error the user clicked "Report this problem" on, scrubbed. */
@@ -485,14 +493,23 @@ export class FeedbackRecorder {
       os: `${osName()} ${systemVersion()} (${process.arch})`,
       ...(environment ? { environment } : {}),
       backup: this.backup ? { ...this.backup } : null,
-      slowCalls: Array.from(this.slow.values()).sort((a, b) => b.ms - a.ms).slice(0, MAX_SLOW_CALLS),
+      slowCalls: Array.from(this.slow.values()).sort((a, b) => b.ms - a.ms).slice(0, MAX_SLOW_CALLS)
+        .map(c => withArea(c)),
       loaded: byOutcome('ok'),
       failed: byOutcome('failed'),
-      recentErrors: this.failures.map(f => ({ ...f, message: scrub(f.message) })),
+      loadedAreas: engineAreas(byOutcome('ok')).filter(a => a !== 'Saving'),
+      failedAreas: engineAreas(byOutcome('failed')),
+      recentErrors: this.failures.map(f => withArea({ ...f, message: scrub(f.message) })),
       logExcerpt: scrub(extractLogExcerpt(this.recentLog())),
       reportedError: reportedError ? scrub(String(reportedError)).slice(0, 2000) : undefined,
     };
   }
+}
+
+/** The call with the part of the app it belongs to, when people would know it. */
+function withArea<T extends { method: string }>(call: T): T & { area?: string } {
+  const area = engineArea(call.method);
+  return area ? { ...call, area } : { ...call };
 }
 
 function safely<T>(f: () => T): T | undefined {

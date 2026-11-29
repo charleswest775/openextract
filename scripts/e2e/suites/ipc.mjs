@@ -178,8 +178,9 @@ export default {
       await app.api('activity.screen', 'photos');
       await app.api('activity.screen', b.dir);
       const act = (await app.api('activity.get')).value;
+      const actText = JSON.stringify(act);
       check('activity.get lists what was done, and none of the backup\'s folder', act?.enabled === true && act.entries > 0
-        && /Went to Photos/.test(act.full) && !act.full.includes(b.dir) && !act.full.includes(path.basename(b.dir)), act);
+        && act.all.some(i => i.text === 'Looked at Photos') && !actText.includes(b.dir) && !actText.includes(path.basename(b.dir)), act);
       await app.api('activity.clear');
       check('activity.clear empties it', (await app.api('activity.get')).value?.entries === 0);
       await app.api('activity.setEnabled', false);

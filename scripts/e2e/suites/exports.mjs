@@ -285,7 +285,7 @@ export default {
         const thanks = await app.waitFor(() => document.getElementById('feedback-title')?.textContent, null, 5_000);
         await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
         check('the header\'s Pay it forward card has Say thanks and Pay $5, and Say thanks opens the thank-you note',
-          headerCard?.join() === 'Say thanks,Pay $5' && thanks === 'Say thanks', { headerCard, thanks });
+          headerCard?.join() === 'Say thanks,Pay $5' && thanks === 'Say thanks to Charles', { headerCard, thanks });
       }
       check('"Did this export come out right?" showed at most once', exportCheckSeen <= 1, exportCheckSeen);
 

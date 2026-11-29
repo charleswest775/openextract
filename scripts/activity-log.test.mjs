@@ -15,13 +15,22 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-activity-test-'));
 
 function load(rel) {
-  const src = fs.readFileSync(path.join(root, rel), 'utf-8');
-  const out = ts.transpileModule(src, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
-  }).outputText;
-  const file = path.join(tmp, rel.replace(/[\\/]/g, '_') + '.cjs');
-  fs.writeFileSync(file, out);
-  return require(file);
+  const write = r => {
+    const file = path.join(tmp, r.replace(/\.tsx?$/, '.js'));
+    if (fs.existsSync(file)) return file;
+    const src = fs.readFileSync(path.join(root, r), 'utf-8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, out);
+    for (const m of out.matchAll(/require\("(\.{1,2}\/[^"]+)"\)/g)) {
+      const dep = path.join(path.dirname(r), m[1]);
+      for (const ext of ['.ts', '.tsx']) if (fs.existsSync(path.join(root, dep + ext))) write(dep + ext);
+    }
+    return file;
+  };
+  return require(write(rel));
 }
 
 const log = load('electron/activityLog.ts');
@@ -94,7 +103,7 @@ test('describeCall reads a save for counts only', () => {
   assert.equal(ev.format, 'pdf');
   assert.equal(ev.ms, 4200);
   assert.deepEqual(ev.n, { selected: 3, saved: 2, not_in_backup: 1 });
-  assert.equal(log.describeEvent(ev), 'Saved conversations as PDF: 3 chosen, 2 saved, 1 not in the backup (4.2 s)');
+  assert.equal(log.describeEvent(ev), "Saved 2 of 3 conversations as a PDF; 1 wasn't in the backup (took 4 seconds)");
 });
 
 test('describeCall: photos, PDF handler, a failed save', () => {
@@ -102,7 +111,7 @@ test('describeCall: photos, PDF handler, a failed save', () => {
     { ok: true, result: { exported: 120, already_there: 4, errors: 0, not_in_backup: 30, missing_from_folder: 2 } });
   assert.equal(photos.format, 'files');
   assert.deepEqual(photos.n, { saved: 120, already_there: 4, failed: 0, not_in_backup: 30, missing_from_folder: 2 });
-  assert.equal(log.describeEvent(photos), 'Saved photos: 120 saved, 4 already in the folder, 30 not in the backup, 2 missing from the backup folder');
+  assert.equal(log.describeEvent(photos), "Saved 120 photos; 4 were already in the folder, 30 weren't in the backup, 2 were missing from the backup's folder");
 
   const pdf = log.describeCall('pdf:export_notes', { note_ids: [1, 2] }, { ok: true, result: { files: ['/x/y.pdf'] } });
   assert.equal(pdf.kind, 'notes');
@@ -113,7 +122,7 @@ test('describeCall: photos, PDF handler, a failed save', () => {
   assertNoPrivate(failed);
   assert.equal(failed.ok, false);
   assert.equal(failed.method, 'export_calls');
-  assert.equal(log.describeEvent(failed), 'Tried to save calls as CSV, and it failed');
+  assert.equal(log.describeEvent(failed), "Tried to save calls as a spreadsheet (CSV), but it didn't work");
 
   // An error inside a successful answer is a failure too.
   const inner = log.describeCall('export_notes', {}, { ok: true, result: { error: 'Notes for Jane Appleseed failed' } });
@@ -128,7 +137,7 @@ test('describeCall: opening a backup keeps the model and iOS, never its name or 
   }, 900);
   assertNoPrivate(ev);
   assert.deepEqual({ model: ev.model, ios: ev.ios, encrypted: ev.encrypted, gb: ev.gb }, { model: 'iPhone14,2', ios: 18, encrypted: true, gb: 64 });
-  assert.equal(log.describeEvent(ev), 'Opened a backup (iPhone14,2, iOS 18, encrypted, 64 GB)');
+  assert.equal(log.describeEvent(ev), 'Opened a backup of an iPhone (iOS 18, encrypted, 64 GB)');
   assert.equal(log.describeCall('open_backup', {}, { ok: true, result: { status: 'password_required' } }), null);
 });
 
@@ -136,7 +145,7 @@ test('describeCall: a search keeps how many it found, never what it looked for',
   const ev = log.describeCall('search_messages', { query: 'divorce lawyer' }, { ok: true, result: [{ text: 'Meet me at 5' }, {}] }, 300);
   assertNoPrivate(ev);
   assert.deepEqual(ev.n, { results: 2 });
-  assert.equal(log.describeEvent(ev), 'Searched Messages: 2 results');
+  assert.equal(log.describeEvent(ev), 'Searched Messages and found 2');
 });
 
 test('describeCall skips lookups that aren\'t worth a line, and notes other failures by name', () => {
@@ -145,7 +154,7 @@ test('describeCall skips lookups that aren\'t worth a line, and notes other fail
   assert.equal(log.describeCall('get_messages', { chat_id: 4 }, { ok: true, result: [] }), null);
   const err = log.describeCall('list_photos', {}, { ok: false, error: 'database disk image is malformed at /Users/jane' });
   assertNoPrivate(err);
-  assert.equal(log.describeEvent(err), 'Something failed (list_photos)');
+  assert.equal(log.describeEvent(err), 'Something went wrong in Photos');
 });
 
 test('describeCall: recovering deleted messages counts what it found', () => {
@@ -156,28 +165,43 @@ test('describeCall: recovering deleted messages counts what it found', () => {
   assert.deepEqual(ev.n, { results: 3 });
 });
 
-test('formatActivity: one line each, days above, repeats shown once', () => {
-  const day = new Date(2026, 10, 29, 10, 2).getTime();
-  const text = log.formatActivity([
-    { t: day, e: 'app.started', version: '0.23.0' },
-    { t: day + 60_000, e: 'screen', screen: 'messages' },
-    { t: day + 61_000, e: 'screen', screen: 'messages' },
-    { t: day + 120_000, e: 'saved', kind: 'contacts', format: 'vcf', ok: true },
-    { t: day + 86_400_000, e: 'screen', screen: 'photos' },
+test('activityItems: a sentence each, oldest first, repeats shown once, trouble marked', () => {
+  const t = new Date(2026, 10, 29, 10, 2).getTime();
+  const items = log.activityItems([
+    { t, e: 'app.started', version: '0.23.0' },
+    { t: t + 60_000, e: 'screen', screen: 'messages' },
+    { t: t + 61_000, e: 'screen', screen: 'messages' },
+    { t: t + 120_000, e: 'saved', kind: 'contacts', format: 'vcf', ok: true, n: { saved: 45 } },
+    { t: t + 180_000, e: 'error', method: 'list_voicemails' },
+    { t: t + 240_000, e: 'app.error', where: 'window-gone' },
   ]);
-  assert.equal(text, [
-    'Sun, Nov 29:',
-    '- 10:02 Opened OpenExtract 0.23.0',
-    '- 10:03 Went to Messages',
-    '- 10:04 Saved contacts as VCF',
-    'Mon, Nov 30:',
-    '- 10:02 Went to Photos',
-  ].join('\n'));
+  assert.deepEqual(items, [
+    { t, text: 'Opened OpenExtract 0.23.0' },
+    { t: t + 60_000, text: 'Looked at Messages' },
+    { t: t + 120_000, text: 'Saved 45 contacts as contact cards' },
+    { t: t + 180_000, text: 'Something went wrong in Voicemail', trouble: true },
+    { t: t + 240_000, text: "OpenExtract's window stopped working", trouble: true },
+  ]);
+});
+
+test('sentences read naturally: one and many, nothing found, long waits', () => {
+  const d = ev => log.describeEvent(ev);
+  assert.equal(d({ e: 'saved', kind: 'notes', ok: true, n: { saved: 1 } }), 'Saved 1 note');
+  assert.equal(d({ e: 'saved', kind: 'photos', ok: true, n: { saved: 3, failed: 1 } }), "Saved 3 photos; 1 couldn't be saved");
+  assert.equal(d({ e: 'saved', kind: 'timeline', format: 'pdf', ok: true }), 'Saved the Timeline as a PDF');
+  assert.equal(d({ e: 'backups.listed', n: { backups: 0 } }), "Looked for backups and didn't find any");
+  assert.equal(d({ e: 'iphones.searched', n: { iphones: 0 }, ms: 40_100 }), "Looked for an iPhone to back up, but didn't find one (took 40 seconds)");
+  assert.equal(d({ e: 'iphones.searched', n: { iphones: 1 } }), 'Looked for an iPhone to back up and found 1 iPhone');
+  assert.equal(d({ e: 'backup.made', ok: true, ms: 25 * 60_000 }), 'Backed up an iPhone (took 25 minutes)');
+  assert.equal(d({ e: 'backup.opened', model: 'iPad13,1', ios: 17 }), 'Opened a backup of an iPad (iOS 17)');
+  assert.equal(d({ e: 'backup.password', ok: false }), "Typed a backup password that didn't work");
+  assert.equal(d({ e: 'error', method: 'mystery_thing' }), 'Something went wrong behind the scenes');
+  assert.equal(d({ e: 'app.error', where: 'promise' }), 'OpenExtract hit a snag');
 });
 
 test('summarizeActivity adds up, with no times', () => {
   const t = new Date(2026, 10, 29, 10, 2).getTime();
-  const text = log.summarizeActivity([
+  const summary = log.summarizeActivity([
     { t, e: 'backup.opened', ios: 18 },
     { t, e: 'screen', screen: 'messages' },
     { t, e: 'screen', screen: 'home' },
@@ -186,15 +210,67 @@ test('summarizeActivity adds up, with no times', () => {
     { t: t + 86_400_000, e: 'saved', kind: 'photos', format: 'pdf', ok: false },
     { t: t + 86_400_000, e: 'backup.opened', ios: 17 },
   ]);
-  assert.equal(text, [
-    'Over 2 days:',
-    '- Opened a backup (iOS 17, 18) ×2',
-    '- Looked at Messages',
-    '- Saved conversations as PDF ×2',
-    '- 5 items saved in all',
+  assert.deepEqual(summary, {
+    days: 2,
+    lines: [
+      'Opened a backup twice (iOS 17 and 18)',
+      'Looked at Messages',
+      'Saved conversations as a PDF twice',
+      'Saved 5 things in all',
+    ],
+  });
+  assert.deepEqual(log.summarizeActivity([]), { days: 0, lines: [] });
+});
+
+test('every part of the app an engine call belongs to has a plain name', () => {
+  const areas = load('electron/engineAreas.ts');
+  const cases = {
+    list_photos: 'Photos', get_photo_thumbnail: 'Photos', list_calls: 'Calls', export_calls: 'Saving',
+    'pdf:export_notes': 'Saving', list_whatsapp_chats: 'WhatsApp', get_whatsapp_attachment: 'WhatsApp',
+    list_voicemails: 'Voicemail', list_voice_memos: 'Voice Memos', list_contacts: 'Address book',
+    list_notes: 'Notes', get_messages: 'Messages', list_conversations: 'Messages', open_backup: 'Opening the backup',
+    get_backup_stats: 'Backup details', 'backup.start': 'Back up my iPhone', recover_messages: 'Recover deleted',
+    list_browser_history: 'Web history', get_year_counts: 'Year and Timeline', 'app:window': 'OpenExtract itself',
+  };
+  for (const [method, area] of Object.entries(cases)) assert.equal(areas.engineArea(method), area, method);
+  // Every method the engine answers has one.
+  const engine = fs.readFileSync(path.join(root, 'python/main.py'), 'utf-8');
+  const methods = [...engine.matchAll(/"([a-z_.]+)": self\./g)].map(m => m[1]);
+  assert.ok(methods.length > 40);
+  for (const m of methods) assert.ok(areas.engineArea(m), `${m} has no plain name`);
+  assert.deepEqual(areas.engineAreas(['list_photos', 'get_photo', 'list_calls']), ['Photos', 'Calls']);
+});
+
+const lib = load('src/lib/activity.ts');
+
+test('the window lays the log out by day, and sends the same as text', () => {
+  const now = new Date(2026, 10, 29, 18, 0).getTime();
+  const today = new Date(2026, 10, 29, 8, 5).getTime();
+  const yesterday = new Date(2026, 10, 28, 21, 30).getTime();
+  const before = new Date(2026, 10, 20, 9, 0).getTime();
+  assert.equal(lib.dayLabel(today, now), 'Today');
+  assert.equal(lib.dayLabel(yesterday, now), 'Yesterday');
+  assert.equal(lib.dayLabel(before, now), 'Friday, November 20');
+  const items = [
+    { t: before, text: 'Opened OpenExtract 0.23.0' },
+    { t: yesterday, text: 'Looked at Photos' },
+    { t: today, text: 'Saved 3 photos', trouble: false },
+  ];
+  assert.deepEqual(lib.byDay(items, now).map(d => [d.label, d.items.map(i => i.index)]),
+    [['Friday, November 20', [0]], ['Yesterday', [1]], ['Today', [2]]]);
+  assert.equal(lib.activityText(items, now), [
+    'Friday, November 20', '  9:00 AM  Opened OpenExtract 0.23.0', '',
+    'Yesterday', '  9:30 PM  Looked at Photos', '',
+    'Today', '  8:05 AM  Saved 3 photos',
   ].join('\n'));
-  assert.ok(!/\d\d:\d\d/.test(text));
-  assert.equal(log.summarizeActivity([]), '');
+});
+
+test('a thank-you summary as text keeps only the lines left in', () => {
+  const summary = { days: 3, lines: ['Opened a backup twice', 'Looked at Messages', 'Saved 5 things in all'] };
+  assert.equal(lib.summaryText(summary), 'Over 3 days:\n- Opened a backup twice\n- Looked at Messages\n- Saved 5 things in all');
+  assert.equal(lib.summaryText(summary, [true, false, true]), 'Over 3 days:\n- Opened a backup twice\n- Saved 5 things in all');
+  assert.equal(lib.summaryText({ days: 1, lines: ['Searched'] }), 'In one day:\n- Searched');
+  assert.equal(lib.summaryText(summary, [false, false, false]), '');
 });
 
 test('ActivityLog keeps entries across a restart, drops old ones, and checks what it reads back', () => {

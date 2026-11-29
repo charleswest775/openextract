@@ -7,7 +7,7 @@ import { initUpdater } from './updater';
 import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs } from './pdfExport';
 import { safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
-import { ActivityLog, describeCall, formatActivity, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
+import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
 import { FeedbackReports } from './feedbackReports';
 import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } from './installFolder';
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
@@ -882,15 +882,16 @@ app.whenReady().then(async () => {
   ipcMain.on('activity:screen', (_event: any, screen: unknown) => {
     if ((SCREENS as readonly unknown[]).includes(screen)) activity.record({ t: Date.now(), e: 'screen', screen: screen as any });
   });
-  // The log as words: all of it (Settings), the last part (a report), and added up (a thank-you).
+  // The log as sentences: all of it (Settings), the last part (a report), and added up (a thank-you).
+  // The window lays them out (src/lib/activity.ts).
   ipcMain.handle('activity:get', () => {
     const all = activity.list();
     return {
       enabled: activity.enabled,
       keepDays: KEEP_DAYS,
       entries: all.length,
-      full: formatActivity(all),
-      recent: formatActivity(activity.recent(RECENT_IN_REPORT)),
+      all: activityItems(all),
+      recent: activityItems(activity.recent(RECENT_IN_REPORT)),
       summary: summarizeActivity(all),
     };
   });

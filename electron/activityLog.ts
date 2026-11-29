@@ -26,7 +26,7 @@ export type Screen = typeof SCREENS[number];
 
 const SCREEN_NAMES: Record<Screen, string> = {
   backups: 'the list of backups', create_backup: 'Back up my iPhone',
-  home: 'the backup', dashboard: 'Backup details', people: 'People', timeline: 'Timeline', year: 'Year',
+  home: "the backup's main page", dashboard: 'Backup details', people: 'People', timeline: 'Timeline', year: 'Year',
   messages: 'Messages', whatsapp: 'WhatsApp', photos: 'Photos', contacts: 'Address book', calls: 'Calls',
   notes: 'Notes', voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar',
   browser_history: 'Web history', record_recovery: 'Recover deleted', export: 'Save to computer',
@@ -40,29 +40,33 @@ export const KINDS = [
 ] as const;
 export type Kind = typeof KINDS[number];
 
-const KIND_NAMES: Record<Kind, string> = {
-  conversation: 'a conversation', conversations: 'conversations', photos: 'photos', voicemails: 'voicemails',
-  calls: 'calls', notes: 'notes', contacts: 'contacts', bundle: 'a data bundle', person: 'one person',
-  browser_history: 'web history', whatsapp_chat: 'a WhatsApp chat', whatsapp_chats: 'WhatsApp chats',
-  podcasts: 'podcasts', voice_memos: 'voice memos', calendar: 'calendar events',
-  recovered_messages: 'recovered messages', timeline: 'the Timeline', file: 'a file',
+/** What a save was of, one and many: "a conversation" / "3 conversations". */
+const KIND_NOUNS: Record<Kind, [string, string]> = {
+  conversation: ['conversation', 'conversations'], conversations: ['conversation', 'conversations'],
+  photos: ['photo', 'photos'], voicemails: ['voicemail', 'voicemails'], calls: ['call', 'calls'],
+  notes: ['note', 'notes'], contacts: ['contact', 'contacts'], bundle: ['data bundle', 'data bundles'],
+  person: ["person's history", "people's histories"], browser_history: ['web page visit', 'web page visits'],
+  whatsapp_chat: ['WhatsApp chat', 'WhatsApp chats'], whatsapp_chats: ['WhatsApp chat', 'WhatsApp chats'],
+  podcasts: ['podcast', 'podcasts'], voice_memos: ['voice memo', 'voice memos'],
+  calendar: ['calendar event', 'calendar events'], recovered_messages: ['recovered message', 'recovered messages'],
+  timeline: ['Timeline', 'Timelines'], file: ['file', 'files'],
 };
 
 export const FORMATS = ['pdf', 'csv', 'txt', 'html', 'json', 'vcf', 'ics', 'xlsx', 'md', 'zip', 'files'] as const;
 export type Format = typeof FORMATS[number];
 
-/** Counts an entry can carry, and how they read. */
+/** Counts an entry can carry. */
 export const COUNTS = {
   selected: 'chosen',
   saved: 'saved',
   already_there: 'already in the folder',
-  not_in_backup: 'not in the backup',
-  missing_from_folder: 'missing from the backup folder',
-  failed: 'failed',
+  not_in_backup: "weren't in the backup",
+  missing_from_folder: "were missing from the backup's folder",
+  failed: "couldn't be saved",
   results: 'found',
   backups: 'backups',
   iphones: 'iPhones',
-  missing: 'files missing from the backup folder',
+  missing: "files missing from the backup's folder",
   parts: 'parts',
 } as const;
 export type CountKey = keyof typeof COUNTS;
@@ -112,6 +116,8 @@ export interface ActivityEvent {
   version?: string;
   n?: Partial<Record<CountKey, number>>;
 }
+
+import { engineArea } from './engineAreas';
 
 const METHOD_PATTERN = /^[a-z][a-z0-9_]*(?:[.:][a-z][a-z0-9_]*)?$/;
 const MODEL_PATTERN = /^(?:iPhone|iPad|iPod)\d{1,2},\d{1,2}$/;
@@ -286,100 +292,151 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
 }
 
 // ── Reading it ────────────────────────────────────────────────────────────
+// In everyday words, as someone would tell a friend what they did. The window lays the
+// entries out (src/lib/activity.ts); these are the sentences.
 
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+function n(count: number): string {
+  return count.toLocaleString('en-US');
 }
 
-function seconds(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  return `${Math.round(ms / 60_000)} min`;
+function noun(kind: Kind | undefined, count: number): string {
+  const [one, many] = kind ? KIND_NOUNS[kind] : ['thing', 'things'];
+  return count === 1 ? one : many;
 }
 
-function countsText(n: ActivityEvent['n'], skip: CountKey[] = []): string {
-  if (!n) return '';
-  return (Object.keys(COUNTS) as CountKey[])
-    .filter(k => n[k] !== undefined && !skip.includes(k) && (n[k] !== 0 || k === 'saved'))
-    .map(k => `${n[k]!.toLocaleString('en-US')} ${COUNTS[k]}`)
-    .join(', ');
+/** "took 4 seconds", "took 2 minutes"; nothing under 2 seconds, which nobody notices. */
+function took(ms: number | undefined): string {
+  if (ms === undefined || ms < 2000) return '';
+  if (ms < 90_000) return ` (took ${Math.round(ms / 1000)} seconds)`;
+  const min = Math.round(ms / 60_000);
+  return ` (took ${min} minute${min === 1 ? '' : 's'})`;
 }
 
-/** One entry in plain words, e.g. "Saved conversations as PDF: 3 chosen, 3 saved (4.2 s)". */
+const FORMAT_WORDS: Partial<Record<Format, string>> = {
+  pdf: 'as a PDF', csv: 'as a spreadsheet (CSV)', xlsx: 'as a spreadsheet', txt: 'as text', html: 'as a webpage',
+  json: 'as data (JSON)', vcf: 'as contact cards', ics: 'as a calendar file', md: 'as Markdown', zip: 'as a zip file',
+};
+
+const TIMES = ['never', 'once', 'twice'];
+function times(count: number): string {
+  return TIMES[count] ?? `${n(count)} times`;
+}
+
+/** "found 1", "found 12", "didn't find any". */
+function found(count: number | undefined, what?: [string, string]): string {
+  if (!count) return what ? `didn't find any ${what[1]}` : "didn't find any";
+  return what ? `found ${n(count)} ${count === 1 ? what[0] : what[1]}` : `found ${n(count)}`;
+}
+
+/** What happened to the rest of a save, one and many. */
+const LEFT_OVER = {
+  already_there: ['was already in the folder', 'were already in the folder'],
+  not_in_backup: ["wasn't in the backup", "weren't in the backup"],
+  missing_from_folder: ["was missing from the backup's folder", "were missing from the backup's folder"],
+  failed: ["couldn't be saved", "couldn't be saved"],
+} as const;
+
+function savedSentence(ev: ActivityEvent): string {
+  const as = ev.format && FORMAT_WORDS[ev.format] ? ` ${FORMAT_WORDS[ev.format]}` : '';
+  if (ev.ok === false) {
+    return `Tried to save ${ev.kind ? KIND_NOUNS[ev.kind][1] : 'something'}${as}, but it didn't work${took(ev.ms)}`;
+  }
+  const c = ev.n ?? {};
+  const saved = c.saved;
+  const chosen = c.selected;
+  let what: string;
+  if (saved !== undefined && chosen !== undefined && chosen !== saved) what = `${n(saved)} of ${n(chosen)} ${noun(ev.kind, chosen)}`;
+  else if (saved !== undefined) what = `${n(saved)} ${noun(ev.kind, saved)}`;
+  else if (chosen !== undefined) what = `${n(chosen)} ${noun(ev.kind, chosen)}`;
+  else what = ev.kind === 'timeline' ? 'the Timeline' : ev.kind ? `${KIND_NOUNS[ev.kind][1]}` : 'a file';
+  const extras = (Object.keys(LEFT_OVER) as (keyof typeof LEFT_OVER)[])
+    .filter(k => c[k])
+    .map(k => `${n(c[k]!)} ${LEFT_OVER[k][c[k] === 1 ? 0 : 1]}`);
+  return `Saved ${what}${as}${extras.length ? `; ${extras.join(', ')}` : ''}${took(ev.ms)}`;
+}
+
+const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {
+  main: 'OpenExtract ran into a problem',
+  'window-gone': "OpenExtract's window stopped working",
+  'not-responding': 'OpenExtract stopped responding for a while',
+};
+
+/** One entry as a sentence, e.g. "Saved 2 of 3 conversations as a PDF (took 4 seconds)". */
 export function describeEvent(ev: ActivityEvent): string {
-  const took = ev.ms !== undefined && ev.ms >= 1000 ? ` (${seconds(ev.ms)})` : '';
   switch (ev.e) {
     case 'app.started': return `Opened OpenExtract${ev.version ? ` ${ev.version}` : ''}`;
-    case 'screen': return `Went to ${ev.screen ? SCREEN_NAMES[ev.screen] : 'a screen'}`;
-    case 'backups.listed': return `Looked for backups: ${plural(ev.n?.backups ?? 0, 'backup')} found`;
+    case 'screen': return `Looked at ${ev.screen ? SCREEN_NAMES[ev.screen] : 'a screen'}`;
+    case 'backups.listed': return `Looked for backups and ${found(ev.n?.backups)}`;
     case 'backup.opened': {
       const facts = [
-        ev.model, ev.ios !== undefined ? `iOS ${ev.ios}` : undefined,
+        ev.ios !== undefined ? `iOS ${ev.ios}` : undefined,
         ev.encrypted === undefined ? undefined : ev.encrypted ? 'encrypted' : 'not encrypted',
-        ev.gb !== undefined ? `${ev.gb} GB` : undefined,
+        ev.gb !== undefined ? `${n(ev.gb)} GB` : undefined,
       ].filter(Boolean);
-      return `Opened a backup${facts.length ? ` (${facts.join(', ')})` : ''}${took}`;
+      const phone = ev.model?.startsWith('iPad') ? 'an iPad' : 'an iPhone';
+      return `Opened a backup of ${phone}${facts.length ? ` (${facts.join(', ')})` : ''}${took(ev.ms)}`;
     }
-    case 'backup.password': return ev.ok ? 'Entered the backup password' : 'Entered a backup password that was wrong';
+    case 'backup.password': return ev.ok ? 'Unlocked the backup with its password' : "Typed a backup password that didn't work";
     case 'backup.checked':
       return ev.n?.missing
-        ? `Checked the backup's files: ${plural(ev.n.missing, 'file')} missing from its folder${took}`
-        : `Checked the backup's files: none missing${took}`;
-    case 'search': return `Searched${ev.screen ? ` ${SCREEN_NAMES[ev.screen]}` : ''}: ${plural(ev.n?.results ?? 0, 'result')}${took}`;
-    case 'saved': {
-      const what = ev.kind ? KIND_NAMES[ev.kind] : 'something';
-      const as = ev.format && ev.format !== 'files' ? ` as ${ev.format.toUpperCase()}` : '';
-      if (ev.ok === false) return `Tried to save ${what}${as}, and it failed${took}`;
-      const counts = countsText(ev.n);
-      return `Saved ${what}${as}${counts ? `: ${counts}` : ''}${took}`;
-    }
-    case 'iphones.searched': return `Looked for iPhones to back up: ${plural(ev.n?.iphones ?? 0, 'iPhone')} found${took}`;
-    case 'backup.made': return ev.ok === false ? `A backup of an iPhone failed${took}` : `Backed up an iPhone${took}`;
-    case 'recovery.ran': return `Looked for deleted messages: ${plural(ev.n?.results ?? 0, 'found', 'found')}${took}`;
+        ? `Checked the backup: ${n(ev.n.missing)} of its files weren't in its folder${took(ev.ms)}`
+        : `Checked the backup: nothing missing${took(ev.ms)}`;
+    case 'search': return `Searched${ev.screen ? ` ${SCREEN_NAMES[ev.screen]}` : ''} and ${found(ev.n?.results)}${took(ev.ms)}`;
+    case 'saved': return savedSentence(ev);
+    case 'iphones.searched':
+      return ev.n?.iphones ? `Looked for an iPhone to back up and ${found(ev.n.iphones, ['iPhone', 'iPhones'])}${took(ev.ms)}`
+        : `Looked for an iPhone to back up, but didn't find one${took(ev.ms)}`;
+    case 'backup.made': return ev.ok === false ? `Backing up an iPhone didn't finish${took(ev.ms)}` : `Backed up an iPhone${took(ev.ms)}`;
+    case 'recovery.ran': return `Looked for deleted messages and ${found(ev.n?.results)}${took(ev.ms)}`;
     case 'backup.trashed': return ev.ok === false ? 'Tried to move a backup to the Trash' : 'Moved a backup to the Trash';
-    case 'error': return `Something failed${ev.method ? ` (${ev.method})` : ''}${took}`;
-    case 'app.error': return `OpenExtract hit an error${ev.where ? ` (${ev.where})` : ''}`;
+    case 'error': {
+      const area = ev.method ? engineArea(ev.method) : null;
+      return area ? `Something went wrong in ${area}` : 'Something went wrong behind the scenes';
+    }
+    case 'app.error': return (ev.where && APP_TROUBLE[ev.where]) || 'OpenExtract hit a snag';
     default: return '';
   }
 }
 
-function localDay(t: number): string {
-  return new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+/** Entries where something went wrong, which the window marks. */
+export function isTrouble(ev: ActivityEvent): boolean {
+  return ev.e === 'error' || ev.e === 'app.error' || ev.ok === false;
 }
 
-function localTime(t: number): string {
-  const d = new Date(t);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+/** An entry as the window shows it: when, the sentence, and whether something went wrong. */
+export interface ActivityItem {
+  t: number;
+  text: string;
+  trouble?: boolean;
 }
 
-/** Entries as lines, newest last, with a line for each new day. Screens visited twice in a row are shown once. */
-export function formatActivity(events: ActivityEvent[]): string {
-  const lines: string[] = [];
-  let day = '';
+/** Entries as sentences, oldest first. The same sentence twice in a row (a screen opened again) shows once. */
+export function activityItems(events: ActivityEvent[]): ActivityItem[] {
+  const items: ActivityItem[] = [];
   let last = '';
   for (const ev of events) {
     const text = describeEvent(ev);
     if (!text || text === last) continue;
     last = text;
-    const d = localDay(ev.t);
-    if (d !== day) {
-      day = d;
-      lines.push(`${d}:`);
-    }
-    lines.push(`- ${localTime(ev.t)} ${text}`);
+    items.push(isTrouble(ev) ? { t: ev.t, text, trouble: true } : { t: ev.t, text });
   }
-  return lines.join('\n');
+  return items;
+}
+
+function localDay(t: number): string {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
 /**
- * For a thank-you: what OpenExtract was used for, added up, with no times. E.g.
- * "Over 3 days: opened 2 backups (iOS 18), saved conversations as PDF 3 times…".
+ * For a thank-you: what OpenExtract was used for, added up, with no times, e.g.
+ * { days: 3, lines: ["Opened a backup twice (iOS 18)", "Saved conversations as a PDF 3 times", …] }.
  */
-export function summarizeActivity(events: ActivityEvent[]): string {
-  if (!events.length) return '';
+export function summarizeActivity(events: ActivityEvent[]): { days: number; lines: string[] } {
+  if (!events.length) return { days: 0, lines: [] };
   const days = new Set(events.map(e => localDay(e.t))).size;
   const tally = new Map<string, number>();
-  const bump = (key: string, by = 1) => tally.set(key, (tally.get(key) ?? 0) + by);
+  const bump = (key: string) => tally.set(key, (tally.get(key) ?? 0) + 1);
   const ios = new Set<number>();
   let saved = 0;
   for (const ev of events) {
@@ -392,23 +449,25 @@ export function summarizeActivity(events: ActivityEvent[]): string {
         if (ev.screen && !['backups', 'home'].includes(ev.screen)) bump(`Looked at ${SCREEN_NAMES[ev.screen]}`);
         break;
       case 'search': bump('Searched'); break;
-      case 'saved':
+      case 'saved': {
         if (ev.ok === false) break;
-        bump(`Saved ${ev.kind ? KIND_NAMES[ev.kind] : 'something'}${ev.format && ev.format !== 'files' ? ` as ${ev.format.toUpperCase()}` : ''}`);
+        const as = ev.format && FORMAT_WORDS[ev.format] ? ` ${FORMAT_WORDS[ev.format]}` : '';
+        bump(`Saved ${ev.kind === 'timeline' ? 'the Timeline' : ev.kind ? KIND_NOUNS[ev.kind][1] : 'files'}${as}`);
         saved += ev.n?.saved ?? 0;
         break;
+      }
       case 'backup.made': if (ev.ok !== false) bump('Backed up an iPhone'); break;
       case 'recovery.ran': bump('Looked for deleted messages'); break;
       default: break;
     }
   }
-  const lines = [`Over ${plural(days, 'day')}:`];
-  for (const [what, times] of tally) {
-    const extra = what === 'Opened a backup' && ios.size ? ` (iOS ${Array.from(ios).sort((a, b) => a - b).join(', ')})` : '';
-    lines.push(`- ${what}${extra}${times > 1 ? ` ×${times}` : ''}`);
+  const lines: string[] = [];
+  for (const [what, count] of tally) {
+    const extra = what === 'Opened a backup' && ios.size ? ` (iOS ${Array.from(ios).sort((a, b) => a - b).join(' and ')})` : '';
+    lines.push(`${what}${count > 1 ? ` ${times(count)}` : ''}${extra}`);
   }
-  if (saved) lines.push(`- ${plural(saved, 'item')} saved in all`);
-  return lines.join('\n');
+  if (saved) lines.push(`Saved ${n(saved)} ${saved === 1 ? 'thing' : 'things'} in all`);
+  return { days, lines };
 }
 
 // ── Keeping it ────────────────────────────────────────────────────────────
