@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Back up my iPhone no longer looks stuck after you enter the passcode: it says the iPhone is getting ready and ticks off what it's doing, then tells a short story from the developer while files copy. Telling Charles about a problem is easier to read and shows exactly what will be sent, and after a crash OpenExtract offers to report it. It now keeps a list of what you do in it, actions and counts only, on this computer, which Settings shows and can clear or turn off. A long conversation saved as a PDF no longer comes out with most files empty, and the People tile on a backup's home page no longer changes its number while the backup is read.
+
 ### Added
 - Activity on this computer: OpenExtract keeps a list of what you do in it, actions and counts only (which screens you opened, what you saved, in which format, how many, how long it took, what failed), never names, messages, searches or folders. Each entry is made only of numbers and words from a fixed list, so nothing else can get in. It stays on the computer for 30 days; Settings shows all of it and can clear it or turn it off
 - Telling Charles about a problem, or saying thanks, is now personal and easy to read: the form names Charles, explains in everyday words what Charles will see (your computer, the backup you had open, what went wrong, what was slow, what worked), lets you leave out any part, and shows the exact text under "See exactly what will be sent". A report can include what you did just before the problem, as a day-by-day list you can take lines out of (included to start with). A thank-you can include a summary of what you used OpenExtract for (left out to start with)
