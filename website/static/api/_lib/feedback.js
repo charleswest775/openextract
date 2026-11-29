@@ -49,7 +49,7 @@ const AREAS = {
   export: { label: 'Exporting', labels: ['export'] },
 };
 
-const LIMITS = { details: 8000, diagnostics: 20000, email: 254 };
+const LIMITS = { details: 8000, diagnostics: 20000, email: 254, activity: 6000 };
 const TOKEN_PATTERN = /^[0-9a-f]{32,128}$/;
 const EMAIL_PATTERN = /^[^\s@<>()`"]+@[^\s@<>()`"]+\.[^\s@<>()`"]+$/;
 // The last thing in every issue body. Only the hash of the app's random code is kept,
@@ -100,7 +100,14 @@ function validateReport(body) {
   // Only a thank-you with words in it can be quoted, and only when the sender ticked the box.
   const quote = thanks && Boolean(details) && body.quote === true;
 
-  return { report: { kind, area, details, diagnostics, email, token, quote } };
+  // A thank-you can say what OpenExtract was used for (the app's activity log, added up),
+  // when the sender ticked the box that showed it. A report carries it in its diagnostics.
+  const activity = thanks ? str(body.activity).trim() : '';
+  if (activity.length > LIMITS.activity) {
+    return { error: 'The list of what you used OpenExtract for is too long. Please delete some of it and try again.' };
+  }
+
+  return { report: { kind, area, details, diagnostics, email, token, quote, activity } };
 }
 
 /** Area plus the start of what the user wrote, so the issue list is scannable. Same as issueTitle() in src/lib/feedback.ts. */
@@ -120,6 +127,8 @@ function issueBody(report) {
     '### Part of the app', '', AREAS[report.area].label, '',
     '### What happened?', '', report.details || '_No message, just a thank-you._', '',
     ...(thanks ? ['### OK to quote on openextract.app', '', report.quote ? 'Yes, without their name' : 'No', ''] : []),
+    // After "OK to quote", so the scripts that take the message (up to that heading) never take this.
+    ...(thanks && report.activity ? ['### What they used OpenExtract for', '', '```', report.activity.replace(/```/g, "'''"), '```', ''] : []),
     '### Diagnostics', '', thanks ? '_None. A thank-you never includes any._' : report.diagnostics || '_Removed by the sender._', '',
     '### Reply to', '',
     report.email
@@ -276,7 +285,7 @@ async function receiveReport(req, env, fetchFn, now = Date.now()) {
   if (checked.error) return { status: 400, body: { error: checked.error } };
   const report = checked.report;
 
-  const key = sha256(JSON.stringify([report.kind, report.area, report.details, report.diagnostics, report.email, report.token, report.quote]));
+  const key = sha256(JSON.stringify([report.kind, report.area, report.details, report.diagnostics, report.email, report.token, report.quote, report.activity]));
   const earlier = recent.get(key, now);
   if (earlier) return { status: 200, body: earlier };
 

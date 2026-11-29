@@ -97,6 +97,8 @@ export function createElectron({
 
   // ipcMain: Electron throws on a second handler for the same channel, so the stub does too.
   const handlers = new Map();
+  // ipcMain.on: one-way messages from the window (ipcRenderer.send), any number per channel.
+  const listeners = new Map();
   const ipcMain = {
     handle(channel, fn) {
       if (handlers.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`);
@@ -105,7 +107,18 @@ export function createElectron({
     removeHandler(channel) {
       handlers.delete(channel);
     },
+    on(channel, fn) {
+      if (!listeners.has(channel)) listeners.set(channel, []);
+      listeners.get(channel).push(fn);
+      return ipcMain;
+    },
   };
+  /** What the window's ipcRenderer.send does: every listener on the channel gets it. */
+  function sendFromWindow(channel, ...args) {
+    const fns = listeners.get(channel);
+    if (!fns?.length) throw new Error(`Nothing listens on '${channel}'`);
+    for (const fn of fns) fn({ sender: {} }, ...args);
+  }
   /** Messages handlers sent back to the invoking renderer (event.sender.send). */
   const senderSent = [];
   async function invoke(channel, ...args) {
@@ -325,6 +338,8 @@ export function createElectron({
     powerMonitor,
     handlers,
     invoke,
+    listeners,
+    sendFromWindow,
     senderSent,
     calls,
     callsTo: name => calls.filter(c => c[0] === name).map(c => c.slice(1)),

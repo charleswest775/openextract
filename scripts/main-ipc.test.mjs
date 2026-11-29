@@ -87,11 +87,21 @@ function fakeModules() {
       // How many times the engine had been started by then.
       this.sessionsBegun.push(f.sidecars.reduce((n, s) => n + s.starts, 0));
     }
-    recordCall(method, params, outcome) {
+    recordCall(method, params, outcome, ms) {
       this.recorded.push({ method, params, outcome });
+      this.times = [...(this.times ?? []), ms];
     }
-    diagnostics(reportedError) {
-      return { reportedError, appVersion: this.version };
+    recordAppError(where, message) {
+      this.appErrors = [...(this.appErrors ?? []), [where, message]];
+    }
+    lastTimeCrashed() {
+      return f.lastTimeCrashed ?? null;
+    }
+    environment(appDataDir, synced) {
+      return { appDataDir, synced: typeof synced };
+    }
+    diagnostics(reportedError, environment) {
+      return { reportedError, appVersion: this.version, ...(environment ? { environment } : {}) };
     }
   }
 
@@ -129,7 +139,8 @@ function fakeModules() {
       },
       removeStaleStagingDirs: () => f.staleCleanups++,
     },
-    './feedback': { FeedbackRecorder },
+    // appErrorLine as in feedback.ts: one line per error.
+    './feedback': { FeedbackRecorder, appErrorLine: (where, message) => `[APP ERROR] ${where}: ${String(message).replace(/\s+/g, ' ').trim()}` },
     './feedbackReports': { FeedbackReports },
   };
   return f;
@@ -212,6 +223,8 @@ const preloadFile = path.join(electronDir, 'preload.ts');
 const handled = channelsIn(mainSideFiles, /ipcMain\.handle\(\s*(['"`])([^'"`]+)\1/g);
 const sentToRenderer = channelsIn(mainSideFiles, /\.send\(\s*(['"`])([^'"`]+)\1/g);
 const invoked = channelsIn([preloadFile], /ipcRenderer\.invoke\(\s*(['"`])([^'"`]+)\1/g);
+const sentFromWindow = channelsIn([preloadFile], /ipcRenderer\.send\(\s*(['"`])([^'"`]+)\1/g);
+const listenedInMain = channelsIn(mainSideFiles, /ipcMain\.on\(\s*(['"`])([^'"`]+)\1/g);
 const listened = channelsIn([preloadFile], /ipcRenderer\.on\(\s*(['"`])([^'"`]+)\1/g);
 
 describe('IPC channel wiring', () => {
@@ -229,6 +242,12 @@ describe('IPC channel wiring', () => {
   test('every ipcMain.handle channel is exposed by preload.ts', () => {
     assert.ok(handled.size >= EXPECTED_CHANNELS.length);
     assert.deepEqual(minus(handled, invoked), [], 'handled in main but preload.ts never invokes it');
+  });
+
+  test('every message preload.ts sends one way has a listener in main, and the reverse', () => {
+    assert.ok(sentFromWindow.size > 0);
+    assert.deepEqual(minus(sentFromWindow, listenedInMain), [], 'preload.ts sends it but main never listens');
+    assert.deepEqual(minus(listenedInMain, sentFromWindow), [], 'main listens but preload.ts never sends it');
   });
 
   test('every channel preload.ts invokes has a handler in main', () => {
@@ -1365,8 +1384,10 @@ describe('feedback handlers', () => {
     assert.equal(reports.version, '1.2.3');
     assert.equal(reports.site, undefined, 'a packaged build must use the real site');
 
-    assert.deepEqual(await m.invoke('feedback:get-diagnostics', 'Backup is encrypted'), { reportedError: 'Backup is encrypted', appVersion: '1.2.3' });
-    assert.deepEqual(await m.invoke('feedback:get-diagnostics', { not: 'a string' }), { reportedError: undefined, appVersion: '1.2.3' });
+    // With the computer's facts: where OpenExtract keeps its copies, and the synced-folder check.
+    const environment = { appDataDir: m.userData, synced: 'function' };
+    assert.deepEqual(await m.invoke('feedback:get-diagnostics', 'Backup is encrypted'), { reportedError: 'Backup is encrypted', appVersion: '1.2.3', environment });
+    assert.deepEqual(await m.invoke('feedback:get-diagnostics', { not: 'a string' }), { reportedError: undefined, appVersion: '1.2.3', environment });
     assert.deepEqual(await m.invoke('feedback:send', { kind: 'bug' }), { ok: true, reference: 'OE-7' });
     await m.invoke('feedback:send', undefined);
     assert.deepEqual(reports.sent, [{ kind: 'bug' }, {}]);
@@ -1577,5 +1598,111 @@ describe('backup:trash', () => {
     assert.equal(result.status, 'failed');
     assert.match(result.message, /still where it was/);
     assert.ok(fs.existsSync(mine));
+  });
+});
+
+// ── The activity log and errors in the app itself ───────────────────────────
+
+describe('activity log', () => {
+  const PRIVATE = ['Jane Appleseed', '/Users/jane', 'divorce lawyer', "Jane's iPhone"];
+  const logFile = m => path.join(m.userData, 'activity-log.jsonl');
+
+  test('notes the app opening, screens the window names, and engine calls, with no content', async () => {
+    const m = await loadMain();
+    m.sidecar.answer = async method => (method === 'export_conversations'
+      ? { exported: 2, output_dir: '/Users/jane/Desktop' }
+      : [{ text: 'Meet me' }]);
+    m.env.sendFromWindow('activity:screen', 'messages');
+    m.env.sendFromWindow('activity:screen', 'Jane Appleseed');
+    m.env.sendFromWindow('activity:screen', { screen: 'photos' });
+    await m.invoke('sidecar:call', 'search_messages', { query: 'divorce lawyer' });
+    await m.invoke('sidecar:call', 'export_conversations', {
+      chat_ids: [4, 5], conversation_names: { 4: 'Jane Appleseed' }, format: 'pdf', output_dir: '/Users/jane/Desktop',
+    });
+    const raw = fs.readFileSync(logFile(m), 'utf-8');
+    for (const p of PRIVATE) assert.ok(!raw.includes(p), `${p} got into the log`);
+    const events = raw.trim().split('\n').map(l => JSON.parse(l));
+    assert.deepEqual(events.map(e => e.e), ['app.started', 'screen', 'search', 'saved']);
+    assert.equal(events[0].version, '1.2.3');
+    assert.equal(events[1].screen, 'messages');
+    assert.deepEqual(events[3].n, { selected: 2, saved: 2 });
+
+    const state = await m.invoke('activity:get');
+    assert.equal(state.enabled, true);
+    assert.equal(state.entries, 4);
+    assert.equal(state.all.at(-1).text, 'Saved 2 conversations as a PDF');
+    assert.equal(state.recent.at(-2).text, 'Searched Messages and found 1');
+    assert.deepEqual(state.summary, { days: 1, lines: ['Looked at Messages', 'Searched', 'Saved conversations as a PDF', 'Saved 2 things in all'] });
+    for (const p of PRIVATE) assert.ok(!JSON.stringify(state).includes(p));
+  });
+
+  test('the engine call\'s time reaches the report\'s recorder', async () => {
+    const m = await loadMain();
+    await m.invoke('sidecar:call', 'list_calls', {});
+    assert.equal(typeof m.recorder.times.at(-1), 'number');
+  });
+
+  test('saves the window writes itself are noted by format only', async () => {
+    const m = await loadMain();
+    await m.invoke('fs:writeNewFile', m.userData, 'Jane Appleseed', 'vcf', 'BEGIN:VCARD');
+    const raw = fs.readFileSync(logFile(m), 'utf-8');
+    assert.ok(!raw.includes('Jane'));
+    assert.match(raw, /"e":"saved","kind":"file","format":"vcf"/);
+  });
+
+  test('turning it off clears it and stops it; Clear empties it', async () => {
+    const m = await loadMain();
+    m.env.sendFromWindow('activity:screen', 'photos');
+    await m.invoke('activity:set-enabled', false);
+    assert.equal(m.readState().activityLogOn, false);
+    assert.ok(!fs.existsSync(logFile(m)));
+    m.env.sendFromWindow('activity:screen', 'photos');
+    await m.invoke('sidecar:call', 'list_calls', {});
+    assert.ok(!fs.existsSync(logFile(m)));
+    assert.equal((await m.invoke('activity:get')).enabled, false);
+
+    await m.invoke('activity:set-enabled', true);
+    m.env.sendFromWindow('activity:screen', 'photos');
+    assert.equal((await m.invoke('activity:get')).entries, 1);
+    await m.invoke('activity:clear');
+    assert.equal((await m.invoke('activity:get')).entries, 0);
+  });
+
+  test('stays off after a restart when turned off', async () => {
+    const m = await loadMain({ state: { activityLogOn: false } });
+    assert.ok(!fs.existsSync(logFile(m)), 'not even the app opening');
+  });
+});
+
+describe('errors in the app itself', () => {
+  test('an error in the window goes to the log, the report\'s recorder and the activity log', async () => {
+    const m = await loadMain();
+    m.env.sendFromWindow('app:window-error', 'TypeError: x is undefined\n    at Photos');
+    m.env.sendFromWindow('app:window-error', { not: 'text' });
+    assert.deepEqual(m.recorder.appErrors, [['window', 'TypeError: x is undefined\n    at Photos']]);
+    const log = fs.readFileSync(path.join(m.userData, 'python_log.txt'), 'utf-8');
+    assert.match(log, /^\[\d\d:\d\d:\d\d\] \[APP ERROR\] window: TypeError: x is undefined at Photos$/m);
+    const activity = fs.readFileSync(path.join(m.userData, 'activity-log.jsonl'), 'utf-8');
+    assert.match(activity, /"e":"app.error","where":"window"/);
+    assert.ok(!activity.includes('TypeError'), 'the error itself stays out of the activity log');
+  });
+
+  test('the main window\'s page crashing is "window-gone"; a clean exit is nothing', async () => {
+    const m = await loadMain();
+    m.env.electron.app.emit('render-process-gone', {}, m.window.webContents, { reason: 'clean-exit', exitCode: 0 });
+    m.env.electron.app.emit('render-process-gone', {}, m.window.webContents, { reason: 'crashed', exitCode: 5 });
+    m.env.electron.app.emit('render-process-gone', {}, { other: true }, { reason: 'oom', exitCode: 9 });
+    m.env.electron.app.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 1 });
+    m.env.electron.app.emit('child-process-gone', {}, { type: 'Utility', reason: 'killed', exitCode: 1 });
+    assert.deepEqual(m.recorder.appErrors, [
+      ['window-gone', 'crashed (code 5)'],
+      ['child-gone', 'oom (code 9)'],
+      ['child-gone', 'GPU crashed (code 1)'],
+    ]);
+  });
+
+  test('says what stopped the time before, as the recorder found it', async () => {
+    const m = await loadMain();
+    assert.equal(await m.invoke('feedback:last-time-crashed'), null);
   });
 });

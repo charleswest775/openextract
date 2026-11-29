@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { noteWindowErrors } from './components/shared/CrashNotice';
 
 // Hearth fonts — Fraunces (display serif), Geist (body sans), IBM Plex Mono (captions/times)
 import '@fontsource/fraunces/400.css';
@@ -17,6 +18,9 @@ import './index.css';
 
 // Lets CSS adapt the window chrome per platform (see .titlebar in index.css).
 document.documentElement.classList.add(`platform-${window.openextract?.platform ?? 'web'}`);
+
+// Errors nothing else caught go to the report's details (nothing is sent by itself).
+noteWindowErrors();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
