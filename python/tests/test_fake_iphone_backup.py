@@ -678,6 +678,38 @@ def test_iphone_gets_ready_after_the_passcode(out):
     run.assert_progress_never_goes_back()
 
 
+def test_getting_ready_ticks_off_what_the_iphone_asks_for(out):
+    # While it gets ready the iPhone asks for the last backup's status, the free space and the
+    # backup's folders; the checklist on the screen ticks each off, in order, then stops.
+    plan = [{"op": "Notify", "name": plans.LOCAL_AUTH_PRESENTED}, {"op": "Sleep", "seconds": 0.1},
+            {"op": "Notify", "name": plans.LOCAL_AUTH_DISMISSED}, {"op": "Sleep", "seconds": 0.1}] + plans.synthetic_backup()
+    run = run_backup(FakeIPhone(plan), out)
+
+    assert run.error is None
+    preparing = [p["steps"] for p in run.progress if p["phase"] == "preparing"]
+    assert preparing[-1] == ["last_backup", "free_space", "folder"]
+    # Each report adds to the one before, one step at a time.
+    for before, after in zip(preparing, preparing[1:]):
+        assert after[:len(before)] == before
+    # Once files copy there's no checklist to show.
+    assert all(not p["steps"] for p in run.progress if p["phase"] in ("backing_up", "finalizing"))
+
+
+def test_steps_before_the_passcode_are_kept(out):
+    # Whatever the iPhone asked for before its passcode prompt is still ticked once it's entered.
+    synthetic = plans.synthetic_backup()
+    first_upload = next(i for i, op in enumerate(synthetic) if op["op"] == "UploadFiles")
+    plan = (synthetic[:first_upload]
+            + [{"op": "Notify", "name": plans.LOCAL_AUTH_PRESENTED}, {"op": "Sleep", "seconds": 0.1},
+               {"op": "Notify", "name": plans.LOCAL_AUTH_DISMISSED}, {"op": "Sleep", "seconds": 0.1}]
+            + synthetic[first_upload:])
+    run = run_backup(FakeIPhone(plan), out)
+
+    assert run.error is None
+    first_preparing = next(p for p in run.progress if p["phase"] == "preparing")
+    assert first_preparing["steps"] == ["last_backup", "free_space", "folder"]
+
+
 def test_passcode_never_entered(out):
     # The iPhone asks for its passcode, nobody enters it, and it ends the backup.
     plan = [{"op": "Notify", "name": plans.LOCAL_AUTH_PRESENTED}, {"op": "Sleep", "seconds": 0.3}, {"op": "Drop"}]

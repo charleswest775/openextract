@@ -460,6 +460,51 @@ def _cope_with_snapshot_in_use(mb2, udid: Optional[str]) -> None:
     mb2.device_link = coping_device_link
 
 
+# What the iPhone asks of the computer before it sends the first file, in the words the app
+# shows as a checklist while it gets ready (BackupFlow.tsx GETTING_READY_STEPS). On a real
+# iPhone they come in this order; then it goes quiet, sometimes for 30 s or more, while it
+# gathers its files, and nothing tells the computer how far along it is.
+_SETUP_STEPS = {
+    "DLMessageDownloadFiles": "last_backup",    # reads the last backup's Status.plist / Manifest
+    "DLMessageGetFreeDiskSpace": "free_space",  # how much room the computer has
+    "DLMessageCreateDirectory": "folder",       # makes the backup's folders
+}
+
+
+def _report_setup_steps(mb2, on_step: Callable[[str], None]) -> None:
+    """Has the DeviceLink a Mobilebackup2Service makes for its backup call on_step with each
+    setup step (_SETUP_STEPS) the iPhone asks for, before pymobiledevice3 handles it."""
+    from contextlib import asynccontextmanager
+
+    device_link = getattr(mb2, "device_link", None)
+    if device_link is None:
+        return
+
+    def watching(command: str, handler):
+        async def handle(message):
+            try:
+                on_step(_SETUP_STEPS[command])
+            except Exception as e:  # the checklist must never break a backup
+                _dev_log(f"couldn't report the setup step {command}: {e!r}")
+            return await handler(message)
+        return handle
+
+    @asynccontextmanager
+    async def reporting_device_link(*args, **kwargs):
+        async with device_link(*args, **kwargs) as dl:
+            handlers = getattr(dl, "_dl_handlers", None)
+            if isinstance(handlers, dict):
+                for command in _SETUP_STEPS:
+                    if command in handlers:
+                        handlers[command] = watching(command, handlers[command])
+            else:
+                _dev_log("pymobiledevice3's DeviceLink has no handlers to watch: "
+                         "the getting ready checklist won't tick")
+            yield dl
+
+    mb2.device_link = reporting_device_link
+
+
 # Warnings logged per backup, e.g. "Failed to fully upload: <file>. Reason: ..." for each file
 # the iPhone couldn't send.
 _MAX_LOGGED_WARNINGS = 50
@@ -1018,6 +1063,8 @@ class DeviceBackupManager:
         passcode_asked = False
         # The passcode prompt closed (entered): the iPhone is getting ready to send files.
         passcode_entered = False
+        # The setup steps (_SETUP_STEPS) the iPhone has asked for before its first file, in order.
+        setup_steps: list[str] = []
         # Bytes in use on the iPhone, so a disk-full error can say how much room
         # the backup needs.  0 when the device didn't report it.
         phone_used_bytes = 0
@@ -1032,7 +1079,10 @@ class DeviceBackupManager:
             pct = max(last_pct[0], pct)
             last_pct[0] = pct
             last_phase[0] = phase
-            notify(phase, pct, fd, ft, bytes_done=received.update())
+            if setup_steps and phase in ("waiting", "passcode", "preparing"):
+                notify(phase, pct, fd, ft, bytes_done=received.update(), steps=list(setup_steps))
+            else:
+                notify(phase, pct, fd, ft, bytes_done=received.update())
 
         async def _report_bytes() -> None:
             """Sends the bytes copied so far between the device's own progress reports."""
@@ -1154,6 +1204,14 @@ class DeviceBackupManager:
             attempt = backup_attempt[0] = backup_status.BackupTry(
                 os.path.join(backup_root, lockdown.udid or udid), log=_dev_log).start()
             mb2_logger = logging.getLogger("pymobiledevice3.services.mobilebackup2")
+            def _on_setup_step(step: str) -> None:
+                if transferring or step in setup_steps:
+                    return
+                setup_steps.append(step)
+                _dev_log(f"the iPhone is getting ready: {step}")
+                if last_phase[0] in ("waiting", "passcode", "preparing"):
+                    _tracked_notify(last_phase[0], last_pct[0], 0, 0)
+
             passcode_watcher = _BackupPasscodeWatcher(_on_passcode_prompt, _on_passcode_dismissed)
             mb2_logger.addHandler(passcode_watcher)
             # The prompt closing is logged at info, below the usual warning level. Nothing in the
@@ -1169,6 +1227,7 @@ class DeviceBackupManager:
                 try:
                     service = Mobilebackup2Service(lockdown)
                     _cope_with_snapshot_in_use(service, lockdown.udid)
+                    _report_setup_steps(service, _on_setup_step)
                     async with service as mb2:
                         await mb2.backup(
                             full=True,

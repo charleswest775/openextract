@@ -566,7 +566,7 @@ class TestStartBackup(unittest.TestCase):
         self.progress_calls: list = []
         self.bytes_reported: list = []
 
-        def _notify(phase, percent, files_done, files_total, bytes_done=0):
+        def _notify(phase, percent, files_done, files_total, bytes_done=0, steps=None):
             self.progress_calls.append((phase, percent, files_done, files_total))
             self.bytes_reported.append(bytes_done)
 
