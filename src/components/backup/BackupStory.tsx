@@ -84,7 +84,7 @@ function slides(): Slide[] {
     {
       id: 'no-account', name: 'No account',
       title: 'No account. No tracking.',
-      sub: "You don't sign up, and OpenExtract doesn't keep tabs on what you do.",
+      sub: "You don't sign up, and nothing about what you do leaves your computer unless you send it.",
     },
     {
       id: 'no-paywall', name: 'No paywalls',
