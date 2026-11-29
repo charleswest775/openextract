@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useBackup, type BackupInfo } from './hooks/useBackup';
 import HomeScreen from './components/HomeScreen';
 import ExploreLayout from './components/explore/ExploreLayout';
@@ -63,8 +63,15 @@ export default function App() {
   const [homeReload, setHomeReload] = useState(0);
   const [browseChoices, setBrowseChoices] = useState<{ folder: string; backups: BackupInfo[] } | null>(null);
 
-  // Ask AI in the home screen's header, or its note on Home
-  useEffect(() => onOpenAskAi(() => setScreen('ask-ai')), []);
+  // Ask AI in the home screen's header, in an open backup's title bar, or its note on Home.
+  // Back returns where it was opened from: the open backup (at its home), or Home.
+  const [askAiFrom, setAskAiFrom] = useState<'home' | 'explore'>('home');
+  const screenNow = useRef<Screen>(screen);
+  screenNow.current = screen;
+  useEffect(() => onOpenAskAi(() => {
+    setAskAiFrom(screenNow.current === 'explore' ? 'explore' : 'home');
+    setScreen('ask-ai');
+  }), []);
 
   const openAndNavigate = useCallback(async (
     udid: string,
@@ -200,7 +207,9 @@ export default function App() {
         />
       )}
 
-      {screen === 'ask-ai' && <AskAiScreen onBack={() => setScreen('home')} />}
+      {screen === 'ask-ai' && (
+        <AskAiScreen onBack={() => setScreen(askAiFrom === 'explore' && backup.activeBackup ? 'explore' : 'home')} />
+      )}
 
       {screen === 'create-backup' && (
         <BackupFlow

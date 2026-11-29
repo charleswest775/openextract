@@ -307,6 +307,15 @@ describe('the header entry, the note on Home, and Settings', () => {
     assert.equal(text((await render(t, 'src/components/ai/AskAiButton.tsx', { ...ON, noteSeen: true })).out()), 'Ask AI', 'the entry stays after the note');
   });
 
+  test('in an open backup\'s title bar it\'s the compact one, named for screen readers, and opens the same screen', async t => {
+    const r = await render(t, 'src/components/ai/AskAiButton.tsx', ON, { props: { compact: true } });
+    assert.equal(text(r.out()), 'Ask AI');
+    assert.equal(r.out().props['aria-label'], 'Ask AI');
+    r.out().props.onClick();
+    assert.deepEqual(r.opened, ['openextract:ask-ai']);
+    assert.equal((await render(t, 'src/components/ai/AskAiButton.tsx', { ...ON, hidden: true }, { props: { compact: true } })).out(), null);
+  });
+
   test('the note: new, what it is and costs; "See how it works" opens the screen and puts the note away', async t => {
     const r = await render(t, 'src/components/ai/AskAiNote.tsx', { ...ON, apps: ['claude', 'chatgpt'] });
     const page = r.html();
@@ -546,15 +555,17 @@ describe('the Ask AI screen', () => {
 describe('wiring', () => {
   const read = rel => fs.readFileSync(path.join(root, rel), 'utf-8');
 
-  test('the entry is in the home screen\'s header, the note on Home (not the first-run welcome), the switch in Settings', () => {
+  test('the entry is in the home screen\'s header and an open backup\'s title bar, the note on Home (not the first-run welcome), the switch in Settings', () => {
     assert.match(read('src/components/shared/AppHeader.tsx'), /<AskAiButton \/>/);
+    assert.match(read('src/components/explore/TitleBar.tsx'), /<AskAiButton compact \/>/);
     assert.match(read('src/components/home/WorkspaceView.tsx'), /<AskAiNote \/>/);
     assert.match(read('src/components/home/ReturnedView.tsx'), /<AskAiNote \/>/);
     assert.doesNotMatch(read('src/components/home/FirstVisitView.tsx'), /AskAi/);
     assert.match(read('src/components/shared/SettingsDialog.tsx'), /<AskAiSetting \/>/);
     const app = read('src/App.tsx');
-    assert.match(app, /onOpenAskAi\(\(\) => setScreen\('ask-ai'\)\)/);
-    assert.match(app, /screen === 'ask-ai' && <AskAiScreen/);
+    assert.match(app, /onOpenAskAi\(\(\) => \{\s+setAskAiFrom\(screenNow\.current === 'explore' \? 'explore' : 'home'\);\s+setScreen\('ask-ai'\);/);
+    // Back goes where it was opened from: the open backup, or Home.
+    assert.match(app, /<AskAiScreen onBack=\{\(\) => setScreen\(askAiFrom === 'explore' && backup\.activeBackup \? 'explore' : 'home'\)\} \/>/);
   });
 
   test('never in the save, pay or thanks moments', () => {
