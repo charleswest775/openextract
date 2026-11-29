@@ -37,7 +37,7 @@ export default function TitleBar({ left, center, onLogo, onHelp, onSettings }: P
       {left}
       <div className="flex-1 min-w-0 flex justify-center">{center}</div>
       <PayItForwardButton />
-      <AskAiButton compact />
+      <AskAiButton />
       <button
         onClick={onHelp}
         title="Help and feedback"

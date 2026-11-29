@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import AskAiNote from '../ai/AskAiNote';
 import {
   ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, NoteIcon, RecoverIcon, SearchIcon, VoicemailIcon,
 } from '../shared/Icons';
@@ -153,6 +154,8 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
             Search everything in this backup from the box at the top, or press {shortcut}.
           </button>
         </div>
+
+        <AskAiNote />
 
         <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
           {tiles.map(t => {

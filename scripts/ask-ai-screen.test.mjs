@@ -1,4 +1,4 @@
-// The Ask AI screen and its ways in (src/lib/askAi.ts, src/components/ai/*): when the header
+// The Ask AI screen and its ways in (src/lib/askAi.ts, src/components/ai/*): when the title bar
 // entry, the one-time "New" note and the Settings switch show (only with Ask AI on, an AI
 // app found and not hidden), what the screen says before anything installs, that nothing
 // installs or changes ChatGPT's settings until the person clicks (and says OK), the add-on's
@@ -297,30 +297,23 @@ describe('a build without Ask AI', () => {
 
 // ── The ways in ─────────────────────────────────────────────────────────────
 
-describe('the header entry, the note on Home, and Settings', () => {
-  test('Ask AI in the header opens the screen; hidden, it\'s gone', async t => {
+describe('the title bar entry, the note in an open backup, and Settings', () => {
+  test('Ask AI in an open backup\'s title bar opens the screen, named for screen readers; hidden, it\'s gone', async t => {
     const r = await render(t, 'src/components/ai/AskAiButton.tsx', ON);
     assert.equal(text(r.out()), 'Ask AI');
+    assert.equal(r.out().props['aria-label'], 'Ask AI');
     r.out().props.onClick();
     assert.deepEqual(r.opened, ['openextract:ask-ai']);
     assert.equal((await render(t, 'src/components/ai/AskAiButton.tsx', { ...ON, hidden: true })).out(), null);
     assert.equal(text((await render(t, 'src/components/ai/AskAiButton.tsx', { ...ON, noteSeen: true })).out()), 'Ask AI', 'the entry stays after the note');
   });
 
-  test('in an open backup\'s title bar it\'s the compact one, named for screen readers, and opens the same screen', async t => {
-    const r = await render(t, 'src/components/ai/AskAiButton.tsx', ON, { props: { compact: true } });
-    assert.equal(text(r.out()), 'Ask AI');
-    assert.equal(r.out().props['aria-label'], 'Ask AI');
-    r.out().props.onClick();
-    assert.deepEqual(r.opened, ['openextract:ask-ai']);
-    assert.equal((await render(t, 'src/components/ai/AskAiButton.tsx', { ...ON, hidden: true }, { props: { compact: true } })).out(), null);
-  });
-
   test('the note: new, what it is and costs; "See how it works" opens the screen and puts the note away', async t => {
     const r = await render(t, 'src/components/ai/AskAiNote.tsx', { ...ON, apps: ['claude', 'chatgpt'] });
     const page = r.html();
     assert.match(page, />New</);
-    assert.match(page, /Claude and ChatGPT are on this computer\. With the OpenExtract AI add-on, they can read your backups and answer questions about them\./);
+    assert.match(page, /Ask AI about this backup/);
+    assert.match(page, /Claude and ChatGPT are on this computer\. With the OpenExtract AI add-on, they can read this backup and answer your questions about it\./);
     assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 for good, or \$9 for a week\./);
     assert.doesNotMatch(page, /friends-and-family/);
     assert.doesNotMatch(page, BANNED);
@@ -353,7 +346,7 @@ describe('the header entry, the note on Home, and Settings', () => {
 
   test('Settings turns it back on (and off)', async t => {
     const r = await render(t, 'src/components/ai/AskAiSetting.tsx', { ...ON, hidden: true });
-    assert.match(r.html(), /Show Ask AI on the home screen/);
+    assert.match(r.html(), /Show Ask AI in an open backup/);
     const box = () => findAll(expand(r.out()), el => el.type === 'input')[0];
     assert.equal(box().props.checked, false);
     box().props.onChange({ target: { checked: true } });
@@ -540,7 +533,7 @@ describe('the Ask AI screen', () => {
     assert.equal(buttons(elsewhere.out()).filter(b => text(b) === 'Open Settings').length, 0);
   });
 
-  test('"Don\'t show this again" hides Ask AI and goes back Home', async t => {
+  test('"Don\'t show this again" hides Ask AI and goes back', async t => {
     let back = 0;
     const r = await render(t, SCREEN, ON, { props: { onBack: () => { back++; } } });
     button(r.out(), "Don't show this again").props.onClick();
@@ -555,12 +548,14 @@ describe('the Ask AI screen', () => {
 describe('wiring', () => {
   const read = rel => fs.readFileSync(path.join(root, rel), 'utf-8');
 
-  test('the entry is in the home screen\'s header and an open backup\'s title bar, the note on Home (not the first-run welcome), the switch in Settings', () => {
-    assert.match(read('src/components/shared/AppHeader.tsx'), /<AskAiButton \/>/);
-    assert.match(read('src/components/explore/TitleBar.tsx'), /<AskAiButton compact \/>/);
-    assert.match(read('src/components/home/WorkspaceView.tsx'), /<AskAiNote \/>/);
-    assert.match(read('src/components/home/ReturnedView.tsx'), /<AskAiNote \/>/);
-    assert.doesNotMatch(read('src/components/home/FirstVisitView.tsx'), /AskAi/);
+  test('the entry is in an open backup\'s title bar and its note on the backup\'s page, never on the list of backups; the switch in Settings', () => {
+    // You ask about a backup once it's open: nothing about Ask AI on the list of backups.
+    assert.match(read('src/components/explore/TitleBar.tsx'), /<AskAiButton \/>/);
+    assert.match(read('src/components/explore/BackupHome.tsx'), /<AskAiNote \/>/);
+    for (const file of ['src/components/shared/AppHeader.tsx', 'src/components/home/WorkspaceView.tsx',
+      'src/components/home/ReturnedView.tsx', 'src/components/home/FirstVisitView.tsx']) {
+      assert.doesNotMatch(read(file), /AskAi/, file);
+    }
     assert.match(read('src/components/shared/SettingsDialog.tsx'), /<AskAiSetting \/>/);
     const app = read('src/App.tsx');
     assert.match(app, /onOpenAskAi\(\(\) => \{\s+setAskAiFrom\(screenNow\.current === 'explore' \? 'explore' : 'home'\);\s+setScreen\('ask-ai'\);/);

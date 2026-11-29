@@ -3,7 +3,8 @@ import { appNames, markNoteSeen, newNoteShown, openAskAi, PRICE_LINE, setAskAiHi
 import { AskAiIcon } from '../shared/Icons';
 
 /**
- * The one-time "New" note about Ask AI, on the home screen's list of backups. It's part of
+ * The one-time "New" note about Ask AI, on an open backup's page (Ask AI is in its title bar:
+ * you ask about a backup once it's open, so neither is on the list of backups). It's part of
  * the page, never one of the cards that come after a save (pay it forward, thanks, the
  * export check). It shows once: closing it or opening Ask AI puts it away for good, and
  * "Don't show this again" hides Ask AI altogether (Settings brings it back).
@@ -15,18 +16,18 @@ export default function AskAiNote() {
   const are = state.apps.length > 1 ? 'are' : 'is';
 
   return (
-    <div role="note" aria-label="New: Ask AI" className="hearth-card p-4 mb-6 flex items-start gap-3">
+    <div role="note" aria-label="New: Ask AI" className="hearth-card p-4 flex items-start gap-3">
       <span className="w-10 h-10 rounded-xl bg-accent-wash flex items-center justify-center flex-shrink-0">
         <AskAiIcon size={22} className="text-accent" />
       </span>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1">
           <span className="hearth-pill !py-0.5 !px-2 !text-[11px] font-medium text-accent">New</span>
-          <span className="text-sm font-medium text-text-primary">Ask AI about your backups</span>
+          <span className="text-sm font-medium text-text-primary">Ask AI about this backup</span>
         </div>
         <p className="text-sm text-text-secondary leading-relaxed">
           {names} {are} on this computer. With the OpenExtract AI add-on, {state.apps.length > 1 ? 'they' : 'it'} can
-          read your backups and answer questions about them. {PRICE_LINE}
+          read this backup and answer your questions about it. {PRICE_LINE}
           {state.edition === 'unrestricted' && <> <span className="text-text-primary">{UNRESTRICTED_NOTE}</span></>}
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">

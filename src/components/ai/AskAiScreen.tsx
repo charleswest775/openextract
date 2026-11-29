@@ -42,7 +42,7 @@ export default function AskAiScreen({ onBack }: Props) {
   useEffect(() => {
     refreshAskAi();
   }, []);
-  // Opening Ask AI is what the note on Home was for.
+  // Opening Ask AI is what the note in an open backup was for.
   const unseen = !!state?.enabled && !state.noteSeen;
   useEffect(() => {
     if (unseen) markNoteSeen();

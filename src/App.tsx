@@ -63,8 +63,8 @@ export default function App() {
   const [homeReload, setHomeReload] = useState(0);
   const [browseChoices, setBrowseChoices] = useState<{ folder: string; backups: BackupInfo[] } | null>(null);
 
-  // Ask AI in the home screen's header, in an open backup's title bar, or its note on Home.
-  // Back returns where it was opened from: the open backup (at its home), or Home.
+  // Ask AI from an open backup's title bar or its note there. Back returns to that backup (at
+  // its home), or Home if none is open.
   const [askAiFrom, setAskAiFrom] = useState<'home' | 'explore'>('home');
   const screenNow = useRef<Screen>(screen);
   screenNow.current = screen;

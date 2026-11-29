@@ -1,7 +1,7 @@
 /**
  * Ask AI: lets an AI app on this computer (Claude, ChatGPT, Claude Code) read the person's
  * backups through OpenExtract AI, an add-on. This file holds what the screen
- * (components/ai/AskAiScreen.tsx), the "New" note on Home and the header entry share:
+ * (components/ai/AskAiScreen.tsx), the "New" note in an open backup and the title bar entry share:
  * the words, when they show, and the state the main process reports.
  *
  * Mac and Windows releases carry the add-on (ai-addon.json, scripts/ai-addon-pin.mjs), so Install needs
@@ -113,7 +113,7 @@ export const AI_BUY_URL = 'https://www.openextract.app/ai/buy';
 // OpenExtract AI will be sold, and that theirs needs none of it.
 export const UNRESTRICTED_LINE = "Your copy is the friends-and-family edition: your questions are unlimited and you won't need a key.";
 export const UNRESTRICTED_STATUS = 'Unlimited questions: the friends-and-family edition';
-/** The same, shorter, after PRICE_LINE in the "New" note on Home. */
+/** The same, shorter, after PRICE_LINE in the "New" note in an open backup. */
 export const UNRESTRICTED_NOTE = 'Your copy is the friends-and-family edition, with no limit and no key.';
 
 /** "Claude", "Claude and ChatGPT", "Claude, ChatGPT and Claude Code". */
@@ -138,7 +138,7 @@ export function askAiShown(state: AskAiState | null | undefined): state is OnSta
   return !!state && state.enabled && state.available && state.apps.length > 0 && !state.hidden;
 }
 
-/** The one-time "New" note on Home: as the entry, until it's closed or Ask AI is opened. */
+/** The one-time "New" note in an open backup: as the entry, until it's closed or Ask AI is opened. */
 export function newNoteShown(state: AskAiState | null | undefined): boolean {
   return askAiShown(state) && !state.noteSeen;
 }

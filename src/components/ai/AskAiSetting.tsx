@@ -2,7 +2,7 @@ import { useAskAi } from '../../hooks/useAskAi';
 import { appNames, setAskAiHidden, settingShown } from '../../lib/askAi';
 
 /**
- * Settings' "Show Ask AI on the home screen": undoes "Don't show this again". Only in builds
+ * Settings' "Show Ask AI in an open backup": undoes "Don't show this again". Only in builds
  * that have Ask AI, on a computer with an AI app it can use; nothing anywhere else.
  */
 export default function AskAiSetting() {
@@ -18,7 +18,7 @@ export default function AskAiSetting() {
           checked={!state.hidden}
           onChange={e => setAskAiHidden(!e.target.checked)}
         />
-        <span className="text-sm text-text-primary">Show Ask AI on the home screen</span>
+        <span className="text-sm text-text-primary">Show Ask AI in an open backup</span>
       </label>
       <p className="text-xs text-text-tertiary mb-6 pl-[26px]">
         Lets {appNames(state.apps)} answer questions about your backups, with the OpenExtract AI add-on.
