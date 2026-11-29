@@ -4,7 +4,7 @@
 // checks the real wiring in a running app, including the engine behind `call`.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { check, launch, sleep } from '../harness.mjs';
+import { carriesAddon, check, launch, sleep } from '../harness.mjs';
 
 // Every function on window.openextract, by its path. scripts/e2e-coverage.test.mjs fails if
 // preload.ts exposes something not listed here.
@@ -27,7 +27,7 @@ export const BRIDGE = [
   'trashBackup',
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
-  // Ask AI (electron/askAi.ts): off in every build these suites run
+  // Ask AI (electron/askAi.ts): on only in a package that carries the add-on
   'askAi.state', 'askAi.status', 'askAi.install', 'askAi.connectClaude', 'askAi.connectChatGpt',
   'askAi.setHidden', 'askAi.noteSeen', 'askAi.onProgress', 'askAi.openFullDiskAccess',
 ];
@@ -164,21 +164,45 @@ export default {
       const answered = await app.api('support.answerBusiness', 'personal');
       check('onBusinessCard registers; support.answerBusiness goes through', unsubscribed === true && !answered.__missing && !answered.__error, { unsubscribed, answered });
 
-      // Ask AI: only in builds that carry the add-on (Mac and Windows releases) or name an index.json,
-      // and this isn't one (a development build or Pre-release check's package; the harness leaves
-      // the variables out). Every call answers that it's off; nothing is downloaded or opened.
+      // Ask AI: on only in a package that carries the add-on (resources/ai-addon: Mac and Windows
+      // releases and test builds). A development build has it off (the harness leaves out the
+      // variables that would turn it on), and so does any package without the add-on.
       const aiState = await app.api('askAi.state');
-      check('askAi.state: off in this build', JSON.stringify(aiState.value) === JSON.stringify({ enabled: false }), aiState);
-      const aiCalls = [];
-      for (const [fn, ...args] of [['askAi.status'], ['askAi.install'], ['askAi.connectClaude'], ['askAi.connectChatGpt', true], ['askAi.openFullDiskAccess']]) {
-        aiCalls.push([fn, (await app.api(fn, ...args)).value]);
+      if (carriesAddon(target)) {
+        // The calls that install the add-on (install, connectClaude, connectChatGpt with the
+        // person's OK) aren't made: they'd put it in this computer's own add-on folder and, for
+        // ChatGPT, change its settings file. scripts/ask-ai-ipc.test.mjs covers them.
+        check('askAi.state: on in this build, which carries the add-on', aiState.value?.enabled === true && Array.isArray(aiState.value.apps), aiState);
+        const status = (await app.api('askAi.status')).value;
+        check('askAi.status answers', typeof status?.ok === 'boolean', status);
+        const chatgpt = (await app.api('askAi.connectChatGpt', false)).value;
+        check("askAi.connectChatGpt changes nothing without the person's OK", chatgpt?.ok === false && chatgpt.error === 'Nothing was changed.', chatgpt);
+        const fda = (await app.api('askAi.openFullDiskAccess')).value;
+        const fdaOpened = await opened();
+        check('askAi.openFullDiskAccess opens only the Mac setting, on a Mac',
+          process.platform === 'darwin' ? fdaOpened.every(([kind, url]) => kind === 'external' && url.startsWith('x-apple.systempreferences:'))
+            : fda?.ok === false && fdaOpened.length === 0, { fda, fdaOpened });
+        await app.api('askAi.setHidden', true);
+        await app.api('askAi.noteSeen');
+        const after = (await app.api('askAi.state')).value;
+        const aiListens = await app.eval(() => typeof window.openextract.askAi.onProgress(() => {}) === 'function');
+        check('askAi.setHidden / noteSeen are kept, onProgress registers, nothing is opened',
+          after?.hidden === true && after?.noteSeen === true && aiListens && (await opened()).length === 0, { after, aiListens });
+        await app.api('askAi.setHidden', false);
+      } else {
+        check('askAi.state: off in this build', JSON.stringify(aiState.value) === JSON.stringify({ enabled: false }), aiState);
+        const aiCalls = [];
+        for (const [fn, ...args] of [['askAi.status'], ['askAi.install'], ['askAi.connectClaude'], ['askAi.connectChatGpt', true], ['askAi.openFullDiskAccess']]) {
+          aiCalls.push([fn, (await app.api(fn, ...args)).value]);
+        }
+        check("askAi: every action answers that it's off", aiCalls.every(([, v]) => v?.ok === false && /isn't part of this copy/.test(v.error ?? '')), aiCalls);
+        await app.api('askAi.setHidden', true);
+        await app.api('askAi.noteSeen');
+        const aiListens = await app.eval(() => typeof window.openextract.askAi.onProgress(() => {}) === 'function');
+        check('askAi.setHidden / noteSeen go through, onProgress registers, nothing is opened', aiListens && (await opened()).length === 0, aiListens);
       }
-      check("askAi: every action answers that it's off", aiCalls.every(([, v]) => v?.ok === false && /isn't part of this copy/.test(v.error ?? '')), aiCalls);
-      await app.api('askAi.setHidden', true);
-      await app.api('askAi.noteSeen');
-      const aiListens = await app.eval(() => typeof window.openextract.askAi.onProgress(() => {}) === 'function');
-      check('askAi.setHidden / noteSeen go through, onProgress registers, nothing is opened', aiListens && (await opened()).length === 0, aiListens);
-      check('no Ask AI on the screen', !(await app.text()).includes('Ask AI'));
+      // Ask AI is only ever inside an open backup, and none is open in this window.
+      check('no Ask AI before a backup is open', !(await app.text()).includes('Ask AI'));
 
       // Feedback: diagnostics and the saved email are local; sending is not exercised here
       // (it would reach openextract.app), see scripts/feedback.test.mjs.

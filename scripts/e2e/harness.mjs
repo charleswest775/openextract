@@ -71,6 +71,23 @@ function devElectron() {
  * otherwise the development build from this checkout, with the renderer from dist/ and the
  * engine from python/ (OPENEXTRACT_E2E=1, see electron/main.ts).
  */
+/**
+ * Whether the packaged app under test carries the OpenExtract AI add-on (resources/ai-addon/*.mcpb,
+ * beside the executable, or in Contents/Resources on a Mac), which turns Ask AI on. A development
+ * build never does here: launch() leaves out the variables that would.
+ */
+export function carriesAddon(target) {
+  if (!target.app) return false;
+  const resources = process.platform === 'darwin'
+    ? path.join(target.app, '..', '..', 'Resources')
+    : path.join(path.dirname(target.app), 'resources');
+  try {
+    return fs.readdirSync(path.join(resources, 'ai-addon')).some(f => f.endsWith('.mcpb'));
+  } catch {
+    return false;
+  }
+}
+
 export async function launch(target, { profile, extraArgs = [], env = {} } = {}) {
   const { _electron: electron } = require('playwright-core');
   const userData = profile ?? fs.mkdtempSync(path.join(os.tmpdir(), 'oe-e2e-profile-'));
