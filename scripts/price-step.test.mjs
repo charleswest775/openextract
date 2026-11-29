@@ -107,9 +107,10 @@ test('free comes first, then the ask, signed; $25 is picked and "Save without pa
   const page = html(s.probe.out);
   assert.match(page, /What's this worth to you\?/);
   assert.match(page, /OpenExtract is free, and this save is yours either way\./);
-  assert.match(page, /Apps like this cost \$30 to \$50\. I build and fix OpenExtract on my own time, and fewer than\s+1 in 100 people pay\. If it's getting you what you came for, please pay what it's worth\./);
+  assert.match(page, /Apps like this cost \$30 to \$50\. I build and fix OpenExtract on my own time\. If it's getting\s+you what you came for, pay what it was worth to you, and help me prove there's a better way to make software\./);
+  assert.doesNotMatch(page, /fewer than|only if you can/);
   assert.match(page, /— Charles/);
-  assert.ok(page.indexOf('yours either way') < page.indexOf('please pay'), 'free before the ask');
+  assert.ok(page.indexOf('yours either way') < page.indexOf('pay what it was worth'), 'free before the ask');
   assert.ok(button(s.probe.out, 'Pay $25 and save'), 'the suggested amount is picked when it opens');
   const free = button(s.probe.out, 'Save without paying');
   assert.match(free.props.className, /hearth-ghost-btn/, 'saving free is a real button, not a hidden link');

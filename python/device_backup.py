@@ -298,17 +298,26 @@ async def _new_pair_request(lockdown) -> dict:
 
 class _BackupPasscodeWatcher(logging.Handler):
     """
-    Calls on_prompt when the iPhone asks for its passcode to allow the backup. pymobiledevice3
-    only logs that notification (NP_LOCAL_AUTH_PRESENTED), so we listen for its log line and the
-    app can say why the backup is waiting.
+    Calls on_prompt when the iPhone asks for its passcode to allow the backup, and on_dismissed
+    when that prompt closes. pymobiledevice3 only logs those notifications
+    (NP_LOCAL_AUTH_PRESENTED as a warning, NP_LOCAL_AUTH_DISMISSED as info), so we listen for its
+    log lines and the app can say why the backup is waiting, and then that the iPhone has the
+    passcode and is getting ready: after the passcode the iPhone can take 10 to 30 seconds or more
+    before it sends the first file, and without this the screen kept asking for the passcode.
     """
 
-    def __init__(self, on_prompt: Callable[[], None]):
-        super().__init__(logging.WARNING)
+    def __init__(self, on_prompt: Callable[[], None], on_dismissed: Callable[[], None] = lambda: None):
+        super().__init__(logging.INFO)
         self._on_prompt = on_prompt
+        self._on_dismissed = on_dismissed
 
     def emit(self, record: logging.LogRecord) -> None:
-        if "passcode" in record.getMessage():
+        message = record.getMessage().lower()
+        if "passcode" not in message:
+            return
+        if "dismissed" in message:
+            self._on_dismissed()
+        elif record.levelno >= logging.WARNING:
             self._on_prompt()
 
 
@@ -1007,6 +1016,8 @@ class DeviceBackupManager:
         # or "passcode" once it has asked for it.
         transferring = False
         passcode_asked = False
+        # The passcode prompt closed (entered): the iPhone is getting ready to send files.
+        passcode_entered = False
         # Bytes in use on the iPhone, so a disk-full error can say how much room
         # the backup needs.  0 when the device didn't report it.
         phone_used_bytes = 0
@@ -1051,7 +1062,7 @@ class DeviceBackupManager:
                 return
             transferring = transferring or device_pct > 0
             if not transferring:
-                phase = "passcode" if passcode_asked else "waiting"
+                phase = "preparing" if passcode_entered else "passcode" if passcode_asked else "waiting"
             elif device_pct >= 100:
                 phase = "finalizing"  # the device is moving the received files into place
             else:
@@ -1129,13 +1140,27 @@ class DeviceBackupManager:
                 if not transferring:
                     _tracked_notify("passcode", last_pct[0], 0, 0)
 
+            def _on_passcode_dismissed() -> None:
+                nonlocal passcode_entered
+                if not passcode_asked:
+                    return
+                _dev_log("the iPhone's passcode prompt closed; it's getting the backup ready")
+                passcode_entered = True
+                if not transferring:
+                    _tracked_notify("preparing", last_pct[0], 0, 0)
+
             # Marks the folder (pymobiledevice3 writes to <backup_root>/<udid>) as holding a
             # backup that started, until the iPhone reports success (backup_status.py).
             attempt = backup_attempt[0] = backup_status.BackupTry(
                 os.path.join(backup_root, lockdown.udid or udid), log=_dev_log).start()
             mb2_logger = logging.getLogger("pymobiledevice3.services.mobilebackup2")
-            passcode_watcher = _BackupPasscodeWatcher(_on_passcode_prompt)
+            passcode_watcher = _BackupPasscodeWatcher(_on_passcode_prompt, _on_passcode_dismissed)
             mb2_logger.addHandler(passcode_watcher)
+            # The prompt closing is logged at info, below the usual warning level. Nothing in the
+            # engine configures logging, so Python's last-resort handler still prints warnings only.
+            mb2_level = mb2_logger.level
+            if mb2_logger.getEffectiveLevel() > logging.INFO:
+                mb2_logger.setLevel(logging.INFO)
             bytes_reporter = asyncio.create_task(_report_bytes())
             # pymobiledevice3 reports each file the iPhone couldn't send (the reason for
             # MBErrorDomain/104) only as a warning, which nothing showed: log them.
@@ -1160,6 +1185,7 @@ class DeviceBackupManager:
                 finally:
                     bytes_reporter.cancel()
                     mb2_logger.removeHandler(passcode_watcher)
+                    mb2_logger.setLevel(mb2_level)
                     for w in backup_warnings[:_MAX_LOGGED_WARNINGS]:
                         _dev_log(f"during the backup: {w.category.__name__}: {w.message}")
                     if len(backup_warnings) > _MAX_LOGGED_WARNINGS:

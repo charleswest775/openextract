@@ -1080,7 +1080,8 @@ class SidecarServer:
                                              also sent once a second while it grows) } }
 
         Phases: "negotiating" → "waiting" (for the iPhone; still 0%) → "passcode"
-        (if it asks for its passcode to allow the backup) → "backing_up" → "finalizing"
+        (if it asks for its passcode to allow the backup) → "preparing" (the prompt closed; the
+        iPhone gets ready, often 10 to 30 seconds) → "backing_up" → "finalizing"
 
         Returns on completion: { "success": true, "backup_path": "...",
                                  "earlier_backup": "..." (if the folder already held one; it's kept) }

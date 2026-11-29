@@ -12,9 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Telling Charles about a problem, or saying thanks, is now personal and easy to read: the form names Charles, explains in everyday words what Charles will see (your computer, the backup you had open, what went wrong, what was slow, what worked), lets you leave out any part, and shows the exact text under "See exactly what will be sent". A report can include what you did just before the problem, as a day-by-day list you can take lines out of (included to start with). A thank-you can include a summary of what you used OpenExtract for (left out to start with)
 - If OpenExtract, its window or the part that reads backups stopped unexpectedly, the next start says sorry and offers to tell Charles. A screen that crashes now says what happened, that the backup is fine, and offers Start over or Tell Charles instead of a blank window
 - Feedback reports now say how much memory and free space the computer has, whether the backup is on this computer's drive, another drive or a synced folder, which parts of the app were slow, and errors in the app itself, not only in the part that reads backups. Those errors are kept across a restart, so a report sent after a crash includes them
+- Back up my iPhone: while files copy, a short story from the developer, Charles, fills the screen as a series of big one-line statements: who makes OpenExtract (a person, not a company), no account, tracking, paywalls or hidden fees, how your backup stays on your computer, what you can save when it finishes, what people have written to him after 18,000 downloads, and why what's free stays free. The slides change on their own and start again for as long as the backup runs; the pause button stops them and Hide folds them away. While the backup runs, the device, folder and encryption steps fold into one line above it. It starts only once files are copying, and nothing in it takes a payment, stores anything or sends anything
 
 ### Fixed
 - Feedback reports: a crash code on Windows (such as 3221225477) is no longer replaced with "<phone>" as if it were a phone number
+
+### Changed
+- Back up my iPhone: after you enter your passcode on the iPhone, the screen now says "Passcode entered. Your iPhone is getting ready..." while the iPhone prepares, which often takes 10 to 30 seconds. Before, it kept asking for the passcode until the first file arrived, so it looked stuck. Until files start copying, a clock shows how long the current step has taken
+- The note after a save and the "What's this worth to you?" step now ask you to pay what it was worth to you, and help prove there's a better way to make software
 
 ## [0.22.0] - 2026-11-28
 

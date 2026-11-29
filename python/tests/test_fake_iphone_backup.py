@@ -653,13 +653,29 @@ def test_long_wait_for_the_passcode(out):
     run = run_backup(FakeIPhone(plan), out)
 
     assert run.error is None
-    assert run.phases == ["negotiating", "waiting", "passcode", "backing_up", "finalizing"]
+    assert run.phases == ["negotiating", "waiting", "passcode", "preparing", "backing_up", "finalizing"]
     asked = next(p["t"] for p in run.progress if p["phase"] == "passcode")
     copying = next(p["t"] for p in run.progress if p["phase"] == "backing_up")
     assert copying - asked >= wait * 0.9
     # Nothing to report while it waits: the bar stays at 0 and no bytes move.
     waiting = [p for p in run.progress if asked <= p["t"] < copying]
     assert all(p["percent"] == 0 and p["bytes_done"] == 0 for p in waiting)
+
+
+def test_iphone_gets_ready_after_the_passcode(out):
+    # After the passcode the iPhone can take 10 to 30 seconds before the first file. The screen
+    # says it's getting ready from the moment the prompt closes, not "enter your passcode".
+    ready = 1.0
+    plan = [{"op": "Notify", "name": plans.LOCAL_AUTH_PRESENTED}, {"op": "Sleep", "seconds": 0.2},
+            {"op": "Notify", "name": plans.LOCAL_AUTH_DISMISSED}, {"op": "Sleep", "seconds": ready}] + plans.synthetic_backup()
+    run = run_backup(FakeIPhone(plan), out)
+
+    assert run.error is None
+    assert run.phases == ["negotiating", "waiting", "passcode", "preparing", "backing_up", "finalizing"]
+    entered = next(p["t"] for p in run.progress if p["phase"] == "preparing")
+    copying = next(p["t"] for p in run.progress if p["phase"] == "backing_up")
+    assert copying - entered >= ready * 0.9
+    run.assert_progress_never_goes_back()
 
 
 def test_passcode_never_entered(out):
