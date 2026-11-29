@@ -227,5 +227,54 @@ class TestMessagesSaveOfOnePart(unittest.TestCase):
         self.assertEqual(os.path.basename(pdf["files"][0]), "all_conversations 2022-2023.html")
 
 
+
+class LossyDateFilter(FakeMessages):
+    """A date filter that loses messages, as ios-backup-core's did on an sms.db
+    mixing seconds and nanosecond dates (feedback#221): any date-filtered read
+    finds nothing; reading the whole chat finds everything."""
+
+    def get_messages(self, backup, chat_id, contacts, offset=0, limit=100, date_from=None, date_to=None):
+        self.asked.append((date_from, date_to))
+        if date_from or date_to:
+            return {"messages": [], "total": 0}
+        return {"messages": self._messages[offset:offset + limit], "total": len(self._messages)}
+
+
+class TestAPartThatComesUpShort(unittest.TestCase):
+    """A file of a split save that reads fewer messages than the plan counted
+    reads the whole chat again, as the plan did, instead of saving an empty PDF."""
+
+    def setUp(self):
+        self.ext = LossyDateFilter([
+            _msg(1, "2022-06-01T12:00:00+00:00"),
+            _msg(2, "2022-09-01T12:00:00+00:00"),
+            _msg(3, "2023-07-04T18:00:00+00:00"),
+        ])
+        self.out = tempfile.mkdtemp()
+
+    def test_one_chat_part_reads_the_whole_chat(self):
+        part = {"from": "2022-01", "to": "2022-12", "label": "2022", "undated": False, "messages": 2}
+        result = self.ext.export_conversation(None, 7, {}, "txt", self.out, display_name="Alice", part=part)
+        self.assertEqual(result["message_count"], 2)  # 2022 only, not 2023
+        self.assertEqual(self.ext.asked[-1], (None, None))
+
+    def test_merged_part_reads_the_whole_chats(self):
+        part = {"from": "2023-01", "to": "2023-12", "label": "2023", "undated": False, "messages": 1}
+        result = self.ext.export_conversations(None, [7], {7: "Alice"}, {}, "txt", self.out, mode="merged",
+                                               part=part)
+        self.assertEqual(result["message_count"], 1)
+
+    def test_a_part_that_reads_what_was_planned_isnt_read_twice(self):
+        ext = FakeMessages(self.ext._messages)
+        part = {"from": "2022-01", "to": "2022-12", "label": "2022", "undated": False, "messages": 2}
+        ext.export_conversation(None, 7, {}, "txt", self.out, display_name="Alice", part=part)
+        self.assertEqual(len(ext.asked), 1)
+
+    def test_a_part_without_a_planned_count_trusts_the_filter(self):
+        part = {"from": "2022-01", "to": "2022-12", "label": "2022", "undated": False}
+        result = self.ext.export_conversation(None, 7, {}, "txt", self.out, display_name="Alice", part=part)
+        self.assertEqual(result["message_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

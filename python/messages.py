@@ -666,6 +666,11 @@ class MessageExtractor:
         all_messages = self._collect_messages_for_chat(
             backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress
         )
+        if self._part_came_up_short(part, len(all_messages), "messages"):
+            all_messages = self._collect_messages_for_chat(
+                backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress,
+                window=False,
+            )
 
         if fmt == "txt":
             return self._export_txt(all_messages, chat_id, output_dir, display_name)
@@ -958,11 +963,14 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                 **({"failed_files": failed_files} if fmt == "html" else {})}
 
     def _collect_messages_for_chat(self, backup, chat_id, contacts,
-                                   date_from=None, date_to=None, query=None, part=None, progress=None):
+                                   date_from=None, date_to=None, query=None, part=None, progress=None,
+                                   window=True):
         """Collect all messages for a single chat (with optional filters).
-        ``part`` keeps one file's months of a PDF save split by year."""
+        ``part`` keeps one file's months of a PDF save split by year; with
+        ``window`` the engine is asked for just those months' dates (quicker),
+        otherwise the whole chat is read and the part's months kept here."""
         progress = progress or ChatSaveProgress()
-        if part and not date_from and not date_to:
+        if part and window and not date_from and not date_to:
             date_from, date_to = pdf_parts.query_window(part, self.local_tz)
         all_messages = []
         offset = 0
@@ -994,6 +1002,20 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
             all_messages = [m for m in all_messages
                             if pdf_parts.in_part(self._local_datetime(m.get("date")), part)]
         return self._sort_messages_chronologically(all_messages)
+
+    @staticmethod
+    def _part_came_up_short(part: Optional[dict], got: int, what: str) -> bool:
+        """Whether one file of a split PDF save read fewer messages than the plan
+        counted for it. The plan reads the whole chat and the file reads only its
+        months' dates, so this means the date filter lost messages (feedback#221:
+        a filter in the wrong time unit left five of seven files empty). The
+        caller then reads the whole chat again, as the plan did."""
+        planned = (part or {}).get("messages")
+        if not isinstance(planned, int) or got >= planned:
+            return False
+        print(f"[pdf-parts] {what} part {part.get('label')!r} read {got} of {planned} planned messages;"
+              " reading the whole chat instead", file=sys.stderr, flush=True)
+        return True
 
     # ── Planning a PDF save ──────────────────────────────────────────────────
 
@@ -1027,16 +1049,23 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                        fmt, output_dir, date_from=None, date_to=None, query=None, part=None, progress=None):
         """Merge messages from multiple conversations into one file, sorted by timestamp."""
         progress = progress or ChatSaveProgress()
-        all_messages = []
-        for index, chat_id in enumerate(chat_ids):
-            progress.start_chat(index)
-            msgs = self._collect_messages_for_chat(
-                backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress
-            )
-            conv_name = conversation_names.get(chat_id, f"Chat {chat_id}")
-            for msg in msgs:
-                msg["_conversation"] = conv_name
-            all_messages.extend(msgs)
+        def collect(window):
+            collected = []
+            for index, chat_id in enumerate(chat_ids):
+                progress.start_chat(index)
+                msgs = self._collect_messages_for_chat(
+                    backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress,
+                    window=window,
+                )
+                conv_name = conversation_names.get(chat_id, f"Chat {chat_id}")
+                for msg in msgs:
+                    msg["_conversation"] = conv_name
+                collected.extend(msgs)
+            return collected
+
+        all_messages = collect(window=True)
+        if self._part_came_up_short(part, len(all_messages), "merged messages"):
+            all_messages = collect(window=False)
 
         all_messages.sort(key=lambda m: m.get("date") or "")
         progress.one_file()

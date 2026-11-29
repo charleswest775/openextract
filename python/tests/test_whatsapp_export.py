@@ -560,6 +560,22 @@ class TestSplitPdf(WhatsAppExportCase):
                                               self.out, mode="merged", part=part)
         self.assertEqual(result["message_count"], 3)
         self.assertEqual([os.path.basename(f) for f in result["files"]], ["all_whatsapp_chats 2023.html"])
+    def test_a_part_that_comes_up_short_reads_the_whole_chat(self):
+        """feedback#221: a date filter that loses messages mustn't leave a part empty."""
+        fake = self.source({1: self.CHAT, 2: self.CHAT[:1]})
+        real = fake.get_messages
+
+        def lossy(backup, chat_id, contacts, offset=0, limit=100, date_from=None, date_to=None):
+            if date_from or date_to:
+                return {"messages": [], "total": 0, "offset": offset, "limit": limit, "next_offset": offset}
+            return real(backup, chat_id, contacts, offset, limit)
+        fake.get_messages = lossy
+        part = {"from": "2023-01", "to": "2023-12", "label": "2023", "undated": False, "messages": 2}
+        self.assertEqual(self.export("txt", part=part)["message_count"], 2)
+        merged = self.wa.export_conversations(self.backup, [1, 2], {1: "Riley", 2: "Sam"}, {}, "txt",
+                                              self.out, mode="merged", part={**part, "messages": 3})
+        self.assertEqual(merged["message_count"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
