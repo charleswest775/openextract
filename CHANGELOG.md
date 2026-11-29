@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - Feedback reports: a crash code on Windows (such as 3221225477) is no longer replaced with "<phone>" as if it were a phone number
+- Messages: a long conversation saved as a PDF, split into several files by year, could come out with most files empty and the rest holding only a small part of the conversation. Messages from an iPhone that has kept them since before iOS 11 can store their dates two different ways, and reading one year at a time only found the older kind. Every file now holds all of its months' messages, and if a file ever reads fewer messages than the save counted for it, OpenExtract reads the whole conversation again instead of saving a short file. The same goes for date ranges and search within a date range. WhatsApp PDF saves have the same safety check
 
 ### Changed
 - Back up my iPhone: while the iPhone gets ready after the passcode, a checklist ticks off what it has asked the computer for (an earlier backup, the free space, the backup folder), then shows it gathering its files, with a bar that slides across and a line that changes every few seconds. After a minute it says a long wait is normal on a full iPhone and that it hasn't stopped. It never shows a percentage or a time left there, because the iPhone doesn't report how far along it is

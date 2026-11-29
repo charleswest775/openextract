@@ -584,10 +584,11 @@ class _WhatsAppExport(MessageExtractor):
         return [(filename, SHARED_DOMAIN)] if filename else []
 
     def _collect_messages_for_chat(self, backup, chat_id, contacts, date_from=None, date_to=None, query=None,
-                                   part=None, progress=None):
+                                   part=None, progress=None, window=True):
         """Every message in a chat, in arrival order. Raises _StoreProblem when the store can't be read.
-        ``part`` keeps one file's months of a PDF save split by year (pdf_parts.py)."""
-        if part and not date_from and not date_to:
+        ``part`` keeps one file's months of a PDF save split by year (pdf_parts.py); ``window`` as
+        in MessageExtractor._collect_messages_for_chat."""
+        if part and window and not date_from and not date_to:
             date_from, date_to = pdf_parts.query_window(part, self.local_tz)
         progress = progress or ChatSaveProgress()
         pages, offset = [], 0
@@ -657,6 +658,9 @@ class _WhatsAppExport(MessageExtractor):
         try:
             messages = self._collect_messages_for_chat(backup, chat_id, contacts, date_from, date_to, query,
                                                        part=part, progress=progress)
+            if self._part_came_up_short(part, len(messages), "WhatsApp"):
+                messages = self._collect_messages_for_chat(backup, chat_id, contacts, date_from, date_to, query,
+                                                           part=part, progress=progress, window=False)
         except _StoreProblem as e:
             return e.result
         os.makedirs(output_dir, exist_ok=True)
@@ -720,14 +724,20 @@ class _WhatsAppExport(MessageExtractor):
     def _export_merged(self, backup, chat_ids, conversation_names, contacts, fmt, output_dir,
                        date_from=None, date_to=None, query=None, part=None, progress=None):
         progress = progress or ChatSaveProgress()
-        chats = []
-        try:
+        def collect(window):
+            chats = []
             for index, chat_id in enumerate(chat_ids):
                 progress.start_chat(index)
                 msgs = self._collect_messages_for_chat(backup, chat_id, contacts, date_from, date_to, query,
-                                                       part=part, progress=progress)
+                                                       part=part, progress=progress, window=window)
                 name = conversation_names.get(chat_id) or f"WhatsApp chat {chat_id}"
                 chats.append([{**m, "_conversation": name} for m in msgs])
+            return chats
+
+        try:
+            chats = collect(window=True)
+            if self._part_came_up_short(part, sum(len(c) for c in chats), "merged WhatsApp"):
+                chats = collect(window=False)
         except _StoreProblem as e:
             return e.result
         # Interleave the chats by date, but never reorder one chat: a merge
