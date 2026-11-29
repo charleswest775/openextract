@@ -80,7 +80,7 @@
   }
   var ASK = { label: 'Then one ask', kind: 'card', thumb: H_ + 'pay-ask-680.webp', img: H_ + 'pay-ask-680.webp',
     title: 'Then the app asks, once',
-    cap: 'Only after your file is saved. If it helped, pay what it’s worth to you, but only if you can. If you can’t pay, say thank you instead. Close it, and it won’t ask again until you next open the app.',
+    cap: 'Only after your file is saved. If it helped, pay what it was worth to you, and help me prove there’s a better way to make software. If you can’t pay, say thank you instead. Close it, and it won’t ask again until you next open the app.',
     alt: 'The card after saving: Your messages are saved. Hi, I’m Charles. OpenExtract is free for everyone, no strings. If getting your messages off your iPhone helped, pay what it’s worth to you, but only if you can. If you can’t pay, say thank you instead. Buttons: Say thanks, Pay $5.' };
   var FLOWS = {
     messages: [

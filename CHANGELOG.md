@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - Feedback reports: a crash code on Windows (such as 3221225477) is no longer replaced with "<phone>" as if it were a phone number
+- Back up my iPhone: while files copy, a short story from the developer, Charles, fills the screen as a series of big one-line statements: who makes OpenExtract (a person, not a company), no account, tracking, paywalls or hidden fees, how your backup stays on your computer, what you can save when it finishes, what people have written to him after 18,000 downloads, and why what's free stays free. The slides change on their own and start again for as long as the backup runs; the pause button stops them and Hide folds them away. While the backup runs, the device, folder and encryption steps fold into one line above it. It starts only once files are copying, and nothing in it takes a payment, stores anything or sends anything
+
+### Changed
+- Back up my iPhone: after you enter your passcode on the iPhone, the screen now says "Passcode entered. Your iPhone is getting ready..." while the iPhone prepares, which often takes 10 to 30 seconds. Before, it kept asking for the passcode until the first file arrived, so it looked stuck. Until files start copying, a clock shows how long the current step has taken
+- The note after a save and the "What's this worth to you?" step now ask you to pay what it was worth to you, and help prove there's a better way to make software
 
 ## [0.22.0] - 2026-11-28
 

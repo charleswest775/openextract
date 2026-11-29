@@ -3,13 +3,16 @@ import { saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
 import { canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon, DownloadIcon } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
+import BackupStory from './BackupStory';
 
 // backup.pair_device: 'locked' also covers the iPhone asking for its passcode after Trust.
 // 'not_answering' comes with a message: the iPhone stopped answering partway.
 type PairState = 'trusted' | 'waiting' | 'locked' | 'denied' | 'not_answering';
 
 interface BackupProgress {
-  phase: 'negotiating' | 'waiting' | 'passcode' | 'backing_up' | 'finalizing';
+  // 'preparing': the passcode prompt closed and the iPhone is getting ready, which can take 10 to
+  // 30 seconds or more before the first file arrives (python/device_backup.py).
+  phase: 'negotiating' | 'waiting' | 'passcode' | 'preparing' | 'backing_up' | 'finalizing';
   percent: number;
   files_done: number;
   files_total: number;
@@ -117,9 +120,25 @@ const PHASE_LABELS: Record<BackupProgress['phase'], string> = {
   negotiating: 'Connecting to your iPhone...',
   waiting: 'Waiting for your iPhone...',
   passcode: 'Enter your passcode on your iPhone to start the backup',
+  preparing: 'Passcode entered. Your iPhone is getting ready...',
   backing_up: 'Backing up files...',
   finalizing: 'Finishing the backup...',
 };
+
+// Before any file arrives the bar can't move, so these say what's happening, with a clock.
+const BEFORE_COPYING: BackupProgress['phase'][] = ['negotiating', 'waiting', 'passcode', 'preparing'];
+
+function phaseHint(phase: BackupProgress['phase']): string {
+  if (phase === 'waiting') return 'If your iPhone asks for its passcode, enter it there. The backup starts once you do.';
+  if (phase === 'passcode') return 'The backup starts once you enter it. Your iPhone then takes a little while to get ready.';
+  if (phase === 'preparing') return 'Your iPhone is getting ready to send its files. This often takes 10 to 30 seconds, sometimes longer. Keep it connected and unlocked.';
+  return 'Keep your device connected and unlocked.';
+}
+
+function formatClock(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
 
 interface Props {
   onBack: () => void;
@@ -158,6 +177,21 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
   const [backedUpUdid, setBackedUpUdid] = useState('');
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
+
+  // How long the backup has been in its current step before files copy, so a wait never looks frozen.
+  const phase = progress?.phase;
+  const waitingStep = status === 'running' && !!phase && BEFORE_COPYING.includes(phase);
+  const [stepStart, setStepStart] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setStepStart(Date.now());
+    setNow(Date.now());
+  }, [phase]);
+  useEffect(() => {
+    if (!waitingStep) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [waitingStep]);
 
   const loadDevices = useCallback(async () => {
     setLoadingDevices(true);
@@ -330,7 +364,8 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
       </div>
 
       <div className="flex-1 overflow-y-auto px-7 py-6">
-        <div className="max-w-xl">
+        <div className={status === 'running' ? 'max-w-[980px]' : 'max-w-xl'}>
+          {(status as BackupStatus) !== 'running' && (<>
           {/* Step 1: Device selection */}
           <section className="mb-6">
             <div className="flex items-center justify-between mb-2">
@@ -486,6 +521,27 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
               </div>
             )}
           </section>
+          </>)}
+
+          {/* While it runs, the three steps fold into one line */}
+          {status === 'running' && selectedDevice && (
+            <div className="mb-3 flex items-center gap-x-5 gap-y-1 flex-wrap text-sm text-text-secondary" data-backup-summary>
+              <span className="flex items-center gap-1.5">
+                <PhoneIcon size={16} className="text-accent" />
+                <span className="text-text-primary">{selectedDevice.name}</span>
+              </span>
+              <span className="flex items-center gap-1.5 min-w-0">
+                <FolderIcon size={16} className="text-text-tertiary" />
+                <span className="truncate" data-backup-dest>{outputDir}</span>
+              </span>
+              {(useEncryption || existingPassword) && (
+                <span className="flex items-center gap-1.5">
+                  <LockIcon size={16} className="text-text-tertiary" />
+                  Encrypted
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Progress */}
           {status === 'running' && progress && (
@@ -501,17 +557,23 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
                     <p className="text-xs text-gray-500">{progress.files_done.toLocaleString()} / {progress.files_total.toLocaleString()} files</p>
                   )}
                 </div>
-                <span className="text-sm font-medium text-accent">{progress.percent}%</span>
+                {waitingStep
+                  ? <span className="text-sm tabular-nums text-text-tertiary" data-step-clock>{formatClock(now - stepStart)}</span>
+                  : <span className="text-sm font-medium text-accent">{progress.percent}%</span>}
               </div>
               <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                <div className="h-full bg-accent rounded-full transition-all duration-500" style={{ width: `${Math.max(2, progress.percent)}%` }} />
+                <div
+                  className={`h-full bg-accent rounded-full transition-all duration-500 ${waitingStep ? 'animate-pulse' : ''}`}
+                  style={{ width: `${Math.max(2, progress.percent)}%` }}
+                />
               </div>
-              <p className="text-xs text-text-tertiary mt-2">
-                {progress.phase === 'waiting'
-                  ? 'If your iPhone asks for its passcode, enter it there. The backup starts once you do.'
-                  : 'Keep your device connected and unlocked.'}
-              </p>
+              <p className="text-xs text-text-tertiary mt-2">{phaseHint(progress.phase)}</p>
             </div>
+          )}
+
+          {/* Charles's story while the backup copies (not while the iPhone waits for its passcode) */}
+          {status === 'running' && (progress?.phase === 'backing_up' || progress?.phase === 'finalizing') && (
+            <BackupStory />
           )}
 
           {/* Success */}
@@ -564,11 +626,6 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
                 className="px-5 py-2.5 bg-accent text-white rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
               >
                 Start Backup
-              </button>
-            )}
-            {status === 'running' && (
-              <button disabled className="px-5 py-2.5 bg-accent text-white rounded-lg text-sm font-medium opacity-60 cursor-not-allowed">
-                Backing up...
               </button>
             )}
             {status === 'success' && earlierBackup && backupPath && (

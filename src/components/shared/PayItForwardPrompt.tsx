@@ -109,10 +109,11 @@ export default function PayItForwardPrompt() {
   const what = request.mode === 'header'
     ? 'If it got your photos, messages or contacts off your iPhone'
     : `If getting your ${noun} off your iPhone helped`;
-  // Free first, then the ask: pay what it's worth, only if you can; if you can't, say thanks.
+  // Free first, then the ask: pay what it was worth, and help prove there's a better way to make
+  // software (Charles, 2026-11-29: no "only if you can"); if you can't, say thanks.
   // Once a thank-you went out, the card doesn't ask for another one.
   const canThank = !status.thanksSent;
-  const ask = `${what}, pay what it's worth to you, but only if you can. `
+  const ask = `${what}, pay what it was worth to you, and help me prove there's a better way to make software. `
     + (canThank ? "If you can't pay, say thank you instead." : "If you can't, it's yours.");
 
   return (

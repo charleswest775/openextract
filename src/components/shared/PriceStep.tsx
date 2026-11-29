@@ -12,8 +12,8 @@ import type { FeedbackArea } from '../../lib/feedback';
  * the thank-you note. "Already paid?" ends the asks for good, on trust, as on the card.
  *
  * "Apps like this cost $30 to $50" is from the site's iMazing alternatives page (iBackup
- * Viewer Pro $29.95 once, iMazing $49.99 a year); "fewer than 1 in 100 people pay" is
- * Charles's figure (2026-11). The Pay button isn't focused when the step opens, so Enter
+ * Viewer Pro $29.95 once, iMazing $49.99 a year). It never says how few people pay (that makes
+ * not paying the norm) or "only if you can" (Charles, 2026-11-28 and 11-29). The Pay button isn't focused when the step opens, so Enter
  * pressed out of habit from the format step doesn't open a payment page.
  */
 export default function PriceStep({ onContinue, onBack, thanksSent = false, area = 'export' }: {
@@ -54,8 +54,8 @@ export default function PriceStep({ onContinue, onBack, thanksSent = false, area
       <div className="space-y-2 text-sm text-text-secondary leading-relaxed">
         <p>OpenExtract is free, and this save is yours either way.</p>
         <p>
-          Apps like this cost $30 to $50. I build and fix OpenExtract on my own time, and fewer than
-          1 in 100 people pay. If it's getting you what you came for, please pay what it's worth.
+          Apps like this cost $30 to $50. I build and fix OpenExtract on my own time. If it's getting
+          you what you came for, pay what it was worth to you, and help me prove there's a better way to make software.
           <span className="text-text-primary whitespace-nowrap"> — Charles</span>
         </p>
       </div>

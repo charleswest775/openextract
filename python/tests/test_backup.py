@@ -1088,6 +1088,44 @@ class TestStartBackup(unittest.TestCase):
             ("waiting", 0), ("passcode", 0), ("passcode", 0), ("backing_up", 3), ("finalizing", 100),
         ])
 
+    def test_passcode_entered_says_the_iphone_is_getting_ready(self):
+        """The prompt closing moves to "preparing" until data flows, so the screen stops asking for it."""
+        import logging
+        mb2_logger = logging.getLogger("pymobiledevice3.services.mobilebackup2")
+        level_before = mb2_logger.level
+        mb2 = self._make_mb2_mock()
+
+        async def _backup(**kwargs):
+            mb2_logger.warning("Please enter the device passcode to continue the backup")
+            mb2_logger.info("Device passcode prompt dismissed")  # pymobiledevice3 logs this at info
+            kwargs["progress_callback"](0.0)  # the iPhone getting ready reports 0%
+            kwargs["progress_callback"](4.0)
+
+        mb2.backup.side_effect = _backup
+        self._run_backup_with(mb2)
+        steps = [p[:2] for p in self.progress_calls]
+        self.assertEqual(steps[-5:], [
+            ("passcode", 0), ("preparing", 0), ("preparing", 0), ("backing_up", 4), ("finalizing", 100),
+        ])
+        self.assertFalse(mb2_logger.handlers)
+        self.assertEqual(mb2_logger.level, level_before)  # put back for the rest of the engine
+
+    def test_prompt_closing_without_a_prompt_is_ignored(self):
+        """Only a passcode prompt that was shown can be entered; a stray "dismissed" changes nothing."""
+        import logging
+        mb2 = self._make_mb2_mock()
+
+        async def _backup(**kwargs):
+            logging.getLogger("pymobiledevice3.services.mobilebackup2").info("Device passcode prompt dismissed")
+            kwargs["progress_callback"](0.0)
+            kwargs["progress_callback"](2.0)
+
+        mb2.backup.side_effect = _backup
+        self._run_backup_with(mb2)
+        phases = [p[0] for p in self.progress_calls]
+        self.assertNotIn("preparing", phases)
+        self.assertIn("waiting", phases)
+
     def test_device_service_gone_raises_device_service_required(self):
         """Apple's service stopping between the device list and Start Backup is the same setup step."""
         no_service = _stub.exceptions.ConnectionFailedToUsbmuxdError()
