@@ -1,13 +1,16 @@
 // Tests for who a phone number or email belongs to (src/lib/people.ts): the
 // person picker on the Timeline, People and Year views, and how numbers are shown;
-// and for People's list of who you were in touch with (src/components/people/gather.ts).
+// for People's list of who you were in touch with (src/components/people/gather.ts);
+// and for the People tile's number on a backup's home page (src/components/explore/BackupHome.tsx).
 // Rows are shaped like the engine's records once the app has normalised them:
 // conversations (chat_identifier, display_name), calls (address, contact_name),
 // voicemail (phone_number, contact_name), and list_contacts cards (phones, emails).
 // Run with: node --test scripts/people.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadTs } from './test-helpers/load-ts.mjs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { fakeBridge, loadTs } from './test-helpers/load-ts.mjs';
 
 const {
   normPhone, identifiersMatch, buildIdentifierGroupMap, getContactGroup,
@@ -540,4 +543,52 @@ test("a WhatsApp chat's address is never compared as a phone number", () => {
   }
   assert.ok(matches('book', club.name, ...club.numbers, ...club.ids));
   assert.equal(people.find(p => p.ids.has(idKey('+15246125486'))).name, 'Pat');
+});
+
+// ── The People tile on a backup's home page (BackupHome.tsx) ─────────────────
+
+test("the People tile shows no number until everyone is read, then the final one, never one it takes back", () => {
+  const { peopleTileCount } = loadTs('src/components/explore/BackupHome.tsx');
+  const ALL = ['message', 'whatsapp', 'call', 'photo', 'voicemail', 'note', 'browser'];
+  const card = { id: 1, display_name: 'Riley Okafor', phones: ['+1 503 555 0142', '+44 7700 900999'], emails: [] };
+  const riley = sms('Riley Okafor', '+15035550142', 8, { chatId: 7 });
+  // Riley's other number, only on WhatsApp: just their card says it's theirs
+  const rileyUk = wa('Riley O', '+447700900999', 9, { chatId: 12 });
+  const sam = call('Sam Achebe', '+15035550177', 6);
+  const index = (entries, addressBook, loading) => ({ entries, addressBook, loadingTypes: new Set(loading) });
+
+  // Just opened: nothing read
+  assert.equal(peopleTileCount(index([], null, ALL)), undefined);
+  // Everything but the address book: counted now, it would be 3, with Riley twice
+  assert.equal(gatherPeople([riley, rileyUk, sam]).length, 3);
+  assert.equal(peopleTileCount(index([riley, rileyUk, sam], null, ['photo', 'note'])), undefined);
+  // The address book, with texts still coming: a later text can join two people too
+  assert.equal(peopleTileCount(index([rileyUk, sam], [card], ['message'])), undefined);
+  // Everyone read: the final number, 2, is the first one shown. Photos, notes and web history don't hold it.
+  assert.equal(peopleTileCount(index([riley, rileyUk, sam], [card], ['photo', 'note', 'browser'])), 2);
+  // A kind that couldn't be read (its error takes it off loadingTypes) doesn't hold it forever,
+  // nor does an address book that couldn't be read (an empty one)
+  assert.equal(peopleTileCount(index([riley, rileyUk, sam], [], [])), 3);
+  // Groups aren't people, and no one at all is no number
+  assert.equal(peopleTileCount(index([sms('Book club', 'chat123456789012345678', 4, { isGroup: true })], [], [])), undefined);
+
+  // On the page: the tile reads "People" while the backup is read, then "People, 2"
+  const bridge = fakeBridge({});
+  window.openextract.platform = 'darwin';
+  try {
+    const s = loadTs('src/components/explore/sections.ts');
+    const BackupHome = loadTs('src/components/explore/BackupHome.tsx').default;
+    const tile = idx => {
+      const ctx = {
+        udid: 'u1', session: null, stats: null, overview: null, hasBrowserHistory: false, index: idx,
+        data: s.availableData(null, false), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
+      };
+      const home = renderToStaticMarkup(createElement(BackupHome, { ctx, onSearch: () => {} }));
+      return home.match(/<button[^>]*aria-label="People[",][^>]*>/)?.[0] ?? '';
+    };
+    assert.match(tile(index([riley, rileyUk, sam], null, ['photo'])), /aria-label="People"/);
+    assert.match(tile(index([riley, rileyUk, sam], [card], [])), /aria-label="People, 2"/);
+  } finally {
+    bridge.restore();
+  }
 });

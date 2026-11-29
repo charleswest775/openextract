@@ -218,7 +218,7 @@ test('every recording in Recently Deleted: the home tile, Backup details and Sav
   // Home: the tile, with no number (none outside Recently Deleted), saying where they are
   const BackupHome = loadTs('src/components/explore/BackupHome.tsx').default;
   const ctx = {
-    udid: 'u1', session: null, stats: null, overview, hasBrowserHistory: false, index: { entries: [], addressBook: [] },
+    udid: 'u1', session: null, stats: null, overview, hasBrowserHistory: false, index: { entries: [], addressBook: [], loadingTypes: new Set() },
     data: s.availableData(overview, false), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
   };
   const home = renderToStaticMarkup(createElement(BackupHome, { ctx, onSearch: () => {} }));
