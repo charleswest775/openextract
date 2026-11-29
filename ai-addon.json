@@ -1,15 +1,15 @@
 {
-  "version": "0.2.4",
+  "version": "0.3.0",
   "files": {
     "mac-arm64": {
-      "file": "openextract-ai-0.2.4-mac-arm64.mcpb",
-      "size": 28137880,
-      "sha256": "6482eafbfc82c2029a77aa532e9b292d37c74d36a9c61915ec264698b0b03070"
+      "file": "openextract-ai-0.3.0-mac-arm64.mcpb",
+      "size": 30635623,
+      "sha256": "f3af0c0bf5b21ca53ee5b7b965f056cb0f4799222a90aa4ada0f766c0d716b4e"
     },
     "win-x64": {
-      "file": "openextract-ai-0.2.4-win-x64.mcpb",
-      "size": 29995088,
-      "sha256": "2e6e1f794c9acb35b122c7cdc0a3e90e3623304dd9e0e4fcf6988e4437dbae26"
+      "file": "openextract-ai-0.3.0-win-x64.mcpb",
+      "size": 32060030,
+      "sha256": "a6bb44331b1b3513bd8d160739c346313cadcc43a5f05a0d24bbce07501fa3ad"
     }
   }
 }
