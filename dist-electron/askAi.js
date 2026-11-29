@@ -139,7 +139,8 @@ function registerAskAi(o) {
             }
             chatgpt = {
                 connected: entry.state === 'block',
-                current: entry.state === 'block' && !!installed && entry.command === installed.command,
+                // An entry from before the time limits were added is rewritten by Connect, like an older program's.
+                current: entry.state === 'block' && entry.timeouts && !!installed && entry.command === installed.command,
                 settingsFile: shown(file, o.homedir, o.platform),
             };
         }

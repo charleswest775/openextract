@@ -320,12 +320,25 @@ export declare const CODEX_BACKUP = "config.toml.openextract-backup";
 export declare function codexConfigPath({ env, homedir }: Place): string;
 /** A TOML basic string. */
 export declare function tomlString(value: string): string;
+/**
+ * ChatGPT gives a server 10 seconds to start and a tool 60 seconds to answer unless told
+ * otherwise. The add-on's first start after it's installed took 9.9 s on an M-series Mac, and
+ * open_backup waits for the person to type an encrypted backup's password (its box gives up
+ * after 5 minutes) and then unlocks the backup.
+ */
+export declare const CODEX_TIMEOUTS: {
+    startup_timeout_sec: number;
+    tool_timeout_sec: number;
+};
 export declare function codexBlock(command: string, eol?: string): string;
 export type CodexEntry = {
     state: 'absent';
-} | {
+}
+/** `timeouts`: it sets both of CODEX_TIMEOUTS' keys (an entry from before they were added doesn't). */
+ | {
     state: 'block';
     command: string | null;
+    timeouts: boolean;
 }
 /** openextract is in the file some other way (a dotted key, an inline table, twice): left alone. */
  | {

@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CODEX_ERRORS = exports.CODEX_BACKUP = exports.CODEX_COMMENT = exports.realStatusRunner = exports.STATUS_TIMEOUT_MS = exports.BACKUPS_FILE = exports.realRun = exports.ERRORS = exports.MAX_DOWNLOAD_BYTES = exports.realLook = exports.AI_APPS = exports.BUNDLED_DIR = exports.BUNDLED_MCPB_ENV = exports.BUILD_INFO_FILE = exports.AI_INDEX_URL_ENV = void 0;
+exports.CODEX_ERRORS = exports.CODEX_TIMEOUTS = exports.CODEX_BACKUP = exports.CODEX_COMMENT = exports.realStatusRunner = exports.STATUS_TIMEOUT_MS = exports.BACKUPS_FILE = exports.realRun = exports.ERRORS = exports.MAX_DOWNLOAD_BYTES = exports.realLook = exports.AI_APPS = exports.BUNDLED_DIR = exports.BUNDLED_MCPB_ENV = exports.BUILD_INFO_FILE = exports.AI_INDEX_URL_ENV = void 0;
 exports.isAllowedUrl = isAllowedUrl;
 exports.aiIndexUrl = aiIndexUrl;
 exports.parseMcpbName = parseMcpbName;
@@ -972,8 +972,18 @@ function tomlString(value) {
     }
     return `${out}"`;
 }
+/**
+ * ChatGPT gives a server 10 seconds to start and a tool 60 seconds to answer unless told
+ * otherwise. The add-on's first start after it's installed took 9.9 s on an M-series Mac, and
+ * open_backup waits for the person to type an encrypted backup's password (its box gives up
+ * after 5 minutes) and then unlocks the backup.
+ */
+exports.CODEX_TIMEOUTS = { startup_timeout_sec: 60, tool_timeout_sec: 600 };
 function codexBlock(command, eol = '\n') {
-    return [exports.CODEX_COMMENT, '[mcp_servers.openextract]', `command = ${tomlString(command)}`, 'args = []'].join(eol) + eol;
+    return [
+        exports.CODEX_COMMENT, '[mcp_servers.openextract]', `command = ${tomlString(command)}`, 'args = []',
+        ...Object.entries(exports.CODEX_TIMEOUTS).map(([key, value]) => `${key} = ${value}`),
+    ].join(eol) + eol;
 }
 class TomlError extends Error {
 }
@@ -1218,6 +1228,7 @@ function find(text) {
     let header;
     let other = false;
     let command = null;
+    const keys = new Set();
     items.forEach((item, k) => {
         if (item.kind === 'header') {
             table = item.key;
@@ -1236,6 +1247,8 @@ function find(text) {
             if (startsWith(table, OURS)) {
                 if (same(table, OURS) && same(item.key, ['command']) && item.text !== undefined)
                     command = item.text;
+                if (same(table, OURS) && item.key.length === 1)
+                    keys.add(item.key[0]);
             }
             else if (startsWith(full, OURS) || same(full, ['mcp_servers'])) {
                 other = true;
@@ -1246,7 +1259,8 @@ function find(text) {
         return { entry: { state: 'other' }, items };
     if (header === undefined)
         return { entry: { state: 'absent' }, items };
-    return { entry: { state: 'block', command }, items, header };
+    const timeouts = Object.keys(exports.CODEX_TIMEOUTS).every(key => keys.has(key));
+    return { entry: { state: 'block', command, timeouts }, items, header };
 }
 /** Whether ChatGPT's settings file has the openextract entry, and what it runs. */
 function codexEntry(text) {
