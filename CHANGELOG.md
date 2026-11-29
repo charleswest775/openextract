@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-29
+
 Back up my iPhone no longer looks stuck after you enter the passcode: it says the iPhone is getting ready and ticks off what it's doing, then tells a short story from the developer while files copy. Telling Charles about a problem is easier to read and shows exactly what will be sent, and after a crash OpenExtract offers to report it. It now keeps a list of what you do in it, actions and counts only, on this computer, which Settings shows and can clear or turn off. A long conversation saved as a PDF no longer comes out with most files empty, and the People tile on a backup's home page no longer changes its number while the backup is read.
 
 ### Added
