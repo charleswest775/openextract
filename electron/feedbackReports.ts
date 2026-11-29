@@ -11,8 +11,9 @@ export {};
  *  - Follow-up checks send only the report number and that code, at most every
  *    few days, and only while a report is still open (for up to six months).
  *  - A thank-you holds only what the user wrote (and an email, if they typed
- *    one). It's never checked on afterwards; the app only remembers that one
- *    was sent, so it stops asking.
+ *    one), plus what they used OpenExtract for if they ticked the box that
+ *    shows it (the activity log, added up). It's never checked on afterwards;
+ *    the app only remembers that one was sent, so it stops asking.
  */
 
 const SITE = 'https://www.openextract.app';
@@ -32,6 +33,8 @@ export interface ReportInput {
   token: string;
   /** Thank-yous only: OK to quote on openextract.app, without the sender's name. */
   quote?: boolean;
+  /** Thank-yous only: what OpenExtract was used for, as the form showed it, when the sender ticked the box. */
+  activity?: string;
 }
 
 export interface KnownFix {
@@ -149,6 +152,7 @@ export class FeedbackReports {
       ...(email ? { email } : {}),
       token: String(input.token ?? ''),
       ...(thanks && input.quote === true ? { quote: true } : {}),
+      ...(thanks && typeof input.activity === 'string' && input.activity.trim() ? { activity: input.activity.trim() } : {}),
     };
 
     let res;

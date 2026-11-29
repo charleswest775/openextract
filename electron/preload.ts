@@ -127,12 +127,25 @@ contextBridge.exposeInMainWorld('openextract', {
       ipcRenderer.on('feedback:fixed', listener);
       return () => ipcRenderer.removeListener('feedback:fixed', listener);
     },
+    // 'app' | 'window' | 'engine' if OpenExtract closed unexpectedly the time before, else null.
+    lastTimeCrashed: () => ipcRenderer.invoke('feedback:last-time-crashed'),
+    // An error in the window, for the report's list and the log (never sent by itself).
+    windowError: (message: string) => ipcRenderer.send('app:window-error', String(message ?? '')),
     optOutOfExportCheck: () => ipcRenderer.invoke('feedback:export-check-opt-out'),
     onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => {
       const listener = (_event: any, area?: string, offerAsk?: boolean) => callback(area, offerAsk);
       ipcRenderer.on('export-check:show', listener);
       return () => ipcRenderer.removeListener('export-check:show', listener);
     },
+  },
+
+  // The activity log: actions and counts only, kept on this computer (electron/activityLog.ts).
+  // Sent only inside a report or a thank-you, when the person includes it.
+  activity: {
+    screen: (screen: string) => ipcRenderer.send('activity:screen', screen),
+    get: () => ipcRenderer.invoke('activity:get'),
+    setEnabled: (on: boolean) => ipcRenderer.invoke('activity:set-enabled', on),
+    clear: () => ipcRenderer.invoke('activity:clear'),
   },
 
   // Clipboard (used by the share prompt's Copy link and the feedback form)

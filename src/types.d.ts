@@ -107,12 +107,25 @@ declare global {
         markAnnounced: (reference: string) => Promise<void>;
         /** A follow-up check found a fix. Returns a cleanup function. */
         onFixed: (callback: () => void) => () => void;
+        /** 'app', 'window' or 'engine' if OpenExtract closed unexpectedly the time before (this version), else null. */
+        lastTimeCrashed: () => Promise<'app' | 'window' | 'engine' | null>;
+        /** Notes an error in the window for a later report. Nothing is sent. */
+        windowError: (message: string) => void;
         optOutOfExportCheck: () => Promise<void>;
         /**
          * Shown at most once per run after an export. `offerAsk` says whether
          * "Looks right" leads to the "Pay it forward" card. Returns a cleanup function.
          */
         onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => () => void;
+      };
+      /** The activity log: actions and counts only, kept on this computer (electron/activityLog.ts). */
+      activity: {
+        /** The screen now showing. */
+        screen: (screen: ActivityScreen) => void;
+        get: () => Promise<ActivityState>;
+        /** Turning it off also clears it. */
+        setEnabled: (on: boolean) => Promise<void>;
+        clear: () => Promise<void>;
       };
       /** Copy text to the system clipboard. */
       copyText: (text: string) => Promise<void>;
@@ -149,15 +162,55 @@ export type TextSize = 'default' | 'large' | 'larger';
 export interface FeedbackDiagnostics {
   appVersion: string;
   os: string;
+  environment?: {
+    memoryGB?: number; freeGBBackupDrive?: number; freeGBAppDrive?: number; backupLocation?: string;
+  };
+  slowCalls?: { method: string; ms: number; count: number; area?: string }[];
   backup: {
     model?: string; iosVersion?: string; encrypted?: boolean; sizeGB?: number | null; unfinished?: boolean;
     missingFiles?: number;
   } | null;
   loaded: string[];
   failed: string[];
-  recentErrors: { at: string; method: string; message: string; count: number }[];
+  /** loaded/failed as the parts of the app people see ("Photos"), each once. */
+  loadedAreas?: string[];
+  failedAreas?: string[];
+  recentErrors: { at: string; method: string; message: string; count: number; area?: string }[];
   logExcerpt: string;
   reportedError?: string;
+}
+
+// ─── Activity log (mirror electron/activityLog.ts) ───────────────────────────
+
+export type ActivityScreen =
+  | 'backups' | 'create_backup'
+  | 'home' | 'dashboard' | 'people' | 'timeline' | 'year' | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls'
+  | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
+
+/** One entry of the activity log, as a sentence (electron/activityLog.ts ActivityItem). */
+export interface ActivityItem {
+  t: number;
+  text: string;
+  /** Something went wrong here. */
+  trouble?: boolean;
+}
+
+/** The log added up for a thank-you: over how many days, and a line per kind of thing done. */
+export interface ActivitySummary {
+  days: number;
+  lines: string[];
+}
+
+export interface ActivityState {
+  enabled: boolean;
+  keepDays: number;
+  entries: number;
+  /** Every entry (Settings). */
+  all: ActivityItem[];
+  /** The latest entries, for a report. */
+  recent: ActivityItem[];
+  /** Added up with no times, for a thank-you. */
+  summary: ActivitySummary;
 }
 
 // ─── Feedback reports (mirror electron/feedbackReports.ts) ───────────────────
@@ -171,6 +224,8 @@ export interface FeedbackSendInput {
   token: string;
   /** Thank-yous only: OK to quote on openextract.app, without the sender's name. */
   quote?: boolean;
+  /** Thank-yous only: what OpenExtract was used for, from the activity log, when the sender included it. */
+  activity?: string;
 }
 
 export interface KnownFix {

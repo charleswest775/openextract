@@ -118,6 +118,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
     }
   }, []);
   const goHome = useCallback(() => openTab('home'), [openTab]);
+  // For the activity log: which screen of the backup is showing (the tab ids are the log's own).
+  useEffect(() => { window.openextract?.activity?.screen(activeTab); }, [activeTab]);
   // A message in the Timeline opens in its own thread, at that message (kept the same between renders, so cards don't redraw)
   const openMessageAt = useCallback((entry: TimelineEntry) => openTab('messages', { select: entry }), [openTab]);
   const openWhatsAppAt = useCallback((entry: TimelineEntry) => openTab('whatsapp', { select: entry }), [openTab]);

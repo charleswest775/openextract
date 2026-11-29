@@ -14,6 +14,7 @@ import PriceStepHost from './components/shared/PriceStepHost';
 import BusinessUsePrompt from './components/shared/BusinessUsePrompt';
 import ExportCheckPrompt from './components/shared/ExportCheckPrompt';
 import FixedReportNotice from './components/shared/FixedReportNotice';
+import CrashNotice, { CrashCatcher } from './components/shared/CrashNotice';
 import { FeedbackProvider, ReportProblemButton } from './components/shared/Feedback';
 import { NoticeProvider } from './components/shared/Notices';
 import AskAiScreen from './components/ai/AskAiScreen';
@@ -51,6 +52,12 @@ function sessionFromInfo(info: BackupInfo, existing?: RecentSession): RecentSess
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
+  // For the activity log (electron/activityLog.ts): which screen is showing. Inside a backup,
+  // ExploreLayout says which of its screens.
+  useEffect(() => {
+    if (screen === 'home') window.openextract?.activity?.screen('backups');
+    else if (screen === 'create-backup') window.openextract?.activity?.screen('create_backup');
+  }, [screen]);
   const backup = useBackup();
   const [currentSession, setCurrentSession] = useState<RecentSession | null>(null);
   const [pendingOpen, setPendingOpen] = useState<PendingOpen | null>(null);
@@ -166,6 +173,7 @@ export default function App() {
 
   return (
     <FeedbackProvider>
+    <CrashCatcher>
     <NoticeProvider>
     <div className="h-screen flex flex-col bg-base text-text-primary">
       {screen === 'home' && (
@@ -218,6 +226,7 @@ export default function App() {
         <BusinessUsePrompt />
         <ExportCheckPrompt />
         <FixedReportNotice />
+        <CrashNotice />
         <UpdateNotice />
       </div>
 
@@ -295,6 +304,7 @@ export default function App() {
       )}
     </div>
     </NoticeProvider>
+    </CrashCatcher>
     </FeedbackProvider>
   );
 }

@@ -445,3 +445,13 @@ h1.text-lg, h1.text-base, h2.text-lg {
   gap: 6px;
   cursor: pointer;
 }
+
+/* ===== Calm fields =====
+   Text boxes in the feedback form and the like: a soft glow when focused rather than the
+   terracotta outline, which next to an empty box reads as "something's wrong here". */
+.calm-field:focus-visible,
+.calm-field:focus {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--accent-subtle);
+}
