@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import {
   ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, NoteIcon, RecoverIcon, SearchIcon, VoicemailIcon,
 } from '../shared/Icons';
-import { gatherPeople } from '../people/gather';
+import { PERSON_KINDS, gatherPeople } from '../people/gather';
+import type { BackupIndex } from '../../hooks/useTimeline';
 import { plural } from '../../lib/saveData';
 import { podcastsHomeLine } from '../../lib/podcasts';
 import { voiceMemosHomeLine } from '../../lib/voiceMemos';
@@ -44,6 +45,19 @@ interface Tile {
 export const PEOPLE_LINE = 'Everything with each person';
 
 /**
+ * The People tile's number, or undefined until it's the final one. People are
+ * gathered from texts, WhatsApp, calls and voicemail and joined up by the address
+ * book, so while any of those is still being read the count can go down as well
+ * as up: a card, or a later text, can show that two of them are one person (a
+ * WhatsApp number on someone's card). The tile waits for all of them rather than
+ * show a number it would take back. A kind that failed to load counts as read.
+ */
+export function peopleTileCount(index: Pick<BackupIndex, 'entries' | 'addressBook' | 'loadingTypes'>): number | undefined {
+  if (index.addressBook === null || PERSON_KINDS.some(k => index.loadingTypes.has(k))) return undefined;
+  return gatherPeople(index.entries, index.addressBook).filter(p => !p.isGroup).length || undefined;
+}
+
+/**
  * The way into a backup: one large tile per kind of data with what's in it,
  * quiet tiles for what the backup lacks, the jobs people come to do, and the tools.
  */
@@ -51,11 +65,7 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
   const { overview, stats, hasBrowserHistory } = ctx;
   const has = (tab: Tab) => ctx.data.some(s => s.id === tab);
   const shortcut = window.openextract.platform === 'darwin' ? '⌘K' : 'Ctrl+K';
-  // People come from the records, so the count grows while the backup is read
-  const peopleCount = useMemo(
-    () => gatherPeople(ctx.index.entries, ctx.index.addressBook ?? []).filter(p => !p.isGroup).length,
-    [ctx.index.entries, ctx.index.addressBook],
-  );
+  const peopleCount = useMemo(() => peopleTileCount(ctx.index), [ctx.index]);
 
   const lines: Partial<Record<Tab, string>> = stats ? {
     messages: range(stats.messages.first_message_date, stats.messages.last_message_date),
@@ -86,7 +96,7 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
   const tiles: Tile[] = [
     ...ctx.data.map(s => ({
       tab: s.id, icon: s.icon, label: s.label,
-      value: s.id === 'people' ? (peopleCount || undefined)
+      value: s.id === 'people' ? peopleCount
         // An unreadable WhatsApp, or one whose chats aren't in the backup, has no number to show, only why
         : s.id === 'whatsapp' && (whatsappUnreadable(overview) || whatsappChatsLeftOut(overview)) ? undefined
         : s.id === 'podcasts' && podcastsUnreadable(overview) ? undefined
