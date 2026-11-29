@@ -122,7 +122,7 @@ test('after the first export: Say thanks and Pay $5 are the two buttons, and fre
   const page = html(out);
   assert.match(page, /Your photos are saved/);
   assert.match(page, /Hi, I'm Charles\. OpenExtract is free for everyone, no strings\./);
-  assert.match(page, /If getting your photos off your iPhone helped, pay what it's worth to you, but only if you can\./);
+  assert.match(page, /If getting your photos off your iPhone helped, pay what it was worth to you, and help me prove there's a better way to make software\./);
   assert.match(page, /If you can't pay, say thank you instead\./);
   assert.ok(page.indexOf('free for everyone') < page.indexOf('pay what it'), '"free, no strings" up front');
   assert.doesNotMatch(page, /Not now/);
@@ -145,7 +145,7 @@ test('the header ask (no export behind it) says thanks under the general "export
   const c = card(t);
   const out = await c.ask({ mode: 'header' });
   assert.match(html(out), /Pay it forward/);
-  assert.match(html(out), /If it got your photos, messages or contacts off your iPhone, pay what it's worth to you/);
+  assert.match(html(out), /If it got your photos, messages or contacts off your iPhone, pay what it was worth to you/);
   button(out, 'Say thanks').props.onClick();
   assert.deepEqual(c.feedback, [{ kind: 'thanks', area: 'export' }]);
 });
@@ -178,7 +178,7 @@ test('later exports: the short ask, signed, with the same two buttons', async t 
   const page = html(out);
   assert.match(page, /Your notes are saved/);
   assert.doesNotMatch(page, /Hi, I'm Charles/);
-  assert.match(page, /OpenExtract is free, no strings\. If getting your notes off your iPhone helped, pay what it's worth to you, but only if you can\. If you can't pay, say thank you instead\./);
+  assert.match(page, /OpenExtract is free, no strings\. If getting your notes off your iPhone helped, pay what it was worth to you, and help me prove there's a better way to make software\. If you can't pay, say thank you instead\./);
   assert.match(page, /— Charles/);
 });
 
@@ -188,7 +188,7 @@ test('once a thank-you went out from this computer, the card asks only to pay, a
   assert.deepEqual(buttons(out), ['Pay $5']);
   const page = html(out);
   assert.doesNotMatch(page, /Say thanks|say thank you/);
-  assert.match(page, /but only if you can\. If you can't, it's yours\./);
+  assert.match(page, /a better way to make software\. If you can't, it's yours\./);
   // Still dismissable
   out.props.onClose();
   assert.ok(c.bridge.calls.some(([m]) => m === 'support.snooze'));
