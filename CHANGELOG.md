@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Feedback reports: a crash code on Windows (such as 3221225477) is no longer replaced with "<phone>" as if it were a phone number
 
 ### Changed
-- Back up my iPhone: after you enter your passcode on the iPhone, the screen now says "Passcode entered. Your iPhone is getting ready..." while the iPhone prepares, which often takes 10 to 30 seconds. Before, it kept asking for the passcode until the first file arrived, so it looked stuck. Until files start copying, a clock shows how long the current step has taken
+- Back up my iPhone: while the iPhone gets ready after the passcode, a checklist ticks off what it has asked the computer for (an earlier backup, the free space, the backup folder), then shows it gathering its files, with a bar that slides across and a line that changes every few seconds. After a minute it says a long wait is normal on a full iPhone and that it hasn't stopped. It never shows a percentage or a time left there, because the iPhone doesn't report how far along it is
+- Back up my iPhone: after you enter your passcode on the iPhone, the screen now says "Your iPhone is getting ready..." while the iPhone prepares, which often takes 10 to 30 seconds. Before, it kept asking for the passcode until the first file arrived, so it looked stuck. Until files start copying, a clock shows how long the current step has taken
 - The note after a save and the "What's this worth to you?" step now ask you to pay what it was worth to you, and help prove there's a better way to make software
 
 ## [0.22.0] - 2026-11-28

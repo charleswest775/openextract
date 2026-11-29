@@ -87,10 +87,11 @@ def run_backup(phone: FakeIPhone, output_dir: Path, *, encrypted: bool = False,
     watchdog.daemon = True
 
     # main.py's backup.start notify, recorded instead of written to stdout.
-    def notify(phase: str, percent: int, files_done: int, files_total: int, bytes_done: int = 0) -> None:
+    def notify(phase: str, percent: int, files_done: int, files_total: int, bytes_done: int = 0,
+               steps: Optional[list] = None) -> None:
         run.progress.append({
             "phase": phase, "percent": percent, "files_done": files_done, "files_total": files_total,
-            "bytes_done": bytes_done, "t": round(time.monotonic() - t0, 3),
+            "bytes_done": bytes_done, "steps": list(steps or []), "t": round(time.monotonic() - t0, 3),
         })
 
     with phone.plugged_in():

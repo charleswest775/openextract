@@ -4,6 +4,7 @@ import { canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, search
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon, DownloadIcon } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
 import BackupStory from './BackupStory';
+import GettingReady, { type SetupStep } from './GettingReady';
 
 // backup.pair_device: 'locked' also covers the iPhone asking for its passcode after Trust.
 // 'not_answering' comes with a message: the iPhone stopped answering partway.
@@ -18,6 +19,8 @@ interface BackupProgress {
   files_total: number;
   // Received from the iPhone so far; it moves whenever data does, even while percent waits.
   bytes_done?: number;
+  // Before files copy: what the iPhone has asked the computer for so far, in order.
+  steps?: SetupStep[];
 }
 
 // Decimal units, like Finder, iPhone Storage and the engine's disk-space messages. Two
@@ -120,7 +123,7 @@ const PHASE_LABELS: Record<BackupProgress['phase'], string> = {
   negotiating: 'Connecting to your iPhone...',
   waiting: 'Waiting for your iPhone...',
   passcode: 'Enter your passcode on your iPhone to start the backup',
-  preparing: 'Passcode entered. Your iPhone is getting ready...',
+  preparing: 'Your iPhone is getting ready...',
   backing_up: 'Backing up files...',
   finalizing: 'Finishing the backup...',
 };
@@ -181,6 +184,9 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
   // How long the backup has been in its current step before files copy, so a wait never looks frozen.
   const phase = progress?.phase;
   const waitingStep = status === 'running' && !!phase && BEFORE_COPYING.includes(phase);
+  // The iPhone is getting ready: the passcode was entered, or it never asked and has started
+  // asking the computer for what it needs. The checklist card replaces the still bar.
+  const gettingReady = status === 'running' && (phase === 'preparing' || (phase === 'waiting' && !!progress?.steps?.length));
   const [stepStart, setStepStart] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -547,9 +553,10 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
           {status === 'running' && progress && (
             <div className="mb-6 p-4 rounded-lg bg-accent-wash/50 border border-accent-line">
               <div className="flex items-center gap-3 mb-2">
-                <div className="w-4 h-4 border-2 border-accent-line border-t-accent rounded-full animate-spin flex-shrink-0" />
+                {/* The getting ready checklist has its own spinner, on the step in progress */}
+                {!gettingReady && <div className="w-4 h-4 border-2 border-accent-line border-t-accent rounded-full animate-spin flex-shrink-0" />}
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-gray-900">{PHASE_LABELS[progress.phase]}</p>
+                  <p className="text-sm font-medium text-gray-900">{gettingReady ? PHASE_LABELS.preparing : PHASE_LABELS[progress.phase]}</p>
                   {!!progress.bytes_done && (
                     <p className="text-xs text-gray-500">{formatCopied(progress.bytes_done)}</p>
                   )}
@@ -561,13 +568,25 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
                   ? <span className="text-sm tabular-nums text-text-tertiary" data-step-clock>{formatClock(now - stepStart)}</span>
                   : <span className="text-sm font-medium text-accent">{progress.percent}%</span>}
               </div>
-              <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                <div
-                  className={`h-full bg-accent rounded-full transition-all duration-500 ${waitingStep ? 'animate-pulse' : ''}`}
-                  style={{ width: `${Math.max(2, progress.percent)}%` }}
-                />
-              </div>
-              <p className="text-xs text-text-tertiary mt-2">{phaseHint(progress.phase)}</p>
+              {gettingReady ? (
+                <div className="mt-3">
+                  <GettingReady
+                    steps={progress.steps ?? []}
+                    passcodeEntered={progress.phase === 'preparing'}
+                    elapsed={now - stepStart}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full bg-accent rounded-full transition-all duration-500 ${waitingStep ? 'animate-pulse' : ''}`}
+                      style={{ width: `${Math.max(2, progress.percent)}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-text-tertiary mt-2">{phaseHint(progress.phase)}</p>
+                </>
+              )}
             </div>
           )}
 

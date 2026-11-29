@@ -103,6 +103,16 @@ export default {
       borderWidth: {
         'half': '0.5px',
       },
+      /* A bar that slides across while something works but can't say how far along it is. */
+      keyframes: {
+        'slide-across': {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(300%)' },
+        },
+      },
+      animation: {
+        'slide-across': 'slide-across 1.6s ease-in-out infinite',
+      },
     },
   },
   plugins: [],

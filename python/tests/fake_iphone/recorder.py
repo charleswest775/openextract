@@ -256,7 +256,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 2
         udid = devices[0]["udid"]
 
-    def notify(phase, percent, files_done, files_total, bytes_done=0):
+    def notify(phase, percent, files_done, files_total, bytes_done=0, steps=None):
         print(f"\r{phase:<12} {percent:3d}%  {bytes_done / 1e9:7.2f} GB", end="", flush=True)
 
     with record_devicelink(args.trace, udid=udid, raw=args.raw) as ops:
