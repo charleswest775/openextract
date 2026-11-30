@@ -8,9 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
-- Back up my iPhone over Wi-Fi says the right thing when it stops. Before, a Wi-Fi backup that stopped told you to check a cable or a hub that isn't there. Now the message gives Wi-Fi advice: keep the iPhone on its charger, unlocked and on the same network, or use a cable. An iPhone that locked and left the network before you clicked Back up is told to unlock it. During a backup OpenExtract also asks the iPhone to stay awake, but a locked iPhone on battery can still leave the network after a while. Picking an iPhone on Wi-Fi shows the same advice before you start
 - Back up my iPhone: the getting ready checklist now ticks from top to bottom. "Your iPhone is gathering its files" sat at the bottom with a spinner while the two steps above it stayed unticked, then both ticked at once just before copying began. It now sits where the iPhone really does it, after checking for an earlier backup and before the free space and the backup folder, and the spinner moves down the list
 - iMessage voice messages and AMR sound files now play in OpenExtract, on the Timeline, in Messages and in WhatsApp, like voicemail does. Before, they were copied out and handed to the computer, which on a Mac with GarageBand opened GarageBand. If one can't be played, the button to open it in another app is still there
+
+### Changed
+- Back up my iPhone works over a USB cable only. iPhones connected only over Wi-Fi are no longer listed. Over Wi-Fi, a backup of an iPhone on battery stopped partway: about 10 minutes after its screen turns off, the iPhone goes to sleep and drops off Wi-Fi, and the backup ended with "iPhone disconnected" and advice about a cable that wasn't there. On a cable the iPhone charges and stays awake until the backup finishes. Unplugging an iPhone that also syncs over Wi-Fi now says it was disconnected, instead of that the connection dropped
 
 ## [0.23.0] - 2026-11-29
 

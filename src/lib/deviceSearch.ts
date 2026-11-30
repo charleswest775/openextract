@@ -8,7 +8,9 @@ export interface DeviceInfo {
   udid: string;
   name: string;
   ios_version: string;
-  connection_type: 'usb' | 'wifi';
+  // Always 'usb': the search lists iPhones plugged in with a cable, as backups don't go over
+  // Wi-Fi (_on_wifi in python/device_backup.py).
+  connection_type: 'usb';
   // false until the iPhone trusts this computer (backup.pair_device); null when unknown
   trusted?: boolean | null;
   // true when the iPhone already has a backup password (Encrypt local backup): every backup
@@ -24,25 +26,10 @@ export interface DeviceInfo {
 export function deviceDetail(device: DeviceInfo): string {
   const parts: string[] = [];
   if (device.ios_version) parts.push(`iOS ${device.ios_version}`);
-  parts.push(device.connection_type === 'usb' ? 'USB' : 'Wi-Fi');
+  parts.push('USB');
   if (device.answering === false) parts.push('Not answering');
   else if (device.trusted === false) parts.push('Waiting for you to trust this computer');
   return parts.join(' · ');
-}
-
-/**
- * Shown under the device list while an iPhone on Wi-Fi is picked. Over Wi-Fi the iPhone drops off
- * when it leaves the network or the computer sleeps; the engine keeps it awake during the backup
- * (_keep_awake in python/device_backup.py), but can't hold the network up.
- */
-export const WIFI_BACKUP_ADVICE =
-  'This iPhone is connected over Wi-Fi. Until the backup finishes, keep it on its charger near this ' +
-  'computer, on the same Wi-Fi network, and keep the computer awake. A USB cable is faster and more ' +
-  'reliable, especially for a first or large backup.';
-
-/** The advice to show for the picked device before and during its backup, if any. */
-export function backupAdvice(device: DeviceInfo | null | undefined): string | null {
-  return device?.connection_type === 'wifi' ? WIFI_BACKUP_ADVICE : null;
 }
 
 /** Whether a device can be backed up now: it answered the search and trusts this computer. */

@@ -7,9 +7,6 @@ The iPhone's side of the services a backup uses, each serving one connection in 
 - com.apple.mobile.notification_proxy: relays notifications such as the passcode prompt.
 - com.apple.afc: just enough AFC for pymobiledevice3's backup lock and Info.plist lookups.
 - com.apple.mobile.installation_proxy and com.apple.springboardservices: an app list.
-- com.apple.mobile.assertion_agent: what keeps an iPhone awake during a backup.
-- com.apple.mobile.heartbeat: the Wi-Fi heartbeat, which usbmuxd answers; over Wi-Fi a second
-  client opening it ends the iPhone's Wi-Fi session.
 """
 
 from __future__ import annotations
@@ -86,10 +83,6 @@ class MobileBackup2(Service):
         request = self.recv_message()
         assert request[0] == "DLMessageProcessMessage", request
         name = request[1]["MessageName"]
-        if name == "Backup" and self.phone.sleeps_unless_kept_awake and not self.phone.kept_awake():
-            self.phone.log("nothing is keeping the iPhone awake: it sleeps and leaves the list")
-            self.phone.unplug()
-            return
         if name == "Backup":
             self.backup()
         elif name == "ChangePassword":
@@ -374,45 +367,7 @@ class SpringBoard(Service):
                 self.sock.send_plist({})
 
 
-class Heartbeat(Service):
-    """
-    com.apple.mobile.heartbeat: "Marco" every interval, expecting "Polo" back. Over Wi-Fi
-    usbmuxd already answers it, and a second client opening it makes the iPhone close its Wi-Fi
-    connection, as a real one did on a Mac: the iPhone leaves the list.
-    """
-    def serve(self) -> None:
-        self.phone.heartbeat_open = True
-        if self.phone.connection == "wifi":
-            self.phone.log("a second heartbeat client: the iPhone ends its Wi-Fi session")
-            self.phone.unplug()
-            return
-        while not self.phone.gone.is_set():
-            self.sock.send_plist({"Command": "Marco", "Interval": self.phone.heartbeat_interval})
-            reply = self.sock.recv_plist()
-            assert reply == {"Command": "Polo"}, reply
-            self.phone.polos += 1
-            if self.phone.gone.wait(self.phone.heartbeat_interval):
-                return
-
-
-class AssertionAgent(Service):
-    """
-    com.apple.mobile.assertion_agent: takes one power assertion, then closes the connection, as a
-    real iPhone did: a second request on the same connection failed.
-    """
-    def serve(self) -> None:
-        message = self.sock.recv_plist()
-        assert message.get("CommandKey") == "CommandCreateAssertion", message
-        self.phone.assertions.append(dict(message))
-        self.sock.send_plist({"Status": "Success"})
-
-
-KEEP_AWAKE = ("com.apple.mobile.heartbeat", "com.apple.mobile.assertion_agent")
-
-
 HANDLERS: dict[str, type[Service]] = {
-    "com.apple.mobile.heartbeat": Heartbeat,
-    "com.apple.mobile.assertion_agent": AssertionAgent,
     "com.apple.mobilebackup2": MobileBackup2,
     "com.apple.mobile.notification_proxy": NotificationProxy,
     "com.apple.afc": Afc,

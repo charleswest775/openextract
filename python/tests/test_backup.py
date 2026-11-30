@@ -140,18 +140,32 @@ class TestListDevices(unittest.TestCase):
         self.assertEqual(device["ios_version"], "17.4")
         self.assertEqual(device["connection_type"], "usb")
 
-    def test_wifi_connection_type_mapped(self):
-        """A device flagged as Network/WiFi by usbmuxd should be tagged 'wifi'."""
+    def test_device_only_on_wifi_is_left_out(self):
+        """Backups go over a cable only: a device usbmuxd lists over the network isn't listed."""
         usbmux_dev = _make_usbmux_device("DEV-2", "Network")
         lockdown = _make_lockdown_mock("DEV-2", "Bob's iPhone", "16.7")
+        connect = AsyncMock(return_value=lockdown)
 
         with (
             patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock, return_value=[usbmux_dev]),
-            patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock, return_value=lockdown),
+            patch("pymobiledevice3.lockdown.create_using_usbmux", connect),
         ):
             result = self.manager.list_devices()
 
-        self.assertEqual(result["devices"][0]["connection_type"], "wifi")
+        self.assertEqual(result["devices"], [])
+        connect.assert_not_called()
+
+    def test_device_on_cable_and_wifi_is_listed_once_on_the_cable(self):
+        lockdown = _make_lockdown_mock("DEV-3", "Kim's iPhone", "18.1")
+        both = [_make_usbmux_device("DEV-3", "Network"), _make_usbmux_device("DEV-3", "USB")]
+
+        with (
+            patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock, return_value=both),
+            patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock, return_value=lockdown),
+        ):
+            [device] = self.manager.list_devices()["devices"]
+
+        self.assertEqual((device["udid"], device["connection_type"]), ("DEV-3", "usb"))
 
     def test_broken_device_skipped(self):
         """A device that raises during lockdown connection should be silently skipped."""
@@ -226,7 +240,7 @@ class TestListDevices(unittest.TestCase):
         # As if a step wait_for can't stop (one that blocks) held the USB search past its limit.
         import time
 
-        dev = _make_usbmux_device("STUCK", "Network")
+        dev = _make_usbmux_device("STUCK", "USB")
 
         async def blocks(*args, **kwargs):
             time.sleep(1.5)
@@ -238,8 +252,8 @@ class TestListDevices(unittest.TestCase):
             patch("pymobiledevice3.lockdown.create_using_usbmux", side_effect=blocks),
         ):
             [device] = self.manager.list_devices()["devices"]
-        self.assertEqual((device["udid"], device["connection_type"], device["answering"]), ("STUCK", "wifi", False))
-        self.assertIn("Plug it into this computer with a cable", device["message"])
+        self.assertEqual((device["udid"], device["connection_type"], device["answering"]), ("STUCK", "usb", False))
+        self.assertIn("plugged in but isn't answering", device["message"])
 
     def test_device_service_that_never_answers_is_a_plain_error(self):
         import asyncio

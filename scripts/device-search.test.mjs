@@ -22,7 +22,6 @@ const silent = (extra = {}) => ({
 
 test('a device that answered shows its iOS version and connection', () => {
   assert.equal(deviceDetail(iphone()), 'iOS 18.1 · USB');
-  assert.equal(deviceDetail(iphone({ connection_type: 'wifi' })), 'iOS 18.1 · Wi-Fi');
   assert.equal(deviceDetail(iphone({ trusted: false })), 'iOS 18.1 · USB · Waiting for you to trust this computer');
 });
 
@@ -72,14 +71,4 @@ test('when the app stops waiting for the search, it says what to do in plain wor
   // The engine's own messages are already plain, and pass through.
   const engine = 'The part of macOS that talks to iPhones (usbmuxd) isn\'t answering. Restart your Mac, then click Refresh.';
   assert.equal(searchFailedMessage(engine), engine);
-});
-
-test('an iPhone picked on Wi-Fi gets advice for keeping the backup going; one on USB none', () => {
-  const { backupAdvice, WIFI_BACKUP_ADVICE } = loadTs('src/lib/deviceSearch.ts');
-  assert.equal(backupAdvice(iphone({ connection_type: 'wifi' })), WIFI_BACKUP_ADVICE);
-  assert.match(WIFI_BACKUP_ADVICE, /charger/);
-  assert.match(WIFI_BACKUP_ADVICE, /same Wi-Fi network/);
-  assert.match(WIFI_BACKUP_ADVICE, /USB cable/);
-  assert.equal(backupAdvice(iphone()), null);
-  assert.equal(backupAdvice(null), null);
 });

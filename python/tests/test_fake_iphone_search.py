@@ -72,6 +72,21 @@ def test_search_finds_an_iphone_that_answers():
     assert run.seconds < ANSWER_S
 
 
+def test_iphone_only_on_wifi_isnt_listed():
+    # Backups go over a cable only: over Wi-Fi an iPhone on battery sleeps partway through.
+    run = run_search(FakeIPhone(connection="wifi"))
+
+    assert run.error is None
+    assert run.devices == []
+
+
+def test_iphone_on_cable_and_wifi_is_listed_once_on_the_cable():
+    run = run_search(FakeIPhone(connection="both"))
+
+    assert run.error is None
+    assert [(d["connection_type"], d["answering"]) for d in run.devices] == [("usb", True)]
+
+
 def test_iphone_that_never_answers_its_handshake_is_listed_as_not_answering():
     phone = FakeIPhone(stops_answering="handshake")
     run = run_search(phone, hang_timeout=20)
@@ -131,10 +146,9 @@ def test_device_service_that_never_answers_is_a_plain_error(monkeypatch):
 ])
 def test_not_answering_says_what_to_do_on_each_system(monkeypatch, platform, fix):
     monkeypatch.setattr(sys, "platform", platform)
-    for connection, first in [("usb", "Unplug it"), ("wifi", "Plug it into this computer with a cable")]:
-        message = device_backup._not_answering_message(connection)
-        _assert_plain(message)
-        assert first in message and fix in message, message
+    message = device_backup._not_answering_message()
+    _assert_plain(message)
+    assert "Unplug it" in message and fix in message, message
 
 
 @pytest.mark.parametrize("platform, fix", [
