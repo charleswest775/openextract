@@ -208,6 +208,23 @@ test('the chat opened from a search result stays in the list until the search ch
   assert.equal(me.chatAfterSearch(kept, CLUB.chat_id, ''), null);
 });
 
+test('the date filter keeps messages from the start of that day on, matches and saves alike', () => {
+  const me = loadTs('src/components/explore/MessageExplorer.tsx');
+  const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
+  const since = '2025-03-01T00:00:00-08:00';
+  assert.equal(me.onOrAfter('2025-03-01T08:00:00+00:00', since), true, 'the first moment of the day counts');
+  assert.equal(me.onOrAfter('2025-03-01T07:59:59+00:00', since), false, 'the night before, in UTC, does not');
+  assert.equal(me.onOrAfter(null, since), false, 'an undated message is not in a dated view');
+  assert.equal(me.onOrAfter(null, null), true, 'no filter keeps everything');
+  // Select mode saves the ticked chats the list still shows for the date, not the ones it hides
+  const old = { ...CLUB, last_message_date: '2024-12-31T10:00:00Z' };
+  const opts = { listMatchFields: WHATSAPP_SOURCE.listMatchFields, minMessageCount: 0 };
+  const both = new Set([RILEY.chat_id, old.chat_id]);
+  assert.deepEqual(me.chatsToSave([RILEY, old], both, { ...opts, activeSince: '2025-01-01' }).map(c => c.chat_id), [3]);
+  assert.deepEqual(me.chatsToSave([RILEY, old], both, { ...opts, activeSince: '' }).map(c => c.chat_id), [3, 4]);
+  assert.deepEqual(me.chatsToSave([RILEY, old], new Set([3]), { ...opts, activeSince: '' }).map(c => c.chat_id), [3], 'only ticked chats');
+});
+
 test("WhatsApp's list search ignores the chat's hidden address; Messages still matches its identifier", () => {
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
   const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Messages and WhatsApp: the date in the Filter menu ("Messages from", was "Active since") now narrows the chats themselves, not just the list. Each chat shows only its messages from that day on, its header says how many, search matches before the date drop out, and Save chat or Save selected saves exactly those messages. Before, it only hid chats with nothing newer, and a save still wrote each chat's whole history. Ticked chats the date hides aren't saved
+
 ### Fixed
 - Back up my iPhone: the getting ready checklist now ticks from top to bottom. "Your iPhone is gathering its files" sat at the bottom with a spinner while the two steps above it stayed unticked, then both ticked at once just before copying began. It now sits where the iPhone really does it, after checking for an earlier backup and before the free space and the backup folder, and the spinner moves down the list
 - iMessage voice messages and AMR sound files now play in OpenExtract, on the Timeline, in Messages and in WhatsApp, like voicemail does. Before, they were copied out and handed to the computer, which on a Mac with GarageBand opened GarageBand. If one can't be played, the button to open it in another app is still there
