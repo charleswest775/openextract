@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Back up my iPhone over Wi-Fi is more reliable, and says the right thing when it stops. During a backup OpenExtract now asks the iPhone to stay awake and answers its Wi-Fi heartbeat, as Finder and iTunes do. Before, an iPhone on battery could go to sleep, leave the network and end the backup with "iPhone disconnected". If the Wi-Fi connection does drop, the message now gives Wi-Fi advice (keep it on its charger, on the same network, or use a cable) instead of telling you to check a cable or a hub that isn't there. Picking an iPhone on Wi-Fi shows the same advice before you start
 - Back up my iPhone: the getting ready checklist now ticks from top to bottom. "Your iPhone is gathering its files" sat at the bottom with a spinner while the two steps above it stayed unticked, then both ticked at once just before copying began. It now sits where the iPhone really does it, after checking for an earlier backup and before the free space and the backup folder, and the spinner moves down the list
 - iMessage voice messages and AMR sound files now play in OpenExtract, on the Timeline, in Messages and in WhatsApp, like voicemail does. Before, they were copied out and handed to the computer, which on a Mac with GarageBand opened GarageBand. If one can't be played, the button to open it in another app is still there
 

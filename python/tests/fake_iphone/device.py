@@ -53,6 +53,17 @@ class FakeIPhone:
     close_after_finish  the iPhone closes the connection right after its final answer
     pace              replay a recorded trace at its own pace, sped up this many times
     size_cap          send at most this many bytes of each file, to replay a big trace quickly
+    sleeps_unless_kept_awake  when the backup request arrives, the iPhone drops off the list (as
+                      one on battery does when it sleeps) unless the computer is holding a power
+                      assertion and, over Wi-Fi, answering its heartbeat
+
+    connection: "usb" or "wifi", how usbmuxd lists it ("USB" or "Network"); "both" lists it
+    twice, as usbmuxd does for an iPhone on the cable with Wi-Fi syncing on. Over Wi-Fi,
+    "unplugging" is the iPhone leaving the network.
+    keep_awake_services: False for an iPhone without com.apple.mobile.heartbeat and
+    com.apple.mobile.assertion_agent (lockdown answers InvalidService).
+    Every power assertion the computer asked for is in `phone.assertions`, and how many
+    heartbeats it answered in `phone.polos`.
 
     Trusting: an iPhone made with paired=False answers each Pair request by `phone.trust`:
     "pending" (showing "Trust This Computer?"), "locked" (locked, or asking for the passcode),
@@ -90,6 +101,10 @@ class FakeIPhone:
         size_cap: Optional[int] = None,
         disk_used: int = 40 * 10**9,
         disk_capacity: int = 128 * 10**9,
+        connection: str = "usb",
+        keep_awake_services: bool = True,
+        sleeps_unless_kept_awake: bool = False,
+        heartbeat_interval: float = 0.02,
     ) -> None:
         self.plan = plan if plan is not None else plans.synthetic_backup()
         self.udid = udid
@@ -130,6 +145,14 @@ class FakeIPhone:
         self.close_after_finish = close_after_finish
         self.pace = pace
         self.size_cap = size_cap
+        assert connection in ("usb", "wifi", "both"), connection
+        self.connection = connection
+        self.keep_awake_services = keep_awake_services
+        self.sleeps_unless_kept_awake = sleeps_unless_kept_awake
+        self.heartbeat_interval = heartbeat_interval
+        self.assertions: list[dict] = []  # every CommandCreateAssertion the computer sent
+        self.polos = 0  # heartbeats the computer answered
+        self.heartbeat_open = False
 
         self.connected = True
         self.attempts = 0
@@ -239,7 +262,13 @@ class FakeIPhone:
         else:
             sock.close(reset=self.reset_on_drop)
 
+    def kept_awake(self) -> bool:
+        """The computer holds a power assertion and, over Wi-Fi, has the heartbeat open."""
+        return bool(self.assertions) and (self.connection != "wifi" or self.heartbeat_open)
+
     def open_service(self, name: str):
+        if name in services.KEEP_AWAKE and not self.keep_awake_services:
+            raise module("pymobiledevice3.exceptions").StartServiceError(name, "InvalidService")
         if name not in services.HANDLERS:
             raise module("pymobiledevice3.exceptions").StartServiceError(name, "InvalidService")
         host, device = socket_pair()
@@ -283,7 +312,8 @@ class FakeIPhone:
     async def _list_devices(self, *args: Any, **kwargs: Any) -> list:
         if not self.connected:
             return []
-        return [SimpleNamespace(serial=self.udid, connection_type="USB", devid=1)]
+        kinds = {"usb": ["USB"], "wifi": ["Network"], "both": ["Network", "USB"]}[self.connection]
+        return [SimpleNamespace(serial=self.udid, connection_type=kind, devid=i + 1) for i, kind in enumerate(kinds)]
 
     async def _create_using_usbmux(self, serial: Optional[str] = None, *args: Any, **kwargs: Any):
         exceptions = module("pymobiledevice3.exceptions")

@@ -73,3 +73,13 @@ test('when the app stops waiting for the search, it says what to do in plain wor
   const engine = 'The part of macOS that talks to iPhones (usbmuxd) isn\'t answering. Restart your Mac, then click Refresh.';
   assert.equal(searchFailedMessage(engine), engine);
 });
+
+test('an iPhone picked on Wi-Fi gets advice for keeping the backup going; one on USB none', () => {
+  const { backupAdvice, WIFI_BACKUP_ADVICE } = loadTs('src/lib/deviceSearch.ts');
+  assert.equal(backupAdvice(iphone({ connection_type: 'wifi' })), WIFI_BACKUP_ADVICE);
+  assert.match(WIFI_BACKUP_ADVICE, /charger/);
+  assert.match(WIFI_BACKUP_ADVICE, /same Wi-Fi network/);
+  assert.match(WIFI_BACKUP_ADVICE, /USB cable/);
+  assert.equal(backupAdvice(iphone()), null);
+  assert.equal(backupAdvice(null), null);
+});

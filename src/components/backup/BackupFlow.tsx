@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
-import { canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
+import { backupAdvice, canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon, DownloadIcon } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
 import BackupStory from './BackupStory';
@@ -427,6 +427,13 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
                 </button>
               ))}
             </div>
+
+            {backupAdvice(selectedDevice) && status !== 'success' && (
+              <div className="mt-2 p-3 rounded-lg bg-accent-wash/50 border border-accent-line flex items-start gap-2 text-sm text-gray-700" data-wifi-advice>
+                <PhoneIcon className="text-accent flex-shrink-0 mt-0.5" size={16} />
+                <p>{backupAdvice(selectedDevice)}</p>
+              </div>
+            )}
 
             {notAnswering.map((message) => (
               <div key={message} className="mt-2 p-3 rounded-lg bg-accent-wash/50 border border-accent-line flex items-start gap-2 text-sm text-gray-700">

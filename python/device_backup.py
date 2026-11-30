@@ -5,6 +5,7 @@ Uses pymobiledevice3 for device communication and MobileBackup2 protocol.
 """
 
 import asyncio
+import contextlib
 import errno
 import logging
 import os
@@ -535,6 +536,36 @@ _CONNECTION_DROPPED = (
 )
 
 
+# The same three cases for an iPhone backing up over Wi-Fi, where the cable advice above
+# doesn't apply. Over Wi-Fi the iPhone leaves usbmuxd's list when it goes to sleep, leaves
+# the network or the network drops, and the computer sleeping does the same. The app keeps
+# the iPhone awake and answers its heartbeat while the backup runs (_keep_reachable), but
+# can't stop the network dropping. "connection to your iPhone" in the second message is how
+# electron/main.ts tells a lost connection, as for the USB one.
+_DEVICE_DISCONNECTED_WIFI = (
+    "DEVICE_DISCONNECTED: Your iPhone stopped answering over Wi-Fi before the backup finished. "
+    "This happens when the iPhone leaves the Wi-Fi network, the network drops, or the computer "
+    "goes to sleep. Put the iPhone on its charger next to the computer, keep it on the same Wi-Fi "
+    "network and unlocked, then click Retry. A USB cable is faster and more reliable, "
+    "especially for a first or large backup."
+)
+_CONNECTION_DROPPED_WIFI = (
+    "The Wi-Fi connection to your iPhone dropped partway through the backup{copied}. Put the "
+    "iPhone on its charger next to the computer, keep it on the same Wi-Fi network and the "
+    "computer awake, then try again. A USB cable is faster and more reliable, especially for "
+    "a first or large backup."
+)
+_CONNECTION_TERMINATED = (
+    "The connection to your iPhone was terminated unexpectedly. Make sure you have tapped "
+    "'Trust' on the device when prompted, and that the cable is securely connected. Then try again."
+)
+_CONNECTION_TERMINATED_WIFI = (
+    "The Wi-Fi connection to your iPhone was terminated unexpectedly. Make sure you have tapped "
+    "'Trust' on the iPhone when prompted, that it's unlocked and on the same Wi-Fi network as "
+    "this computer, then try again. A USB cable is more reliable."
+)
+
+
 def _copied_so_far(received_bytes: int) -> str:
     """The ", after 3.2 GB" part of _CONNECTION_DROPPED; empty before anything arrived."""
     if received_bytes >= 1e9:
@@ -553,6 +584,107 @@ def _device_connected(udid: str) -> bool:
     except Exception as e:
         _dev_log(f"couldn't check whether {udid} is still connected: {e!r}")
         return True  # can't tell, so leave the other explanations to the caller
+
+
+async def _connection_type(udid: str) -> Optional[str]:
+    """
+    "usb" or "wifi": how usbmuxd reaches the iPhone, as the backup's create_using_usbmux() will
+    (pymobiledevice3's select_device() takes the cable when the iPhone is listed on both).
+    None when it isn't listed or usbmuxd can't be asked; the backup then fails or goes ahead as
+    it would have, and its messages are the cable ones.
+    """
+    from pymobiledevice3.usbmux import list_devices
+
+    try:
+        kinds = {str(getattr(dev, "connection_type", "USB")).upper()
+                 for dev in await list_devices() if dev.serial == udid}
+    except Exception as e:
+        _dev_log(f"couldn't read how {udid} is connected: {e!r}")
+        return None
+    if not kinds:
+        return None
+    return "usb" if "USB" in kinds or not kinds & {"NETWORK", "WIFI"} else "wifi"
+
+
+# Asking the iPhone not to sleep during a backup (com.apple.mobile.assertion_agent). Over Wi-Fi
+# that's the assertion Apple's own wireless sync takes; on a cable, plain no-idle-sleep. Each
+# lasts this long unless renewed, so a crashed app can't keep an iPhone awake for long.
+_STAY_AWAKE_S = 300
+_STAY_AWAKE_RENEW_S = 240
+_STAY_AWAKE_NAME = "OpenExtract backup"
+_HEARTBEAT_SERVICE = "com.apple.mobile.heartbeat"
+
+
+@contextlib.asynccontextmanager
+async def _keep_reachable(lockdown, wifi: bool):
+    """
+    While the backup runs: ask the iPhone to stay awake, and over Wi-Fi answer its heartbeat.
+
+    Over Wi-Fi the iPhone sends "Marco" every few seconds on com.apple.mobile.heartbeat and
+    ends the computer's session when no "Polo" comes back; Finder and iTunes answer it, and
+    pymobiledevice3's backup doesn't. Asleep, an iPhone on battery turns Wi-Fi down and leaves
+    usbmuxd's list, which reached the app as "iPhone disconnected".
+
+    Both services are started here, one after the other, before the backup starts its own:
+    they share the lockdown connection that starts services. Either failing (an iOS without
+    the service, a locked iPhone) is logged and the backup goes ahead without it.
+    """
+    tasks: list[asyncio.Task] = []
+    opened: list = []
+
+    async def _best_effort(what: str, coro) -> None:
+        try:
+            await coro
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            _dev_log(f"{what} stopped: {e!r}")
+
+    try:
+        from pymobiledevice3.services.power_assertion import PowerAssertionService
+
+        assertion = PowerAssertionService(lockdown)
+        await assertion.connect()
+        opened.append(assertion)
+        kind = "AMDPowerAssertionTypeWirelessSync" if wifi else "PreventUserIdleSystemSleep"
+
+        async def _hold_awake() -> None:
+            while True:
+                async with assertion.create_power_assertion(kind, _STAY_AWAKE_NAME, _STAY_AWAKE_S):
+                    pass
+                await asyncio.sleep(_STAY_AWAKE_RENEW_S)
+
+        tasks.append(asyncio.create_task(_best_effort("keeping the iPhone awake", _hold_awake())))
+        _dev_log(f"asked the iPhone to stay awake during the backup ({kind})")
+    except Exception as e:
+        _dev_log(f"couldn't ask the iPhone to stay awake: {e!r}")
+
+    if wifi:
+        try:
+            heartbeat = await lockdown.start_lockdown_service(_HEARTBEAT_SERVICE)
+            opened.append(heartbeat)
+
+            async def _answer_heartbeat() -> None:
+                while True:
+                    await heartbeat.recv_plist()
+                    await heartbeat.send_plist({"Command": "Polo"})
+
+            tasks.append(asyncio.create_task(_best_effort("the Wi-Fi heartbeat", _answer_heartbeat())))
+            _dev_log("answering the iPhone's Wi-Fi heartbeat during the backup")
+        except Exception as e:
+            _dev_log(f"couldn't start the Wi-Fi heartbeat: {e!r}")
+
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for service in opened:
+            try:
+                await service.close()
+            except Exception:
+                pass
 
 
 # pymobiledevice3 11.x words the device's refusal (MBErrorDomain/105) as "... it needs
@@ -1074,6 +1206,10 @@ class DeviceBackupManager:
         # Whether the iPhone already had a backup password when this backup started (OE-68).
         # Read once: a retry after the backup lock was busy would find the one this backup set.
         existing_password: list = [None]
+        # "usb" or "wifi" (_connection_type), read as each try starts; None when unknown.
+        connection: list = [None]
+        def _wifi() -> bool:
+            return connection[0] == "wifi"
 
         def _tracked_notify(phase: str, pct: int, fd: int, ft: int) -> None:
             """Emit a progress notification, enforcing monotone progress."""
@@ -1123,6 +1259,8 @@ class DeviceBackupManager:
         async def _run_backup():
             nonlocal phone_used_bytes
             _tracked_notify("negotiating", 0, 0, 0)
+            connection[0] = await _connection_type(udid)
+            _dev_log(f"backing up over {connection[0] or 'an unknown connection'}")
 
             # Open the lockdown channel to the device (async in pymobiledevice3 v4+).
             # Catch trust/pairing errors early and surface them with a clear message.
@@ -1155,6 +1293,13 @@ class DeviceBackupManager:
                     "Trust when it asks, and enter your passcode."
                 )
 
+            # From here until the backup ends, the iPhone may wait on its passcode for a while
+            # and then send files for hours: keep it awake and, over Wi-Fi, reachable.
+            async with _keep_reachable(lockdown, _wifi()):
+                await _back_up(lockdown)
+
+        async def _back_up(lockdown):
+            nonlocal phone_used_bytes
             try:
                 usage = await lockdown.get_value("com.apple.disk_usage")
                 phone_used_bytes = usage["TotalDataCapacity"] - usage["TotalDataAvailable"]
@@ -1292,7 +1437,7 @@ class DeviceBackupManager:
         except ConnectionTerminatedError as e:
             # Unplugging the iPhone ends here too, and is neither of the cases below.
             if not _device_connected(udid):
-                raise RuntimeError(_DEVICE_DISCONNECTED) from e
+                raise RuntimeError(_DEVICE_DISCONNECTED_WIFI if _wifi() else _DEVICE_DISCONNECTED) from e
             # iOS may close the backup channel right after the last step instead of sending
             # its final answer. The device sends Manifest.db near the end, so one written
             # during this run, with Snapshot removed and nothing else left half done, means
@@ -1309,7 +1454,8 @@ class DeviceBackupManager:
             elif transferring or copied > 0:
                 _dev_log(f"connection dropped partway: {copied} bytes received, last device "
                          f"progress {last_pct[0]}%: {e!r}")
-                raise RuntimeError(_CONNECTION_DROPPED.format(copied=_copied_so_far(copied))) from e
+                dropped = _CONNECTION_DROPPED_WIFI if _wifi() else _CONNECTION_DROPPED
+                raise RuntimeError(dropped.format(copied=_copied_so_far(copied))) from e
             elif encrypted or passcode_asked:
                 # The iPhone asked for its passcode and ended the backup before copying
                 # anything: it wasn't entered in time. Not a Trust or cable problem.
@@ -1319,14 +1465,10 @@ class DeviceBackupManager:
                     "passcode when prompted, then click Retry."
                 ) from e
             else:
-                raise RuntimeError(
-                    "The connection to your iPhone was terminated unexpectedly. "
-                    "Make sure you have tapped 'Trust' on the device when prompted, "
-                    "and that the cable is securely connected. Then try again."
-                ) from e
+                raise RuntimeError(_CONNECTION_TERMINATED_WIFI if _wifi() else _CONNECTION_TERMINATED) from e
         except Exception as e:
             if not _device_connected(udid):
-                raise RuntimeError(_DEVICE_DISCONNECTED) from e
+                raise RuntimeError(_DEVICE_DISCONNECTED_WIFI if _wifi() else _DEVICE_DISCONNECTED) from e
             # Still locked after the retry: a step for the user, not pymobiledevice3's
             # "please report it" text.
             if _is_backup_lock_error(e):

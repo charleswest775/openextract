@@ -30,6 +30,22 @@ export function deviceDetail(device: DeviceInfo): string {
   return parts.join(' · ');
 }
 
+/**
+ * Shown under the device list while an iPhone on Wi-Fi is picked. Over Wi-Fi the iPhone drops off
+ * when it leaves the network or the computer sleeps; the engine keeps it awake and answers its
+ * heartbeat during the backup (_keep_reachable in python/device_backup.py), but can't hold the
+ * network up.
+ */
+export const WIFI_BACKUP_ADVICE =
+  'This iPhone is connected over Wi-Fi. Until the backup finishes, keep it on its charger near this ' +
+  'computer, on the same Wi-Fi network, and keep the computer awake. A USB cable is faster and more ' +
+  'reliable, especially for a first or large backup.';
+
+/** The advice to show for the picked device before and during its backup, if any. */
+export function backupAdvice(device: DeviceInfo | null | undefined): string | null {
+  return device?.connection_type === 'wifi' ? WIFI_BACKUP_ADVICE : null;
+}
+
 /** Whether a device can be backed up now: it answered the search and trusts this computer. */
 export function canBackUp(device: DeviceInfo | null | undefined): boolean {
   return !!device && device.answering !== false && device.trusted !== false;
