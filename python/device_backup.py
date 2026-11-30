@@ -461,9 +461,10 @@ def _cope_with_snapshot_in_use(mb2, udid: Optional[str]) -> None:
 
 
 # What the iPhone asks of the computer before it sends the first file, in the words the app
-# shows as a checklist while it gets ready (BackupFlow.tsx GETTING_READY_STEPS). On a real
-# iPhone they come in this order; then it goes quiet, sometimes for 30 s or more, while it
-# gathers its files, and nothing tells the computer how far along it is.
+# shows as a checklist while it gets ready (src/components/backup/GettingReady.tsx). On a real
+# iPhone they come in this order, but it goes quiet after the first, often for 20-30 s or more,
+# while it gathers its files (nothing tells the computer how far along it is); the free space
+# and the folder then come in the same second, just before the first file.
 _SETUP_STEPS = {
     "DLMessageDownloadFiles": "last_backup",    # reads the last backup's Status.plist / Manifest
     "DLMessageGetFreeDiskSpace": "free_space",  # how much room the computer has
