@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
+import { formatCopied } from '../../lib/backupProgress';
 import { canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon, DownloadIcon } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
@@ -23,12 +24,6 @@ interface BackupProgress {
   bytes_done?: number;
   // Before files copy: what the iPhone has asked the computer for so far, in order.
   steps?: SetupStep[];
-}
-
-// Decimal units, like Finder, iPhone Storage and the engine's disk-space messages. Two
-// decimals, so the figure visibly moves every few seconds even on a slow transfer.
-function formatCopied(bytes: number): string {
-  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB copied` : `${Math.round(bytes / 1e6)} MB copied`;
 }
 
 type BackupStatus = 'idle' | 'running' | 'success' | 'error';
