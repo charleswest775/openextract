@@ -222,6 +222,33 @@ test('saveConversation exports into the chosen folder and says what it saved', a
   }]);
 });
 
+// The chat screens' date filter (MessageExplorer): a save writes what the screen shows, so it
+// sends the same start date the screen pages with; no date sends no date_from at all.
+test('every chat save sends the date filter as date_from, and nothing without one', async t => {
+  const { lib: save, calls } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    call: async method => ({
+      success: true,
+      data: method.endsWith('s') ? { files: ['/tmp/out/all.csv'], message_count: 3 } : { file: '/tmp/out/one.csv', message_count: 3 },
+    }),
+  });
+  const since = '2026-11-01T00:00:00-07:00';
+  const riley = { chat_id: 3, display_name: 'Riley Park' };
+  const saves = [
+    ['export_conversation', () => save.saveConversation('u', MOM, 'csv', since), () => save.saveConversation('u', MOM, 'csv')],
+    ['export_conversations', () => save.saveConversations('u', [MOM], 'csv', 'separate', since), () => save.saveConversations('u', [MOM], 'csv', 'separate')],
+    ['export_whatsapp_chat', () => save.saveWhatsAppChat('u', riley, 'csv', since), () => save.saveWhatsAppChat('u', riley, 'csv', null)],
+    ['export_whatsapp_chats', () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged', since), () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged')],
+  ];
+  for (const [method, dated, undated] of saves) {
+    await dated();
+    const sent = calls.filter(c => c[1] === method).at(-1)[2];
+    assert.equal(sent.date_from, since, method);
+    await undated();
+    assert.ok(!('date_from' in calls.filter(c => c[1] === method).at(-1)[2]), `${method} without a date`);
+  }
+});
+
 // Files the engine couldn't copy for a web page (python/save_files.py): the notice says so, and stays up.
 test('every web-page save of conversations and chats says when files could not be copied', async t => {
   let failed = 0;
