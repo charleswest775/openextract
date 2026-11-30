@@ -238,16 +238,6 @@ export function fileTypeLabel(name: string): string {
 export { handOver, SHOWN_IN_FOLDER } from './openFile';
 export type { FileHandler } from './openFile';
 
-/**
- * Whether the app can play this sound itself. Chromium plays Ogg, MP3, AAC and
- * WAV, but not Apple's CAF or AMR; those open in another app.
- */
-export function playsInApp(a: AttachmentLike): boolean {
-  const ext = EXT(a.filename || '') || EXT(a.transfer_name || '');
-  const mime = (a.mime_type || '').toLowerCase();
-  return !['caf', 'amr'].includes(ext) && !['audio/x-caf', 'audio/amr'].includes(mime);
-}
-
 /** The size to draw a picture at, no bigger than maxW × maxH, keeping its shape; null when its size isn't known. */
 export function fitBox(
   width: number | null | undefined, height: number | null | undefined, maxW: number, maxH: number,
