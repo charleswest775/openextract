@@ -473,7 +473,7 @@ test('the home tile and Backup details don\'t say every calendar has events (Hic
   const s = loadTs('src/components/explore/sections.ts');
   const BackupHome = loadTs('src/components/explore/BackupHome.tsx').default;
   const ctx = {
-    udid: 'u1', session: null, stats: null, overview, hasBrowserHistory: false, index: { entries: [], addressBook: [] },
+    udid: 'u1', session: null, stats: null, overview, hasBrowserHistory: false, index: { entries: [], addressBook: [], loadingTypes: new Set() },
     data: s.availableData(overview, false), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
   };
   const home = renderToStaticMarkup(createElement(BackupHome, { ctx, onSearch: () => {} }));
