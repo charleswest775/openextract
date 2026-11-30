@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type ComponentType, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { sidecarCall } from '../../lib/ipc';
-import { formatRelative } from '../../lib/dates';
+import { formatDate, formatRelative, localDayStart } from '../../lib/dates';
 import { groupByDay, isOffDay } from '../../lib/dayGroups';
 import { LinesIcon } from '../shared/Icons';
 import ChatBubble, { type AttachmentProps, type BubbleMessage, type MapPreviewProps } from './ChatBubble';
@@ -84,8 +84,11 @@ export interface ChatSource {
   headerDetails: (c: ChatListItem) => string[];
   saveOneLabel: string;
   saveOneTitle: (name: string) => string;
-  saveOne: (udid: string, c: ChatListItem, format: ConversationFormat) => Promise<SaveResult | null>;
-  saveMany: (udid: string, cs: ChatListItem[], format: ConversationFormat, mode: 'separate' | 'merged') => Promise<SaveResult | null>;
+  /** `since` is the date filter's start (localDayStart): only the messages the screen shows are saved. */
+  saveOne: (udid: string, c: ChatListItem, format: ConversationFormat, since?: string | null) => Promise<SaveResult | null>;
+  saveMany: (
+    udid: string, cs: ChatListItem[], format: ConversationFormat, mode: 'separate' | 'merged', since?: string | null,
+  ) => Promise<SaveResult | null>;
   /**
    * The whole screen when there are no chats at all: why, calmly, or the
    * error with a Report button. Without it (Messages) the list says so in a line.
@@ -214,6 +217,32 @@ export function chatAfterSearch(visible: ChatListItem[], activeChat: number | nu
   return visible.some(c => c.chat_id === activeChat) ? null : visible[0].chat_id;
 }
 
+/**
+ * Whether a message's date is on or after the date filter's start. With no filter, every
+ * message; a message with no date is never in a dated view (the engine leaves it out too).
+ */
+export function onOrAfter(date: string | null | undefined, since: string | null): boolean {
+  if (!since) return true;
+  if (!date) return false;
+  const t = Date.parse(date);
+  return Number.isFinite(t) && t >= Date.parse(since);
+}
+
+/**
+ * The chats a Select-mode save writes: the ticked ones the list still shows for the filters
+ * (a chat with nothing since the date has nothing on screen to save). The search box doesn't
+ * narrow it: a ticked chat stays ticked while you search for the next one.
+ */
+export function chatsToSave(conversations: ChatListItem[], selected: Set<number>, o: {
+  listMatchFields: (c: ChatListItem) => (string | null | undefined)[];
+  minMessageCount: number;
+  activeSince: string;
+}): ChatListItem[] {
+  return visibleChats(conversations.filter(c => selected.has(c.chat_id)), {
+    ...o, query: '', hitsByChat: new Map(), keptChat: null,
+  });
+}
+
 const PAGE_SIZE = 200;
 const LOAD_MORE_SIZE = 200;
 
@@ -279,10 +308,12 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
 
   // ── What the search box matches ──────────────────────────────────────────
   const terms = useMemo(() => parseQuery(query), [query]);
+  // The date filter: only messages from the start of that day on are shown, matched and saved
+  const since = useMemo(() => localDayStart(convDateFilter), [convDateFilter]);
   // Message ids that match, per conversation, in reading order
   const indexHits = useMemo(
-    () => source.hitsByChat(index.entries, terms),
-    [index.entries, terms, source],
+    () => source.hitsByChat(since ? index.entries.filter(e => onOrAfter(e.timestamp, since)) : index.entries, terms),
+    [index.entries, terms, source, since],
   );
 
   // Too many messages for the index to hold: the engine searches every chat as well
@@ -306,8 +337,10 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   }, [udid, query, terms, capped, fullSearch]);
   const searchedAll = capped && found !== null && found.query === query ? found : null;
   const hitsByChat = useMemo(
-    () => (fullSearch && searchedAll?.results ? fullSearch.merge(indexHits, searchedAll.results, terms) : indexHits),
-    [fullSearch, searchedAll, indexHits, terms],
+    () => (fullSearch && searchedAll?.results
+      ? fullSearch.merge(indexHits, searchedAll.results.filter(r => onOrAfter(r.date, since)), terms)
+      : indexHits),
+    [fullSearch, searchedAll, indexHits, terms, since],
   );
 
   const hits = activeChat !== null ? hitsByChat.get(activeChat) ?? [] : [];
@@ -414,7 +447,9 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
 
   /** One page, or an error saying why it couldn't be read (the engine reports some in the result). */
   async function readPage(chatId: number, offset: number, limit: number): Promise<PageResult> {
-    const result = await sidecarCall<PageResult>(source.rpc.page, { udid, chat_id: chatId, offset, limit });
+    const result = await sidecarCall<PageResult>(
+      source.rpc.page, { udid, chat_id: chatId, offset, limit, ...(since ? { date_from: since } : {}) },
+    );
     const page = Array.isArray(result?.messages) ? result.messages : [];
     if (result?.error && page.length === 0) throw new Error(result.error);
     return { ...result, messages: page, total: result?.total ?? page.length };
@@ -489,12 +524,29 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   function saveOne(format: ConversationFormat) {
     setChoosing(null);
     const convo = activeConvo;
-    if (convo) run(() => source.saveOne(udid, convo, format));
+    if (convo) run(() => source.saveOne(udid, convo, format, since));
   }
 
   const filteredConversations = useMemo(() => visibleChats(conversations, {
     query, hitsByChat, listMatchFields: source.listMatchFields, keptChat, minMessageCount, activeSince: convDateFilter,
   }), [conversations, query, hitsByChat, source, keptChat, minMessageCount, convDateFilter]);
+
+  // A new date: the open chat again from that date on, or the first chat that has messages since
+  const lastSince = useRef(since);
+  useEffect(() => {
+    if (lastSince.current === since) return;
+    lastSince.current = since;
+    const next = filteredConversations.find(c => c.chat_id === activeChat) ?? filteredConversations[0];
+    if (next) {
+      jumpPending.current = true;
+      openChat(next.chat_id);
+    } else {
+      epochRef.current += 1;
+      setActiveChat(null);
+      setMessages([]);
+      stopLoading();
+    }
+  }, [since, filteredConversations]);
 
   // A search that hides the open conversation opens the first one that matches
   useEffect(() => {
@@ -521,8 +573,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
 
   function saveSelected(format: ConversationFormat) {
     setChoosing(null);
-    const convos = conversations.filter(c => selectedChats.has(c.chat_id));
-    if (convos.length > 0) run(() => source.saveMany(udid, convos, format, bulkExportMode));
+    if (toSave.length > 0) run(() => source.saveMany(udid, toSave, format, bulkExportMode, since));
   }
 
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
@@ -532,6 +583,11 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   }, [hasMore, loading, activeChat, pageError]);
 
   const activeConvo = conversations.find(c => c.chat_id === activeChat);
+  const toSave = useMemo(() => chatsToSave(conversations, selectedChats, {
+    listMatchFields: source.listMatchFields, minMessageCount, activeSince: convDateFilter,
+  }), [conversations, selectedChats, source, minMessageCount, convDateFilter]);
+  // "from 3 Nov 2026 on": what the header, the rows and the Save dialog say while a date is set
+  const sinceLabel = convDateFilter ? `from ${formatDate(convDateFilter)} on` : '';
 
   // Group messages by day (memoized to avoid recalculating on every render)
   const groupedMessages = useMemo(() => groupByDay(messages), [messages]);
@@ -566,8 +622,8 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
               primary
               onClick={() => setChoosing('selected')}
               busy={exporting}
-              disabled={selectedChats.size === 0}
-              label={selectedChats.size > 0 ? `Save ${plural(selectedChats.size, noun)}` : 'Save selected'}
+              disabled={toSave.length === 0}
+              label={toSave.length > 0 ? `Save ${plural(toSave.length, noun)}` : 'Save selected'}
             />
           ) : (
             <SaveButton onClick={() => setChoosing('one')} busy={exporting} disabled={!activeConvo} label={source.saveOneLabel} />
@@ -624,7 +680,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 <span>messages</span>
               </label>
               <label className="flex items-center gap-2 text-sm text-text-secondary">
-                <span className="w-28 flex-shrink-0">Active since</span>
+                <span className="w-28 flex-shrink-0">Messages from</span>
                 <input
                   type="date"
                   value={convDateFilter}
@@ -641,6 +697,11 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                   </button>
                 )}
               </label>
+              {convDateFilter && (
+                <p className="text-xs text-text-tertiary">
+                  Chats show and save only their messages {sinceLabel}.
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -713,8 +774,8 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                     <span className="block text-xs text-text-secondary truncate mt-0.5">{c.last_message_preview}</span>
                   )}
                   <span className="block text-xs text-text-tertiary mt-0.5">
-                    {plural(c.message_count, 'message')}
-                    {source.rowDetails(c).map(d => ` · ${d}`).join('')}
+                    {/* The count is the whole chat's: while a date is set the row says so instead */}
+                    {[convDateFilter ? `Messages ${sinceLabel}` : plural(c.message_count, 'message'), ...source.rowDetails(c)].join(' · ')}
                   </span>
                 </span>
               </button>
@@ -759,6 +820,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 </div>
                 <div className="text-xs text-text-secondary truncate">
                   {plural(totalMessages, 'message')}
+                  {sinceLabel && ` ${sinceLabel}`}
                   {source.headerDetails(activeConvo).map(d => ` · ${d}`).join('')}
                 </div>
               </div>
@@ -854,16 +916,19 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
           formats={RECORD_FORMATS}
           onSave={saveOne}
           onCancel={() => setChoosing(null)}
-        />
+        >
+          {sinceLabel && <p className="text-sm text-text-secondary">Only the messages {sinceLabel}, as shown.</p>}
+        </SaveDialog>
       )}
       {choosing === 'selected' && (
         <SaveDialog
-          title={`Save ${plural(selectedChats.size, noun)}`}
+          title={`Save ${plural(toSave.length, noun)}`}
           formats={RECORD_FORMATS}
           onSave={saveSelected}
           onCancel={() => setChoosing(null)}
         >
-          {selectedChats.size > 1 && <ConversationModeChoice mode={bulkExportMode} onChange={setBulkExportMode} noun={noun} />}
+          {sinceLabel && <p className="text-sm text-text-secondary">Only the messages {sinceLabel}, as shown.</p>}
+          {toSave.length > 1 && <ConversationModeChoice mode={bulkExportMode} onChange={setBulkExportMode} noun={noun} />}
         </SaveDialog>
       )}
     </div>

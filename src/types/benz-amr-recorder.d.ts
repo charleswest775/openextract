@@ -18,5 +18,7 @@ declare module 'benz-amr-recorder' {
         onPause(callback: () => void): void;
         onResume(callback: () => void): void;
         onTimeUpdate(callback: () => void): void;
+        /** AMR-NB bytes ("#!AMR\n" first) to samples at 8 kHz. */
+        decodeAMRAsync(u8Array: Uint8Array): Promise<Float32Array>;
     }
 }

@@ -5,10 +5,11 @@ import {
 import { createPortal } from 'react-dom';
 import { ExternalLink, FileText, ImageOff, Mic, Music, Paperclip, Play, X } from 'lucide-react';
 import { sidecarCall } from '../../lib/ipc';
+import { appleSoundKind, decodeAppleAudio, isAmrFile } from '../../lib/appleAudio';
 import { localMediaUrl } from '../../lib/openFile';
 import {
   attachmentKind, documentName, durationText, fileTypeLabel, fitBox, formatBytes, handOver, kindLabel, missingLabel,
-  missingText, nothingKnown, playsInApp, splitExtension, type AttachmentKind, type MediaSource,
+  missingText, nothingKnown, splitExtension, type AttachmentKind, type MediaSource,
 } from '../../lib/whatsapp';
 import { useInView } from '../../hooks/useNearScreen';
 import type { AttachmentResult } from '../../types/whatsapp';
@@ -756,6 +757,18 @@ function VideoTile({ source, udid, attachment, kind, onColour, tile }: {
 
 // ── Voice messages and audio ───────────────────────────────────────────────
 
+/** A .caf or .amr file by its first bytes, whatever its name says. */
+function isCafOrAmr(b: Uint8Array): boolean {
+  return isAmrFile(b) || (b.length >= 4 && b[0] === 0x63 && b[1] === 0x61 && b[2] === 0x66 && b[3] === 0x66); // "caff"
+}
+
+/** AMR-NB to samples at 8 kHz, with the decoder the Voicemail screen plays through. */
+// Loaded only when an AMR sound plays: the library reaches for the window as it loads
+async function decodeAmr(amrFile: Uint8Array): Promise<Float32Array> {
+  const { default: BenzAMRRecorder } = await import('benz-amr-recorder');
+  return new BenzAMRRecorder().decodeAMRAsync(amrFile);
+}
+
 export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, tile = false }: {
   source?: MediaSource; udid: string; attachment: AttachmentProps['attachment']; kind: 'voice' | 'audio'; isMine: boolean; tile?: boolean;
 }) {
@@ -772,7 +785,6 @@ export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, til
   useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
 
   async function play() {
-    if (!playsInApp(attachment)) { opener.open(); return; }
     setState('loading');
     setProblem(null);
     try {
@@ -786,7 +798,22 @@ export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, til
       const bin = atob(r.data!);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      setSrc(URL.createObjectURL(new Blob([bytes], { type: r.mime_type || 'audio/ogg' })));
+      // iMessage voice messages (.caf) and AMR files: Chromium plays neither, so
+      // decode them here rather than hand them to another app (GarageBand, on a Mac)
+      if (appleSoundKind({ ...attachment, mime_type: r.mime_type || attachment.mime_type }) || isCafOrAmr(bytes)) {
+        let wav: Uint8Array;
+        try {
+          wav = await decodeAppleAudio(bytes, decodeAmr);
+        } catch (e) {
+          console.warn('Could not decode sound:', e);
+          if (alive.current) setState('cant-play');
+          return;
+        }
+        if (!alive.current) return;
+        setSrc(URL.createObjectURL(new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' })));
+      } else {
+        setSrc(URL.createObjectURL(new Blob([bytes], { type: r.mime_type || 'audio/ogg' })));
+      }
       setState('idle');
     } catch (e) {
       if (!alive.current) return;

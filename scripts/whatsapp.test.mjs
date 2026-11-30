@@ -129,13 +129,6 @@ test('a file that isn\'t in the backup says so, in the engine\'s words when it h
   assert.equal(wa.documentName({ transfer_name: 'Attachment', filename: '' }), '');
 });
 
-test('sounds Chromium can\'t play open in another app', () => {
-  assert.equal(wa.playsInApp({ mime_type: 'audio/ogg', transfer_name: 'a.opus', filename: 'a.opus' }), true);
-  assert.equal(wa.playsInApp({ mime_type: 'audio/mpeg', transfer_name: 'a.mp3', filename: '' }), true);
-  assert.equal(wa.playsInApp({ mime_type: 'audio/x-caf', transfer_name: 'a.caf', filename: '' }), false);
-  assert.equal(wa.playsInApp({ mime_type: '', transfer_name: '', filename: 'Message/a.amr' }), false);
-});
-
 test('pictures keep their shape inside the space a bubble gives them', () => {
   assert.deepEqual(wa.fitBox(4032, 3024, 240, 256), { width: 240, height: 180 });
   assert.deepEqual(wa.fitBox(1080, 1920, 240, 256), { width: 144, height: 256 });

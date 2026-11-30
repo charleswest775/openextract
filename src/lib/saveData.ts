@@ -428,11 +428,21 @@ function messagesIn(count: number, files: string[], noun = 'message'): string {
   return files.length > 1 ? `${plural(count, noun)} in ${plural(files.length, 'PDF')}` : plural(count, noun);
 }
 
+/**
+ * The chat screens' date filter: only messages from that moment on (localDayStart), the same
+ * ones the screen shows. Nothing at all when there's no date, so a save without one is unchanged.
+ */
+function sinceParam(since: string | null | undefined): { date_from?: string } {
+  return since ? { date_from: since } : {};
+}
+
 /** Save one conversation into a folder the person picks. */
-export async function saveConversation(udid: string, convo: ConversationRef, format: ConversationFormat): Promise<SaveResult | null> {
+export async function saveConversation(
+  udid: string, convo: ConversationRef, format: ConversationFormat, since?: string | null,
+): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const params = { udid, chat_id: convo.chat_id, output_dir: outputDir, display_name: convo.display_name };
+  const params = { udid, chat_id: convo.chat_id, output_dir: outputDir, display_name: convo.display_name, ...sinceParam(since) };
   const result = await exportOne(MESSAGES_EXPORT, params, format);
   const files: string[] = result?.files ?? (result?.file ? [result.file] : []);
   return {
@@ -449,6 +459,7 @@ export async function saveConversations(
   convos: ConversationRef[],
   format: ConversationFormat,
   mode: 'separate' | 'merged',
+  since?: string | null,
 ): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
@@ -456,7 +467,7 @@ export async function saveConversations(
   for (const c of convos) conversationNames[c.chat_id] = c.display_name || c.chat_identifier;
   const params = {
     udid, chat_ids: convos.map(c => c.chat_id), conversation_names: conversationNames,
-    output_dir: outputDir, mode,
+    output_dir: outputDir, mode, ...sinceParam(since),
   };
   const result = await exportMany(MESSAGES_EXPORT, params, format);
   return {
@@ -472,10 +483,12 @@ export async function saveConversations(
 // export_conversation would save somebody's text messages instead.
 
 /** Save one WhatsApp chat into a folder the person picks. */
-export async function saveWhatsAppChat(udid: string, chat: WhatsAppChatRef, format: ConversationFormat): Promise<SaveResult | null> {
+export async function saveWhatsAppChat(
+  udid: string, chat: WhatsAppChatRef, format: ConversationFormat, since?: string | null,
+): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const params = { udid, chat_id: chat.chat_id, output_dir: outputDir, display_name: chat.display_name };
+  const params = { udid, chat_id: chat.chat_id, output_dir: outputDir, display_name: chat.display_name, ...sinceParam(since) };
   const result = await exportOne(WHATSAPP_EXPORT, params, format);
   const files: string[] = result?.files ?? (result?.file ? [result.file] : []);
   return {
@@ -492,6 +505,7 @@ export async function saveWhatsAppChats(
   chats: WhatsAppChatRef[],
   format: ConversationFormat,
   mode: 'separate' | 'merged',
+  since?: string | null,
 ): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
@@ -499,7 +513,7 @@ export async function saveWhatsAppChats(
   for (const c of chats) conversationNames[c.chat_id] = chatName(c);
   const params = {
     udid, chat_ids: chats.map(c => c.chat_id), conversation_names: conversationNames,
-    output_dir: outputDir, mode,
+    output_dir: outputDir, mode, ...sinceParam(since),
   };
   const result = await exportMany(WHATSAPP_EXPORT, params, format);
   return {

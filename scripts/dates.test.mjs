@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { loadTs } from './test-helpers/load-ts.mjs';
 import { rerunInTimeZones, onlyIn } from './test-helpers/time-zones.mjs';
 
-const { formatDate, formatTime, formatDateTime, formatRelative, formatDuration, formatSavedDateTime } = loadTs('src/lib/dates.ts');
+const { formatDate, formatTime, formatDateTime, formatRelative, formatDuration, formatSavedDateTime, localDayStart } = loadTs('src/lib/dates.ts');
 
 // An instant at this local wall-clock time, as the engine would send it
 const local = (y, mo, d, h = 0, mi = 0, s = 0, ms = 0) => new Date(y, mo - 1, d, h, mi, s, ms);
@@ -20,6 +20,16 @@ const TRICKY_DAYS = [
   [2024, 1, 1], [2024, 2, 29], [2024, 3, 10], [2024, 3, 31], [2024, 4, 7],
   [2024, 10, 6], [2024, 10, 27], [2024, 11, 3], [2024, 12, 31], [2025, 1, 1], [2023, 2, 28],
 ];
+
+test('localDayStart is local midnight of that day, with this computer\'s offset', () => {
+  for (const [y, m, d] of TRICKY_DAYS) {
+    const day = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const iso = localDayStart(day);
+    assert.match(iso, /^\d{4}-\d{2}-\d{2}T00:00:00[+-]\d{2}:\d{2}$/, day);
+    assert.equal(new Date(iso).getTime(), local(y, m, d).getTime(), day);
+  }
+  for (const bad of ['', '2025-3-1', 'yesterday', null, undefined]) assert.equal(localDayStart(bad), null, String(bad));
+});
 
 test('nothing to show gives an empty string', () => {
   for (const empty of ['', null, undefined]) {

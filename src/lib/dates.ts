@@ -11,6 +11,21 @@ function parseDate(isoString: string): Date {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(isoString);
 }
 
+/**
+ * The start of a local day ('YYYY-MM-DD') as ISO with this computer's offset, as the engine's
+ * date_from wants it ("2026-11-01T00:00:00-07:00"): a bare date there would be UTC midnight.
+ * Null for anything that isn't a day.
+ */
+export function localDayStart(day: string): string | null {
+  if (!DATE_ONLY.test(day)) return null;
+  const d = parseDate(day);
+  if (Number.isNaN(d.getTime())) return null;
+  const off = -d.getTimezoneOffset();
+  const sign = off < 0 ? '-' : '+';
+  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0');
+  return `${day}T00:00:00${sign}${pad(off / 60)}:${pad(off % 60)}`;
+}
+
 export function formatDate(isoString: string | null | undefined): string {
   if (!isoString) return '';
   try {
