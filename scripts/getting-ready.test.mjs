@@ -35,7 +35,7 @@ test('the checklist ticks the steps the iPhone has asked for, and only those', (
   assert.deepEqual(ticked(render({ steps: [], passcodeEntered: true, elapsed: 0 })), []);
   assert.deepEqual(ticked(render({ steps: ['last_backup'], passcodeEntered: true, elapsed: 0 })), ['last_backup']);
   assert.deepEqual(ticked(render({ steps: ['last_backup', 'free_space', 'folder'], passcodeEntered: true, elapsed: 0 })),
-    ['last_backup', 'free_space', 'folder']);
+    ['last_backup', 'gathering', 'free_space', 'folder']);
 });
 
 test('"Passcode entered" shows only when it was', () => {
@@ -43,9 +43,31 @@ test('"Passcode entered" shows only when it was', () => {
   assert.doesNotMatch(render({ steps: ['folder'], passcodeEntered: false, elapsed: 0 }), /Passcode entered/);
 });
 
-test('gathering its files is always the step in progress, with a bar that slides, not a percentage', () => {
-  const html = render({ steps: ['last_backup', 'free_space', 'folder'], passcodeEntered: true, elapsed: 5000 });
-  assert.match(html, /data-step="gathering"[^>]*>.*Your iPhone is gathering its files/);
+const order = (html) => [...html.matchAll(/data-step="([a-z_]+)"/g)].map((m) => m[1]);
+const spinning = (html) => html.match(/data-step="([a-z_]+)"[^>]*data-current="true"/)?.[1];
+
+test('gathering its files sits where a real iPhone does it: after the earlier backup, before the free space', () => {
+  assert.deepEqual(order(render({ steps: [], passcodeEntered: true, elapsed: 0 })),
+    ['last_backup', 'gathering', 'free_space', 'folder']);
+});
+
+test('it ticks top to bottom, with the spinner on the first step not done yet', () => {
+  assert.equal(spinning(render({ steps: [], passcodeEntered: true, elapsed: 0 })), 'last_backup');
+  const gathering = render({ steps: ['last_backup'], passcodeEntered: true, elapsed: 0 });
+  assert.equal(spinning(gathering), 'gathering');
+  assert.match(gathering, /Your iPhone is gathering its files/);
+  // The free space comes once the iPhone has gathered its files: everything above it ticks too
+  const freeSpace = render({ steps: ['last_backup', 'free_space'], passcodeEntered: true, elapsed: 0 });
+  assert.deepEqual(ticked(freeSpace), ['last_backup', 'gathering', 'free_space']);
+  assert.equal(spinning(freeSpace), 'folder');
+  assert.match(freeSpace, /Your iPhone gathered its files/);
+  // A step the iPhone didn't ask for never leaves a gap above a ticked one
+  assert.deepEqual(ticked(render({ steps: ['folder'], passcodeEntered: true, elapsed: 0 })),
+    ['last_backup', 'gathering', 'free_space', 'folder']);
+});
+
+test('a bar that slides, not a percentage', () => {
+  const html = render({ steps: ['last_backup'], passcodeEntered: true, elapsed: 5000 });
   assert.match(html, /animate-slide-across/);
   assert.match(html, /motion-reduce:/, 'reduced motion gets a gentler animation');
   assert.doesNotMatch(html, /\d+%|almost|left|remaining|seconds to go/i);

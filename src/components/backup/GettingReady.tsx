@@ -6,8 +6,10 @@ import { useEffect, useState } from 'react';
  * bar can't move, so this shows it's working:
  *
  * - a checklist of what the iPhone has asked the computer for so far ("steps" from the engine,
- *   python/device_backup.py _SETUP_STEPS), then "gathering its files", which is the quiet part:
- *   the iPhone tells the computer nothing until it sends the first file
+ *   python/device_backup.py _SETUP_STEPS), in the order a real iPhone asks: an earlier backup,
+ *   then the quiet part, "gathering its files" (often 20 to 30 seconds), then the free space and
+ *   the backup folder, which come together just before the first file. It ticks top to bottom,
+ *   with the spinner on the first step not done yet
  * - a bar sliding across, not a percentage
  * - a line that changes every few seconds, each one true
  * - after a minute, a line saying a long wait is normal
@@ -23,6 +25,9 @@ const CHECKLIST: { step: SetupStep; label: string }[] = [
   { step: 'free_space', label: 'Checked the free space on this computer' },
   { step: 'folder', label: 'Made the backup folder' },
 ];
+
+/** Where the quiet "gathering its files" row goes: after the earlier backup, before the free space. */
+const GATHERING_AFTER: SetupStep = 'last_backup';
 
 const MESSAGES = [
   'Your iPhone is working out what to send.',
@@ -67,6 +72,23 @@ export default function GettingReady({ steps, passcodeEntered, elapsed }: Props)
     return () => clearInterval(timer);
   }, []);
   const done = new Set(steps);
+  // The iPhone has gathered its files once it asks for anything after the earlier backup.
+  const gathered = CHECKLIST.some(({ step }, i) => i > 0 && done.has(step));
+  const rows: { key: string; label: string; done: boolean }[] = [];
+  for (const { step, label } of CHECKLIST) {
+    rows.push({ key: step, label, done: done.has(step) });
+    if (step === GATHERING_AFTER) {
+      rows.push({
+        key: 'gathering',
+        label: gathered ? 'Your iPhone gathered its files' : 'Your iPhone is gathering its files',
+        done: gathered,
+      });
+    }
+  }
+  // Ticks go top to bottom: a step the iPhone skipped still counts as done once a later one is.
+  const lastDone = rows.map((r) => r.done).lastIndexOf(true);
+  rows.forEach((r, i) => { r.done = i <= lastDone; });
+  const current = rows.findIndex((r) => !r.done);
 
   return (
     <div data-getting-ready>
@@ -74,15 +96,18 @@ export default function GettingReady({ steps, passcodeEntered, elapsed }: Props)
         {passcodeEntered && (
           <li className="flex items-center gap-2.5 text-gray-900"><Tick />Passcode entered</li>
         )}
-        {CHECKLIST.map(({ step, label }) => (
-          <li key={step} className={`flex items-center gap-2.5 ${done.has(step) ? 'text-gray-900' : 'text-text-tertiary'}`} data-step={step} data-done={done.has(step) || undefined}>
-            {done.has(step) ? <Tick /> : <NotYet />}
-            {label}
+        {rows.map((r, i) => (
+          <li
+            key={r.key}
+            className={`flex items-center gap-2.5 ${r.done ? 'text-gray-900' : i === current ? 'font-medium text-gray-900' : 'text-text-tertiary'}`}
+            data-step={r.key}
+            data-done={r.done || undefined}
+            data-current={i === current || undefined}
+          >
+            {r.done ? <Tick /> : i === current ? <Working /> : <NotYet />}
+            {r.label}
           </li>
         ))}
-        <li className="flex items-center gap-2.5 font-medium text-gray-900" data-step="gathering">
-          <Working />Your iPhone is gathering its files
-        </li>
       </ul>
 
       {/* Working, but no way to tell how far along: a bar that slides across */}
