@@ -47,11 +47,14 @@ class RawBackup:
     # ── Manifest.db ──────────────────────────────────────────────────────────
 
     def file_id(self, domain: str, relative_path: str) -> Optional[str]:
+        # Flags are checked here, not in the query: with "AND flags = 1" SQLite searches by the
+        # flags index, which every file shares, so each lookup reads every file's row (10 ms each
+        # at 30,000 files; OE-132's slowness). By path it's one index search.
         row = self._manifest.execute(
-            "SELECT fileID FROM Files WHERE domain = ? AND relativePath = ? AND flags = 1",
+            "SELECT fileID, flags FROM Files WHERE domain = ? AND relativePath = ?",
             (domain, relative_path),
         ).fetchone()
-        return row[0] if row else None
+        return row[0] if row and row[1] == 1 else None
 
     def has_file(self, domain: str, relative_path: str) -> bool:
         return self.file_id(domain, relative_path) is not None
