@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Back up my iPhone: a backup into a folder that already holds this iPhone's last backup now starts from that one, so the iPhone sends only what changed since then. A second backup a week later takes minutes instead of hours. The last backup is still never changed: the new one gets its own folder, and on most drives the two share every file that didn't change, so keeping both takes little more room than one. If the last backup didn't finish, or encryption was turned on since, the backup is a full one as before
+
 ### Changed
 - Messages and WhatsApp: the date in the Filter menu ("Messages from", was "Active since") now narrows the chats themselves, not just the list. Each chat shows only its messages from that day on, its header says how many, search matches before the date drop out, and Save chat or Save selected saves exactly those messages. Before, it only hid chats with nothing newer, and a save still wrote each chat's whole history. Ticked chats the date hides aren't saved
 

@@ -217,11 +217,13 @@ def test_turning_encryption_on_never_shows_the_iphone_the_earlier_keys(out, earl
 
 
 def test_tries_that_stop_early_are_written_over_by_the_next(out, earlier, later):
+    # Each starts from the earlier backup (backup_incremental.py) and, stopping before the iPhone's
+    # new list of files arrived, is removed, work folder and all.
     before = everything_in(earlier)
     for how in ("disconnected mid-transfer", "passcode not entered", "disconnected mid-transfer"):
         assert run_backup(FAILED_TRIES[how](), out).error is not None
         assert everything_in(earlier) == before
-        assert sorted(p.name for p in out.iterdir()) == sorted([UDID, backup_beside.WORK_DIR])
+        assert sorted(p.name for p in out.iterdir()) == [UDID]
 
     new = new_backup(run_backup(FakeIPhone(plan_sending(later), will_encrypt=True), out))
     assert sorted(p.name for p in out.iterdir()) == sorted([UDID, new.name])  # no work folder left
@@ -239,7 +241,9 @@ def test_a_try_that_got_every_file_is_not_written_over(out, earlier, later, stop
 
     assert run_backup(FAILED_TRIES["passcode not entered"](), out).error is not None
     assert everything_in(work(out) / UDID) == stopped
-    assert (work(out, 2) / UDID).is_dir()
+    # The second try went beside it, and was removed: it never got past the passcode.
+    assert not work(out, 2).exists()
+    assert str(work(out) / UDID) in [b["backup_dir"] for b in listed(out)]
     if stopped_before == "RemoveItems":  # every file had been moved into place
         assert messages_in(work(out) / UDID) == A_WEEK_LATER
 
@@ -325,7 +329,8 @@ def test_a_successful_backup_gets_its_own_folder_and_the_earlier_one_stays(out, 
     new = new_backup(run)
     assert new.parent == out and re.fullmatch(rf"{UDID}-\d{{8}}-\d{{6}}", new.name)
     assert run.result == {"success": True, "backup_path": str(new), "existing_password": True,
-                          "earlier_backup": str(earlier)}
+                          "earlier_backup": str(earlier), "incremental_from": str(earlier),
+                          "shares_files": True}
     assert everything_in(earlier) == before
     assert messages_in(earlier) == THE_ONLY_COPY
     assert messages_in(new) == A_WEEK_LATER

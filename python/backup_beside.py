@@ -30,6 +30,11 @@ it into a newer backup.
 
 While files arrive this takes no more room than before: in a full backup every file lands in
 Snapshot before any old one is replaced. It's afterwards that both backups stay on the drive.
+
+When the last backup of this iPhone here finished, the try starts as a copy of it, made of hard
+links where the drive allows, and the iPhone sends only what changed (backup_incremental.py). The
+two backups then share every file that didn't change. Such a try that stops before the iPhone has
+sent its new list of files is removed, not kept: what it lists is the last backup again.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ import os
 import re
 import time
 
+import backup_incremental
 import backup_status
 
 # Short: Windows paths stop at 260 characters.
@@ -127,7 +133,8 @@ def unplaced(folder: str) -> list[str]:
     for work in works:
         try:
             with os.scandir(work) as entries:
-                found.extend(e.path for e in entries if e.is_dir())
+                # A try seeded from the last backup that's no use is removed, never offered.
+                found.extend(e.path for e in entries if e.is_dir() and not backup_incremental.is_disposable(e.path))
         except OSError:
             continue
     return sorted(found)
@@ -155,6 +162,7 @@ class Destination:
         self.root = output_dir
         self.earlier = ""
         self.beside = False
+        self._finished = False
 
     def prepare(self, udid: str) -> str:
         """The folder to give pymobiledevice3 as backup_directory. Asked again for each retry."""
@@ -177,9 +185,20 @@ class Destination:
             # lexists is False when it can't tell, so this ends: making the folder says why.
             if not os.path.lexists(self._new) or not holds_a_backup(self._new):
                 break
+            if backup_incremental.is_seeded(self._new):
+                # A try that started from the last backup and didn't finish (a retry's, or one
+                # the engine stopped during): removed if nothing in it is lost by starting again.
+                backup_incremental.settle(self._new, self._log)
+                if not os.path.lexists(self._new):
+                    break
             n += 1
         self._log(f"the folder has a backup of this iPhone: backing up beside it, in {self._new!r}")
         return self.root
+
+    @property
+    def folder(self) -> str:
+        """<root>/<udid>, where the try is written. Known once prepare() has been called."""
+        return self._new
 
     def finish(self) -> str:
         """
@@ -192,6 +211,8 @@ class Destination:
         if not status.finished or not status.openable:
             self._log(f"the iPhone reported success but the new backup isn't whole: {status.signs}")
             raise RuntimeError(NOT_WHOLE)
+        backup_incremental.finished(self._new)
+        self._finished = True
         name = dest = f"{self._named}-{time.strftime('%Y%m%d-%H%M%S')}"
         n = 1
         while os.path.lexists(dest):
@@ -215,6 +236,8 @@ class Destination:
     def close(self) -> None:
         if not self.beside:
             return
+        if not self._finished:
+            backup_incremental.settle(self._new, self._log)
         for folder in (self._new, self.root):
             try:
                 os.rmdir(folder)  # only ever an empty one
