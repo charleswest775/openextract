@@ -253,7 +253,9 @@ def _no_cable_advice(error):
     assert not any(words in error for words in CABLE_ADVICE), error
 
 
-def test_wifi_backup_keeps_the_iphone_awake_and_answers_its_heartbeat(out):
+def test_wifi_backup_keeps_the_iphone_awake_and_leaves_its_heartbeat_to_usbmuxd(out):
+    # Opening com.apple.mobile.heartbeat over Wi-Fi ended the real iPhone's Wi-Fi session
+    # before the backup began (the fake does the same).
     phone = FakeIPhone(connection="wifi", sleeps_unless_kept_awake=True,
                        plan=plans.synthetic_backup(), pace=1)
     run = run_backup(phone, out)
@@ -261,7 +263,7 @@ def test_wifi_backup_keeps_the_iphone_awake_and_answers_its_heartbeat(out):
     assert run.error is None, run.error
     assert [a["AssertionTypeKey"] for a in phone.assertions][:1] == ["AMDPowerAssertionTypeWirelessSync"]
     assert phone.assertions[0]["AssertionTimeoutKey"] == device_backup._STAY_AWAKE_S
-    assert phone.heartbeat_open and phone.polos >= 1
+    assert not phone.heartbeat_open
 
 
 def test_usb_backup_keeps_the_iphone_awake_without_a_heartbeat(out):
@@ -274,6 +276,7 @@ def test_usb_backup_keeps_the_iphone_awake_without_a_heartbeat(out):
 
 
 def test_stay_awake_hold_is_renewed_during_a_long_backup(out, monkeypatch):
+    # The iPhone closes the assertion agent after one request, so each renewal needs a new one.
     monkeypatch.setattr(device_backup, "_STAY_AWAKE_RENEW_S", 0.02)
     phone = FakeIPhone(plan=plans.synthetic_backup(), pace=1)
     run = run_backup(phone, out)
@@ -301,14 +304,42 @@ def test_iphone_on_cable_and_wifi_backs_up_over_the_cable(out):
 def test_iphone_that_sleeps_with_nothing_keeping_it_awake_says_disconnected(out, monkeypatch):
     # What happened before the app kept it awake: the iPhone left the list as the backup began.
     @contextlib.asynccontextmanager
-    async def nothing(lockdown, wifi):
+    async def nothing(udid, wifi):
         yield
-    monkeypatch.setattr(device_backup, "_keep_reachable", nothing)
+    monkeypatch.setattr(device_backup, "_keep_awake", nothing)
     phone = FakeIPhone(connection="wifi", sleeps_unless_kept_awake=True)
     run = run_backup(phone, out)
 
     assert run.error.startswith("DEVICE_DISCONNECTED: Your iPhone stopped answering over Wi-Fi"), run.error
     _no_cable_advice(run.error)
+
+
+def test_wifi_iphone_that_locked_before_the_backup_started_says_unlock_it(out):
+    # Found over Wi-Fi, then locked: on battery it left the network before Back up was clicked,
+    # so usbmuxd no longer listed it and the backup used to give the cable advice.
+    phone = FakeIPhone(connection="wifi")
+
+    def search_then_lock(manager):
+        assert [d["connection_type"] for d in manager.list_devices()["devices"]] == ["wifi"]
+        phone.unplug()
+
+    run = run_backup(phone, out, before_start=search_then_lock)
+
+    assert run.error == device_backup._NOT_REACHABLE_WIFI, run.error
+    assert "Unlock it" in run.error
+    _no_cable_advice(run.error)
+
+
+def test_usb_iphone_unplugged_before_the_backup_started_still_says_disconnected(out):
+    phone = FakeIPhone()
+
+    def search_then_unplug(manager):
+        assert [d["connection_type"] for d in manager.list_devices()["devices"]] == ["usb"]
+        phone.unplug()
+
+    run = run_backup(phone, out, before_start=search_then_unplug)
+
+    assert run.error == device_backup._DEVICE_DISCONNECTED, run.error
 
 
 def test_wifi_iphone_leaving_the_network_partway_says_wifi(out):

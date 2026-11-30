@@ -55,7 +55,7 @@ class FakeIPhone:
     size_cap          send at most this many bytes of each file, to replay a big trace quickly
     sleeps_unless_kept_awake  when the backup request arrives, the iPhone drops off the list (as
                       one on battery does when it sleeps) unless the computer is holding a power
-                      assertion and, over Wi-Fi, answering its heartbeat
+                      assertion
 
     connection: "usb" or "wifi", how usbmuxd lists it ("USB" or "Network"); "both" lists it
     twice, as usbmuxd does for an iPhone on the cable with Wi-Fi syncing on. Over Wi-Fi,
@@ -63,7 +63,9 @@ class FakeIPhone:
     keep_awake_services: False for an iPhone without com.apple.mobile.heartbeat and
     com.apple.mobile.assertion_agent (lockdown answers InvalidService).
     Every power assertion the computer asked for is in `phone.assertions`, and how many
-    heartbeats it answered in `phone.polos`.
+    heartbeats it answered in `phone.polos`. Over Wi-Fi, opening the heartbeat ends the
+    iPhone's Wi-Fi session (usbmuxd already answers it), so `phone.heartbeat_open` says the
+    computer tried.
 
     Trusting: an iPhone made with paired=False answers each Pair request by `phone.trust`:
     "pending" (showing "Trust This Computer?"), "locked" (locked, or asking for the passcode),
@@ -263,8 +265,8 @@ class FakeIPhone:
             sock.close(reset=self.reset_on_drop)
 
     def kept_awake(self) -> bool:
-        """The computer holds a power assertion and, over Wi-Fi, has the heartbeat open."""
-        return bool(self.assertions) and (self.connection != "wifi" or self.heartbeat_open)
+        """The computer holds a power assertion."""
+        return bool(self.assertions)
 
     def open_service(self, name: str):
         if name in services.KEEP_AWAKE and not self.keep_awake_services:

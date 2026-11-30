@@ -32,9 +32,8 @@ export function deviceDetail(device: DeviceInfo): string {
 
 /**
  * Shown under the device list while an iPhone on Wi-Fi is picked. Over Wi-Fi the iPhone drops off
- * when it leaves the network or the computer sleeps; the engine keeps it awake and answers its
- * heartbeat during the backup (_keep_reachable in python/device_backup.py), but can't hold the
- * network up.
+ * when it leaves the network or the computer sleeps; the engine keeps it awake during the backup
+ * (_keep_awake in python/device_backup.py), but can't hold the network up.
  */
 export const WIFI_BACKUP_ADVICE =
   'This iPhone is connected over Wi-Fi. Until the backup finishes, keep it on its charger near this ' +

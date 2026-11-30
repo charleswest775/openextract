@@ -7,8 +7,9 @@ The iPhone's side of the services a backup uses, each serving one connection in 
 - com.apple.mobile.notification_proxy: relays notifications such as the passcode prompt.
 - com.apple.afc: just enough AFC for pymobiledevice3's backup lock and Info.plist lookups.
 - com.apple.mobile.installation_proxy and com.apple.springboardservices: an app list.
-- com.apple.mobile.heartbeat and com.apple.mobile.assertion_agent: what keeps an iPhone on
-  Wi-Fi reachable and awake during a backup.
+- com.apple.mobile.assertion_agent: what keeps an iPhone awake during a backup.
+- com.apple.mobile.heartbeat: the Wi-Fi heartbeat, which usbmuxd answers; over Wi-Fi a second
+  client opening it ends the iPhone's Wi-Fi session.
 """
 
 from __future__ import annotations
@@ -374,9 +375,17 @@ class SpringBoard(Service):
 
 
 class Heartbeat(Service):
-    """com.apple.mobile.heartbeat: "Marco" every interval, expecting "Polo" back."""
+    """
+    com.apple.mobile.heartbeat: "Marco" every interval, expecting "Polo" back. Over Wi-Fi
+    usbmuxd already answers it, and a second client opening it makes the iPhone close its Wi-Fi
+    connection, as a real one did on a Mac: the iPhone leaves the list.
+    """
     def serve(self) -> None:
         self.phone.heartbeat_open = True
+        if self.phone.connection == "wifi":
+            self.phone.log("a second heartbeat client: the iPhone ends its Wi-Fi session")
+            self.phone.unplug()
+            return
         while not self.phone.gone.is_set():
             self.sock.send_plist({"Command": "Marco", "Interval": self.phone.heartbeat_interval})
             reply = self.sock.recv_plist()
@@ -387,13 +396,15 @@ class Heartbeat(Service):
 
 
 class AssertionAgent(Service):
-    """com.apple.mobile.assertion_agent: takes power assertions."""
+    """
+    com.apple.mobile.assertion_agent: takes one power assertion, then closes the connection, as a
+    real iPhone did: a second request on the same connection failed.
+    """
     def serve(self) -> None:
-        while True:
-            message = self.sock.recv_plist()
-            assert message.get("CommandKey") == "CommandCreateAssertion", message
-            self.phone.assertions.append(dict(message))
-            self.sock.send_plist({"Status": "Success"})
+        message = self.sock.recv_plist()
+        assert message.get("CommandKey") == "CommandCreateAssertion", message
+        self.phone.assertions.append(dict(message))
+        self.sock.send_plist({"Status": "Success"})
 
 
 KEEP_AWAKE = ("com.apple.mobile.heartbeat", "com.apple.mobile.assertion_agent")
