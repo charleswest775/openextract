@@ -20,6 +20,7 @@ import warnings
 from typing import Any, Callable, Optional
 
 import backup_beside
+import backup_incremental
 import backup_status
 
 _LOG_PATH = os.environ.get('OPENEXTRACT_LOG_PATH') or os.path.join(tempfile.gettempdir(), 'python_log.txt')
@@ -458,6 +459,37 @@ def _cope_with_snapshot_in_use(mb2, udid: Optional[str]) -> None:
             yield dl
 
     mb2.device_link = coping_device_link
+
+
+def _keep_last_backup_apart(mb2) -> None:
+    """Has the DeviceLink a Mobilebackup2Service makes for its backup write every file as a new
+    one, so a try seeded with links to the last backup never writes into it (backup_incremental)."""
+    from contextlib import asynccontextmanager
+
+    device_link = mb2.device_link
+
+    @asynccontextmanager
+    async def guarded_device_link(*args, **kwargs):
+        async with device_link(*args, **kwargs) as dl:
+            if not backup_incremental.guard(dl):
+                # can_start_from_last_backup() said it would work: never write to the last backup.
+                raise RuntimeError("pymobiledevice3's DeviceLink can't be guarded")
+            yield dl
+
+    mb2.device_link = guarded_device_link
+
+
+def _can_start_from_last_backup() -> bool:
+    """This pymobiledevice3's DeviceLink can be guarded (backup_incremental.guard)."""
+    try:
+        from pathlib import Path
+
+        from pymobiledevice3.services.device_link import DeviceLink
+
+        return backup_incremental.guard(DeviceLink(None, Path(tempfile.gettempdir()), preserve_file=lambda f, d: True))
+    except Exception as e:
+        _dev_log(f"can't check pymobiledevice3's DeviceLink: {e!r}")
+        return False
 
 
 # What the iPhone asks of the computer before it sends the first file, in the words the app
@@ -999,10 +1031,12 @@ class DeviceBackupManager:
         notify: Callable[..., None],
     ) -> dict:
         """
-        Initiate a full backup of the device identified by *udid*.
+        Back up the device identified by *udid*.
 
         A backup of this iPhone already in *output_dir* is never written to, renamed or deleted here:
-        the new one gets a folder of its own beside it (backup_beside.py).
+        the new one gets a folder of its own beside it (backup_beside.py). When the newest of them
+        finished, the new one starts as a copy of it and the iPhone sends only what changed
+        (backup_incremental.py).
 
         :param udid:        Device UDID (from list_devices).
         :param output_dir:  Destination directory; created if it does not exist.
@@ -1017,7 +1051,9 @@ class DeviceBackupManager:
                             the iPhone already had a backup password, so the backup is
                             encrypted with that one, not with *password* (OE-68).
                             "earlier_backup": <dir> is added when there was already a
-                            backup there, which is kept.
+                            backup there, which is kept. "incremental_from": <dir> is added
+                            when the backup started from that one, with "shares_files":
+                            whether the two share the files that didn't change (hard links).
         """
         destination = backup_beside.Destination(output_dir, log=_dev_log)
         try:
@@ -1074,6 +1110,8 @@ class DeviceBackupManager:
         # Whether the iPhone already had a backup password when this backup started (OE-68).
         # Read once: a retry after the backup lock was busy would find the one this backup set.
         existing_password: list = [None]
+        # The last backup the try started from (backup_incremental.Seeded), or None for a full one.
+        seeded: list = [None]
 
         def _tracked_notify(phase: str, pct: int, fd: int, ft: int) -> None:
             """Emit a progress notification, enforcing monotone progress."""
@@ -1184,6 +1222,19 @@ class DeviceBackupManager:
             if existing_password[0] is None:
                 existing_password[0] = already
 
+            # Start from the last backup here, so the iPhone sends only what changed
+            # (backup_incremental.py). Not when this backup turned encryption on: the last one
+            # wasn't encrypted, and the iPhone would send everything anyway.
+            seeded[0] = None
+            device_id = lockdown.udid or udid
+            if destination.beside and not (encrypted and not already):
+                # In a thread: linking a big backup's files can take a while, copying them longer.
+                seeded[0] = await asyncio.to_thread(
+                    self._start_from_last_backup, output_dir, device_id, destination.folder, already,
+                    lambda done, total: _tracked_notify("reusing", 0, done, total))
+                if last_phase[0] == "reusing":
+                    _tracked_notify("waiting", 0, 0, 0)
+
             def _on_passcode_prompt() -> None:
                 nonlocal passcode_asked
                 _dev_log("the iPhone is asking for its passcode to allow the backup")
@@ -1229,9 +1280,12 @@ class DeviceBackupManager:
                     service = Mobilebackup2Service(lockdown)
                     _cope_with_snapshot_in_use(service, lockdown.udid)
                     _report_setup_steps(service, _on_setup_step)
+                    if seeded[0] is not None:
+                        _keep_last_backup_apart(service)
                     async with service as mb2:
                         await mb2.backup(
-                            full=True,
+                            # A seeded folder holds the last backup, which the iPhone builds on.
+                            full=seeded[0] is None,
                             backup_directory=backup_root,
                             progress_callback=_progress_cb,
                             filter_callback=received.file_started,
@@ -1303,7 +1357,9 @@ class DeviceBackupManager:
             actual = (attempt.backup_dir if attempt is not None and destination.beside
                       else self._resolve_backup_path(output_dir, udid))
             copied = received.update()
-            if attempt is not None and backup_status.finished_since(actual, started_at):
+            # A try that started from the last backup has its Manifest.db from the start.
+            own_index = seeded[0] is None or not seeded[0].index_unchanged(actual)
+            if attempt is not None and own_index and backup_status.finished_since(actual, started_at):
                 attempt.finished()
                 _tracked_notify("finalizing", 100, 0, 0)
             elif transferring or copied > 0:
@@ -1346,6 +1402,11 @@ class DeviceBackupManager:
                 raise
             _dev_log(f"backup failed: {e!r}")
             raise RuntimeError(message) from e
+        attempt = backup_attempt[0]
+        if seeded[0] is not None and attempt is not None and seeded[0].index_unchanged(attempt.backup_dir):
+            # The iPhone said it had finished without sending its new list of files.
+            _dev_log("the iPhone reported success but never sent its new Manifest.db")
+            raise RuntimeError(backup_beside.NOT_WHOLE)
         actual_backup_path = (destination.finish() if destination.beside
                               else self._resolve_backup_path(output_dir, udid))
         _dev_log(f"backup complete. output_dir={output_dir!r} resolved={actual_backup_path!r}")
@@ -1353,7 +1414,34 @@ class DeviceBackupManager:
                   "existing_password": bool(existing_password[0])}
         if destination.beside:
             result["earlier_backup"] = destination.earlier
+        if seeded[0] is not None:
+            # The two share the files that didn't change, unless they had to be copied.
+            result["incremental_from"] = seeded[0].source
+            result["shares_files"] = seeded[0].copied == 0
+            result["earlier_backup"] = seeded[0].source
         return result
+
+    def _start_from_last_backup(self, output_dir: str, udid: str, target: str, phone_encrypts: bool,
+                                on_progress: Callable[[int, int], None]):
+        """
+        Seeds target with the last backup of this iPhone in output_dir (backup_incremental.py), or
+        returns None for a full backup: there's none that finished, it's encrypted when the
+        iPhone's backups aren't or the other way round, or this pymobiledevice3 can't be relied on
+        to keep it apart.
+        """
+        source = backup_incremental.last_backup(output_dir, udid)
+        if not source:
+            _dev_log("no finished backup of this iPhone here to start from: making a full backup")
+            return None
+        if backup_incremental.is_encrypted(source) is not phone_encrypts:
+            _dev_log(f"the last backup's encryption differs from the iPhone's ({phone_encrypts}): "
+                     f"making a full backup")
+            return None
+        if not _can_start_from_last_backup():
+            _dev_log("pymobiledevice3's DeviceLink isn't as expected: making a full backup")
+            return None
+        on_progress(0, 0)
+        return backup_incremental.seed(source, target, log=_dev_log, on_progress=on_progress)
 
     # ── Internal helpers ──────────────────────────────────────────────────────
 
