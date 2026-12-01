@@ -1070,7 +1070,8 @@ class SidecarServer:
 
     def backup_start(self, params):
         """
-        Initiate a full backup of the device identified by params["udid"].
+        Back up the device identified by params["udid"]: only what changed, when the folder holds
+        its last backup (backup_incremental.py), else a full backup.
 
         Progress is streamed to Electron as JSON-RPC notifications:
             { "jsonrpc":"2.0", "method":"backup.progress",
@@ -1082,12 +1083,16 @@ class SidecarServer:
                                       asked for so far, "last_backup", "free_space", "folder";
                                       left out when there are none) } }
 
-        Phases: "negotiating" → "waiting" (for the iPhone; still 0%) → "passcode"
+        Phases: "negotiating" → "waiting" (for the iPhone; still 0%) → "reusing" (starting from
+        the last backup in the folder; files_done / files_total count its files) → "passcode"
         (if it asks for its passcode to allow the backup) → "preparing" (the prompt closed; the
         iPhone gets ready, often 10 to 30 seconds) → "backing_up" → "finalizing"
 
         Returns on completion: { "success": true, "backup_path": "...",
-                                 "earlier_backup": "..." (if the folder already held one; it's kept) }
+                                 "earlier_backup": "..." (if the folder already held one; it's kept),
+                                 "incremental_from": "..." (the backup it started from, if any),
+                                 "shares_files": bool (with incremental_from: the two share the
+                                                       files that didn't change, as hard links) }
         """
         udid = params["udid"]
         output_dir = params["output_dir"]

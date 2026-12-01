@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
+import { formatCopied } from '../../lib/backupProgress';
 import { canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon, DownloadIcon } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
@@ -13,7 +14,9 @@ type PairState = 'trusted' | 'waiting' | 'locked' | 'denied' | 'not_answering';
 interface BackupProgress {
   // 'preparing': the passcode prompt closed and the iPhone is getting ready, which can take 10 to
   // 30 seconds or more before the first file arrives (python/device_backup.py).
-  phase: 'negotiating' | 'waiting' | 'passcode' | 'preparing' | 'backing_up' | 'finalizing';
+  // 'reusing': the new backup starts from the last one in the folder, so the iPhone sends only
+  // what changed (python/backup_incremental.py); files_done / files_total count its files.
+  phase: 'negotiating' | 'waiting' | 'reusing' | 'passcode' | 'preparing' | 'backing_up' | 'finalizing';
   percent: number;
   files_done: number;
   files_total: number;
@@ -21,12 +24,6 @@ interface BackupProgress {
   bytes_done?: number;
   // Before files copy: what the iPhone has asked the computer for so far, in order.
   steps?: SetupStep[];
-}
-
-// Decimal units, like Finder, iPhone Storage and the engine's disk-space messages. Two
-// decimals, so the figure visibly moves every few seconds even on a slow transfer.
-function formatCopied(bytes: number): string {
-  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB copied` : `${Math.round(bytes / 1e6)} MB copied`;
 }
 
 type BackupStatus = 'idle' | 'running' | 'success' | 'error';
@@ -122,6 +119,7 @@ function DeviceServiceSetup({ message, onCheckAgain }: { message: string; onChec
 const PHASE_LABELS: Record<BackupProgress['phase'], string> = {
   negotiating: 'Connecting to your iPhone...',
   waiting: 'Waiting for your iPhone...',
+  reusing: 'Starting from your last backup...',
   passcode: 'Enter your passcode on your iPhone to start the backup',
   preparing: 'Your iPhone is getting ready...',
   backing_up: 'Backing up files...',
@@ -129,11 +127,12 @@ const PHASE_LABELS: Record<BackupProgress['phase'], string> = {
 };
 
 // Before any file arrives the bar can't move, so these say what's happening, with a clock.
-const BEFORE_COPYING: BackupProgress['phase'][] = ['negotiating', 'waiting', 'passcode', 'preparing'];
+const BEFORE_COPYING: BackupProgress['phase'][] = ['negotiating', 'waiting', 'reusing', 'passcode', 'preparing'];
 
 function phaseHint(phase: BackupProgress['phase']): string {
   if (phase === 'waiting') return 'If your iPhone asks for its passcode, enter it there. The backup starts once you do.';
   if (phase === 'passcode') return 'The backup starts once you enter it. Your iPhone then takes a little while to get ready.';
+  if (phase === 'reusing') return 'So your iPhone only has to send what changed since then. Your last backup stays as it is.';
   if (phase === 'preparing') return 'Your iPhone is getting ready to send its files. This often takes 10 to 30 seconds, sometimes longer. Keep it connected and unlocked.';
   return 'Keep your device connected and unlocked.';
 }
@@ -174,6 +173,8 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
   const [backupPath, setBackupPath] = useState<string | null>(null);
   // Set when the folder already held a backup, which is always kept (python/backup_beside.py).
   const [earlierBackup, setEarlierBackup] = useState<string | null>(null);
+  // The new backup started from that one, so the iPhone only sent what changed.
+  const [incremental, setIncremental] = useState(false);
 
   const [existingPasswordUsed, setExistingPasswordUsed] = useState(false);
   // The iPhone that was backed up. It can be unplugged, so no longer selected, before Open is clicked.
@@ -286,6 +287,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
     setBackupError(null);
     setBackupPath(null);
     setEarlierBackup(null);
+    setIncremental(false);
 
     if (window.openextract?.onNotification) {
       const cleanup = window.openextract.onNotification((notification: any) => {
@@ -297,7 +299,10 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
     }
 
     try {
-      const result = await sidecarCall<{ success: boolean; backup_path: string; existing_password?: boolean; earlier_backup?: string }>(
+      const result = await sidecarCall<{
+        success: boolean; backup_path: string; existing_password?: boolean; earlier_backup?: string;
+        incremental_from?: string; shares_files?: boolean;
+      }>(
         'backup.start',
         {
           udid: selectedDevice.udid,
@@ -308,6 +313,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
       );
       setBackupPath(result.backup_path);
       setEarlierBackup(result.earlier_backup ?? null);
+      setIncremental(!!result.incremental_from);
       setStatus('success');
 
       // Add session
@@ -601,13 +607,11 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
               <div className="p-4 rounded-lg bg-green-50 border border-green-200 flex items-start gap-3">
                 <svg className="text-green-500 flex-shrink-0 mt-0.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
                 <div>
-                  <p className="text-sm font-medium text-gray-900">Backup complete!</p>
-                  <p className="text-xs text-gray-500 mt-0.5 break-all">{backupPath}</p>
+                  <p className="text-sm font-medium text-gray-900" title={backupPath ?? undefined}>Backup complete!</p>
+                  {/* Kept short: the folder is shown above, and the paths are in the title tooltips. */}
                   {earlierBackup && (
-                    <p className="text-xs text-gray-500 mt-1.5 break-all" data-earlier-backup>
-                      The backup that was already there was kept too, in {earlierBackup}. OpenExtract
-                      never removes it by itself. If you need the space, open the new one and check it
-                      has everything you want. Its Backup details lists older backups it can move to the Trash.
+                    <p className="text-xs text-gray-500 mt-0.5" title={earlierBackup} data-earlier-backup>
+                      {incremental ? 'Only what changed was copied. ' : ''}Your last backup is still there too.
                     </p>
                   )}
                 </div>
