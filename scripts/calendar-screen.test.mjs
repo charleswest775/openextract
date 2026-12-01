@@ -425,7 +425,11 @@ test('without the backup\'s date, "today" is taken once, so the agenda isn\'t re
   const real = loadTs('src/lib/calendar.ts');
   let built = 0;
   const lib = { ...real, agenda: (...args) => { built++; return real.agenda(...args); } };
-  const s = screen(t, engine, {}, { memo: true, stubs: { '../../lib/calendar': lib } });
+  // "today" is the real clock here, so the meeting is moved to a date that is always still coming
+  const later = method => method === 'list_calendar_events'
+    ? { events: EVENTS.map(e => e.id === 20 ? { ...e, start: '2099-12-01T17:00:00+00:00', end: '2099-12-01T18:00:00+00:00' } : e), hidden_count: 0 }
+    : engine(method);
+  const s = screen(t, later, {}, { memo: true, stubs: { '../../lib/calendar': lib } });
   const probe = s.mount({ backupDate: null });
   await settle();
   probe.rerender();
