@@ -1,0 +1,15 @@
+{
+  "version": "0.3.0",
+  "files": {
+    "mac-arm64": {
+      "file": "openextract-ai-0.3.0-mac-arm64.mcpb",
+      "size": 30635623,
+      "sha256": "f3af0c0bf5b21ca53ee5b7b965f056cb0f4799222a90aa4ada0f766c0d716b4e"
+    },
+    "win-x64": {
+      "file": "openextract-ai-0.3.0-win-x64.mcpb",
+      "size": 32060030,
+      "sha256": "a6bb44331b1b3513bd8d160739c346313cadcc43a5f05a0d24bbce07501fa3ad"
+    }
+  }
+}
