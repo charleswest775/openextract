@@ -22,7 +22,6 @@ const silent = (extra = {}) => ({
 
 test('a device that answered shows its iOS version and connection', () => {
   assert.equal(deviceDetail(iphone()), 'iOS 18.1 · USB');
-  assert.equal(deviceDetail(iphone({ connection_type: 'wifi' })), 'iOS 18.1 · Wi-Fi');
   assert.equal(deviceDetail(iphone({ trusted: false })), 'iOS 18.1 · USB · Waiting for you to trust this computer');
 });
 

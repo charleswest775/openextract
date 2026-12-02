@@ -577,14 +577,30 @@ def _copied_so_far(received_bytes: int) -> str:
 
 
 def _device_connected(udid: str) -> bool:
-    """False once usbmuxd no longer lists the iPhone, as after it's unplugged."""
+    """
+    False once usbmuxd no longer lists the iPhone on the cable, as after it's unplugged. An
+    iPhone with Wi-Fi syncing on stays listed over Wi-Fi, which doesn't count (_on_wifi).
+    """
     from pymobiledevice3.usbmux import list_devices
 
     try:
-        return any(dev.serial == udid for dev in asyncio.run(list_devices()))
+        return any(dev.serial == udid and not _on_wifi(dev) for dev in asyncio.run(list_devices()))
     except Exception as e:
         _dev_log(f"couldn't check whether {udid} is still connected: {e!r}")
         return True  # can't tell, so leave the other explanations to the caller
+
+
+# Backups go over a USB cable only: an iPhone usbmuxd lists only over Wi-Fi ("Show this iPhone
+# when on Wi-Fi" in Finder) isn't searched for or backed up. Over Wi-Fi, a backup of an iPhone
+# on battery stopped about 10 minutes after its screen turned off: iOS then expires every
+# stay-awake hold, its own backup agent's included, and sleeps, which takes Wi-Fi down (powerd
+# logs "System Assertion Timeout: timer fired"). Asking it to stay awake through
+# com.apple.mobile.assertion_agent didn't count, and opening com.apple.mobile.heartbeat as a
+# second client made the iPhone drop usbmuxd's Wi-Fi connection at once. On a cable the iPhone
+# charges, and that timer doesn't run. Apple too only promises Wi-Fi syncing while on power.
+def _on_wifi(dev) -> bool:
+    """Whether usbmuxd lists this entry over the network ("Network") rather than the cable."""
+    return str(getattr(dev, "connection_type", "USB")).upper() in ("NETWORK", "WIFI")
 
 
 # pymobiledevice3 11.x words the device's refusal (MBErrorDomain/105) as "... it needs
@@ -673,14 +689,10 @@ _USB_SEARCH_TIMEOUT_S = 25  # all the USB iPhones, asked at once: a handshake, a
 _PAIR_TIMEOUT_S = 25
 
 
-def _not_answering_message(connection_type: str) -> str:
-    """What to tell the user about an iPhone that's connected but didn't answer the search."""
-    if connection_type == "wifi":
-        first = ("Your iPhone was found over Wi-Fi but isn't answering. Plug it into this computer "
-                 "with a cable, unlock it, then click Refresh.")
-    else:
-        first = ("Your iPhone is plugged in but isn't answering. Unplug it, unlock it, plug it back "
-                 "in, then click Refresh.")
+def _not_answering_message() -> str:
+    """What to tell the user about an iPhone that's plugged in but didn't answer the search."""
+    first = ("Your iPhone is plugged in but isn't answering. Unplug it, unlock it, plug it back "
+             "in, then click Refresh.")
     if sys.platform == "win32":
         # Closing the Apple Devices window doesn't restart the part of it that talks to the
         # iPhone (AppleMobileDeviceProcess); restarting the PC does.
@@ -689,17 +701,17 @@ def _not_answering_message(connection_type: str) -> str:
     return f"{first} If it still doesn't answer, restart your iPhone, then try again."
 
 
-def _not_answering_device(udid: str, connection_type: str, name: str = "", ios_version: str = "") -> dict:
-    """The device list's entry for an iPhone that's connected but didn't answer in time."""
+def _not_answering_device(udid: str, name: str = "", ios_version: str = "") -> dict:
+    """The device list's entry for an iPhone that's plugged in but didn't answer in time."""
     return {
         "udid": udid,
         "name": name or "iPhone",
         "ios_version": ios_version,
-        "connection_type": connection_type,
+        "connection_type": "usb",
         "trusted": None,  # unknown, and pair_device would wait on it too
         "encrypts_backups": None,
         "answering": False,
-        "message": _not_answering_message(connection_type),
+        "message": _not_answering_message(),
     }
 
 
@@ -746,12 +758,9 @@ def _run_bounded(make_coro: Callable[[], Any], seconds: float) -> Any:
 
 async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
     """
-    The device list's entry for one iPhone usbmuxd lists, or None to leave it out (an error
-    other than not answering in time, as before).
+    The device list's entry for one iPhone usbmuxd lists on the cable, or None to leave it out
+    (an error other than not answering in time, as before).
     """
-    # usbmuxd exposes connection_type as "USB" or "Network"
-    conn_raw = str(getattr(dev, "connection_type", "USB")).upper()
-    conn_type = "wifi" if conn_raw in ("NETWORK", "WIFI") else "usb"
     serial = getattr(dev, "serial", "?")
     try:
         # autopair=False: searching never shows "Trust This Computer?" (see
@@ -760,7 +769,7 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
                                           _ANSWER_TIMEOUT_S)
     except asyncio.TimeoutError:
         _dev_log(f"device {serial} didn't answer its handshake within {_ANSWER_TIMEOUT_S}s")
-        return _not_answering_device(serial, conn_type)
+        return _not_answering_device(serial)
     except Exception as e:
         _dev_log(f"skipped device {serial}: {e!r}")
         return None
@@ -775,14 +784,14 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
                 encrypts_backups = await asyncio.wait_for(_will_encrypt(lockdown), _ANSWER_TIMEOUT_S)
             except asyncio.TimeoutError:
                 _dev_log(f"device {udid} didn't say whether it encrypts its backups within {_ANSWER_TIMEOUT_S}s")
-                return _not_answering_device(udid, conn_type, name, ios_version)
+                return _not_answering_device(udid, name, ios_version)
             except Exception as e:
                 _dev_log(f"couldn't read whether {udid} encrypts its backups: {e!r}")
         return {
             "udid": udid,
             "name": name,
             "ios_version": ios_version,
-            "connection_type": conn_type,
+            "connection_type": "usb",
             "trusted": bool(lockdown.paired),
             "encrypts_backups": encrypts_backups,
             "answering": True,
@@ -807,7 +816,7 @@ class DeviceBackupManager:
 
     def list_devices(self) -> dict:
         """
-        Detect all connected iPhone/iPad devices via USB and Wi-Fi.
+        Detect the iPhones and iPads plugged in with a cable.
 
         Returns a list of device dicts: { udid, name, ios_version, connection_type, trusted,
         encrypts_backups, answering }. A device that doesn't trust this computer yet is listed
@@ -821,8 +830,9 @@ class DeviceBackupManager:
         _ANSWER_TIMEOUT_S). It has trusted=None, and `message` says what to do. Its name and
         iOS version are only known if it stopped answering after its handshake.
 
-        usbmuxd lists the iPhones on a cable, and those with "Show this iPhone when on Wi-Fi"
-        turned on in Finder or iTunes (connection_type "wifi").
+        usbmuxd also lists iPhones with "Show this iPhone when on Wi-Fi" turned on in Finder or
+        iTunes, over the network. Those are left out unless they're on the cable too: backups go
+        over a cable only (_on_wifi). connection_type is always "usb".
 
         There used to be a second, iOS 17+ "Wi-Fi" search (pymobiledevice3's get_rsds()), removed
         in 2026-11 because it never listed an iPhone. It only finds iPhones on a cable, which
@@ -859,6 +869,7 @@ class DeviceBackupManager:
             if status == "failed":
                 raise RuntimeError(_APPLE_DEVICES_DID_NOT_START) from None
             usb_devs = _usbmux_devices()
+        usb_devs = [dev for dev in usb_devs if not _on_wifi(dev)]
 
         # Every iPhone is asked at once, so one that doesn't answer holds up no other. Each
         # entry is kept as it comes in: if the whole step runs out of time, the iPhones that
@@ -883,12 +894,10 @@ class DeviceBackupManager:
             if i in found:
                 entry = found[i]
             else:
-                conn_raw = str(getattr(dev, "connection_type", "USB")).upper()
-                entry = _not_answering_device(dev.serial, "wifi" if conn_raw in ("NETWORK", "WIFI") else "usb")
+                entry = _not_answering_device(dev.serial)
             if entry is None:
                 continue
-            # usbmuxd can list one iPhone twice, on the cable and over Wi-Fi: keep the first
-            # entry, unless only a later one answered.
+            # One iPhone listed twice: keep the first entry, unless only a later one answered.
             kept = by_udid.get(entry["udid"])
             if kept is None:
                 by_udid[entry["udid"]] = len(devices)
@@ -977,9 +986,7 @@ class DeviceBackupManager:
             state = "not_answering"
         _dev_log(f"pair_device {udid}: {state}")
         if state == "not_answering":
-            # An iPhone that hasn't trusted this computer can't be on Wi-Fi (Finder turns that on
-            # for a trusted one), so it's on the cable.
-            return {"state": state, "message": _not_answering_message("usb")}
+            return {"state": state, "message": _not_answering_message()}
         return {"state": state}
 
     def install_device_support(self) -> dict:
@@ -1166,8 +1173,9 @@ class DeviceBackupManager:
             # Catch trust/pairing errors early and surface them with a clear message.
             try:
                 # autopair=False: pairing here would make a new Trust prompt and wait on it
-                # with no word to the user. The app pairs first (pair_device).
-                lockdown = await create_using_usbmux(serial=udid, autopair=False)
+                # with no word to the user. The app pairs first (pair_device). Over the cable
+                # only, even if usbmuxd also lists the iPhone over Wi-Fi (_on_wifi).
+                lockdown = await create_using_usbmux(serial=udid, autopair=False, connection_type="USB")
             except ConnectionFailedToUsbmuxdError:
                 # Apple's service stopped after the device list was shown.
                 raise _device_service_error() from None
