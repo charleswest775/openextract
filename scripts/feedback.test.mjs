@@ -396,6 +396,49 @@ test('FeedbackRecorder keeps backup facts but not names, and scrubs recorded err
   assert.doesNotMatch(JSON.stringify(d), /Kim Phone|MyBackups|abcd1234efgh/);
 });
 
+test('a device name that is only the product name is not private (OE-235)', () => {
+  for (const name of ['iPhone', 'iphone', ' IPHONE ', 'iPhone 15 Pro', 'iPhone15Pro', 'iPhone  15  Pro Max', 'iPhone 16e',
+    'iPhone 6s Plus', 'iPhone SE (3rd generation)', 'iPhone XS Max', 'iPhone XR', 'iPhone Air', 'iPad',
+    'iPad Air (5th generation)', 'iPad Pro (12.9-inch) (6th generation)', 'iPad Pro 11-inch (M4)', 'iPad mini 4',
+    'iPad (10th generation)', 'iPod touch', 'iPod touch (7th generation)']) {
+    assert.equal(main.isProductName(name), true, name);
+  }
+  for (const name of ["Kim's iPhone", 'Kim’s iPhone', 'iPhone de Kim', 'iPhone von Kim', 'iPhone Kim', 'iPhone Max',
+    'iPhone 15 Pro Kim', 'Work phone', 'Kim', 'iPhone 1985']) {
+    assert.equal(main.isProductName(name), false, name);
+  }
+});
+
+test('a phone named "iPhone" leaves the word iPhone readable in a report (OE-235)', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.23.0');
+  const info = { udid: 'abcd1234efgh', device_name: 'iPhone', product_type: 'iPhone14,2', product_version: '26.1', encrypted: false, size_gb: 12, backup_dir: '/b/abcd1234efgh' };
+  rec.recordCall('list_backups', {}, {
+    ok: true,
+    result: { backups: [info, { udid: 'ijkl5678mnop', device_name: 'iPhone 15 Pro', backup_dir: '/b/ijkl5678mnop' }] },
+  });
+  rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, { ok: true, result: { status: 'open', info } });
+  const error = "DEVICE_SERVICE_REQUIRED: To find your iPhone, OpenExtract needs Apple Devices, Apple's free iPhone app for Windows";
+  rec.recordCall('list_devices', {}, { ok: false, error });
+
+  const d = rec.diagnostics('My iPhone 15 Pro backup in /b/ijkl5678mnop');
+  assert.equal(d.recentErrors[0].message, error);
+  assert.equal(d.reportedError, 'My iPhone 15 Pro backup in <backup folder>');
+  assert.doesNotMatch(JSON.stringify(d), /<device name>/);
+});
+
+test("a phone's own name is still replaced in full, and the word iPhone on its own is not", () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.23.0');
+  rec.recordCall('list_backups', {}, {
+    ok: true,
+    result: { backups: [{ udid: 'abcd1234efgh', device_name: "Kim's iPhone", backup_dir: '/b/abcd1234efgh' }] },
+  });
+  rec.recordCall('list_devices', {}, { ok: false, error: "Kim's iPhone is locked. Unlock your iPhone, then search again" });
+
+  const d = rec.diagnostics();
+  assert.equal(d.recentErrors[0].message, '<device name> is locked. Unlock your iPhone, then search again');
+  assert.doesNotMatch(JSON.stringify(d), /Kim/);
+});
+
 test('a backup that stopped partway is noted in the facts (OE-31)', () => {
   const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.9.0');
   rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, {
