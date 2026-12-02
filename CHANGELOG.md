@@ -7,18 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+A second backup of the same iPhone now sends only what changed, so it takes minutes instead of hours. Back up my iPhone works over a cable only. The Messages and WhatsApp date filter now narrows what's shown and saved, and voice messages play in the app.
+
 ### Added
 - Back up my iPhone: a backup into a folder that already holds this iPhone's last backup now starts from that one, so the iPhone sends only what changed since then. A second backup a week later takes minutes instead of hours. The last backup is still never changed: the new one gets its own folder, and on most drives the two share every file that didn't change, so keeping both takes little more room than one. If the last backup didn't finish, or encryption was turned on since, the backup is a full one as before
 
 ### Changed
 - Messages and WhatsApp: the date in the Filter menu ("Messages from", was "Active since") now narrows the chats themselves, not just the list. Each chat shows only its messages from that day on, its header says how many, search matches before the date drop out, and Save chat or Save selected saves exactly those messages. Before, it only hid chats with nothing newer, and a save still wrote each chat's whole history. Ticked chats the date hides aren't saved
+- Back up my iPhone works over a USB cable only. iPhones connected only over Wi-Fi are no longer listed. Over Wi-Fi, a backup of an iPhone on battery stopped partway: about 10 minutes after its screen turns off, the iPhone goes to sleep and drops off Wi-Fi, and the backup ended with "iPhone disconnected" and advice about a cable that wasn't there. On a cable the iPhone charges and stays awake until the backup finishes. Unplugging an iPhone that also syncs over Wi-Fi now says it was disconnected, instead of that the connection dropped
 
 ### Fixed
 - Back up my iPhone: the getting ready checklist now ticks from top to bottom. "Your iPhone is gathering its files" sat at the bottom with a spinner while the two steps above it stayed unticked, then both ticked at once just before copying began. It now sits where the iPhone really does it, after checking for an earlier backup and before the free space and the backup folder, and the spinner moves down the list
 - iMessage voice messages and AMR sound files now play in OpenExtract, on the Timeline, in Messages and in WhatsApp, like voicemail does. Before, they were copied out and handed to the computer, which on a Mac with GarageBand opened GarageBand. If one can't be played, the button to open it in another app is still there
-
-### Changed
-- Back up my iPhone works over a USB cable only. iPhones connected only over Wi-Fi are no longer listed. Over Wi-Fi, a backup of an iPhone on battery stopped partway: about 10 minutes after its screen turns off, the iPhone goes to sleep and drops off Wi-Fi, and the backup ended with "iPhone disconnected" and advice about a cable that wasn't there. On a cable the iPhone charges and stays awake until the backup finishes. Unplugging an iPhone that also syncs over Wi-Fi now says it was disconnected, instead of that the connection dropped
 
 ## [0.23.0] - 2026-11-29
 
