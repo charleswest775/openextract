@@ -60,6 +60,69 @@ _FILES_NOT_SENT = (
     "then try again."
 )
 
+# pymobiledevice3 warns once for each file the iPhone couldn't send (DeviceLink.upload_files).
+_UNSENT_FILE_RE = re.compile(
+    r"^Failed to fully upload: .*\. Device file name: (?P<device_name>.*)\. Reason: (?P<reason>.*)$", re.DOTALL)
+
+# Where a file the iPhone couldn't send was, by its path on the iPhone, in words the app uses.
+# Only these words reach the error (and so a problem report), never the path: it can hold the
+# user's own names.
+_UNSENT_AREAS = (
+    ("Media/DCIM/", "Photos"),
+    ("Media/PhotoData/", "Photos"),
+    ("Library/SMS/", "Messages"),
+    ("Library/AddressBook/", "Contacts"),
+    ("Library/CallHistoryDB/", "Calls"),
+    ("Library/Voicemail/", "Voicemail"),
+    ("Media/Recordings/", "Voice Memos"),
+    ("Library/Calendar/", "Calendar"),
+    ("Library/Notes/", "Notes"),
+    ("Containers/Data/Application/", "apps"),
+    ("Containers/Shared/AppGroup/", "apps"),
+)
+_MAX_UNSENT_AREAS = 3
+
+
+def _unsent_files(caught) -> list:
+    """The iPhone's names for the files it couldn't send, from the warnings caught during a backup."""
+    names = []
+    for w in caught:
+        match = _UNSENT_FILE_RE.match(str(w.message))
+        if match:
+            names.append(match["device_name"])
+    return names
+
+
+def _unsent_area(device_name: str) -> Optional[str]:
+    path = device_name.replace("\\", "/")
+    for prefix in ("/private/var/mobile/", "/var/mobile/"):
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+            break
+    else:
+        return None
+    return next((area for start, area in _UNSENT_AREAS if path.startswith(start)), None)
+
+
+def _files_not_sent_message(unsent: list) -> str:
+    """_FILES_NOT_SENT, saying how many files and where on the iPhone they were (OE-239)."""
+    if not unsent:
+        return _FILES_NOT_SENT
+    counts: dict = {}
+    for name in unsent:
+        area = _unsent_area(name)
+        counts[area] = counts.get(area, 0) + 1
+    known = sorted((a for a in counts if a is not None), key=lambda a: -counts[a])  # stable: first seen first
+    named = known[:_MAX_UNSENT_AREAS]
+    places = [f"{counts[a]} in {a}" for a in named]
+    rest = len(unsent) - sum(counts[a] for a in named)
+    if rest and places:
+        places.append(f"{rest} elsewhere")
+    files = "1 of its files" if len(unsent) == 1 else f"{len(unsent)} of its files"
+    where = f" ({', '.join(places)})" if places else ""
+    return (f"Your iPhone couldn't send {files}{where}. Restart your iPhone, plug it back in, "
+            "then try again.")
+
 # MBErrorDomain/205, "Error reading backup manifest properties", after an earlier try left
 # an empty Manifest.plist in the folder; a file the iPhone expects there from that try can
 # be missing too ("[Errno 2] No such file or directory: '…\\Snapshot\\51\\…'"), both in OE-6.
@@ -1119,6 +1182,8 @@ class DeviceBackupManager:
         existing_password: list = [None]
         # The last backup the try started from (backup_incremental.Seeded), or None for a full one.
         seeded: list = [None]
+        # The iPhone's names for the files it couldn't send in the last try (MBErrorDomain/104).
+        unsent: list = []
 
         def _tracked_notify(phase: str, pct: int, fd: int, ft: int) -> None:
             """Emit a progress notification, enforcing monotone progress."""
@@ -1308,6 +1373,7 @@ class DeviceBackupManager:
                     bytes_reporter.cancel()
                     mb2_logger.removeHandler(passcode_watcher)
                     mb2_logger.setLevel(mb2_level)
+                    unsent[:] = _unsent_files(backup_warnings)
                     for w in backup_warnings[:_MAX_LOGGED_WARNINGS]:
                         _dev_log(f"during the backup: {w.category.__name__}: {w.message}")
                     if len(backup_warnings) > _MAX_LOGGED_WARNINGS:
@@ -1408,6 +1474,8 @@ class DeviceBackupManager:
             message = _backup_error_message(e, destination.root)
             if message is None:
                 raise
+            if message == _FILES_NOT_SENT:
+                message = _files_not_sent_message(unsent)
             _dev_log(f"backup failed: {e!r}")
             raise RuntimeError(message) from e
         attempt = backup_attempt[0]

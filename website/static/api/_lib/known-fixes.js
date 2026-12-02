@@ -153,7 +153,8 @@ const KNOWN_FIXES = [
     area: 'backup',
     seen: ["Your iPhone couldn't send some of its files", 'Multiple errors uploading files (MBErrorDomain/104)'],
     // MBErrorDomain/104 from the iPhone (OE-6, OE-8); python/device_backup.py _FILES_NOT_SENT after 0.10.1.
-    match: /Multiple errors uploading files|iPhone couldn't send some of its files/,
+    // After 0.24.0 it says how many and where: "Your iPhone couldn't send 3 of its files (2 in Photos, …)" (OE-239).
+    match: /Multiple errors uploading files|iPhone couldn't send (?:some|\d+) of its files/,
     text: 'The iPhone couldn\'t read or send some of its files during the backup. Restart your iPhone, plug it back in, unlock it, then try the backup again.',
   },
   {

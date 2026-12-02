@@ -565,12 +565,30 @@ def test_iphone_cannot_read_some_files(out, tmp_path, monkeypatch):
     run = run_backup(phone, out)
 
     assert phone.final_answers[-1]["ErrorCode"] == 104
-    assert run.error == device_backup._FILES_NOT_SENT
+    assert run.error == ("Your iPhone couldn't send 3 of its files (1 in Messages, 1 in Contacts, "
+                         "1 in Calls). Restart your iPhone, plug it back in, then try again.")
     # Which files, and why, reach the engine's log on this computer. (Feedback reports keep only
     # error entries from it, and no file paths from inside a backup.)
     logged = log.read_text(encoding="utf-8")
     for f in batch["files"][:3]:
         assert f["device_name"] in logged and "Operation not permitted" in logged
+
+
+def test_iphone_cannot_send_some_files_says_where_they_are(out):
+    # OE-239: the same 104 twice, 90 minutes each, and nothing said which files. The error (which
+    # a problem report keeps) now says how many and where on the iPhone, never their names.
+    ops = plans.synthetic_backup()
+    batch = _first_file_batch(ops)
+    failing = [f for f in batch["files"] if f["device_name"].startswith("/var/mobile/Media/DCIM/")][:2]
+    failing.append(next(f for f in batch["files"] if f["device_name"] == "/var/mobile/Library/SMS/sms.db"))
+    for f in failing:
+        f["error"] = "Operation not permitted"
+    run = run_backup(FakeIPhone(ops), out)
+
+    assert run.error.startswith("Your iPhone couldn't send 3 of its files (2 in Photos, 1 in Messages).")
+    assert "Restart your iPhone" in run.error
+    for f in failing:
+        assert f["device_name"] not in run.error and f["device_name"].rsplit("/", 1)[1] not in run.error
 
 
 def test_iphone_sends_a_file_into_a_folder_it_did_not_create(out):
