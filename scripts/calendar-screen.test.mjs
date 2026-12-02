@@ -424,7 +424,14 @@ test('without the backup\'s date, upcoming and past are as of today', async t =>
 test('without the backup\'s date, "today" is taken once, so the agenda isn\'t rebuilt on every render', async t => {
   const real = loadTs('src/lib/calendar.ts');
   let built = 0;
-  const lib = { ...real, agenda: (...args) => { built++; return real.agenda(...args); } };
+  // "Today" is pinned (as calendar.test.mjs passes splitPoint a `now`) to the day the fixture is set on,
+  // so the meeting is still coming whatever the real date is
+  const today = new Date(BACKUP);
+  const lib = {
+    ...real,
+    splitPoint: backup => real.splitPoint(backup, today),
+    agenda: (...args) => { built++; return real.agenda(...args); },
+  };
   const s = screen(t, engine, {}, { memo: true, stubs: { '../../lib/calendar': lib } });
   const probe = s.mount({ backupDate: null });
   await settle();
