@@ -242,6 +242,51 @@ def test_drop_before_any_progress_keeps_the_trust_advice(out):
     assert run.error is not None and run.error.startswith(TERMINATED), run.error
 
 
+# ── Cable only ───────────────────────────────────────────────────────────────
+# Backups don't go over Wi-Fi (_on_wifi in device_backup.py): on battery an iPhone sleeps about
+# 10 minutes after its screen turns off, which takes Wi-Fi, and the backup, with it.
+
+def test_iphone_on_cable_and_wifi_backs_up_over_the_cable(out):
+    run = run_backup(FakeIPhone(connection="both"), out)
+
+    assert run.error is None, run.error
+
+
+def test_iphone_only_on_wifi_isnt_backed_up(out):
+    phone = FakeIPhone(connection="wifi")
+    run = run_backup(phone, out)
+
+    assert run.error == device_backup._DEVICE_DISCONNECTED, run.error
+    assert phone.sent_files == []
+
+
+def test_iphone_unplugged_before_the_backup_started_says_disconnected(out):
+    phone = FakeIPhone()
+
+    def search_then_unplug(manager):
+        assert [d["connection_type"] for d in manager.list_devices()["devices"]] == ["usb"]
+        phone.unplug()
+
+    run = run_backup(phone, out, before_start=search_then_unplug)
+
+    assert run.error == device_backup._DEVICE_DISCONNECTED, run.error
+
+
+def test_iphone_unplugged_partway_says_disconnected_while_still_listed_on_wifi(out):
+    # Pulling the cable of an iPhone with Wi-Fi syncing on leaves it listed over Wi-Fi, and the
+    # backup said the connection had dropped partway instead of that it was disconnected.
+    phone = FakeIPhone(connection="both", drop_after_bytes=12 * MiB, unplug_on_drop=True)
+    run = run_backup(phone, out)
+
+    assert phone.connection == "wifi"
+    assert run.error == device_backup._DEVICE_DISCONNECTED, run.error
+
+
+def test_usb_messages_are_unchanged(out):
+    run = run_backup(FakeIPhone(drop_after_bytes=12 * MiB, unplug_on_drop=True), out)
+    assert run.error == device_backup._DEVICE_DISCONNECTED
+
+
 # ── A slow computer ──────────────────────────────────────────────────────────
 
 def test_slow_disk_keeps_reporting_bytes(out, monkeypatch):

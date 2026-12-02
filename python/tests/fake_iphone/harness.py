@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 from .device import FakeIPhone
 from .real_modules import module
@@ -72,7 +72,9 @@ HANG_TIMEOUT_S = 60.0
 
 
 def run_backup(phone: FakeIPhone, output_dir: Path, *, encrypted: bool = False,
-               password: Optional[str] = None, hang_timeout: Optional[float] = None) -> BackupRun:
+               password: Optional[str] = None, hang_timeout: Optional[float] = None,
+               before_start: Optional[Callable[[Any], None]] = None) -> BackupRun:
+    """before_start(manager), if given, runs first on the engine that then backs up: a search."""
     run = BackupRun(phone=phone, output_dir=Path(output_dir))
     t0 = time.monotonic()
     hung = threading.Event()
@@ -96,8 +98,11 @@ def run_backup(phone: FakeIPhone, output_dir: Path, *, encrypted: bool = False,
 
     with phone.plugged_in():
         watchdog.start()
+        manager = device_backup.DeviceBackupManager()
         try:
-            run.result = device_backup.DeviceBackupManager().start_backup(
+            if before_start is not None:
+                before_start(manager)
+            run.result = manager.start_backup(
                 udid=phone.udid, output_dir=str(output_dir), encrypted=encrypted, password=password, notify=notify,
             )
         except Exception as e:  # main.py turns this into {"error": {"message": str(e)}}

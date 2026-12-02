@@ -996,8 +996,8 @@ class SidecarServer:
 
     def backup_list_devices(self, params):
         """
-        Return all iPhone/iPad devices currently reachable via USB or Wi-Fi.
-        Each entry: { udid, name, ios_version, connection_type: "usb"|"wifi" }.
+        Return the iPhones and iPads plugged in with a cable (backups don't go over Wi-Fi).
+        Each entry: { udid, name, ios_version, connection_type: "usb", trusted, ... }.
         """
         return self.device_backup_manager.list_devices()
 

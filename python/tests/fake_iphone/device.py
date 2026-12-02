@@ -53,6 +53,10 @@ class FakeIPhone:
     close_after_finish  the iPhone closes the connection right after its final answer
     pace              replay a recorded trace at its own pace, sped up this many times
     size_cap          send at most this many bytes of each file, to replay a big trace quickly
+    connection        how usbmuxd lists it: "usb" (on the cable), "wifi" ("Network": only over
+                      Wi-Fi, which the app doesn't back up over) or "both" (on the cable with
+                      Wi-Fi syncing on, listed twice). Unplugging a "both" iPhone leaves it listed
+                      over Wi-Fi, as a real one is
 
     Trusting: an iPhone made with paired=False answers each Pair request by `phone.trust`:
     "pending" (showing "Trust This Computer?"), "locked" (locked, or asking for the passcode),
@@ -90,6 +94,7 @@ class FakeIPhone:
         size_cap: Optional[int] = None,
         disk_used: int = 40 * 10**9,
         disk_capacity: int = 128 * 10**9,
+        connection: str = "usb",
     ) -> None:
         self.plan = plan if plan is not None else plans.synthetic_backup()
         self.udid = udid
@@ -130,6 +135,8 @@ class FakeIPhone:
         self.close_after_finish = close_after_finish
         self.pace = pace
         self.size_cap = size_cap
+        assert connection in ("usb", "wifi", "both"), connection
+        self.connection = connection
 
         self.connected = True
         self.attempts = 0
@@ -156,9 +163,15 @@ class FakeIPhone:
         self._hooks.append((op_name, fn))
 
     def unplug(self) -> None:
-        """The cable comes out: gone from usbmuxd's list, every connection closed."""
+        """
+        The cable comes out: gone from usbmuxd's list, every connection closed. An iPhone with
+        Wi-Fi syncing on stays listed over Wi-Fi.
+        """
         self.log("unplugged")
-        self.connected = False
+        if self.connection == "both":
+            self.connection = "wifi"
+        else:
+            self.connected = False
         self.gone.set()
         with self._lock:
             sockets = list(self._sockets)
@@ -283,11 +296,15 @@ class FakeIPhone:
     async def _list_devices(self, *args: Any, **kwargs: Any) -> list:
         if not self.connected:
             return []
-        return [SimpleNamespace(serial=self.udid, connection_type="USB", devid=1)]
+        kinds = {"usb": ["USB"], "wifi": ["Network"], "both": ["Network", "USB"]}[self.connection]
+        return [SimpleNamespace(serial=self.udid, connection_type=kind, devid=i + 1) for i, kind in enumerate(kinds)]
 
-    async def _create_using_usbmux(self, serial: Optional[str] = None, *args: Any, **kwargs: Any):
+    async def _create_using_usbmux(self, serial: Optional[str] = None, *args: Any,
+                                   connection_type: Optional[str] = None, **kwargs: Any):
         exceptions = module("pymobiledevice3.exceptions")
         if not self.connected or (serial is not None and serial != self.udid):
+            raise exceptions.NoDeviceConnectedError()
+        if connection_type == "USB" and self.connection == "wifi":
             raise exceptions.NoDeviceConnectedError()
         if self.stops_answering == "handshake":
             await self.never_answer("lockdown handshake")

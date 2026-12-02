@@ -2133,7 +2133,7 @@ def case_backup_list_devices(ctx):
         assert isinstance(result["devices"], list)
         for device in result["devices"]:  # a developer's own iPhone may be plugged in
             assert isinstance(device["udid"], str) and device["udid"] and isinstance(device["name"], str)
-            assert device["connection_type"] in ("usb", "wifi") and isinstance(device["trusted"], bool)
+            assert device["connection_type"] == "usb" and isinstance(device["trusted"], bool)
     engine.assert_alive()
 
 
