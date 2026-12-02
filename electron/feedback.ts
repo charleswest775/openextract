@@ -195,6 +195,28 @@ export function scrubText(text: string, secrets: Map<string, string>): string {
   return scrubPhoneNumbers(out);
 }
 
+// Apple's product names, written without spaces: the product, then a model ("15", "XS",
+// "Air", "mini", "touch") with more after it ("Pro", "Max", "11-inch"), then notes in
+// brackets ("(5th generation)", "(12.9-inch)", "(M4)"). "Max" and "Plus" can't come first,
+// since an "iPhone Max" may be named after someone, and numbers have at most two digits,
+// so "iPhone 1985" isn't read as an iPhone 19 85.
+const MODEL_FIRST = String.raw`(?:\d{1,2}(?!\d)(?:gs|[a-z])?|xs|xr|x|se|air|pro|mini|touch)`;
+const MODEL_MORE = String.raw`(?:pro|max|plus|mini|air|e|\d{1,2}(?!\d)(?:(?:\.\d)?-?inch)?|m\d)`;
+const MODEL_NOTE = String.raw`\((?:\d{1,2}(?:st|nd|rd|th)generation|\d{1,2}(?:\.\d)?-?inch|m\d|wi-?fi|cellular|wi-?fi\+cellular)\)`;
+const PRODUCT_NAME = new RegExp(`^(?:iphone|ipad|ipod)(?:${MODEL_FIRST}${MODEL_MORE}*)?(?:${MODEL_NOTE})*$`);
+
+/**
+ * Whether a device's name is only Apple's name for it: "iPhone" (which is what iOS 16 and
+ * later call a phone until it's renamed), "iPhone 15 Pro", "iPad Air (5th generation)",
+ * "iPod touch". Nothing in it is about the person, and replacing it would also replace
+ * the word iPhone everywhere in a report, OpenExtract's own messages included (OE-235).
+ * A name with anything more in it ("Kim's iPhone", "iPhone de Kim", "Work phone") is
+ * still private. Case and spaces don't count.
+ */
+export function isProductName(name: string): boolean {
+  return PRODUCT_NAME.test(name.toLowerCase().replace(/\s+/g, ''));
+}
+
 /**
  * The engine log mixes timings, stray prints and errors. Only error entries
  * (tracebacks, failed starts, crashes) are worth sending, and stray prints can
@@ -389,6 +411,11 @@ export class FeedbackRecorder {
     if (typeof value === 'string' && value.trim().length >= 4) this.secrets.set(value.trim(), token);
   }
 
+  /** A phone's name, unless it's only the product's name (see isProductName). */
+  private addDeviceName(value: unknown) {
+    if (typeof value === 'string' && !isProductName(value)) this.addSecret(value, '<device name>');
+  }
+
   /** An error in OpenExtract itself (not the engine): `where` is main, window, window-gone, … */
   recordAppError(where: string, message: string) {
     this.addFailure(`app:${where}`, String(message ?? '').slice(0, 2000));
@@ -430,7 +457,7 @@ export class FeedbackRecorder {
 
     if (method === 'open_backup' && outcome.ok && outcome.result?.info) {
       const info = outcome.result.info;
-      this.addSecret(info.device_name, '<device name>');
+      this.addDeviceName(info.device_name);
       this.addSecret(info.backup_dir, '<backup folder>');
       this.addSecret(info.udid, '<udid>');
       const dir = typeof info.backup_dir === 'string' ? info.backup_dir : params?.backup_dir;
@@ -450,7 +477,7 @@ export class FeedbackRecorder {
     }
     if (method === 'list_backups' && outcome.ok && Array.isArray(outcome.result?.backups)) {
       for (const b of outcome.result.backups) {
-        this.addSecret(b?.device_name, '<device name>');
+        this.addDeviceName(b?.device_name);
         this.addSecret(b?.udid, '<udid>');
         this.addSecret(b?.backup_dir, '<backup folder>');
       }
