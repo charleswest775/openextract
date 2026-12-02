@@ -1257,6 +1257,35 @@ class TestStartBackup(unittest.TestCase):
                 self.assertIn(expected, msg, (code, wording))
                 self.assertNotIn("Please report", msg)
 
+    def test_error_104_says_how_many_files_and_where(self):
+        """The iPhone's unsent files are counted by where they were, never named (OE-239)."""
+        from types import SimpleNamespace
+
+        def warning(device_name):
+            text = (f"Failed to fully upload: 00008030/Snapshot/ab/ab12. Device file name: {device_name}. "
+                    "Reason: Operation not permitted")
+            return SimpleNamespace(message=UserWarning(text))
+
+        def message(*device_names):
+            caught = [warning(n) for n in device_names] + [SimpleNamespace(message=UserWarning("other"))]
+            return device_backup._files_not_sent_message(device_backup._unsent_files(caught))
+
+        self.assertEqual(device_backup._files_not_sent_message([]), device_backup._FILES_NOT_SENT)
+        self.assertEqual(
+            message("/var/mobile/Containers/Data/Application/1A2B/Documents/My trip.mov"),
+            "Your iPhone couldn't send 1 of its files (1 in apps). Restart your iPhone, plug it back in, "
+            "then try again.")
+        self.assertTrue(message(
+            "/private/var/mobile/Media/DCIM/100APPLE/IMG_0001.HEIC", "/var/mobile/Media/Recordings/Mum.m4a",
+            "/var/mobile/Media/DCIM/100APPLE/IMG_0002.HEIC", "/var/mobile/Library/Voicemail/1.amr",
+            "/var/mobile/Library/Notes/notes.sqlite", "/var/mobile/Library/Mystery/x",
+        ).startswith("Your iPhone couldn't send 6 of its files (2 in Photos, 1 in Voice Memos, "
+                     "1 in Voicemail, 2 elsewhere). "))
+        # Nowhere the app knows: just the count.
+        self.assertTrue(message("Status.plist", "/var/mobile/Library/Mystery/x").startswith(
+            "Your iPhone couldn't send 2 of its files. Restart"))
+        self.assertNotIn("Mum", message("/var/mobile/Media/Recordings/Mum.m4a"))
+
     def test_files_the_backup_folder_wont_give_up_get_a_step(self):
         """Access denied or a missing file inside the backup folder say what to do (OE-11, OE-6)."""
         import os
