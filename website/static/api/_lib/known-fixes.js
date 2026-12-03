@@ -157,6 +157,16 @@ const KNOWN_FIXES = [
     text: 'The iPhone couldn\'t read or send some of its files during the backup. Restart your iPhone, plug it back in, unlock it, then try the backup again.',
   },
   {
+    id: 'managed-iphone-needs-backup-password',
+    title: 'Backup stops at once: the iPhone needs a backup password',
+    area: 'backup',
+    seen: ['managed by a work or school', 'No backup password set when required by device management (MBErrorDomain/207)'],
+    // MBErrorDomain/207 from an iPhone with a work or school profile (MDM) that allows only
+    // encrypted backups (OE-242); python/device_backup.py _MANAGED_NEEDS_PASSWORD after 0.24.0.
+    match: /No backup password set when required by device management|iPhone is managed by a work or school/,
+    text: 'Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you\'ll remember (you\'ll need it to open the backup), then start the backup again.',
+  },
+  {
     id: 'unfinished-backup-folder',
     title: 'An unfinished backup in the folder',
     area: 'backup',
