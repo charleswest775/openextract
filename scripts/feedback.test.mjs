@@ -899,6 +899,18 @@ const REAL_ERRORS = [
     area: 'create_backup',
     errors: [['backup.start', "Your iPhone couldn't send some of its files. Restart your iPhone, plug it back in, then try again."]],
   },
+  // MBErrorDomain/207 from a work or school managed iPhone (OE-242), and the later wording.
+  {
+    fix: 'managed-iphone-needs-backup-password',
+    os: WINDOWS,
+    area: 'create_backup',
+    errors: [['backup.start', "The device reported an error: {'ErrorCode': 207, 'ErrorDescription': 'No backup password set when required by device management (MBErrorDomain/207)', 'MessageName': 'Response'}.\nPlease report it at https://github.com/doronz88/pymobiledevice3/issues, with the output of the same command run with -v (`pymobiledevice3 -v ...`), so support for it can be added."]],
+  },
+  {
+    fix: 'managed-iphone-needs-backup-password',
+    area: 'create_backup',
+    errors: [['backup.start', "Your iPhone is managed by a work or school, and its rules allow only backups with a password. Tick Encrypt backup, choose a password you'll remember (you'll need it to open the backup), then try again."]],
+  },
   // MBErrorDomain/205 after an earlier try stopped partway (OE-6), and the later wording.
   {
     fix: 'unfinished-backup-folder',

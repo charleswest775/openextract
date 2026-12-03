@@ -44,6 +44,9 @@ class FakeIPhone:
     refuse_attempts   {attempt number: ProcessMessage content}: answer that backup request with
                       this error, e.g. {0: {"ErrorCode": 208}} for "backup lock busy" once
     sync_lock_busy    times the iPhone's sync lock answers "would block" (another sync running)
+    requires_password  a work or school profile (MDM) allows only encrypted backups: until a backup
+                      password is set, every backup request is answered with MBErrorDomain/207
+                      "No backup password set when required by device management" (OE-242)
     locked            the iPhone is locked: lockdown refuses to start services
     stops_answering   "handshake": the iPhone takes the connection but never answers lockdown's
                       handshake; "questions": it answers that, then never answers a question
@@ -89,6 +92,7 @@ class FakeIPhone:
         stall_timeout: Optional[float] = None,
         refuse_attempts: Optional[dict[int, dict]] = None,
         sync_lock_busy: int = 0,
+        requires_password: bool = False,
         close_after_finish: bool = False,
         pace: Optional[float] = None,
         size_cap: Optional[int] = None,
@@ -132,6 +136,7 @@ class FakeIPhone:
         self.stall_timeout = stall_timeout
         self.refuse_attempts = refuse_attempts or {}
         self.sync_lock_busy = sync_lock_busy
+        self.requires_password = requires_password
         self.close_after_finish = close_after_finish
         self.pace = pace
         self.size_cap = size_cap

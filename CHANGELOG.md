@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Back up my iPhone: an iPhone managed by a work or school whose rules allow only encrypted backups stopped within seconds with a technical error asking you to report it to another project. It now says the iPhone needs a backup password and to tick Encrypt backup, then try again
+
 ## [0.24.0] - 2026-12-01
 
 A second backup of the same iPhone now sends only what changed, so it takes minutes instead of hours. Back up my iPhone works over a cable only. The Messages and WhatsApp date filter now narrows what's shown and saved, and voice messages play in the app.
