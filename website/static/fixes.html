@@ -125,6 +125,15 @@
       },
       {
         "@type": "Question",
+        "name": "Backup stops at once: the iPhone needs a backup password",
+        "url": "https://www.openextract.app/fixes#managed-iphone-needs-backup-password",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "An unfinished backup in the folder",
         "url": "https://www.openextract.app/fixes#unfinished-backup-folder",
         "acceptedAnswer": {
@@ -283,6 +292,11 @@
         <h3>Your iPhone couldn't send some of its files</h3>
         <p class="fix__seen">What you see: <code>Your iPhone couldn't send some of its files</code> or <code>Multiple errors uploading files (MBErrorDomain/104)</code></p>
         <p>The iPhone couldn't read or send some of its files during the backup. Restart your iPhone, plug it back in, unlock it, then try the backup again.</p>
+      </div>
+      <div class="fix" id="managed-iphone-needs-backup-password">
+        <h3>Backup stops at once: the iPhone needs a backup password</h3>
+        <p class="fix__seen">What you see: <code>managed by a work or school</code> or <code>No backup password set when required by device management (MBErrorDomain/207)</code></p>
+        <p>Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again.</p>
       </div>
       <div class="fix" id="unfinished-backup-folder">
         <h3>An unfinished backup in the folder</h3>

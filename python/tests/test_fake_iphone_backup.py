@@ -645,6 +645,28 @@ def test_unencrypted_backup_of_an_iphone_with_a_backup_password(out):
     assert run.result["existing_password"] is True
 
 
+def test_a_managed_iphone_that_allows_only_encrypted_backups(out):
+    # OE-242: a work or school profile (MDM) makes the iPhone refuse an unencrypted backup with
+    # MBErrorDomain/207 "No backup password set when required by device management". The user
+    # got pymobiledevice3's raw text, asking them to report it to pymobiledevice3.
+    phone = FakeIPhone(requires_password=True)
+    run = run_backup(phone, out)
+
+    assert phone.final_answers[-1]["ErrorCode"] == 207
+    assert run.error == device_backup._MANAGED_NEEDS_PASSWORD
+    assert "pymobiledevice3" not in run.error
+
+
+def test_a_managed_iphone_backs_up_once_encrypt_backup_is_ticked(out):
+    # What _MANAGED_NEEDS_PASSWORD tells them to do works: the password is set first.
+    phone = FakeIPhone(requires_password=True)
+    run = run_backup(phone, out, encrypted=True, password="correct horse")
+
+    assert run.error is None, run.error
+    assert phone.will_encrypt
+    assert [c["NewPassword"] for c in phone.password_changes] == ["correct horse"]
+
+
 def test_a_failed_try_keeps_the_last_backups_manifest(out):
     # pymobiledevice3 Mobilebackup2Service.backup(full=True) deletes the folder's Manifest.plist
     # and rewrites Status.plist and Info.plist before the iPhone sends anything. So it's never

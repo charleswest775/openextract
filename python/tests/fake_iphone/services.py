@@ -37,6 +37,8 @@ HEADROOM = 0x8000000  # and needs 128 MiB more than the files it will send
 
 FILES_NOT_SENT = {"ErrorCode": 104, "ErrorDescription": "Multiple errors uploading files (MBErrorDomain/104)"}
 UNREADABLE_MANIFEST = {"ErrorCode": 205, "ErrorDescription": "Error reading backup manifest properties (MBErrorDomain/205)"}
+# A work or school profile that allows only encrypted backups, before a password is set (OE-242).
+MANAGED_NEEDS_PASSWORD = {"ErrorCode": 207, "ErrorDescription": "No backup password set when required by device management (MBErrorDomain/207)"}
 NOT_ENOUGH_SPACE = {"ErrorCode": 105, "ErrorDescription": "Insufficient free disk space on drive to back up (MBErrorDomain/105)"}
 
 
@@ -104,6 +106,8 @@ class MobileBackup2(Service):
     def backup(self) -> None:
         attempt = self.phone.start_attempt()
         refusal = self.phone.refuse_attempts.get(attempt)
+        if refusal is None and self.phone.requires_password and not self.phone.will_encrypt:
+            refusal = MANAGED_NEEDS_PASSWORD
         if refusal is not None:
             self.finish(refusal)
             return
