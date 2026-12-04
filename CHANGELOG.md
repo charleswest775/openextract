@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- A backup on an external drive that goes away while it's open (the drive unplugged, or back under another name after the computer slept) now says "OpenExtract can't reach this backup now", with the folder it was in and what to do. Before, every screen read it as empty: a save said "There are no voice memos in this backup to save" and lists came back with nothing, as if the things weren't in the backup. Plugging the drive back in makes it read again
+
 ## [0.24.0] - 2026-12-01
 
 A second backup of the same iPhone now sends only what changed, so it takes minutes instead of hours. Back up my iPhone works over a cable only. The Messages and WhatsApp date filter now narrows what's shown and saved, and voice messages play in the app.
