@@ -43,6 +43,7 @@ from zoneinfo import ZoneInfo
 from app_copies import title_stem
 from local_dates import MONTHS, csv_date, readable_date
 from podcasts import _csv_cell, _device_name, _unused_name
+from record_document import wanted_ids
 
 try:
     from ios_backup_core.extractors.calendar_events import (
@@ -381,8 +382,11 @@ class CalendarExtractor:
     # ── Saving ───────────────────────────────────────────────────────────────
 
     def export_calendar(self, backup, output_dir: str, fmt: str = "ics", calendar_id=None, contacts=None,
-                        now=None) -> dict:
+                        now=None, event_ids=None) -> dict:
         """Save the calendars as .ics files or a CSV into ``output_dir``.
+
+        ``event_ids`` narrows it to those events: what the screen shows (its
+        Upcoming or Past, a search), laid out as the save of their calendars.
 
         Every calendar: ics writes a folder ("<iPhone> Calendar") with one
         file per calendar that has events; csv one "Calendar.csv". With
@@ -410,6 +414,11 @@ class CalendarExtractor:
         if events_result.get("error"):
             return _problem(events_result)
         events = events_result.get("events") or []
+        shown = wanted_ids(event_ids)
+        if shown is not None and events:
+            events = [e for e in events if str(e.get("id")) in shown]
+            if not events:
+                return {"error": "None of these events are in the backup now."}
         if not events:
             if one is not None:
                 return {"error": NOTHING_IN_CALENDAR, "empty_reason": "no_records"}

@@ -9,7 +9,7 @@ import { displayName } from '../../lib/people';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import { SaveButton } from '../shared/SaveDialog';
+import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { checkEngineResult, plural } from '../../lib/saveData';
 import { matches } from '../../lib/search';
@@ -205,16 +205,25 @@ export default function VoicemailExplorer({ udid, query, selectId }: Props) {
     }
   }
 
-  function handleSave() {
+  // Save saves what the screen shows (the list open, the search); Save all every voicemail,
+  // spam and deleted too (SaveButtons). Before, Save all on Voicemail saved the deleted ones.
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
+
+  function handleSave(scope: SaveScope) {
+    const ids = scope === 'shown' && narrowed ? shown.map(vm => String(vm.id)) : undefined;
+    const apart = ids ? (folder === 'voicemail' ? '' : folder === 'spam' ? 'Spam' : 'Deleted') : null;
+    setSavingScope(scope);
     run(async () => {
       const outputDir = await exportFolder();
       if (!outputDir) return null;
       const result = checkEngineResult(await sidecarCall<{ exported: number; path?: string }>(
-        'export_voicemails', { udid, output_dir: outputDir },
+        'export_voicemails', ids ? { udid, output_dir: outputDir, voicemail_ids: ids } : { udid, output_dir: outputDir },
       ));
       return {
         title: `Saved ${plural(result.exported, 'voicemail')}`,
-        detail: counts.spam || counts.deleted ? 'Audio files, with spam and deleted ones in their own folders' : 'Audio files',
+        detail: apart ? `Audio files, in a ${apart} folder`
+          : apart === null && (counts.spam || counts.deleted) ? 'Audio files, with spam and deleted ones in their own folders'
+            : 'Audio files',
         path: result.path ?? outputDir,
       };
     });
@@ -233,6 +242,7 @@ export default function VoicemailExplorer({ udid, query, selectId }: Props) {
       || matches(query, vm.contact_name, vm.phone_number, vm.transcript, 'voicemail')),
     [inFolder, query, selectId],
   );
+  const narrowed = shown.length < voicemails.length;
 
   function chooseFolder(next: Folder) {
     if (next === folder) return;
@@ -254,7 +264,7 @@ export default function VoicemailExplorer({ udid, query, selectId }: Props) {
         count={inFolder.length > 0
           ? (query ? `${shown.length} of ${plural(inFolder.length, noun)}` : plural(inFolder.length, noun))
           : undefined}
-        actions={<SaveButton onClick={handleSave} busy={busy} disabled={voicemails.length === 0} label="Save all" />}
+        actions={<SaveButtons onSave={handleSave} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={shown.length === 0} />}
       />
       {!loading && folderTabs.length > 1 && (
         <div className="px-6 py-3 border-b border-rule">

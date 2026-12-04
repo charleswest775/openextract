@@ -284,7 +284,16 @@ test('the search box filters shows by name or maker, and says when nothing match
   assert.match(out, /Try a show&#x27;s name or who makes it\./);
 });
 
-test('Save offers subscriptions (OPML) and a spreadsheet, and saves through export_podcasts', async t => {
+// The header's Save and Save all (SaveDialog.tsx SaveButtons)
+const saveButtons = probe => find(probe.out, el => typeof el.props?.onSave === 'function' && 'narrowed' in el.props);
+const openDialog = (probe, scope) => {
+  saveButtons(probe).props.onSave(scope);
+  return find(probe.rerender(), el => Array.isArray(el.props?.formats));
+};
+
+test('Save saves the shows listed and the episodes open beside them; Save all every one', async t => {
+  // Charles's rule for every save (2026-12-03, after in-app report OE-245): Save is what's on
+  // screen, Save all is everything. Here the listening history is open beside every show.
   const { bridge, mount, saves } = screen(t, (method, params) => (
     method === 'export_podcasts'
       ? { status: 'success', count: 2, path: `${params.output_dir}/Podcasts.opml`, files: [`${params.output_dir}/Podcasts.opml`] }
@@ -293,17 +302,28 @@ test('Save offers subscriptions (OPML) and a spreadsheet, and saves through expo
   const probe = mount();
   await settle();
   probe.rerender();
-  const saveButton = find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick);
-  assert.equal(saveButton.props.disabled, false);
-  saveButton.props.onClick();
-  const dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.equal(dialog.props.title, 'Save your podcasts');
+  await settle();
+  probe.rerender();
+  assert.equal(saveButtons(probe).props.disabled, false);
+  assert.equal(saveButtons(probe).props.narrowed, true, 'the episodes open are never every episode');
+  const history = findAll(probe.out, el => el.props?.episode && el.props?.inHistory === true).map(r => r.props.episode.id);
+  assert.ok(history.length > 0);
+  let dialog = openDialog(probe, 'shown');
+  assert.equal(dialog.props.title, `Save 3 shows and ${history.length} episode${history.length === 1 ? '' : 's'}`);
   assert.deepEqual(dialog.props.formats.map(f => f.id), ['opml', 'csv']);
   assert.equal(dialog.props.formats[0].label, 'Podcast subscriptions');
-  dialog.props.onSave('opml');
+  dialog.props.onSave('csv');
   assert.equal(find(probe.rerender(), el => Array.isArray(el.props?.formats)), null, 'the dialog closes');
-  assert.equal(saves.length, 1);
-  const result = await saves[0]();
+  await saves[0]();
+  const [method, params] = calls(bridge).at(-1);
+  assert.equal(method, 'export_podcasts');
+  assert.deepEqual({ ...params, podcast_ids: [...params.podcast_ids].sort() },
+    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'csv', podcast_ids: [1, 2, 3], episode_ids: history });
+
+  dialog = openDialog(probe, 'all');
+  assert.equal(dialog.props.title, 'Save all 3 podcasts');
+  dialog.props.onSave('opml');
+  const result = await saves[1]();
   assert.deepEqual(calls(bridge).at(-1), ['export_podcasts', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'opml' }]);
   assert.equal(result.title, 'Saved 2 podcasts');
   assert.equal(result.path, '/Users/jane/Desktop/Podcasts.opml');
@@ -336,9 +356,8 @@ test('with no followed show, Save offers only the spreadsheet', async t => {
   const probe = mount();
   await settle();
   probe.rerender();
-  find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick).props.onClick();
-  const dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.deepEqual(dialog.props.formats.map(f => f.id), ['csv']);
+  assert.deepEqual(openDialog(probe, 'shown').props.formats.map(f => f.id), ['csv']);
+  assert.deepEqual(openDialog(probe, 'all').props.formats.map(f => f.id), ['csv']);
 });
 
 // ── Without shows ────────────────────────────────────────────────────────────
@@ -352,7 +371,7 @@ test('no Podcasts library: calm, with nothing to report, nothing to save and no 
   assert.match(out, /The Podcasts app wasn&#x27;t used on this iPhone, or its library wasn&#x27;t in the backup\./);
   assert.doesNotMatch(out, /data-report/, 'not having podcasts is not a problem to report');
   assert.doesNotMatch(out, /Couldn|\bError\b/);
-  assert.equal(find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick).props.disabled, true);
+  assert.equal(saveButtons(probe).props.disabled, true);
   assert.deepEqual(calls(bridge), [['list_podcasts', { udid: 'u1' }]]);
 });
 

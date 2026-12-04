@@ -207,6 +207,26 @@ class TestChosenRecordings(SaveCase):
                           "empty_reason": "in_icloud_only"})
         self.assertFalse(out.exists())
 
+    def test_what_the_screen_shows_in_the_folder(self):
+        # The screen's Save of what it shows (in-app report OE-245): Recently Deleted alone
+        # makes the "Voice Memos" folder with only those, apart as always, and their spreadsheet.
+        result = self.save(memo_ids=[vb.DELETED], in_folder=True)
+        folder = self.out / "Voice Memos"
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(Path(result["path"]), folder)
+        self.assertEqual(_files(folder), [f"Recently Deleted/{self.stamp(vb.DELETED)} Old draft.m4a", "Voice Memos.csv"])
+        rows = read_csv(folder / "Voice Memos.csv")
+        self.assertEqual([r[0] for r in rows[1:]], ["Old draft"])
+        # All Recordings without Recently Deleted: no deleted one, no Recently Deleted folder.
+        kept = [i for i, m in self.scenario.memos.items() if not m["is_deleted"]]
+        out = self.tmp / "kept"
+        out.mkdir()
+        result = self.save(out=out, memo_ids=kept, in_folder=True)
+        names = _files(out / "Voice Memos")
+        self.assertFalse(any(n.startswith("Recently Deleted/") for n in names), names)
+        self.assertEqual(len(read_csv(out / "Voice Memos" / "Voice Memos.csv")) - 1, len(kept))
+        self.assertEqual(result["count"], len(set(kept) & self.scenario.available))
+
     def test_ids_that_are_not_recordings(self):
         out = self.tmp / "never"
         for ids in ([999], ["abc"], [True], [-3], [], "x", ["9" * 5000]):

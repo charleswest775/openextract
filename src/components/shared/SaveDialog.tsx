@@ -59,6 +59,36 @@ export function SaveButton({ onClick, disabled, busy, label = 'Save', primary = 
   );
 }
 
+/** Which a list screen's save is for: what the screen shows, or everything (SaveButtons). */
+export type SaveScope = 'shown' | 'all';
+
+/**
+ * A list screen's Save buttons. Save saves what the screen shows: the list or tab that's
+ * open, the search and the filters. Save all, there only while the screen shows less than
+ * everything (`narrowed`), saves everything. Charles's rule for every save (2026-12-03,
+ * after in-app report OE-245, where Save on Recently Deleted saved every recording).
+ * Each opens the screen's Save dialog, whose title says how many.
+ */
+export function SaveButtons({ onSave, narrowed, busy, busyScope = 'shown', disabled, label = 'Save' }: {
+  onSave: (scope: SaveScope) => void;
+  narrowed: boolean;
+  busy?: boolean;
+  /** Which button says "Saving…" while busy. */
+  busyScope?: SaveScope;
+  /** Nothing shown to save (Save all stays, when there's more). */
+  disabled?: boolean;
+  label?: string;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <SaveButton onClick={() => onSave('shown')} busy={busy && busyScope === 'shown'} disabled={disabled || busy} label={label} />
+      {narrowed && (
+        <SaveButton onClick={() => onSave('all')} busy={busy && busyScope === 'all'} disabled={busy} label="Save all" />
+      )}
+    </div>
+  );
+}
+
 /**
  * How far a long save has got: "Saving 1,234 of 5,678 photos and videos…" over
  * a bar, with what failed so far (e.g. "3 couldn't be copied") beside it.

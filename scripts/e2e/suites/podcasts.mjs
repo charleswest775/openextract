@@ -44,13 +44,14 @@ export default {
       check('Get audio opens the published audio in the browser', opened.length === 1 && /^https:\/\/cdn\.example\.com\/.+\.mp3$/.test(opened[0]?.[1] ?? ''), opened);
       check('no podcast artwork or feed is fetched', !(await app.eval(() => [...document.images].some(i => /^https?:/.test(i.src)))));
 
-      // The screen's own Save, both formats
+      // The screen's own Save, both formats: what the screen shows (every show beside the
+      // listening history), then Save all (every show and every episode)
       const followedFeeds = shows.filter(p => p.followed && p.feed_url).length;
-      for (const format of ['opml', 'csv']) {
+      for (const [button, format] of [['Save', 'opml'], ['Save', 'csv'], ['Save all', 'csv']]) {
         await app.open('Podcasts', /\d+ podcasts?/);
-        const dir = path.join(scratch, 'podcasts', `screen-${format}`);
-        const res = await app.exportTo(dir, 'Save', format);
-        timing(`save podcasts ${format}`, res.ms ?? 0);
+        const dir = path.join(scratch, 'podcasts', `screen-${button === 'Save' ? '' : 'all-'}${format}`);
+        const res = await app.exportTo(dir, button, format);
+        timing(`${button.toLowerCase()} podcasts ${format}`, res.ms ?? 0);
         const bad = res.files.filter(f => !looksValid(path.join(dir, f)));
         let pass, detail;
         if (format === 'opml') {
@@ -62,10 +63,10 @@ export default {
           const episodesCsv = res.files.find(f => f === 'Podcast episodes.csv');
           const rows = showsCsv ? csvRows(path.join(dir, showsCsv)) : -1;
           const episodeRows = episodesCsv ? csvRows(path.join(dir, episodesCsv)) : -1;
-          const episodes = shows.reduce((n, p) => n + p.episode_count, 0);
+          const episodes = button === 'Save' ? history.length : shows.reduce((n, p) => n + p.episode_count, 0);
           pass = rows === shows.length && episodeRows === episodes; detail = { rows, episodeRows, want: [shows.length, episodes] };
         }
-        check(`Podcasts screen: save as ${format}`, res.clicked && res.notice?.kind === 'status' && /^Saved/.test(res.notice.text)
+        check(`Podcasts screen: ${button} as ${format}`, res.clicked && res.notice?.kind === 'status' && /^Saved/.test(res.notice.text)
           && bad.length === 0 && pass, { notice: res.notice?.text?.split('\n')[0], files: res.files, ...detail });
       }
     } finally {

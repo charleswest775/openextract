@@ -13,7 +13,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { RECORD_FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { ChevronRightIcon, ClockIcon, PeopleIcon } from '../shared/Icons';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, writeTimeline } from '../../lib/saveData';
@@ -49,6 +49,7 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
   const {
     allEntries,
     filteredEntries,
+    everyEntry,
     counts,
     totals,
     totalFiltered,
@@ -64,8 +65,11 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
   const people = useMemo(() => gatherPeople(allEntries, index.addressBook ?? []), [allEntries, index.addressBook]);
   const named = personNamed(people, query);
 
-  const [choosing, setChoosing] = useState(false);
+  // Which Save's dialog is open: the events the filters show, or every event (SaveButtons)
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const { busy: exporting, run } = useSaveAction('timeline');
+  const narrowed = filteredEntries.length < everyEntry.length;
 
   // The top search box filters the Timeline
   useEffect(() => {
@@ -73,14 +77,17 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
   }, [query, setFilters]);
 
   function handleExport(format: ExportFormat) {
-    setChoosing(false);
-    if (filteredEntries.length === 0) return;
+    const scope = choosing ?? 'shown';
+    setChoosing(null);
+    setSavingScope(scope);
+    const list = scope === 'all' ? everyEntry : filteredEntries;
+    if (list.length === 0) return;
     run(async () => {
       const folder = await exportFolder();
       if (!folder) return null;
       // The PDF is the web page, printed by Chromium. No format overwrites a file
-      const path = await writeTimeline(filteredEntries, format, folder, 'timeline-export');
-      return { title: `Saved ${plural(filteredEntries.length, 'event')} from the Timeline`, path };
+      const path = await writeTimeline(list, format, folder, 'timeline-export');
+      return { title: `Saved ${plural(list.length, 'event')} from the Timeline`, path };
     });
   }
 
@@ -105,7 +112,13 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
               <ChevronRightIcon size={16} />
             </button>
           )}
-          <SaveButton onClick={() => setChoosing(true)} busy={exporting} disabled={loading || totalFiltered === 0} />
+          <SaveButtons
+            onSave={setChoosing}
+            narrowed={!loading && narrowed}
+            busy={exporting}
+            busyScope={savingScope}
+            disabled={loading || totalFiltered === 0}
+          />
         </>}
       />
 
@@ -218,10 +231,12 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
 
       {choosing && (
         <SaveDialog
-          title={`Save ${plural(totalFiltered, 'event')} from the Timeline`}
+          title={choosing === 'all' && narrowed
+            ? `Save all ${plural(everyEntry.length, 'event')} from the Timeline`
+            : `Save ${plural(totalFiltered, 'event')} from the Timeline`}
           formats={RECORD_FORMATS}
           onSave={handleExport}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </div>

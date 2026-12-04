@@ -235,6 +235,17 @@ class TestCallsSave(_TempDir):
         ext.list_calls.assert_not_called()
         self.assertEqual(os.listdir(self.out), [])
 
+    def test_only_the_calls_the_screen_shows(self):
+        # Save of what a search shows (Charles, 2026-12-03); ids as text, as the app holds them
+        calls = [{**_call(), "call_id": 1}, {**_call(contact_name="Mom"), "call_id": 2}, {**_call(), "call_id": 3}]
+        result = self._ext(calls).export_calls(None, {}, self.out, "csv", call_ids=["2", "3"])
+        self.assertEqual(result["count"], 2)
+        with open(result["path"], newline="", encoding="utf-8-sig") as f:
+            self.assertEqual([r[1] for r in list(csv.reader(f))[1:]], ["Mom", "Riley Okafor"])
+        self.assertEqual(self._ext(calls).export_calls(None, {}, self.out, "csv", call_ids=["9"]),
+                         {"success": False, "error": "No calls found to export."})
+        self.assertEqual(self._ext(calls).export_calls(None, {}, self.out, "csv")["count"], 3)
+
     def test_the_csv_is_still_the_default(self):
         result = self._ext([_call()]).export_calls_csv(None, {}, self.out)
         self.assertEqual(os.path.basename(result["path"]), "call_history.csv")
@@ -271,6 +282,17 @@ class TestWebHistorySave(_TempDir):
         self.assertIn("<td>example.com</td><td>example.com</td>", page)
         self.assertIn('<td>Firefox</td><td class="number"></td>', page)
         self.assertIn("2 page visits", page)
+
+    def test_only_the_visits_the_screen_shows(self):
+        # Save of what the list shows (Charles, 2026-12-03): a browser, a day, a site, a search
+        visits = [self._visit(visit_id="safari:1"), self._visit(visit_id="safari:2", title="Sport"),
+                  self._visit(visit_id="firefox:1", browser="firefox", title="Weather")]
+        result = self._ext(visits).export_browser_history(None, self.out, "all", "csv", visit_ids=["safari:2", "firefox:1"])
+        self.assertEqual(result["count"], 2)
+        with open(result["path"], newline="", encoding="utf-8-sig") as f:
+            self.assertEqual([r[3] for r in list(csv.reader(f))[1:]], ["Sport", "Weather"])
+        self.assertEqual(self._ext(visits).export_browser_history(None, self.out, "all", "csv", visit_ids=[]),
+                         {"success": False, "error": "No browser history found to export."})
 
     def test_an_unknown_format_is_an_error(self):
         self.assertEqual(self._ext([self._visit()]).export_browser_history(None, self.out, "all", "md"),

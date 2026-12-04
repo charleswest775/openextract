@@ -430,32 +430,65 @@ test('Save on an open recording saves just that one, straight into the chosen fo
   assert.equal(result.path, '/Users/jane/Desktop/2026-05-13 14.15 Site walk.m4a');
 });
 
-test('Save offers the recordings and a spreadsheet, and saves everything through export_voice_memos', async t => {
+// The header's Save and Save all (SaveDialog.tsx SaveButtons)
+const saveButtons = probe => find(probe.out, el => typeof el.props?.onSave === 'function' && 'narrowed' in el.props);
+const openDialog = (probe, scope) => {
+  saveButtons(probe).props.onSave(scope);
+  return find(probe.rerender(), el => Array.isArray(el.props?.formats));
+};
+
+test('Save saves the list on screen, in the Voice Memos folder; Save all every recording', async t => {
+  // Charles's rule for every save (2026-12-03, after in-app report OE-245): Save is what's on
+  // screen, Save all is everything. All Recordings leaves Recently Deleted out, as on the iPhone.
   const { bridge, probe, saves } = await opened(t, (method, params) => (
     method === 'export_voice_memos'
-      ? { status: 'success', count: 5, path: `${params.output_dir}/Voice Memos.csv`, files: [`${params.output_dir}/Voice Memos.csv`] }
+      ? { status: 'success', count: 4, path: `${params.output_dir}/Voice Memos`, files: [`${params.output_dir}/Voice Memos/Voice Memos.csv`] }
       : engine(method, params)
   ));
-  const button = find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick);
-  assert.equal(button.props.disabled, false);
-  button.props.onClick();
-  const dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.equal(dialog.props.title, 'Save your voice memos');
+  assert.equal(saveButtons(probe).props.disabled, false);
+  assert.equal(saveButtons(probe).props.narrowed, true);
+  const kept = rows(probe).map(r => r.props.memo.id);
+  assert.deepEqual([...kept].sort(), [11, 12, 13, 14]);
+  let dialog = openDialog(probe, 'shown');
+  assert.equal(dialog.props.title, 'Save 4 recordings');
   assert.deepEqual(dialog.props.formats.map(f => f.id), ['recordings', 'csv']);
   assert.equal(dialog.props.formats[0].label, 'Audio files');
-  dialog.props.onSave('csv');
+  dialog.props.onSave('recordings');
   assert.equal(find(probe.rerender(), el => Array.isArray(el.props?.formats)), null, 'the dialog closes');
-  const result = await saves[0]();
+  let result = await saves[0]();
+  assert.deepEqual(calls(bridge).at(-1), ['export_voice_memos',
+    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'recordings', memo_ids: kept, in_folder: true }]);
+  assert.equal(result.title, 'Saved 4 voice memos');
+
+  dialog = openDialog(probe, 'all');
+  assert.equal(dialog.props.title, 'Save all 5 recordings');
+  dialog.props.onSave('csv');
+  result = await saves[1]();
   assert.deepEqual(calls(bridge).at(-1), ['export_voice_memos', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'csv' }]);
-  assert.equal(result.title, 'Saved 5 voice memos');
-  assert.equal(result.path, '/Users/jane/Desktop/Voice Memos.csv');
+  assert.equal(result.path, '/Users/jane/Desktop/Voice Memos');
+});
+
+test('Save on Recently Deleted saves only the recordings in it (in-app report OE-245)', async t => {
+  const { bridge, probe, saves } = await opened(t, (method, params) => (
+    method === 'export_voice_memos'
+      ? { status: 'success', count: 1, path: `${params.output_dir}/Voice Memos`, files: [] }
+      : engine(method, params)
+  ));
+  sidebar(probe, 'Recently Deleted').props.onClick();
+  probe.rerender();
+  assert.deepEqual(rows(probe).map(r => r.props.memo.id), [15]);
+  const dialog = openDialog(probe, 'shown');
+  assert.equal(dialog.props.title, 'Save 1 recording in Recently Deleted');
+  dialog.props.onSave('recordings');
+  await saves[0]();
+  assert.deepEqual(calls(bridge).at(-1), ['export_voice_memos',
+    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'recordings', memo_ids: [15], in_folder: true }]);
 });
 
 test('with no audio in the backup at all, Save offers only the spreadsheet', async t => {
   const none = MEMOS.map(m => ({ ...m, audio_available: false, audio_missing_reason: 'in_icloud_only' }));
   const { probe } = await opened(t, (method, params) => (method === 'list_voice_memos' ? { voice_memos: none, folders: [] } : engine(method, params)));
-  find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick).props.onClick();
-  assert.deepEqual(find(probe.rerender(), el => Array.isArray(el.props?.formats)).props.formats.map(f => f.id), ['csv']);
+  assert.deepEqual(openDialog(probe, 'shown').props.formats.map(f => f.id), ['csv']);
 });
 
 test('a recording a search found opens in its own list, ready to play', async t => {
@@ -486,7 +519,7 @@ test('no Voice Memos in the backup: calm, with nothing to report, nothing to sav
   assert.match(out, /Voice Memos wasn&#x27;t used on this iPhone, or its recordings weren&#x27;t in the backup\./);
   assert.doesNotMatch(out, /data-report/);
   assert.doesNotMatch(out, /Couldn|\bError\b/);
-  assert.equal(find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick).props.disabled, true);
+  assert.equal(saveButtons(probe).props.disabled, true);
   assert.deepEqual(calls(bridge), [['list_voice_memos', { udid: 'u1' }]]);
 });
 

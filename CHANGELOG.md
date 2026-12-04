@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Save now saves what the screen shows, and Save all saves everything. On Voice Memos, Save on Recently Deleted saves the recordings in it, and Save on All Recordings leaves the deleted ones out; on Voicemail, Save saves the list that's open (Voicemail, Spam or Deleted). The same goes for a search on Calls, the Address book and Recover deleted messages; the shows and episodes listed on Podcasts; Upcoming or Past on Calendar; a browser, day or site on Web history; and the filters on the Timeline. Save all sits beside Save whenever the screen shows less than everything. Before, Save on Voice Memos, Voicemail, Calls, Podcasts and Web history saved everything whatever the screen showed, and Save on All calendars wrote the holidays and birthdays calendars too. On Photos, All Photos now says Save, and Save all saves every photo and video, hidden ones too
+
 ## [0.24.0] - 2026-12-01
 
 A second backup of the same iPhone now sends only what changed, so it takes minutes instead of hours. Back up my iPhone works over a cable only. The Messages and WhatsApp date filter now narrows what's shown and saved, and voice messages play in the app.

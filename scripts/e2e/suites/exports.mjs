@@ -381,8 +381,8 @@ export default {
         { name: 'Notes', ready: /\d+ notes?/, button: 'Save note', formats: ['pdf', 'html', 'txt'] },
         { name: 'Address book', ready: /\d+ cards?/, button: 'Save contacts', formats: ['vcf', 'csv'] },
         { name: 'Calls', ready: /\d+ calls?/, button: 'Save', formats: RECORD },
-        { name: 'Voicemail', ready: /\d+ voicemails?/, button: 'Save all', formats: [null] },
-        { name: 'Web history', ready: /Most Visited Sites|Browsing Activity/, button: 'Save all', formats: RECORD },
+        { name: 'Voicemail', ready: /\d+ voicemails?/, button: 'Save', formats: [null] },
+        { name: 'Web history', ready: /Most Visited Sites|Browsing Activity/, button: 'Save', formats: RECORD },
         { name: 'Timeline', ready: /[\d,]+ events/, button: 'Save', formats: RECORD },
         // Only on a backup with a Podcasts library
         ...(podcasts.length ? [{ name: 'Podcasts', ready: /\d+ podcasts?/, button: 'Save', formats: ['opml', 'csv'] }] : []),
@@ -426,6 +426,26 @@ export default {
         }
       }
 
+      // Voice Memos: Save on Recently Deleted saves only those, in their folder (in-app report
+      // OE-245: it saved every recording); Save all every one.
+      const gone = withAudio.filter(m => m.is_deleted);
+      if (gone.length) {
+        await app.open('Voice Memos', /\d+ recordings?/);
+        await app.click('Recently Deleted');
+        await app.waitForText(/deleted on the iPhone that are still in this backup/, 5_000);
+        const dir = path.join(root, 'voice-memos-recently-deleted');
+        const res = await run(dir, () => clickSave('Save'), 'recordings');
+        const audio = res.files.filter(f => /\.(m4a|qta|qt)$/i.test(f));
+        ok('Voice Memos: Save on Recently Deleted saves only those', res, {
+          pass: audio.length === gone.length && audio.every(f => f.includes('Recently Deleted/')), detail: { audio },
+        });
+        await prompts();
+        const all = await run(path.join(root, 'voice-memos-save-all'), () => clickSave('Save all'), 'recordings');
+        const every = all.files.filter(f => /\.(m4a|qta|qt)$/i.test(f));
+        ok('Voice Memos: Save all saves every recording', all, { pass: every.length === withAudio.length, detail: { every: every.length, want: withAudio.length } });
+        await prompts();
+      }
+
       // People: a person's whole history, in the four core formats (PDF first).
       for (const format of RECORD) {
         await app.open('People', /Most in touch first/);
@@ -438,16 +458,16 @@ export default {
         await prompts();
       }
 
-      // Photos: Save all copies the originals.
+      // Photos: Save on All Photos copies the originals.
       await app.open('Photos', /in this backup/);
       {
         const dir = path.join(root, 'photos-save-all');
-        const res = await run(dir, 'Save all', 'only', { timeoutMs: 600_000 });
+        const res = await run(dir, 'Save', 'only', { timeoutMs: 600_000 });
         const media = res.files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f));
-        ok('Photos: Save all', res, { pass: media.length === key.photos.length, detail: { media: media.length } });
+        ok('Photos: Save on All Photos', res, { pass: media.length === key.photos.length, detail: { media: media.length } });
         await prompts();
         // Only the changed one is saved again, beside it; the rest are there already
-        await keeps("Photos: saving again keeps what's in the folder and copies only what's missing", res, [media[0]], 'Save all', 'only', 1, { timeoutMs: 600_000 });
+        await keeps("Photos: saving again keeps what's in the folder and copies only what's missing", res, [media[0]], 'Save', 'only', 1, { timeoutMs: 600_000 });
       }
       // Photos: only the ones picked (OE-193, OE-195). Select, click the first, Shift-click the third.
       {

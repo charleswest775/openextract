@@ -85,11 +85,13 @@ export function hasSidebar(sidebar: PhotoSidebar): boolean {
 /**
  * The save button's label for the album on screen (null is All Photos): for the photos
  * picked when there are any, or "Save these" when the dates or a kind narrow the grid.
+ * All Photos is plain "Save": "Save all" is the button beside it that saves every photo,
+ * hidden ones too (SaveButtons).
  */
 export function saveLabel(selected: string | null, picked = 0, narrowed = false): string {
   if (picked > 0) return `Save ${picked.toLocaleString()} selected`;
   if (narrowed) return 'Save these';
-  if (selected === null || selected === ALL_PHOTOS) return 'Save all';
+  if (selected === null || selected === ALL_PHOTOS) return 'Save';
   if (selected === FAVORITES) return 'Save favorites';
   if (selected === HIDDEN) return 'Save hidden';
   return 'Save album';
