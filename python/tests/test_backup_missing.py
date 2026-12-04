@@ -102,5 +102,46 @@ class TestBackupMissing(unittest.TestCase):
         self.assertEqual(result["info"]["backup_dir"], usual_backup)
 
 
+class TestBackupGoneWhileOpen(unittest.TestCase):
+    """A backup open in the app whose folder goes away: a drive unplugged, or back under
+    another name after the computer slept (in-app report OE-245). Every read after that
+    found no files, so a save said "There are no voice memos in this backup to save"."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.drive = os.path.join(self._tmp.name, "Volumes", "Backups")
+        self.backup_dir = _make_backup(self.drive)
+        self.mgr = BackupManager()
+        self.mgr.open_backup(UDID, backup_dir=self.backup_dir)
+        self.addCleanup(lambda: [self.mgr.close_backup(u) for u in list(self.mgr._open_backups)])
+
+    def test_the_open_backup_is_handed_out_while_its_folder_is_there(self):
+        self.assertEqual(self.mgr.get_open_backup(UDID).backup_dir, self.backup_dir)
+
+    def test_a_drive_back_under_another_name_says_the_backup_cant_be_reached(self):
+        shutil.move(self.drive, self.drive + " 1")
+        with self.assertRaises(ValueError) as ctx:
+            self.mgr.get_open_backup(UDID)
+        message = str(ctx.exception)
+        self.assertTrue(message.startswith("OpenExtract can't reach this backup now."), message)
+        self.assertIn(f"It was in {self.backup_dir}, and that folder isn't there any more.", message)
+        self.assertIn("plug the drive in", message)
+        self.assertIn("go back to Your backups", message)
+        self.assertNotIn(BACKUP_MISSING, message, "no prefix: screens show this as it is")
+
+    def test_it_reads_again_once_the_drive_is_back(self):
+        shutil.move(self.drive, self.drive + " 1")
+        with self.assertRaises(ValueError):
+            self.mgr.get_open_backup(UDID)
+        shutil.move(self.drive + " 1", self.drive)
+        self.assertEqual(self.mgr.get_open_backup(UDID).backup_dir, self.backup_dir)
+
+    def test_a_backup_never_opened_still_says_so(self):
+        with self.assertRaises(ValueError) as ctx:
+            self.mgr.get_open_backup("00008110-0000000000000001")
+        self.assertIn("Backup not open", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
