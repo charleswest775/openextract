@@ -58,7 +58,7 @@ OpenExtract is made by Charles West, an independent developer. Other, unrelated 
 - [OpenExtract vs iBackup Viewer](https://www.openextract.app/vs-ibackup-viewer)
 - [OpenExtract vs Reincubate](https://www.openextract.app/vs-reincubate)
 - [iMazing alternatives compared](https://www.openextract.app/imazing-alternatives): free and paid apps for reading backups or managing an iPhone, with prices and what each one's free version does.
-- [iMazing's free version and trial limits](https://www.openextract.app/imazing-trial-limits): every cap in iMazing's trial, what it costs, and how to open a backup iMazing made in OpenExtract.
+- [Is iMazing free? Its free version and trial limits](https://www.openextract.app/imazing-trial-limits): every cap in iMazing's trial, what it costs, and how to open a backup iMazing made in OpenExtract.
 - [Kostenlose iMazing-Alternative (Deutsch)](https://www.openextract.app/de/imazing-alternative): the free iMazing alternative page in German. The app itself is in English.
 - [Alternativa gratuita a iMazing (Español)](https://www.openextract.app/es/alternativa-a-imazing): the free iMazing alternative page in Spanish. The app itself is in English.
 - [Alternative gratuite à iMazing (Français)](https://www.openextract.app/fr/alternative-a-imazing): the free iMazing alternative page in French. The app itself is in English.
