@@ -178,7 +178,7 @@ const SAVE_KINDS: Record<string, Kind> = {
 // The params that list what was chosen to save: only how many there are is kept.
 const SELECTION_PARAMS = [
   'chat_ids', 'note_ids', 'call_ids', 'voicemail_ids', 'photo_ids', 'ids', 'memo_ids', 'episode_ids',
-  'event_ids', 'message_ids', 'whatsapp_chat_ids', 'whatsapp_message_ids', 'contact_ids', 'visit_ids', 'files',
+  'event_ids', 'message_ids', 'whatsapp_chat_ids', 'whatsapp_message_ids', 'contact_ids', 'visit_ids', 'recovery_ids', 'files',
 ];
 
 // Counts in a save's result, by the names the engine uses, and the count each becomes.

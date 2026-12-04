@@ -152,27 +152,33 @@ export async function saveAllNotes(udid: string, format: NotesFormat): Promise<S
   return { title: `Saved ${plural(result?.count ?? 0, 'note')}`, detail: 'In one file', path: savedFile(result) ?? outputDir };
 }
 
-/** Save every call into a folder the person picks. */
-export async function saveCalls(udid: string, format: RecordFormat): Promise<SaveResult | null> {
+/** Save calls into a folder the person picks: every call, or with `callIds` just those (what the screen shows). */
+export async function saveCalls(udid: string, format: RecordFormat, callIds?: string[]): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const result = await exportRecords('export_calls', { udid, output_dir: outputDir }, format);
+  const params: Record<string, unknown> = { udid, output_dir: outputDir };
+  if (callIds) params.call_ids = callIds;
+  const result = await exportRecords('export_calls', params, format);
   return { title: `Saved ${plural(result?.count ?? 0, 'call')}`, path: savedFile(result) ?? outputDir };
 }
 
-/** Save every page visit, from every browser, into a folder the person picks. */
-export async function saveBrowserHistory(udid: string, format: RecordFormat): Promise<SaveResult | null> {
+/** Save every page visit, from every browser, into a folder the person picks; with `visitIds`, just those (what the screen shows). */
+export async function saveBrowserHistory(udid: string, format: RecordFormat, visitIds?: string[]): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const result = await exportRecords('export_browser_history', { udid, output_dir: outputDir }, format);
+  const params: Record<string, unknown> = { udid, output_dir: outputDir };
+  if (visitIds) params.visit_ids = visitIds;
+  const result = await exportRecords('export_browser_history', params, format);
   return { title: `Saved ${plural(result?.count ?? 0, 'page visit')}`, path: savedFile(result) ?? outputDir };
 }
 
-/** Save every recovered message, in one file, into a folder the person picks. */
-export async function saveRecoveredMessages(udid: string, format: RecordFormat): Promise<SaveResult | null> {
+/** Save every recovered message, in one file, into a folder the person picks; with `recoveryIds`, only those conversations' (what the screen shows). */
+export async function saveRecoveredMessages(udid: string, format: RecordFormat, recoveryIds?: string[]): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const result = await exportRecords('export_recovered_messages', { udid, output_dir: outputDir }, format);
+  const params: Record<string, unknown> = { udid, output_dir: outputDir };
+  if (recoveryIds) params.recovery_ids = recoveryIds;
+  const result = await exportRecords('export_recovered_messages', params, format);
   return { title: `Saved ${plural(result?.message_count ?? 0, 'recovered message')}`, path: savedFile(result) ?? outputDir };
 }
 
@@ -529,16 +535,27 @@ export async function saveWhatsAppChats(
 /**
  * Save the podcasts into a folder the person picks: the followed shows as a
  * subscription list another podcast app imports (OPML), or every show and
- * episode as spreadsheets. The engine writes the files and never overwrites
- * one; nothing to save comes back as { error, empty_reason } and is reported.
+ * episode as spreadsheets. With `shown`, only the shows and episodes the
+ * screen shows. The engine writes the files and never overwrites one; nothing
+ * to save comes back as { error, empty_reason } and is reported.
  */
-export async function savePodcasts(udid: string, format: PodcastSaveFormat): Promise<SaveResult | null> {
+export async function savePodcasts(
+  udid: string,
+  format: PodcastSaveFormat,
+  shown?: { podcastIds: number[]; episodeIds: number[] },
+): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const result = checkEngineResult(await sidecarCall<PodcastExportResult>('export_podcasts', { udid, output_dir: outputDir, format }));
+  const params: Record<string, unknown> = { udid, output_dir: outputDir, format };
+  if (shown) {
+    params.podcast_ids = shown.podcastIds;
+    params.episode_ids = shown.episodeIds;
+  }
+  const result = checkEngineResult(await sidecarCall<PodcastExportResult>('export_podcasts', params));
   return {
     title: `Saved ${plural(result.count ?? 0, 'podcast')}`,
-    detail: format === 'opml' ? 'Subscription list for another podcast app' : 'Spreadsheets of the shows and their episodes',
+    detail: format === 'opml' ? 'Subscription list for another podcast app'
+      : shown ? 'Spreadsheets of the shows and episodes shown' : 'Spreadsheets of the shows and their episodes',
     path: result.path ?? result.files?.[0] ?? outputDir,
   };
 }
@@ -548,20 +565,22 @@ export async function savePodcasts(udid: string, format: PodcastSaveFormat): Pro
 /**
  * Save voice memos into a folder the person picks: the recordings as audio
  * files (with their transcripts and a spreadsheet, in a "Voice Memos" folder),
- * or only the spreadsheet. With `memoIds`, just those recordings, straight
+ * or only the spreadsheet. With `memoIds`, just those recordings: straight
  * into the folder (a screen's Save on one recording; `name` is what it's
- * called). The engine copies the files and never overwrites one; nothing to
- * save comes back as { error, empty_reason } and is reported.
+ * called), or with `inFolder` in the "Voice Memos" folder (the screen's Save
+ * of what it shows). The engine copies the files and never overwrites one;
+ * nothing to save comes back as { error, empty_reason } and is reported.
  */
 export async function saveVoiceMemos(
   udid: string,
   format: VoiceMemoSaveFormat,
-  opts: { memoIds?: number[]; name?: string } = {},
+  opts: { memoIds?: number[]; name?: string; inFolder?: boolean } = {},
 ): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir, format };
   if (opts.memoIds) params.memo_ids = opts.memoIds;
+  if (opts.memoIds && opts.inFolder) params.in_folder = true;
   const result = checkEngineResult(await sidecarCall<VoiceMemoExportResult>('export_voice_memos', params));
   const one = opts.memoIds?.length === 1 && opts.name;
   return {
@@ -576,19 +595,21 @@ export async function saveVoiceMemos(
 /**
  * Save calendar events into a folder the person picks: calendar files (.ics,
  * one per calendar, in a folder) that Calendar, Outlook or Google import, or a
- * spreadsheet. With `calendarId`, only that calendar, as one file. The engine
- * writes the files and never overwrites one; nothing to save comes back as
+ * spreadsheet. With `calendarId`, only that calendar, as one file; with
+ * `eventIds`, only those events (what the screen shows). The engine writes the
+ * files and never overwrites one; nothing to save comes back as
  * { error, empty_reason } and is reported.
  */
 export async function saveCalendar(
   udid: string,
   format: CalendarSaveFormat,
-  opts: { calendarId?: number } = {},
+  opts: { calendarId?: number; eventIds?: number[] } = {},
 ): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir, format };
   if (opts.calendarId != null) params.calendar_id = opts.calendarId;
+  if (opts.eventIds) params.event_ids = opts.eventIds;
   const result = checkEngineResult(await sidecarCall<CalendarExportResult>('export_calendar', params));
   return {
     title: `Saved ${plural(result.count ?? 0, 'event')}`,

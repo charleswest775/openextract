@@ -88,8 +88,8 @@ test('no sidebar for a library with no albums and nothing in Favorites or Hidden
 });
 
 test('the save button says what it saves', () => {
-  assert.equal(saveLabel(null), 'Save all');
-  assert.equal(saveLabel(ALL_PHOTOS), 'Save all');
+  assert.equal(saveLabel(null), 'Save');
+  assert.equal(saveLabel(ALL_PHOTOS), 'Save');
   assert.equal(saveLabel(FAVORITES), 'Save favorites');
   assert.equal(saveLabel(HIDDEN), 'Save hidden');
   assert.equal(saveLabel('12'), 'Save album');

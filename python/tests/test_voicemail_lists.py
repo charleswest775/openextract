@@ -132,6 +132,28 @@ class VoicemailListsTest(unittest.TestCase):
         self.assertNotIn(":", os.path.basename(account[0]))  # "Mum: home?" made safe for Windows
         self.assertNotIn("?", os.path.basename(account[0]))
 
+    def test_save_writes_only_what_the_screen_shows(self):
+        # The screen's Save of one list (Charles, 2026-12-03): on Voicemail, not the spam or
+        # deleted ones; on Deleted, only those. Ids come as text, as the app holds them.
+        def saved(ids, name):
+            out = os.path.join(self.tmp.name, name)
+            result = VoicemailExtractor().export_voicemails(self.backup, {}, out, voicemail_ids=ids)
+            with open(os.path.join(out, "voicemails.csv"), newline="", encoding="utf-8-sig") as f:
+                rows = list(csv.reader(f))[1:]
+            audio = [os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs if f.endswith(".amr")]
+            return result, sorted((r[0], r[1]) for r in rows), audio
+
+        result, rows, audio = saved(["1", f"{ACCOUNT}.418"], "voicemail")
+        self.assertEqual(result["exported"], 2)
+        self.assertEqual(rows, sorted([("1", "Voicemail"), (f"{ACCOUNT}.418", "Voicemail")]))
+        self.assertFalse(any(os.sep + "Spam" + os.sep in p or os.sep + "Deleted" + os.sep in p for p in audio), audio)
+        result, rows, audio = saved(["3", "4", "5"], "deleted")
+        self.assertEqual(rows, [("3", "Deleted"), ("4", "Deleted"), ("5", "Deleted")])
+        self.assertTrue(all(p.startswith(os.path.join("audio", "Deleted") + os.sep) for p in audio), audio)
+        self.assertEqual(VoicemailExtractor().export_voicemails(self.backup, {}, os.path.join(self.tmp.name, "x"),
+                                                               voicemail_ids=["999", True]),
+                         {"error": "None of these voicemails are in the backup now."})
+
     def _saved_list(self):
         out = os.path.join(self.tmp.name, "out")
         VoicemailExtractor().export_voicemails(self.backup, {"+15550000002": "Dentist"}, out)

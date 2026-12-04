@@ -16,7 +16,7 @@ from ios_backup_core.extractors.voicemail import (
 )
 
 from local_dates import csv_date, local_datetime
-from record_document import unused_path
+from record_document import unused_path, wanted_ids
 from save_names import SaveNames, copy_new, same_file
 
 
@@ -55,9 +55,11 @@ class VoicemailExtractor:
 
     # ── openextract-only: bulk export to disk (CSV + audio folder) ───────────
 
-    def export_voicemails(self, backup, contacts: dict, output_dir: str) -> dict:
+    def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None) -> dict:
         """Every voicemail, spam and deleted ones too: a CSV saying which list each
         is in, and the audio in audio/ (spam in audio/Spam, deleted in audio/Deleted).
+        With ``voicemail_ids``, just those: what the screen shows (one list, a
+        search). Ids are compared as text, as the app holds them.
 
         The CSV names the caller twice: Contact is their address-book name (the
         number when they aren't in it), Phone Number is always the number, so a
@@ -76,6 +78,11 @@ class VoicemailExtractor:
             return voicemails_data
 
         voicemails = voicemails_data.get("voicemails", [])
+        wanted = wanted_ids(voicemail_ids)
+        if wanted is not None:
+            voicemails = [vm for vm in voicemails if str(vm.get("id")) in wanted]
+            if not voicemails:
+                return {"error": "None of these voicemails are in the backup now."}
         if not voicemails:
             return {"status": "success", "exported": 0}
 

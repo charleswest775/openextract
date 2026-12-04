@@ -7,7 +7,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { RECORD_FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveCalls, type RecordFormat } from '../../lib/saveData';
 import { matches } from '../../lib/search';
@@ -49,7 +49,9 @@ export default function CallExplorer({ udid, query, selectId }: Props) {
   const [total, setTotal] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const { busy, run } = useSaveAction('calls');
-  const [choosing, setChoosing] = useState(false);
+  // Which Save's dialog is open: the calls shown, or every call
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const [error, setError] = useState<string | null>(null);
   const [emptyReason, setEmptyReason] = useState<string | null>(null);
 
@@ -82,10 +84,12 @@ export default function CallExplorer({ udid, query, selectId }: Props) {
     }
   }
 
+  // Save saves the calls the search shows; Save all every call (SaveButtons)
   function handleSave(format: RecordFormat) {
-    setChoosing(false);
-    // Every call, whatever the search shows
-    run(() => saveCalls(udid, format));
+    const scope = choosing ?? 'shown';
+    setChoosing(null);
+    setSavingScope(scope);
+    run(() => saveCalls(udid, format, scope === 'shown' && narrowed ? filtered.map(c => String(c.call_id)) : undefined));
   }
 
   const filtered = useMemo(
@@ -95,13 +99,15 @@ export default function CallExplorer({ udid, query, selectId }: Props) {
     )),
     [calls, query, selectId],
   );
+  // Without a search the screen shows every call, even past the 10,000 it lists
+  const narrowed = !!query && filtered.length < total;
 
   return (
     <div className="h-full flex flex-col">
       <PageHeader
         title="Calls"
         count={total > 0 ? (query ? `${filtered.length} of ${plural(total, 'call')}` : plural(total, 'call')) : undefined}
-        actions={<SaveButton onClick={() => setChoosing(true)} busy={busy} disabled={calls.length === 0} />}
+        actions={<SaveButtons onSave={setChoosing} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={filtered.length === 0} />}
       />
       <div className="flex-1 overflow-y-auto">
         <table className="w-full text-sm">
@@ -179,10 +185,10 @@ export default function CallExplorer({ udid, query, selectId }: Props) {
       </div>
       {choosing && (
         <SaveDialog
-          title={`Save ${plural(total || calls.length, 'call')}`}
+          title={choosing === 'shown' && narrowed ? `Save ${plural(filtered.length, 'call')}` : `Save all ${plural(total || calls.length, 'call')}`}
           formats={RECORD_FORMATS}
           onSave={handleSave}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </div>

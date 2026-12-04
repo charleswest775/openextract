@@ -771,6 +771,8 @@ export interface UseTimelineReturn {
   allEntries: TimelineEntry[];
   /** What the filters let through, newest first: the whole list (the screens show it a part at a time as you scroll). */
   filteredEntries: TimelineEntry[];
+  /** Every entry the Timeline shows with no filter at all (deleted notes left out): what Save all saves. */
+  everyEntry: TimelineEntry[];
   allContacts: ContactOption[];
   /** Of each kind, how many the person, dates and search leave: what ticking that kind would show. */
   counts: Record<TimelineEntryType, number>;
@@ -914,9 +916,12 @@ export function useTimeline(index: BackupIndex, startingFilters?: Partial<Timeli
     setFiltersState(prev => ({ ...prev, ...patch }));
   }, []);
 
+  const everyEntry = useMemo(() => allEntries.filter(e => !deletedNote(e)), [allEntries]);
+
   return {
     allEntries,
     filteredEntries,
+    everyEntry,
     allContacts,
     counts,
     totals,

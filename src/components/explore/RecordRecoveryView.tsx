@@ -9,7 +9,7 @@ import PageHeader from '../shared/PageHeader';
 import Highlight from '../shared/Highlight';
 import { matches } from '../../lib/search';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { RECORD_FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveRecoveredMessages, type RecordFormat } from '../../lib/saveData';
 import { DELETED_WHATSAPP_NOTE } from '../../lib/whatsapp';
@@ -74,7 +74,9 @@ export default function RecordRecoveryView({ udid, query, whatsapp = false }: Pr
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RecoveryResult | null>(null);
   const [activeRecoveryId, setActiveRecoveryId] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  // Which Save's dialog is open: the conversations the list shows, or every one
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const { busy: exporting, run } = useSaveAction('record_recovery');
 
   async function runScan() {
@@ -92,10 +94,16 @@ export default function RecordRecoveryView({ udid, query, whatsapp = false }: Pr
     }
   }
 
+  // Save saves the conversations the list shows (a search), each with every message found in it;
+  // Save all every one (SaveButtons). Every format from the engine; the PDF printed by Chromium
+  // from its print-ready page.
   function handleExport(format: RecordFormat) {
-    setChoosing(false);
-    // Every format from the engine; the PDF printed by Chromium from its print-ready page
-    run(() => saveRecoveredMessages(udid, format));
+    const scope = choosing ?? 'shown';
+    setChoosing(null);
+    setSavingScope(scope);
+    const narrowed = filteredConversations.length < conversations.length;
+    run(() => saveRecoveredMessages(udid, format,
+      scope === 'shown' && narrowed ? filteredConversations.map(c => c.recovery_id) : undefined));
   }
 
   const conversations = result?.conversations ?? [];
@@ -171,7 +179,13 @@ export default function RecordRecoveryView({ udid, query, whatsapp = false }: Pr
               <RecoverIcon size={18} />
               Look again
             </button>
-            <SaveButton onClick={() => setChoosing(true)} busy={exporting} disabled={conversations.length === 0} label="Save all" />
+            <SaveButtons
+              onSave={setChoosing}
+              narrowed={filteredConversations.length < conversations.length}
+              busy={exporting}
+              busyScope={savingScope}
+              disabled={filteredConversations.length === 0}
+            />
           </>
         }
       />
@@ -285,10 +299,12 @@ export default function RecordRecoveryView({ udid, query, whatsapp = false }: Pr
       </div>
       {choosing && (
         <SaveDialog
-          title="Save recovered messages"
+          title={choosing === 'shown' && filteredConversations.length < conversations.length
+            ? `Save recovered messages from ${plural(filteredConversations.length, 'conversation')}`
+            : 'Save all recovered messages'}
           formats={RECORD_FORMATS}
           onSave={handleExport}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </div>
