@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - Save now saves what the screen shows, and Save all saves everything. On Voice Memos, Save on Recently Deleted saves the recordings in it, and Save on All Recordings leaves the deleted ones out; on Voicemail, Save saves the list that's open (Voicemail, Spam or Deleted). The same goes for a search on Calls, the Address book and Recover deleted messages; the shows and episodes listed on Podcasts; Upcoming or Past on Calendar; a browser, day or site on Web history; and the filters on the Timeline. Save all sits beside Save whenever the screen shows less than everything. Before, Save on Voice Memos, Voicemail, Calls, Podcasts and Web history saved everything whatever the screen showed, and Save on All calendars wrote the holidays and birthdays calendars too. On Photos, All Photos now says Save, and Save all saves every photo and video, hidden ones too
 - Notes: a picture, drawing, scan or table in a note now reads [Picture], [Drawing], [Scanned document] or [Table], on the Notes screen and in a note saved as PDF, web page or text. Before, a box or an odd symbol stood where it was. A hashtag in a note shows its text. The pictures themselves still aren't shown or saved
+### Fixed
+- A backup on an external drive that goes away while it's open (the drive unplugged, or back under another name after the computer slept) now says "OpenExtract can't reach this backup now", with the folder it was in and what to do. Before, every screen read it as empty: a save said "There are no voice memos in this backup to save" and lists came back with nothing, as if the things weren't in the backup. Plugging the drive back in makes it read again
 
 ## [0.24.0] - 2026-12-01
 

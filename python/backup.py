@@ -756,11 +756,30 @@ class BackupManager:
         return {"size_bytes": total_size, "size_gb": size_gb}
 
     def get_open_backup(self, udid: str) -> OpenBackup:
-        """Get an already-opened backup by UDID."""
+        """Get an already-opened backup by UDID.
+
+        Raises a ValueError for people when its folder has gone since it was
+        opened: a drive unplugged, or back under another name after the computer
+        slept, or the folder moved. Reading on would find no files at all, and
+        every screen would say its things aren't in the backup (in-app report
+        OE-245: "There are no voice memos in this backup to save").
+        """
         key = self._norm_udid(udid)
         if key not in self._open_backups:
             raise ValueError(f"Backup not open: {udid}. Call open_backup first.")
-        return self._open_backups[key]
+        backup = self._open_backups[key]
+        if not os.path.isdir(backup.backup_dir):
+            raise self._gone_error(backup.backup_dir)
+        return backup
+
+    @staticmethod
+    def _gone_error(backup_dir: str) -> ValueError:
+        """User-facing error for an open backup whose folder isn't there any more."""
+        return ValueError(
+            f"OpenExtract can't reach this backup now. It was in {backup_dir}, "
+            "and that folder isn't there any more. If it's on an external drive, plug the drive in "
+            "and try again. If the folder was moved or renamed, go back to Your backups and open it again."
+        )
 
     def close_backup(self, udid: str) -> None:
         """Close an opened backup, releasing its database handles and temp files."""
