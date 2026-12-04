@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Notes: a picture, drawing, scan or table in a note now reads [Picture], [Drawing], [Scanned document] or [Table], on the Notes screen and in a note saved as PDF, web page or text. Before, a box or an odd symbol stood where it was. A hashtag in a note shows its text. The pictures themselves still aren't shown or saved
+
 ## [0.24.0] - 2026-12-01
 
 A second backup of the same iPhone now sends only what changed, so it takes minutes instead of hours. Back up my iPhone works over a cable only. The Messages and WhatsApp date filter now narrows what's shown and saved, and voice messages play in the app.
