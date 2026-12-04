@@ -4,7 +4,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
-import SaveDialog, { FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { contactsToCsv, contactsToVcard, plural, saveTextFile } from '../../lib/saveData';
 import { matches } from '../../lib/search';
@@ -24,7 +24,9 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
   const { addressBook, entries } = ctx.index;
   const contacts = addressBook ?? [];
   const loading = addressBook === null;
-  const [choosing, setChoosing] = useState(false);
+  // Which Save's dialog is open: the cards the search shows, or every card
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const { busy, run } = useSaveAction('contacts');
 
   const people = useMemo(() => gatherPeople(entries, addressBook ?? []), [entries, addressBook]);
@@ -35,9 +37,13 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
     .sort((a, b) => (a.id === openContactId ? -1 : b.id === openContactId ? 1 : a.display_name.localeCompare(b.display_name))),
   [contacts, query, openContactId]);
 
+  // Save saves the cards the search shows; Save all every card (SaveButtons)
+  const narrowed = filtered.length < contacts.length;
   function save(format: 'vcf' | 'csv') {
-    setChoosing(false);
-    const list = query ? filtered : contacts;
+    const scope = choosing ?? 'shown';
+    setChoosing(null);
+    setSavingScope(scope);
+    const list = scope === 'shown' ? filtered : contacts;
     run(async () => {
       const vcf = format === 'vcf';
       const path = await saveTextFile({
@@ -57,7 +63,7 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
         count={contacts.length > 0
           ? (query ? `${filtered.length} of ${plural(contacts.length, 'card')}` : plural(contacts.length, 'card'))
           : undefined}
-        actions={<SaveButton onClick={() => setChoosing(true)} busy={busy} disabled={contacts.length === 0} label="Save contacts" />}
+        actions={<SaveButtons onSave={setChoosing} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={filtered.length === 0} label="Save contacts" />}
       />
       <div className="flex-1 overflow-y-auto p-5">
         {loading && (
@@ -121,10 +127,12 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
       </div>
       {choosing && (
         <SaveDialog
-          title={query ? `Save ${plural(filtered.length, 'contact')} matching "${query}"` : 'Save contacts'}
+          title={choosing === 'shown' && narrowed
+            ? `Save ${plural(filtered.length, 'contact')} matching "${query}"`
+            : `Save all ${plural(contacts.length, 'contact')}`}
           formats={[FORMATS.vcf, FORMATS.csv]}
           onSave={save}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </div>

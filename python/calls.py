@@ -22,6 +22,7 @@ from record_document import (
     date_span,
     plural,
     unused_path,
+    wanted_ids,
     write_document,
 )
 
@@ -77,8 +78,9 @@ class CallExtractor:
         """Every call as a spreadsheet (kept for callers from before formats)."""
         return self.export_calls(backup, contacts, output_dir, "csv")
 
-    def export_calls(self, backup, contacts: dict, output_dir: str, fmt: str = "csv") -> dict:
-        """Save every call into a new file in ``output_dir``.
+    def export_calls(self, backup, contacts: dict, output_dir: str, fmt: str = "csv", call_ids=None) -> dict:
+        """Save every call into a new file in ``output_dir``; with ``call_ids``, just
+        those (what the screen shows: a search).
 
         fmt: 'csv' (default), 'html', 'txt' or 'pdf_source'. Returns
         {success: True, path, file, count}; no calls is {success: False,
@@ -91,6 +93,9 @@ class CallExtractor:
         # Every call: no page limit
         result = self.list_calls(backup, contacts, limit=999999)
         calls = result.get("calls", [])
+        wanted = wanted_ids(call_ids)
+        if wanted is not None:
+            calls = [c for c in calls if str(c.get("call_id")) in wanted]
         if not calls:
             return {"success": False, "error": "No calls found to export."}
 

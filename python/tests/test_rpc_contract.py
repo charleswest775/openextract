@@ -1947,6 +1947,14 @@ def case_export_recovered_messages(ctx):
     assert Path(again["file"]).name == "recovered_messages (2).html"
     assert_error_dict(rec.rpc("export_recovered_messages", format="docx", output_dir=str(ctx.folder("recovered-docx"))),
                       "Unsupported format")
+    # Save of what the screen shows (Charles, 2026-12-03): only the conversations a search leaves
+    found = rec.rpc("recover_messages")
+    first = found["conversations"][0]["recovery_id"]
+    shown = rec.rpc("export_recovered_messages", format="csv", output_dir=str(ctx.folder("recovered-shown")),
+                    recovery_ids=[first])
+    assert (shown["conversation_count"], shown["message_count"]) == (1, len(found["messages_by_conversation"][first]))
+    assert_error_dict(rec.rpc("export_recovered_messages", format="csv", output_dir=str(ctx.folder("recovered-none")),
+                              recovery_ids=["recent:999999"]), "None of these conversations")
 
 
 @contract("write_file")

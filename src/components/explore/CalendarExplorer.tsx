@@ -5,7 +5,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import Highlight from '../shared/Highlight';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveCalendar } from '../../lib/saveData';
@@ -61,7 +61,9 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
   const [views, setViews] = useState<Record<string, AgendaView>>({});
   const [expanded, setExpanded] = useState<number | null>(null);
   const [limit, setLimit] = useState(PAGE);
-  const [choosing, setChoosing] = useState(false);
+  // Which Save's dialog is open: the events shown, or every event in every calendar
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const { busy, run } = useSaveAction('calendar');
 
   useEffect(() => {
@@ -163,9 +165,27 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
     setViews(prev => ({ ...prev, [key]: v }));
   }
 
+  // Save saves the events the agenda shows: Upcoming or Past, of the open calendar (or your own
+  // calendars), after the search. Save all every event in every calendar, the other calendars
+  // (holidays, birthdays, subscriptions) too (SaveButtons). Before, Save on All calendars saved
+  // those other calendars as well, and Save on one calendar both its Upcoming and its Past.
+  const shownEvents = view === 'upcoming' ? parts.upcoming : parts.past;
+  const everyCount = calendars.reduce((n, c) => n + c.event_count, 0);
+  const narrowed = shownEvents.length < (list && !list.error ? events.length : everyCount);
+
   function save(format: CalendarSaveFormat) {
-    setChoosing(false);
-    run(() => saveCalendar(udid, format, calendar ? { calendarId: calendar.id } : {}));
+    const scope = choosing ?? 'shown';
+    setChoosing(null);
+    setSavingScope(scope);
+    run(() => saveCalendar(udid, format, scope === 'shown' && narrowed
+      ? { ...(calendar ? { calendarId: calendar.id } : {}), eventIds: shownEvents.map(e => e.id) }
+      : {}));
+  }
+
+  function saveTitle(): string {
+    if (choosing === 'all' || !narrowed) return `Save all ${plural(everyCount, 'event')}`;
+    const which = `${plural(shownEvents.length, view === 'upcoming' ? 'upcoming event' : 'past event')}`;
+    return calendar ? `Save ${which} from "${calendarName(calendar)}"` : `Save ${which}`;
   }
 
   // The page of days shown: the first `limit` events, whole days where they fit
@@ -185,7 +205,7 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
         count={hasEvents
           ? (searching ? `${matching.length} of ${plural(total, 'event')}` : plural(total, 'event'))
           : undefined}
-        actions={<SaveButton onClick={() => setChoosing(true)} busy={busy} disabled={!hasEvents} label="Save" />}
+        actions={<SaveButtons onSave={setChoosing} narrowed={hasEvents && narrowed} busy={busy} busyScope={savingScope} disabled={shownEvents.length === 0} />}
       />
       {loading && (
         <div className="flex justify-center py-12 text-accent">
@@ -304,10 +324,10 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
       )}
       {choosing && (
         <SaveDialog
-          title={calendar ? `Save "${calendarName(calendar)}"` : 'Save every calendar'}
+          title={saveTitle()}
           formats={[FORMATS.ics, FORMATS.csv]}
           onSave={save}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </div>
