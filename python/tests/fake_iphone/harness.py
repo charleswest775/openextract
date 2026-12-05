@@ -262,6 +262,21 @@ def failing_disk(monkeypatch, after_bytes: int, error: int = errno.ENOSPC) -> No
     _patch_device_link_writes(monkeypatch, on_write)
 
 
+def failing_open(monkeypatch, after_files: int, error: int) -> None:
+    """Opening a received file to write it fails once this many files have been written."""
+    device_link = module("pymobiledevice3.services.device_link")
+    opened = [0]
+
+    def failing(file, mode="r", *args, **kwargs):
+        if "w" in mode or "a" in mode:
+            opened[0] += 1
+            if opened[0] > after_files:
+                raise OSError(error, os.strerror(error), os.fspath(file))  # as open() raises it
+        return open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(device_link, "open", failing, raising=False)
+
+
 @contextlib.contextmanager
 def in_use(path: Path) -> Iterator[None]:
     """

@@ -23,7 +23,7 @@ for _path in (HERE, HERE.parent):
 
 from fake_iphone import FakeIPhone, InUse, failing_disk, run_backup, slow_disk  # noqa: E402
 from fake_iphone import plan as plans  # noqa: E402
-from fake_iphone.harness import is_root, stalling_disk  # noqa: E402
+from fake_iphone.harness import failing_open, is_root, stalling_disk  # noqa: E402
 from fake_iphone.real_modules import module  # noqa: E402
 
 import backup_status  # noqa: E402
@@ -334,6 +334,33 @@ def test_disk_fills_up_while_writing(out, monkeypatch):
 
     assert run.error is not None
     assert run.error.startswith("Not enough free space for this backup."), run.error
+
+
+def test_drive_fails_to_write_partway(out, monkeypatch):
+    # "[Errno 5] Input/output error" from write(): the computer's drive (often an external one
+    # on a hub, or one going to sleep) failed partway. Say so and what to do, not the raw text.
+    failing_disk(monkeypatch, after_bytes=5 * MiB, error=errno.EIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_IO_ERROR, run.error
+    assert isinstance(run.exception.__cause__, OSError)
+    assert run.exception.__cause__.errno == errno.EIO
+
+
+def test_drive_fails_to_create_a_file_partway(out, monkeypatch):
+    # The same error from open(), naming a file in the backup folder, as pymobiledevice3's
+    # upload_files raised it on a Mac after three hours of a backup.
+    failing_open(monkeypatch, after_files=5, error=errno.EIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_IO_ERROR, run.error
+    assert "Errno" not in run.error
+
+
+def test_input_output_error_outside_the_backup_folder_is_passed_on():
+    # Only the backup folder's drive is ours to explain.
+    elsewhere = OSError(errno.EIO, os.strerror(errno.EIO), os.path.abspath(os.sep + "elsewhere"))
+    assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
 
 
 def test_iphone_needs_more_space_than_the_drive_has(out):
