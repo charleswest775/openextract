@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 - Back up my iPhone: when the iPhone can't send some of its files and the backup stops, the message now says how many and where they were on the iPhone, such as "Your iPhone couldn't send 3 of its files (2 in Photos, 1 in Messages)". Before, it said only "some of its files", the same every time, so neither you nor a problem report could tell which part of the iPhone was failing. File names are never shown
 - Back up my iPhone: an iPhone managed by a work or school whose rules allow only encrypted backups stopped within seconds with a technical error asking you to report it to another project. It now says the iPhone needs a backup password and to tick Encrypt backup, then try again
+- Back up my iPhone: when the computer's drive fails to write part of the backup, it now says so and what to do (plug an external drive straight into the computer, keep the computer awake, try again with a new, empty folder), instead of showing the raw "[Errno 5] Input/output error"
 
 ## [0.24.0] - 2026-12-01
 
