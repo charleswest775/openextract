@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Back up my iPhone: when the computer's drive fails to write part of the backup, it now says so and what to do (plug an external drive straight into the computer, keep the computer awake, try again with a new, empty folder), instead of showing the raw "[Errno 5] Input/output error"
+
 ## [0.24.0] - 2026-12-01
 
 A second backup of the same iPhone now sends only what changed, so it takes minutes instead of hours. Back up my iPhone works over a cable only. The Messages and WhatsApp date filter now narrows what's shown and saved, and voice messages play in the app.
