@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Messages: when your messages with someone are split across more than one conversation, the conversation's header now says how many more there are and where, such as "38 more messages with Karin in another conversation (email)". The iPhone keeps a conversation for each address you write someone at (their phone number and their Apple ID email), and texts that went as SMS can be kept apart from the iMessages; OpenExtract lists each one as the iPhone stores it, and People already counted them together, so the two could disagree. The note links to the other conversation and to everything with that person on People. With a date set in the Filter menu, it counts only the messages from that day on
+
 ### Fixed
 - Back up my iPhone: when the iPhone can't send some of its files and the backup stops, the message now says how many and where they were on the iPhone, such as "Your iPhone couldn't send 3 of its files (2 in Photos, 1 in Messages)". Before, it said only "some of its files", the same every time, so neither you nor a problem report could tell which part of the iPhone was failing. File names are never shown
 - Back up my iPhone: an iPhone managed by a work or school whose rules allow only encrypted backups stopped within seconds with a technical error asking you to report it to another project. It now says the iPhone needs a backup password and to tick Encrypt backup, then try again
