@@ -558,20 +558,35 @@ class _WhatsAppExport(MessageExtractor):
                 rel = att.get("filename")
                 if att.get("available", True) or not rel:
                     continue
-                if may_hold(hashlib.sha1(f"{SHARED_DOMAIN}-{rel}".encode("utf-8", "replace")).hexdigest()):
+                domain = att.get("domain") or SHARED_DOMAIN
+                if may_hold(hashlib.sha1(f"{domain}-{rel}".encode("utf-8", "replace")).hexdigest()):
                     att["available"] = True
 
     def search_messages(self, backup, query, contacts, chat_id=None, date_from=None, date_to=None, limit=500):
         return self._source.search_messages(backup, query, contacts, chat_id,
                                             date_from=date_from, date_to=date_to, limit=limit)
 
-    @staticmethod
-    def _attachment_file_path(backup, filename: str) -> Optional[str]:
+    def _media_domain(self, backup, filename: str) -> str:
+        """The domain that holds a media file the library gave out (``filename``, ``thumbnail_path``).
+
+        Nearly always WhatsApp's shared app group; the library finds files WhatsApp
+        kept in its other domains too, and says which (ios-backup-core's
+        media_domain; an older one without it only reads the shared group).
+        """
+        media_domain = getattr(self._source._inner, "media_domain", None)
+        if callable(media_domain):
+            try:
+                return media_domain(backup, filename) or SHARED_DOMAIN
+            except Exception as e:  # the shared group is still worth a try
+                print(f"[whatsapp] could not tell where a media file is: {e}", file=sys.stderr, flush=True)
+        return SHARED_DOMAIN
+
+    def _attachment_file_path(self, backup, filename: str) -> Optional[str]:
         """Where a WhatsApp media file ("Message/Media/...") is on disk, or None."""
         if not filename:
             return None
         try:
-            path = backup.get_file(filename, domain=SHARED_DOMAIN)
+            path = backup.get_file(filename, domain=self._media_domain(backup, filename))
         except Exception as e:  # a damaged entry must cost one file, not the export
             print(f"[whatsapp] could not extract a media file: {e}", file=sys.stderr, flush=True)
             return None
@@ -579,9 +594,11 @@ class _WhatsAppExport(MessageExtractor):
             return None
         return path
 
-    @staticmethod
-    def _backup_places(filename: str) -> list:
-        return [(filename, SHARED_DOMAIN)] if filename else []
+    def _backup_places(self, filename: str, backup=None) -> list:
+        """(path, domain) where the backup keeps a media file the library gave out."""
+        if not filename:
+            return []
+        return [(filename, self._media_domain(backup, filename) if backup is not None else SHARED_DOMAIN)]
 
     def _collect_messages_for_chat(self, backup, chat_id, contacts, date_from=None, date_to=None, query=None,
                                    part=None, progress=None, window=True):

@@ -127,14 +127,14 @@ class WhatsAppExportCase(unittest.TestCase):
         self.wa._inner = fake
         return fake
 
-    def media(self, rel, data=None, image=None):
+    def media(self, rel, data=None, image=None, domain=SHARED_DOMAIN):
         path = os.path.join(self.src, f"f{len(self.backup.files)}")
         if image:
             Image.new("RGB", (40, 30), (10, 120, 200)).save(path, image)
         else:
             with open(path, "wb") as f:
                 f.write(data if data is not None else os.urandom(64))
-        self.backup.files[(SHARED_DOMAIN, rel)] = path
+        self.backup.files[(domain, rel)] = path
         return path
 
     def export(self, fmt, chat_id=1, **kwargs):
@@ -464,6 +464,30 @@ class TestMedia(WhatsAppExportCase):
         self.assertEqual(outside, [])
         self.assertNotIn("ESCAPED", "".join(written) + html_page + pdf_page)
         self.assertEqual(len(re.findall(r'<img[^>]* src="attachments/wa(?:map)?x[0-9a-f]{12}(?:-thumb)?\.jpg"', pdf_page)), 3)
+
+    def test_media_in_another_whatsapp_domain_is_read_from_there(self):
+        """ios-backup-core finds files WhatsApp kept outside its shared group and names the domain (media_domain)."""
+        private = "AppDomainGroup-group.net.whatsapp.WhatsApp.private"
+        img = "Message/Media/12025550101@s.whatsapp.net/3/7/0f8fad5b-d9cb-469f-a165-70867728950e.jpg"
+        thumb = "Media/12025550101@s.whatsapp.net/3/7/1c4f2a9e-0b7d-4e55-9a1e-3d2f6b8c7a10.thumb"
+        self.media(img, image="JPEG", domain=private)
+        self.media(thumb, image="JPEG", domain=private)
+        source = self.source({1: [
+            _msg(1, 1, D(1), message_type="image", attachments=[{**_att(31, img, "image/jpeg"), "domain": private}]),
+            _msg(2, 2, D(2), message_type="image",
+                 attachments=[{**_att(32, "", "image/jpeg", available=False, thumbnail_path=thumb),
+                               "missing_reason": "not_downloaded"}]),
+        ]})
+        source.media_domain = lambda backup, path: private if path in (img, thumb) else None
+        self.backup.lookups.clear()
+        self.export("html", display_name="Riley")
+        folder = os.path.join(self.out, "Riley, Mar 1 2024_attachments")
+        self.assertEqual(sorted(os.listdir(folder)),
+                         ["wa31-0f8fad5b-d9cb-469f-a165-70867728950e.jpg", "wa32-thumb.jpg"])
+        page = self.read(self.export("pdf_source", display_name="Riley"))
+        self.assertEqual(re.findall(r'<img[^>]* src="(attachments/[^"]+)"', page),
+                         ["attachments/wa31.jpg", "attachments/wa32-thumb.jpg"])
+        self.assertEqual({domain for domain, _ in self.backup.lookups}, {private})
 
     def test_txt_labels(self):
         lines = self.read(self.export("txt"), "utf-8-sig").splitlines()

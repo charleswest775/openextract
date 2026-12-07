@@ -607,8 +607,11 @@ class MessageExtractor:
         return file_path
 
     @staticmethod
-    def _backup_places(sms_filename: str) -> list:
-        """(path, domain) of each place the backup may keep an attachment's file."""
+    def _backup_places(sms_filename: str, backup=None) -> list:
+        """(path, domain) of each place the backup may keep an attachment's file.
+
+        ``backup`` isn't needed here; WhatsApp's media (whatsapp.py) asks it which domain a file is in.
+        """
         relative_path = _relative_attachment_path(sms_filename)
         return [(relative_path, domain) for domain in _ATTACHMENT_DOMAINS] if relative_path else []
 
@@ -626,7 +629,7 @@ class MessageExtractor:
             src = self._attachment_file_path(backup, filename)
             again = getattr(backup, "get_file_again", None)
             if not src and listed and callable(again):
-                src = next(filter(None, (again(*place) for place in self._backup_places(filename))), None)
+                src = next(filter(None, (again(*place) for place in self._backup_places(filename, backup))), None)
         except SaveStopped:
             raise
         except Exception as e:  # a damaged entry must cost one file, not the save
