@@ -25,6 +25,7 @@ import base64
 import io
 import json
 import os
+import posixpath
 import sys
 import tempfile
 import unittest
@@ -36,7 +37,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-from rpc_contract_support import load_engine_module, skip_or_fail  # noqa: E402
+from rpc_contract_support import load_engine_module, read_csv, skip_or_fail  # noqa: E402
 import voice_memos_backup as vb  # noqa: E402
 
 NOTHING_TO_SAVE = "There are no voice memos in this backup to save."
@@ -44,6 +45,9 @@ NOT_FOUND = {"error": "Recording not found."}
 IN_ICLOUD = {"error": "This recording was kept in iCloud only, so it isn't in the backup.",
              "empty_reason": "in_icloud_only"}
 NOT_IN_BACKUP = {"error": "This recording isn't in the backup.", "empty_reason": "not_in_backup"}
+MISSING_FROM_FOLDER = {"error": "This recording is listed in the backup, but its file is missing from the backup's "
+                                "folder.", "empty_reason": "missing_from_folder"}
+UNREADABLE = {"error": "This recording couldn't be read from the backup."}
 M4A_MAGIC = b"ftyp"
 PDT = timezone(timedelta(hours=-7), "PDT")
 
@@ -342,18 +346,22 @@ class FullLibrary:
         self.assertEqual(audio, [])
 
     def test_a_file_listed_but_missing_from_the_folder(self):
+        # Said apart from "not in the backup" (OE-270 counted such files as not in it).
         s = self.scenario
         udid = self.open(s.files, missing=[s.paths[vb.TWIN_A]])
         listed = {m["id"]: m for m in self.call("list_voice_memos", udid=udid)["voice_memos"]}
         self.assertTrue(listed[vb.TWIN_A]["audio_available"])  # the manifest lists it
-        self.assertEqual(self.call("get_voice_memo_audio", udid=udid, memo_id=vb.TWIN_A), NOT_IN_BACKUP)
+        self.assertEqual(self.call("get_voice_memo_audio", udid=udid, memo_id=vb.TWIN_A), MISSING_FROM_FOLDER)
         out = self.out("missing")
         out.mkdir()
         result = self.call("export_voice_memos", udid=udid, output_dir=str(out), format="recordings")
-        self.assertEqual((result["count"], result["not_in_backup"], result["failed"]),
-                         (len(s.available) - 1, len(s.memos) - len(s.available) + 1, 0))
+        self.assertEqual((result["count"], result["not_in_backup"], result["missing_from_folder"],
+                          result["unreadable"], result["failed"]),
+                         (len(s.available) - 1, len(s.memos) - len(s.available), 1, 0, 0))
+        cells = [r[8] for r in read_csv(Path(result["path"]) / "Voice Memos.csv")[1:]]
+        self.assertEqual(cells.count("Missing from the backup's folder"), 1)
         self.assertEqual(self.call("export_voice_memos", udid=udid, output_dir=str(out), format="recordings",
-                                   memo_ids=[vb.TWIN_A]), NOT_IN_BACKUP)
+                                   memo_ids=[vb.TWIN_A]), MISSING_FROM_FOLDER)
 
     def test_counts_on_the_home_screen_match_the_list(self):
         s = self.scenario
@@ -371,6 +379,76 @@ class FullLibrary:
         backup_dir = self.server.backup_manager.get_open_backup(self.udid).backup_dir
         self.assertEqual(self.call("open_backup", udid=self.udid, backup_dir=backup_dir)["status"], "open")
         self.assertEqual(self.call("list_voice_memos", udid=self.udid), before)
+
+
+class TestFilesListedButNotHad(EngineCase):
+    """OE-270's shape: the list shows a recording's audio, but its file won't come out of the backup.
+
+    The save used to count such recordings as "not in the backup", and a
+    spreadsheet-only save straight after said every recording was there
+    (it reads the list alone), so the two saves seemed to disagree.
+    """
+
+    def setUp(self):
+        super().setUp()
+        _needs_library()
+        self.scenario = vb.build(self.tmp / "parts", "ios26")
+
+    def _encrypted_with_a_damaged_file(self, memo_id) -> str:
+        backup_dir = vb.make_encrypted(self.tmp / "enc", self.scenario)
+        domain, rel = self.scenario.paths[memo_id]
+        fid = vb.wb.file_id(domain, rel)
+        stored = backup_dir / fid[:2] / fid
+        stored.write_bytes(stored.read_bytes()[:-5])  # no longer whole AES blocks: it won't decrypt
+        opened = self.call("open_backup", udid=vb.ENCRYPTED_UDID, backup_dir=str(backup_dir), password=vb.PASSWORD)
+        self.assertEqual(opened["status"], "open")
+        return vb.ENCRYPTED_UDID
+
+    def test_a_file_that_wont_decrypt_is_unreadable_not_missing(self):
+        s = self.scenario
+        udid = self._encrypted_with_a_damaged_file(vb.TWIN_A)
+        listed = {m["id"]: m for m in self.call("list_voice_memos", udid=udid)["voice_memos"]}
+        self.assertTrue(listed[vb.TWIN_A]["audio_available"])  # as the screen shows it
+        self.assertEqual(self.call("get_voice_memo_audio", udid=udid, memo_id=vb.TWIN_A), UNREADABLE)
+        out = self.out("enc-save")
+        out.mkdir()
+        with redirect_stderr(io.StringIO()):
+            folder = self.call("export_voice_memos", udid=udid, output_dir=str(out), format="recordings")
+        self.assertEqual((folder["count"], folder["not_in_backup"], folder["missing_from_folder"],
+                          folder["unreadable"], folder["failed"]),
+                         (len(s.available) - 1, len(s.memos) - len(s.available), 0, 1, 0))
+        self.assertEqual(folder["recently_deleted"], 1)  # "Old draft" is among those counted as saved
+        cells = [r[8] for r in read_csv(Path(folder["path"]) / "Voice Memos.csv")[1:]]
+        self.assertEqual(cells.count("Couldn't be read from the backup"), 1)
+        self.assertEqual(cells.count("Not in the backup"), 0)  # the one kept in iCloud only says so
+        # The spreadsheet alone counts every recording and opens no audio file, so it can't know.
+        sheet = self.call("export_voice_memos", udid=udid, output_dir=str(out), format="csv")
+        self.assertEqual((sheet["count"], sheet["not_in_backup"]), (len(s.memos), len(s.memos) - len(s.available)))
+        # One recording asked for alone says why too.
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(self.call("export_voice_memos", udid=udid, output_dir=str(out), format="recordings",
+                                       memo_ids=[vb.TWIN_A]), UNREADABLE)
+            several = self.call("export_voice_memos", udid=udid, output_dir=str(self.out("enc-two")),
+                                format="recordings", memo_ids=[vb.TWIN_A, vb.TWIN_B])
+        self.assertEqual((several["count"], several["unreadable"]), (1, 1))
+
+    def test_a_file_left_in_media_recordings_is_saved(self):
+        """The database in the app group, an older recording's file still in MediaDomain's Media/Recordings."""
+        s = self.scenario
+        domain, rel = s.paths[vb.TWIN_A]
+        files = dict(s.files)
+        data = files.pop((domain, rel))
+        files[(vb.MEDIA_DOMAIN, f"Media/Recordings/{posixpath.basename(rel)}")] = data
+        udid = self.open(files)
+        listed = {m["id"]: m for m in self.call("list_voice_memos", udid=udid)["voice_memos"]}
+        self.assertTrue(listed[vb.TWIN_A]["audio_available"])
+        audio = self.call("get_voice_memo_audio", udid=udid, memo_id=vb.TWIN_A)
+        self.assertEqual(base64.b64decode(audio["data"]), data)
+        out = self.out("elsewhere")
+        out.mkdir()
+        result = self.call("export_voice_memos", udid=udid, output_dir=str(out), format="recordings")
+        self.assertEqual((result["count"], result["not_in_backup"], result["unreadable"]),
+                         (len(s.available), len(s.memos) - len(s.available), 0))
 
 
 class TestIos26Library(FullLibrary, EngineCase):

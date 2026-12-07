@@ -62,6 +62,7 @@ export const COUNTS = {
   already_there: 'already in the folder',
   not_in_backup: "weren't in the backup",
   missing_from_folder: "were missing from the backup's folder",
+  unreadable: "couldn't be read from the backup",
   failed: "couldn't be saved",
   results: 'found',
   backups: 'backups',
@@ -187,6 +188,7 @@ const RESULT_COUNTS: Record<string, CountKey> = {
   already_there: 'already_there',
   not_in_backup: 'not_in_backup',
   missing_from_folder: 'missing_from_folder',
+  unreadable: 'unreadable',
   errors: 'failed', failed: 'failed',
   parts: 'parts',
 };
@@ -216,9 +218,11 @@ function resultCounts(result: any): Partial<Record<CountKey, number>> {
 
 function saveFormat(method: string, params: any): Format | undefined {
   if (method.startsWith('pdf:')) return 'pdf';
-  if (method === 'export_photos' || method === 'export_voicemails' || method === 'export_voice_memos'
-      || method === 'export_podcasts') return 'files';
   const f = typeof params?.format === 'string' ? params.format.toLowerCase() : undefined;
+  // These save files, unless only a spreadsheet was asked for. A Voice Memos spreadsheet read
+  // "Saved 168 voice memos" beside the audio files' save, as if both were recordings (OE-270).
+  if (method === 'export_photos' || method === 'export_voicemails' || method === 'export_voice_memos'
+      || method === 'export_podcasts') return f === 'csv' ? 'csv' : 'files';
   return isOneOf(FORMATS, f) ? f : undefined;
 }
 
@@ -333,6 +337,7 @@ const LEFT_OVER = {
   already_there: ['was already in the folder', 'were already in the folder'],
   not_in_backup: ["wasn't in the backup", "weren't in the backup"],
   missing_from_folder: ["was missing from the backup's folder", "were missing from the backup's folder"],
+  unreadable: ["couldn't be read from the backup", "couldn't be read from the backup"],
   failed: ["couldn't be saved", "couldn't be saved"],
 } as const;
 

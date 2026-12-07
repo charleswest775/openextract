@@ -135,6 +135,17 @@ test('what a save reports: what was written, and what wasn\'t in the backup', ()
   assert.equal(vm.voiceMemoSaveDetail({ count: 5, not_in_backup: 2 }, 'csv'), 'A spreadsheet of the recordings', 'every row is written');
 });
 
+test('a save says which recordings the backup lists but couldn\'t give, and those from Recently Deleted (OE-270)', () => {
+  assert.equal(vm.voiceMemoSaveDetail({ count: 9, not_in_backup: 1, unreadable: 3, recently_deleted: 1 }, 'recordings'),
+    "Audio files, as recorded. 1 of them from Recently Deleted. 1 recording wasn't in the backup. "
+    + "3 recordings couldn't be read from the backup");
+  assert.equal(vm.voiceMemoSaveDetail({ count: 2, missing_from_folder: 1 }, 'recordings'),
+    "Audio files, as recorded. 1 recording was missing from the backup's folder");
+  // A save of the Recently Deleted list: every one is from there, so that goes without saying
+  assert.equal(vm.voiceMemoSaveDetail({ count: 2, missing_from_folder: 2, recently_deleted: 2 }, 'recordings'),
+    "Audio files, as recorded. 2 recordings were missing from the backup's folder");
+});
+
 test('the home tile: shown with recordings or when they couldn\'t be read, with a line to match', () => {
   assert.equal(vm.voiceMemosUnreadable({ voice_memos_status: 'error' }), true);
   assert.equal(vm.voiceMemosUnreadable({ voice_memos_status: 'unsupported_format' }), true);
