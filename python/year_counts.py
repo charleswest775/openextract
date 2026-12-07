@@ -183,31 +183,27 @@ class YearCounter:
             return {"conversations": []}
         conn = connect_readonly(db_path, backup)
         try:
-            spans = conn.execute(
-                f"""SELECT cmj.chat_id, MIN(cmj.message_id), MAX(cmj.message_id)
+            rows = conn.execute(
+                f"""SELECT cmj.chat_id, m.date, m.ROWID
                     FROM chat_message_join cmj
                     JOIN message m ON m.ROWID = cmj.message_id
-                    WHERE m.date > 0 AND {_MESSAGE_DAY} = ?
-                    GROUP BY cmj.chat_id""",
+                    WHERE m.date > 0 AND {_MESSAGE_DAY} = ?""",
                 (day,),
             ).fetchall()
-            # get_messages pages by message id, newest first. Find the page
-            # holding the day's ids, then keep what is really on the day.
-            pages = []
-            for chat_id, first_id, last_id in spans:
-                newer = conn.execute(
-                    "SELECT COUNT(DISTINCT message_id) FROM chat_message_join"
-                    " WHERE chat_id = ? AND message_id > ?",
-                    (chat_id, last_id),
-                ).fetchone()[0]
-                within = conn.execute(
-                    "SELECT COUNT(DISTINCT message_id) FROM chat_message_join"
-                    " WHERE chat_id = ? AND message_id BETWEEN ? AND ?",
-                    (chat_id, first_id, last_id),
-                ).fetchone()[0]
-                pages.append((chat_id, newer, within))
         finally:
             conn.close()
+        # get_messages pages a chat newest first by date, then message id, so
+        # a day's messages are one run of it: from the day's newest message to
+        # its oldest. Ask for that page, then keep what is really on the day.
+        by_chat: dict = {}
+        for chat_id, date, rowid in rows:
+            by_chat.setdefault(chat_id, []).append((date, rowid))
+        pages = []
+        for chat_id in sorted(by_chat):
+            newest = self._messages.get_message_offset(backup, chat_id, max(by_chat[chat_id])[1])
+            oldest = self._messages.get_message_offset(backup, chat_id, min(by_chat[chat_id])[1])
+            if newest.get("found") and oldest.get("found"):
+                pages.append((chat_id, newest["offset"], oldest["offset"] - newest["offset"] + 1))
 
         conversations = []
         for chat_id, offset, limit in pages:
