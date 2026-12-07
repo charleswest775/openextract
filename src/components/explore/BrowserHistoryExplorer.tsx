@@ -1,7 +1,7 @@
 import { useState, useEffect, Component } from 'react';
 import type { ReactNode } from 'react';
 import PageHeader from '../shared/PageHeader';
-import SaveDialog, { RECORD_FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveBrowserHistory, type RecordFormat } from '../../lib/saveData';
 import OrganicLoader from '../shared/OrganicLoader';
@@ -46,7 +46,9 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
   const [drillDomain, setDrillDomain] = useState<string | null>(null);
   const [drillDate, setDrillDate] = useState<string | null>(null);
   const { busy: exporting, run } = useSaveAction('browser_history');
-  const [choosing, setChoosing] = useState(false);
+  // The open Save dialog: the visits the list shows (by id), or every visit (no ids)
+  const [choosing, setChoosing] = useState<{ scope: SaveScope; ids?: string[] } | null>(null);
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
 
   useEffect(() => {
     if (preloadedVisits !== undefined) {
@@ -72,19 +74,27 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
     }
   }
 
+  // Save saves the visits the list shows (a browser, a day, a site, a search); Save all every
+  // visit from every browser (SaveButtons). The charts show everything, so there it's one Save.
   function handleExport(format: RecordFormat) {
-    setChoosing(false);
-    // Every visit from every browser, whatever the list shows
-    run(() => saveBrowserHistory(udid, format));
+    const asked = choosing;
+    setChoosing(null);
+    setSavingScope(asked?.scope ?? 'shown');
+    run(() => saveBrowserHistory(udid, format, asked?.ids));
   }
 
-  // Both views' Save all opens the same dialog
+  function chooseFromList(scope: SaveScope, shown: HistoryVisit[]) {
+    setChoosing(scope === 'shown' && shown.length < visits.length ? { scope, ids: shown.map(v => v.visit_id) } : { scope: 'all' });
+  }
+
+  // Both views open the same dialog
   const saveDialog = choosing && (
     <SaveDialog
-      title={visits.length > 0 ? `Save ${plural(visits.length, 'page visit')}` : 'Save web history'}
+      title={choosing.ids ? `Save ${plural(choosing.ids.length, 'page visit')}`
+        : visits.length > 0 ? `Save all ${plural(visits.length, 'page visit')}` : 'Save web history'}
       formats={RECORD_FORMATS}
       onSave={handleExport}
-      onCancel={() => setChoosing(false)}
+      onCancel={() => setChoosing(null)}
     />
   );
 
@@ -126,8 +136,9 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
           initialDomainFilter={drillDomain}
           initialDateFilter={drillDate}
           onBack={query || selectId ? undefined : handleBackToOverview}
-          onSave={() => setChoosing(true)}
+          onSave={chooseFromList}
           saving={exporting}
+          savingScope={savingScope}
         />
         {saveDialog}
       </div>
@@ -140,7 +151,7 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
       <PageHeader
         title="Web history"
         count={visits.length > 0 ? plural(visits.length, 'page visit') : undefined}
-        actions={<SaveButton onClick={() => setChoosing(true)} busy={exporting} disabled={visits.length === 0} label="Save all" />}
+        actions={<SaveButtons onSave={() => setChoosing({ scope: 'all' })} narrowed={false} busy={exporting} disabled={visits.length === 0} />}
       />
 
       {/* Body */}

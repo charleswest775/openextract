@@ -609,7 +609,9 @@ class SidecarServer:
         output_dir = params["output_dir"]
         backup = self.backup_manager.get_open_backup(udid)
         contacts = self.contact_resolver.load_contacts(backup)
-        return self.voicemail_extractor.export_voicemails(backup, contacts, output_dir)
+        # voicemail_ids: what the screen shows (one list, a search); without, every voicemail
+        return self.voicemail_extractor.export_voicemails(backup, contacts, output_dir,
+                                                          voicemail_ids=params.get("voicemail_ids"))
 
     def export_calls(self, params):
         """Every call, as format 'csv' (default), 'html', 'txt' or 'pdf_source'
@@ -619,7 +621,8 @@ class SidecarServer:
         fmt = params.get("format", "csv")
         backup = self.backup_manager.get_open_backup(udid)
         contacts = self.contact_resolver.load_contacts(backup)
-        return self.call_extractor.export_calls(backup, contacts, output_dir, fmt)
+        # call_ids: what the screen shows (a search); without, every call
+        return self.call_extractor.export_calls(backup, contacts, output_dir, fmt, call_ids=params.get("call_ids"))
 
     def export_notes(self, params):
         """The notes in note_ids (every note when it's left out), one file each
@@ -711,8 +714,9 @@ class SidecarServer:
         browser = params.get("browser", "all")
         fmt = params.get("format", "csv")
         backup = self.backup_manager.get_open_backup(udid)
+        # visit_ids: what the screen shows (a browser, a day, a site, a search); without, every visit
         return self.browser_history_extractor.export_browser_history(
-            backup, output_dir, browser, fmt
+            backup, output_dir, browser, fmt, visit_ids=params.get("visit_ids")
         )
 
     # ── WhatsApp ─────────────────────────────────────────────────────────────
@@ -849,7 +853,9 @@ class SidecarServer:
         output_dir = params["output_dir"]
         fmt = params.get("format", "opml")
         backup = self.backup_manager.get_open_backup(udid)
-        return self.podcast_extractor.export_podcasts(backup, output_dir, fmt)
+        # podcast_ids / episode_ids: what the screen shows; without, every show and episode
+        return self.podcast_extractor.export_podcasts(backup, output_dir, fmt, podcast_ids=params.get("podcast_ids"),
+                                                      episode_ids=params.get("episode_ids"))
 
     # ── Voice Memos ──────────────────────────────────────────────────────────
     # The Voice Memos app's recordings (CloudRecordings.db, or the older
@@ -879,7 +885,8 @@ class SidecarServer:
         return self.voice_memo_extractor.get_transcript(backup, memo_id)
 
     def export_voice_memos(self, params):
-        """Save as audio files (a "Voice Memos" folder; with memo_ids, just those recordings) or a CSV."""
+        """Save as audio files (a "Voice Memos" folder; with memo_ids, just those recordings, in that
+        folder with in_folder: what the screen shows) or a CSV."""
         udid = params["udid"]
         output_dir = params["output_dir"]
         fmt = params.get("format", "recordings")
@@ -887,6 +894,7 @@ class SidecarServer:
         backup = self.backup_manager.get_open_backup(udid)
         return self.voice_memo_extractor.export_voice_memos(
             backup, output_dir, fmt, memo_ids=memo_ids, on_progress=self._export_progress("voice_memos"),
+            in_folder=bool(params.get("in_folder")),
         )
 
     # ── Calendar ─────────────────────────────────────────────────────────────
@@ -918,8 +926,9 @@ class SidecarServer:
         calendar_id = params.get("calendar_id")
         backup = self.backup_manager.get_open_backup(udid)
         contacts = self.contact_resolver.load_contacts(backup)
+        # event_ids: what the screen shows (Upcoming or Past, a search); without, every event
         return self.calendar_extractor.export_calendar(backup, output_dir, fmt, calendar_id=calendar_id,
-                                                       contacts=contacts)
+                                                       contacts=contacts, event_ids=params.get("event_ids"))
 
     # ── Record recovery ──────────────────────────────────────────────────────
 
@@ -935,8 +944,9 @@ class SidecarServer:
         output_dir = params["output_dir"]
         backup = self.backup_manager.get_open_backup(udid)
         contacts = self.contact_resolver.load_contacts(backup)
+        # recovery_ids: the conversations the screen shows (a search); without, every one
         return self.message_recovery_extractor.export_recovered_messages(
-            backup, contacts, fmt, output_dir
+            backup, contacts, fmt, output_dir, recovery_ids=params.get("recovery_ids")
         )
 
     # ── Backup stats dashboard ─────────────────────────────────────────────

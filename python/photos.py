@@ -114,7 +114,7 @@ NOT_COPIED = ("OpenExtract couldn't copy it out of the backup to open it. If the
               "drive, check that the drive is still connected, then try again.")
 NO_ROOM_TO_COPY = ("This computer doesn't have enough free space. OpenExtract copies a video out of the backup "
                    "before your video player opens it: this one is {size}, and {free} is free. Free up some "
-                   "space and try again, or use Save all to save your photos and videos to a drive with more room.")
+                   "space and try again, or save your photos and videos to a drive with more room.")
 
 
 def _size_words(size: int) -> str:

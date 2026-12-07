@@ -139,6 +139,16 @@ def file_base(name, fallback: str, max_length: int = 60) -> str:
     return cleaned
 
 
+def wanted_ids(values) -> Optional[set]:
+    """The ids a save of what the screen shows asked for, as text (the app holds ids as
+    text: some aren't numbers), or None when it asked for everything (no ids given)."""
+    if values is None:
+        return None
+    if not isinstance(values, (list, tuple)):
+        values = [values]
+    return {str(v) for v in values if isinstance(v, (str, int)) and not isinstance(v, bool)}
+
+
 def csv_cell(value):
     """A CSV cell a spreadsheet won't run as a formula (see FORMULA_START)."""
     if value is None:

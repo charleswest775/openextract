@@ -73,7 +73,7 @@ test('while picking, the screen says how to pick until something is picked', () 
 });
 
 test('the Save button names what it saves', () => {
-  assert.equal(saveLabel(null), 'Save all');
+  assert.equal(saveLabel(null), 'Save');
   assert.equal(saveLabel('12'), 'Save album');
   assert.equal(saveLabel(FAVORITES, 0, true), 'Save these');
   assert.equal(saveLabel(null, 0, true), 'Save these');

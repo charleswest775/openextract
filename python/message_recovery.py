@@ -42,6 +42,7 @@ from record_document import (
     csv_cell,
     plural,
     unused_path,
+    wanted_ids,
     write_document,
 )
 
@@ -298,8 +299,9 @@ class MessageRecoveryExtractor:
     # ── Export ────────────────────────────────────────────────────────────────
 
     def export_recovered_messages(self, backup, contacts: dict,
-                                  fmt: str, output_dir: str) -> dict:
-        """Save every recovered message into one new file in ``output_dir``.
+                                  fmt: str, output_dir: str, recovery_ids=None) -> dict:
+        """Save every recovered message into one new file in ``output_dir``; with
+        ``recovery_ids``, only those conversations' (what the screen shows: a search).
 
         Formats: csv (one row per message), html / txt / pdf_source (a
         document with a section per conversation, record_document.py; Electron
@@ -314,6 +316,13 @@ class MessageRecoveryExtractor:
         data = self.recover_messages(backup, contacts)
         conversations = data["conversations"]
         messages_by_conversation = data["messages_by_conversation"]
+        wanted = wanted_ids(recovery_ids)
+        if wanted is not None:
+            conversations = [c for c in conversations if str(c.get("recovery_id")) in wanted]
+            kept = {c.get("recovery_id") for c in conversations}
+            messages_by_conversation = {k: v for k, v in messages_by_conversation.items() if k in kept}
+            if not conversations:
+                return {"error": "None of these conversations were found when the backup was searched again."}
 
         os.makedirs(output_dir, exist_ok=True)
         if fmt == "csv":

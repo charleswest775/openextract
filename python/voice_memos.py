@@ -21,6 +21,9 @@ openextract's own:
       - ``recordings`` with ``memo_ids``: just those recordings (and their
         transcripts), straight into the folder picked, for a screen's Save
         on one recording;
+      - ``recordings`` with ``memo_ids`` and ``in_folder``: the "Voice Memos"
+        folder of just those recordings, for the screen's Save of what it
+        shows (a list, a search);
       - ``csv``: "Voice Memos.csv" alone, dates in local time.
 
 A save never overwrites a file: a second one is "Voice Memos (2)". When there
@@ -365,8 +368,13 @@ class VoiceMemoExtractor:
     # ── Saving ───────────────────────────────────────────────────────────────
 
     def export_voice_memos(self, backup, output_dir: str, fmt: str = "recordings", memo_ids=None,
-                           on_progress=None) -> dict:
+                           on_progress=None, in_folder: bool = False) -> dict:
         """Save the recordings (see the module docstring) into ``output_dir``.
+
+        ``memo_ids`` narrows the save to those recordings: what the screen
+        shows. Alone they go straight into ``output_dir`` (one recording's
+        Save); with ``in_folder`` they make the "Voice Memos" folder as a save
+        of every recording does, Recently Deleted apart and the spreadsheet in it.
 
         Returns ``{"status": "success", "count", "path", "files",
         "not_in_backup", "failed"}``: count is the recordings copied (or the
@@ -394,7 +402,7 @@ class VoiceMemoExtractor:
         try:
             if fmt == "csv":
                 return self._write_csv_only(backup, memos, output_dir)
-            if memo_ids is not None:
+            if memo_ids is not None and not in_folder:
                 return self._write_chosen(backup, memos, output_dir, on_progress)
             return self._write_folder(backup, memos, output_dir, on_progress)
         except OSError as e:

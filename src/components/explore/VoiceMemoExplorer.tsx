@@ -5,7 +5,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import Highlight from '../shared/Highlight';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveVoiceMemos } from '../../lib/saveData';
@@ -68,7 +68,8 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
   const [transcripts, setTranscripts] = useState<Record<number, Transcript>>({});
   const askedTranscript = useRef<Set<number>>(new Set());
   const [limit, setLimit] = useState(PAGE);
-  const [choosing, setChoosing] = useState(false);
+  // Which Save's dialog is open: what the screen shows, or every recording
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
   const { busy, run } = useSaveAction('voice_memos');
   // The blob: URL holding the open recording's sound, and which recording's sound is wanted
   const audioUrl = useRef<string | null>(null);
@@ -234,9 +235,24 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
     setListId(id);
   }
 
+  // Save saves what the screen shows (the list open, the search); Save all every recording,
+  // Recently Deleted too (SaveButtons). In-app report OE-245: Save on Recently Deleted saved them all.
+  const narrowed = shown.length < memos.length;
+  const toSave = choosing === 'shown' && narrowed ? shown : memos;
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
+
   function save(format: VoiceMemoSaveFormat) {
-    setChoosing(false);
-    run(() => saveVoiceMemos(udid, format));
+    const scope = choosing;
+    setChoosing(null);
+    setSavingScope(scope ?? 'shown');
+    const ids = scope === 'shown' && narrowed ? shown.map(m => m.id) : undefined;
+    run(() => saveVoiceMemos(udid, format, ids ? { memoIds: ids, inFolder: true } : {}));
+  }
+
+  function saveTitle(): string {
+    if (choosing === 'all' || !narrowed) return `Save all ${plural(memos.length, 'recording')}`;
+    const from = current.id !== ALL_RECORDINGS ? ` in ${current.label}` : '';
+    return `Save ${plural(shown.length, 'recording')}${from}`;
   }
 
   function saveOne(memo: VoiceMemo) {
@@ -254,7 +270,7 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
         count={memos.length > 0
           ? (query ? `${shown.length} of ${plural(current.memos.length, 'recording')}` : plural(current.memos.length, 'recording'))
           : undefined}
-        actions={<SaveButton onClick={() => setChoosing(true)} busy={busy} disabled={memos.length === 0} label="Save" />}
+        actions={<SaveButtons onSave={setChoosing} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={shown.length === 0} />}
       />
       {loading && (
         <div className="flex justify-center py-12 text-accent">
@@ -336,10 +352,10 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
       )}
       {choosing && (
         <SaveDialog
-          title="Save your voice memos"
-          formats={memos.some(m => m.audio_available) ? [FORMATS.recordings, FORMATS.csv] : [FORMATS.csv]}
+          title={saveTitle()}
+          formats={toSave.some(m => m.audio_available) ? [FORMATS.recordings, FORMATS.csv] : [FORMATS.csv]}
           onSave={save}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </div>

@@ -69,7 +69,7 @@ test('why a video could not be opened, in words for people', () => {
   // Everything else is already in plain words, and is not about a missing file
   const noRoom = "This computer doesn't have enough free space. OpenExtract copies a video out of the backup "
     + 'before your video player opens it: this one is 4.2 GB, and 310 MB is free. Free up some space and try again, '
-    + 'or use Save all to save your photos and videos to a drive with more room.';
+    + 'or save your photos and videos to a drive with more room.';
   assert.equal(videoProblem(noRoom), noRoom);
   assert.equal(videoProblem(SHOWN_IN_FOLDER), SHOWN_IN_FOLDER);
   const fromComputer = "Couldn't open it: xdg-open: command not found";

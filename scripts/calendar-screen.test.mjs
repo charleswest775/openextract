@@ -3,8 +3,8 @@
 // by account, then the quiet Other calendars, never part of All calendars),
 // Upcoming and Past split at the backup's date, the agenda's days and rows
 // (all-day, several days, floating, in a time zone), a repeating event listed
-// once with how it repeats, an event's details, search, saving (all calendars,
-// or the open one), and the empty and unreadable states. The component runs in
+// once with how it repeats, an event's details, search, saving (what the agenda
+// shows, or every calendar with Save all), and the empty and unreadable states. The component runs in
 // a small stand-in for React's hooks (as in podcasts-screen.test.mjs) and
 // renders with react-dom/server. The file re-runs itself in other time zones
 // (last line): an all-day or floating event must land on the same day in all of
@@ -384,35 +384,64 @@ test('the search box looks through titles, places, notes and people, and says wh
   assert.match(out, /Try an event&#x27;s title, its place, its notes or someone on it\./);
 });
 
-test('Save offers calendar files and a spreadsheet: every calendar from All, the open one from a calendar', async t => {
+// The header's Save and Save all (SaveDialog.tsx SaveButtons)
+const saveButtons = probe => find(probe.out, el => typeof el.props?.onSave === 'function' && 'narrowed' in el.props);
+const shownIds = probe => findAll(probe.out, el => el.props?.event && typeof el.props?.onToggle === 'function').map(r => r.props.event.id);
+const sorted = ids => [...ids].sort((a, b) => a - b);
+
+test('Save saves the events the agenda shows; Save all every event in every calendar', async t => {
+  // Charles's rule for every save (2026-12-03, after in-app report OE-245): Save is what's on
+  // screen, Save all is everything. Before, Save on All calendars wrote the holidays too.
   const { bridge, probe, saves } = await opened(t, (method, params) => (
     method === 'export_calendar'
-      ? params.calendar_id == null
+      ? params.event_ids == null
         ? { status: 'success', count: 8, calendars: 3, path: `${params.output_dir}/Calendar`, files: ['a', 'b', 'c'] }
-        : { status: 'success', count: 2, path: `${params.output_dir}/Work.ics`, files: [`${params.output_dir}/Work.ics`] }
+        : params.calendar_id == null
+          ? { status: 'success', count: params.event_ids.length, calendars: 2, path: `${params.output_dir}/Calendar`, files: ['a', 'b'] }
+          : { status: 'success', count: params.event_ids.length, path: `${params.output_dir}/Work.ics`, files: [`${params.output_dir}/Work.ics`] }
       : engine(method)
   ));
-  const button = () => find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick);
-  assert.equal(button().props.disabled, false);
-  button().props.onClick();
+  assert.equal(saveButtons(probe).props.disabled, false);
+  assert.equal(saveButtons(probe).props.narrowed, true);
+  const upcoming = shownIds(probe);
+  assert.ok(upcoming.length > 0, 'the agenda opens on Upcoming');
+  assert.ok(upcoming.every(id => [10, 11, 12, 13, 20, 21].includes(id)), `your own calendars only: ${upcoming}`);
+  saveButtons(probe).props.onSave('shown');
   let dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.equal(dialog.props.title, 'Save every calendar');
+  assert.equal(dialog.props.title, `Save ${upcoming.length} upcoming event${upcoming.length === 1 ? '' : 's'}`);
   assert.deepEqual(dialog.props.formats.map(f => f.id), ['ics', 'csv']);
   assert.equal(dialog.props.formats[0].label, 'Calendar file');
   dialog.props.onSave('ics');
   let result = await saves[0]();
+  let [method, params] = calls(bridge).at(-1);
+  assert.equal(method, 'export_calendar');
+  assert.deepEqual({ ...params, event_ids: sorted(params.event_ids) },
+    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics', event_ids: sorted(upcoming) });
+  assert.equal(result.title, `Saved ${upcoming.length} event${upcoming.length === 1 ? '' : 's'}`);
+
+  // Save all: every calendar, the holidays too
+  probe.rerender();
+  saveButtons(probe).props.onSave('all');
+  dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
+  assert.equal(dialog.props.title, 'Save all 8 events');
+  dialog.props.onSave('ics');
+  result = await saves[1]();
   assert.deepEqual(calls(bridge).at(-1), ['export_calendar', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics' }]);
   assert.deepEqual(result, { title: 'Saved 8 events', detail: '3 calendar files, for Calendar, Outlook or Google', path: '/Users/jane/Desktop/Calendar' });
 
+  // One calendar open: the events its agenda shows, as its own file
   probe.rerender();
   await pick(probe, 'Work');
-  button().props.onClick();
+  const work = shownIds(probe);
+  assert.ok(work.length > 0 && work.every(id => id === 20 || id === 21), `${work}`);
+  saveButtons(probe).props.onSave('shown');
   dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.equal(dialog.props.title, 'Save "Work"');
+  assert.match(dialog.props.title, /^Save \d+ (upcoming|past) events? from "Work"$/);
   dialog.props.onSave('ics');
-  result = await saves[1]();
-  assert.deepEqual(calls(bridge).at(-1), ['export_calendar', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics', calendar_id: 2 }]);
-  assert.equal(result.title, 'Saved 2 events');
+  result = await saves[2]();
+  [method, params] = calls(bridge).at(-1);
+  assert.deepEqual({ ...params, event_ids: sorted(params.event_ids) },
+    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics', calendar_id: 2, event_ids: sorted(work) });
   assert.equal(result.path, '/Users/jane/Desktop/Work.ics');
 });
 
@@ -457,7 +486,7 @@ test('no calendar in the backup: calm, with nothing to report, nothing to save a
   assert.match(out, /This iPhone&#x27;s calendar wasn&#x27;t in the backup\./);
   assert.doesNotMatch(out, /data-report/);
   assert.doesNotMatch(out, /Couldn|\bError\b/);
-  assert.equal(find(probe.out, el => el.props?.label === 'Save' && el.props?.onClick).props.disabled, true);
+  assert.equal(saveButtons(probe).props.disabled, true);
   assert.deepEqual(calls(bridge), [['list_calendars', { udid: 'u1' }]]);
 });
 

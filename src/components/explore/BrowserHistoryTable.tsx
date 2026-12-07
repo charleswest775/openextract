@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftIcon, GlobeIcon } from '../shared/Icons';
 import { formatDateTime } from '../../lib/dates';
-import { SaveButton } from '../shared/SaveDialog';
+import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import { plural } from '../../lib/saveData';
@@ -19,8 +19,10 @@ interface Props {
   initialDateFilter?: string | null;
   /** Back to the charts; left out while a search is showing the list. */
   onBack?: () => void;
-  onSave: () => void;
+  /** Save (the visits the filters and search leave) or Save all (every visit). */
+  onSave: (scope: SaveScope, shown: HistoryVisit[]) => void;
   saving: boolean;
+  savingScope?: SaveScope;
 }
 
 export default function BrowserHistoryTable({
@@ -33,6 +35,7 @@ export default function BrowserHistoryTable({
   onBack,
   onSave,
   saving,
+  savingScope,
 }: Props) {
   const [domainFilter, setDomainFilter] = useState(initialDomainFilter || '');
   const [dateFilter, setDateFilter] = useState(initialDateFilter || '');
@@ -96,7 +99,13 @@ export default function BrowserHistoryTable({
             ))}
           </div>
 
-          <SaveButton onClick={onSave} busy={saving} label="Save all" />
+          <SaveButtons
+            onSave={scope => onSave(scope, filtered)}
+            narrowed={filtered.length < visits.length}
+            busy={saving}
+            busyScope={savingScope}
+            disabled={filtered.length === 0}
+          />
         </div>
       </div>
 
