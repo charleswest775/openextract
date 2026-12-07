@@ -157,6 +157,16 @@ _FOLDER_IN_USE = (
 # while another app holds it: Apple Devices, iTunes or Finder syncing or backing up the iPhone.
 # 11.26 words it "Failed to lock itunes sync file", later 11.x "Could not lock the device's
 # sync lock file; another sync or backup may be running."
+# "[Errno 5] Input/output error" writing a file into the backup folder (OE-247, after three
+# hours on a Mac): the computer's drive failed a read or write. Often an external drive on a hub
+# or going to sleep, sometimes a failing drive. write() names no file, open() names the file.
+_DRIVE_IO_ERROR = (
+    "Your computer had trouble writing the backup to its drive (an input/output error). If the "
+    "backup goes to an external drive, plug it straight into the computer (not a hub) and keep "
+    "the computer awake. Then try again with a new, empty folder. If it happened on the "
+    "computer's own drive, restart the computer first."
+)
+
 _SYNC_LOCK_RE = re.compile(r"Failed to lock itunes sync file|Could not lock the device's sync lock file")
 _SYNC_IN_PROGRESS = (
     "Another app is syncing or backing up your iPhone, such as Apple Devices, iTunes or Finder. "
@@ -233,6 +243,9 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
             return _FOLDER_IN_USE
         if isinstance(exc, FileNotFoundError):
             return _UNFINISHED_BACKUP
+    if isinstance(exc, OSError) and exc.errno == errno.EIO and (
+            exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
+        return _DRIVE_IO_ERROR
     return None
 
 
