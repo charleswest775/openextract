@@ -131,6 +131,17 @@ _UNFINISHED_BACKUP = (
     "the iPhone can't continue it. Choose a new, empty folder, then try again."
 )
 
+# MBErrorDomain/207 "No backup password set when required by device management": a work or
+# school profile (MDM) on the iPhone allows only encrypted backups, so it refuses any other
+# until a backup password is set (OE-242). 207 is also "User canceled authentication" (the
+# passcode prompt), so this matches the description, not the code alone.
+_MANAGED_NEEDS_PASSWORD_RE = re.compile(r"'ErrorCode': 207\b.*required by device management", re.DOTALL)
+_MANAGED_NEEDS_PASSWORD = (
+    "Your iPhone is managed by a work or school, and its rules allow only backups with a password. "
+    "Tick Encrypt backup, choose a password you'll remember (you'll need it to open the backup), "
+    "then try again."
+)
+
 # "[Errno 13] Permission denied", "[WinError 5] Access is denied" or "[WinError 32] The process
 # cannot access the file…" on a file in the backup folder, as when another program has it open.
 # OE-11 got it removing Snapshot at the very end; a Snapshot left with only empty folders no
@@ -213,6 +224,8 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
         return _FILES_NOT_SENT
     if code == 205:
         return _UNFINISHED_BACKUP
+    if code == 207 and _MANAGED_NEEDS_PASSWORD_RE.search(str(exc)):
+        return _MANAGED_NEEDS_PASSWORD
     if _SYNC_LOCK_RE.search(str(exc)):
         return _SYNC_IN_PROGRESS
     if isinstance(exc, OSError) and (_is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
