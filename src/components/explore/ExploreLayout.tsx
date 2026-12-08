@@ -247,6 +247,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
             query={screenQuery}
             openChatId={target.chatId ?? select?.message?.chatId ?? null}
             openMessageId={select?.type === 'message' ? Number(select.id.slice('message:'.length)) : null}
+            onOpenPerson={openPersonAt}
           />
         );
       case 'whatsapp':

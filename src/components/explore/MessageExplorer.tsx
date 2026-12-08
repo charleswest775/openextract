@@ -2,9 +2,12 @@ import { useState, useEffect, useCallback, useRef, useMemo, type ComponentType, 
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { sidecarCall } from '../../lib/ipc';
 import { formatDate, formatRelative, localDayStart } from '../../lib/dates';
+import { formatPhone } from '../../lib/people';
+import { countOthers, otherConversations, type OtherConversation } from '../../lib/splitConversations';
 import { groupByDay, isOffDay } from '../../lib/dayGroups';
 import { LinesIcon } from '../shared/Icons';
 import ChatBubble, { type AttachmentProps, type BubbleMessage, type MapPreviewProps } from './ChatBubble';
+import SplitConversationNote from './SplitConversationNote';
 import { MessagesAttachment } from './MediaAttachment';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
@@ -82,6 +85,12 @@ export interface ChatSource {
   rowDetails: (c: ChatListItem) => string[];
   /** What the open chat's header says after its message count. */
   headerDetails: (c: ChatListItem) => string[];
+  /**
+   * The store keeps one person's one-to-one messages in more than one
+   * conversation (Messages: their number and their email; iMessage and SMS), so
+   * the header says how many more are in the others (SplitConversationNote).
+   */
+  splitConversations?: boolean;
   saveOneLabel: string;
   saveOneTitle: (name: string) => string;
   /** `since` is the date filter's start (localDayStart): only the messages the screen shows are saved. */
@@ -131,6 +140,7 @@ export const MESSAGES_SOURCE: ChatSource = {
   listMatchFields: c => [c.display_name, c.chat_identifier],
   rowDetails: c => (c.service !== 'iMessage' ? [c.service] : []),
   headerDetails: c => (c.is_group ? ['Group'] : []),
+  splitConversations: true,
   saveOneLabel: 'Save conversation',
   saveOneTitle: name => `Save your conversation with ${name}`,
   saveOne: saveConversation,
@@ -256,6 +266,8 @@ export interface MessageExplorerProps {
   openChatId?: number | null;
   /** Open the conversation at this message (a search result) instead of at its newest. */
   openMessageId?: number | null;
+  /** Opens People at whoever has this number or email. */
+  onOpenPerson?: (identifier: string) => void;
 }
 
 interface Props extends MessageExplorerProps {
@@ -263,7 +275,7 @@ interface Props extends MessageExplorerProps {
   source?: ChatSource;
 }
 
-export default function MessageExplorer({ udid, index, query, openChatId, openMessageId, source = MESSAGES_SOURCE }: Props) {
+export default function MessageExplorer({ udid, index, query, openChatId, openMessageId, onOpenPerson, source = MESSAGES_SOURCE }: Props) {
   const [conversations, setConversations] = useState<ChatListItem[]>([]);
   const [messages, setMessages] = useState<BubbleMessage[]>([]);
   const [activeChat, setActiveChat] = useState<number | null>(null);
@@ -293,6 +305,8 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   const [currentHit, setCurrentHit] = useState<number | null>(openMessageId ?? null);
   // The chat opened from elsewhere (a search result, People): kept in the list until the search changes
   const [keptChat, setKeptChat] = useState<number | null>(openChatId ?? null);
+  // The open conversation's person's other conversations, counted for the dates shown
+  const [others, setOthers] = useState<{ chatId: number; since: string | null; list: OtherConversation<ChatListItem>[] } | null>(null);
   const { busy: exporting, run } = useSaveAction(source.area);
   const saving = useChatSaveProgress(source.area === 'whatsapp' ? 'whatsapp' : 'messages', exporting);
 
@@ -583,6 +597,34 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   }, [hasMore, loading, activeChat, pageError]);
 
   const activeConvo = conversations.find(c => c.chat_id === activeChat);
+
+  // The same person's other one-to-one conversations (their email, texts sent as SMS), and how
+  // many of their messages are in the dates shown, asked of the engine the way a page is
+  const siblings = useMemo(
+    () => (source.splitConversations ? otherConversations(conversations, activeConvo) : []),
+    [source, conversations, activeConvo],
+  );
+  const siblingIds = siblings.map(c => c.chat_id).join(',');
+  useEffect(() => {
+    if (!activeConvo || siblings.length === 0) {
+      setOthers(null);
+      return;
+    }
+    let live = true;
+    const chatId = activeConvo.chat_id;
+    countOthers(siblings, activeConvo, async c => Number((await sidecarCall<PageResult>(
+      source.rpc.page, { udid, chat_id: c.chat_id, offset: 0, limit: 1, ...(since ? { date_from: since } : {}) },
+    ))?.total)).then(list => {
+      if (live) setOthers({ chatId, since, list });
+    });
+    return () => { live = false; };
+  }, [udid, activeChat, siblingIds, since]);
+
+  /** Open one of the other conversations, kept in the list while a search would hide it. */
+  function openOther(chatId: number) {
+    setKeptChat(chatId);
+    openChat(chatId);
+  }
   const toSave = useMemo(() => chatsToSave(conversations, selectedChats, {
     listMatchFields: source.listMatchFields, minMessageCount, activeSince: convDateFilter,
   }), [conversations, selectedChats, source, minMessageCount, convDateFilter]);
@@ -849,6 +891,15 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 </div>
               )}
             </div>
+            {others && others.chatId === activeConvo.chat_id && others.since === since && (
+              <SplitConversationNote
+                name={formatPhone(source.name(activeConvo))}
+                others={others.list}
+                since={sinceLabel}
+                onOpen={openOther}
+                onOpenPerson={onOpenPerson ? () => onOpenPerson(activeConvo.chat_identifier) : undefined}
+              />
+            )}
 
             {/* Messages */}
             <div

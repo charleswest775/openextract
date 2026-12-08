@@ -454,7 +454,9 @@ def case_get_message_offset(ctx):
     assert len(messages) == conv["message_count"]
     for target in (messages[-1], messages[len(messages) // 2], messages[3], messages[0]):
         result = m.rpc("get_message_offset", chat_id=conv["chat_id"], message_id=target["message_id"])
-        newer = sum(1 for msg in messages if msg["message_id"] > target["message_id"])
+        # get_messages' order: newest first by date, then message id
+        key = (target["date"], target["message_id"])
+        newer = sum(1 for msg in messages if (msg["date"], msg["message_id"]) > key)
         assert result == {"offset": newer, "found": True}
         # That offset opens the conversation at the message
         page = m.rpc("get_messages", chat_id=conv["chat_id"], offset=result["offset"], limit=1)
