@@ -169,6 +169,32 @@ class TestRecordingsFolder(SaveCase):
         result = self.save(out=blocker)
         self.assertTrue(result["error"].startswith("Voice memos couldn't be saved there: "), result)
 
+    def test_a_backup_whose_drive_went_away_says_so(self):
+        # In-app report OE-245: saved once, then the backup's drive went away (unplugged,
+        # or back under another name after the computer slept). The second save said
+        # "There are no voice memos in this backup to save."
+        self.assertEqual(self.save()["status"], "success")
+        drive = self.tmp / "backup"
+        try:
+            drive.rename(self.tmp / "backup 1")
+        except PermissionError:
+            # Windows won't rename a folder while the engine has a file in it open. There an
+            # unplugged drive takes its letter with it, so the backup's folder reads as missing.
+            gone = self.server.backup_manager.get_open_backup(self.udid).backup_dir
+            isdir = os.path.isdir
+            patcher = mock.patch("os.path.isdir", lambda p: os.fspath(p) != gone and isdir(p))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        else:
+            self.addCleanup(lambda: (self.tmp / "backup 1").rename(drive))
+        out = self.tmp / "second"
+        response = self.server.handle_request({"id": 2, "method": "export_voice_memos", "params": {
+            "udid": self.udid, "output_dir": str(out), "format": "recordings"}})
+        message = response["error"]["message"]
+        self.assertTrue(message.startswith("OpenExtract can't reach this backup now."), message)
+        self.assertNotIn(NOTHING_TO_SAVE, message)
+        self.assertFalse(out.exists())
+
     def test_unsupported_format(self):
         out = self.tmp / "never"
         self.assertEqual(self.save("mp3", out=out), {"error": "Unsupported format: mp3"})
