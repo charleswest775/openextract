@@ -17,7 +17,6 @@ without it (or fails when OPENEXTRACT_REQUIRE_GENERATED=1).
 """
 
 import json
-import os
 import sys
 import tempfile
 import unittest
