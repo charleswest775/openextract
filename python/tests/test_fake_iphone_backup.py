@@ -357,6 +357,30 @@ def test_drive_fails_to_create_a_file_partway(out, monkeypatch):
     assert "Errno" not in run.error
 
 
+def test_backup_drive_disconnects_partway(out, monkeypatch):
+    # "[Errno 6] Device not configured" (ENXIO) from open() in pymobiledevice3's upload_files,
+    # after 38 minutes of a backup on a Mac: the drive the backup was going to went away
+    # (unplugged, asleep or reset) while the iPhone stayed connected. Say so, not the raw text.
+    failing_open(monkeypatch, after_files=5, error=errno.ENXIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_DISCONNECTED, run.error
+    assert "Errno" not in run.error
+
+
+def test_device_not_configured_writing_names_no_file(out, monkeypatch):
+    # The same from write(), which names no file.
+    failing_disk(monkeypatch, after_bytes=5 * MiB, error=errno.ENXIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_DISCONNECTED, run.error
+
+
+def test_device_not_configured_outside_the_backup_folder_is_passed_on():
+    elsewhere = OSError(errno.ENXIO, os.strerror(errno.ENXIO), os.path.abspath(os.sep + "elsewhere"))
+    assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
+
+
 def test_input_output_error_outside_the_backup_folder_is_passed_on():
     # Only the backup folder's drive is ours to explain.
     elsewhere = OSError(errno.EIO, os.strerror(errno.EIO), os.path.abspath(os.sep + "elsewhere"))

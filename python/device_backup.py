@@ -153,10 +153,6 @@ _FOLDER_IN_USE = (
 )
 
 
-# pymobiledevice3 takes the iPhone's sync lock before a backup and gives up after 10 seconds
-# while another app holds it: Apple Devices, iTunes or Finder syncing or backing up the iPhone.
-# 11.26 words it "Failed to lock itunes sync file", later 11.x "Could not lock the device's
-# sync lock file; another sync or backup may be running."
 # "[Errno 5] Input/output error" writing a file into the backup folder (OE-247, after three
 # hours on a Mac): the computer's drive failed a read or write. Often an external drive on a hub
 # or going to sleep, sometimes a failing drive. write() names no file, open() names the file.
@@ -167,6 +163,19 @@ _DRIVE_IO_ERROR = (
     "computer's own drive, restart the computer first."
 )
 
+# "[Errno 6] Device not configured" (ENXIO) opening a file in the backup folder (OE-275, after
+# 38 minutes on a Mac): the drive the backup was going to went away while the iPhone stayed
+# connected, as when an external drive is unplugged, goes to sleep or loses power.
+_DRIVE_DISCONNECTED = (
+    "The drive the backup was going to stopped answering partway, usually because an external "
+    "drive was unplugged, went to sleep or lost power. Plug it straight into the computer (not a "
+    "hub), keep the computer plugged in and awake, then try again with a new, empty folder."
+)
+
+# pymobiledevice3 takes the iPhone's sync lock before a backup and gives up after 10 seconds
+# while another app holds it: Apple Devices, iTunes or Finder syncing or backing up the iPhone.
+# 11.26 words it "Failed to lock itunes sync file", later 11.x "Could not lock the device's
+# sync lock file; another sync or backup may be running."
 _SYNC_LOCK_RE = re.compile(r"Failed to lock itunes sync file|Could not lock the device's sync lock file")
 _SYNC_IN_PROGRESS = (
     "Another app is syncing or backing up your iPhone, such as Apple Devices, iTunes or Finder. "
@@ -246,6 +255,9 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
     if isinstance(exc, OSError) and exc.errno == errno.EIO and (
             exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
         return _DRIVE_IO_ERROR
+    if isinstance(exc, OSError) and exc.errno == errno.ENXIO and (
+            exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
+        return _DRIVE_DISCONNECTED
     return None
 
 
