@@ -390,11 +390,12 @@ export default {
         ...(memos.length ? [{ name: 'Voice Memos', ready: /\d+ recordings?/, button: 'Save', formats: withAudio.length ? ['recordings', 'csv'] : ['csv'] }] : []),
         ...(events.length ? [{ name: 'Calendar', ready: /\d+ events?/, button: 'Save', formats: ['ics', 'csv'] }] : []),
       ];
-      const clickSave = label => app.eval(label => {
+      // Waits for the button: a screen's Save can turn up or be enabled after its ready text
+      const clickSave = async label => !!(await app.waitFor(label => {
         const el = [...document.querySelectorAll('button')].filter(b => !b.closest('.titlebar') && !b.disabled).find(b => b.textContent.trim() === label);
         el?.click();
         return !!el;
-      }, label);
+      }, label, 10_000));
       for (const s of screens) {
         if (s.formats[0] !== null) {
           // The dialog lists exactly these, in this order

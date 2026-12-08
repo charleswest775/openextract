@@ -25,6 +25,8 @@ export default {
       check('the Podcasts tile counts every show', tiles.Podcasts === shows.length, { tiles: tiles.Podcasts, want: shows.length });
 
       check('Podcasts opens', await app.open('Podcasts', /\d+ podcasts?/));
+      // The listening history loads after the shows: its count replaces "Every episode played"
+      await app.waitForText(/\d+ episodes? played on this iPhone/, 10_000);
       const text = await app.text();
       check(`the header counts ${shows.length} podcasts`, new RegExp(`\\b${shows.length} podcasts\\b`).test(text));
       check(`the listening history has the engine's ${history.length} episodes`,
