@@ -19,6 +19,13 @@
 // `hides`, if given, lists fixes not to show alongside this one, for a vaguer fix whose
 // advice would be wrong once this one matches (the app shows at most two).
 
+// For whatsapp-chats-not-in-backup: "WhatsApp" as people write it, and the words for its media.
+// A photo or document that isn't in the backup is another problem than the chats being left out.
+// SPACE is spaces on one line: what someone wrote on another line is about something else.
+const WHATSAPP = String.raw`\bwhats ?app?`;
+const WHATSAPP_MEDIA = String.raw`(?:photos?|pictures?|pics|images?|videos?|media|attachments?|documents?|docs|pdfs?|files?|audio|voice|stickers?|gifs?)`;
+const SPACE = String.raw`[^\S\n]+`;
+
 const KNOWN_FIXES = [
   {
     id: 'backups-fail-in-0-15-0',
@@ -276,7 +283,23 @@ const KNOWN_FIXES = [
     // showed no WhatsApp section; later versions say so (python/whatsapp.py). People ask for their
     // "encrypted WhatsApp". The diagnostics' "encrypted" (the backup's own) and method names such as
     // list_whatsapp_chats never match: they're on different lines, and \b skips "_whatsapp".
-    match: /(?:encrypt|end[- ]to[- ]end|\be2ee?\b)[^\n]*\bwhats ?app?|\bwhats ?app?[^\n]*(?:encrypt|end[- ]to[- ]end|\be2ee?\b|\bmissing\b|\bnot (?:there|showing|shown|appearing)\b|\b(?:isn|doesn|don)['’]?t (?:there|show|appear))|\bno whats ?app?\b/i,
+    // "Encrypted" counts only next to WhatsApp, its chats or its backup ("encrypted WhatsApp chats",
+    // "WhatsApp's backup is encrypted"), not anywhere on the line: an encrypted iPhone backup
+    // mentioned beside WhatsApp is the backup's own password. "Missing" and "not showing" count only
+    // for WhatsApp or its chats, not its photos, videos or documents.
+    match: new RegExp([
+      // WhatsApp's end-to-end encrypted backup, in either order.
+      String.raw`(?:end[- ]to[- ]end|\be2ee?\b)[^\n]*${WHATSAPP}`,
+      String.raw`${WHATSAPP}[^\n]*(?:end[- ]to[- ]end|\be2ee?\b)`,
+      // "encrypted WhatsApp", "encrypted my WhatsApp chats", but not "encrypted backup ... WhatsApp".
+      String.raw`\bencrypt\w*${SPACE}(?:(?!(?:backups?|iphones?|itunes|finder|phones?|devices?|local|computers?)\b)\w+${SPACE}){0,2}${WHATSAPP}`,
+      // "WhatsApp encrypted backup", "WhatsApp's chats are encrypted".
+      String.raw`${WHATSAPP}(?:['’]s)?${SPACE}(?:(?:own|chats?|messages?|backups?|history|data|is|are|was|were|now|still|all)${SPACE}){0,3}encrypt`,
+      // WhatsApp, or its chats, missing or not showing: no media word on the way, nor just before it.
+      String.raw`(?<!\b${WHATSAPP_MEDIA}${SPACE}(?:in|from|on|of)${SPACE}(?:(?:the|my|a)${SPACE})?)${WHATSAPP}(?:(?!\b${WHATSAPP_MEDIA}\b)[^\n])*?(?:\bmissing\b|\bnot (?:there|showing|shown|appearing)\b|\b(?:isn|aren|doesn|don)['’]?t (?:there|show|appear))`,
+      String.raw`${WHATSAPP}(?:['’]s)? chats (?:aren['’]?t|are not) in\b`,
+      String.raw`\bno whats ?app?\b(?!${SPACE}${WHATSAPP_MEDIA}\b)`,
+    ].join('|'), 'i'),
     text: "OpenExtract reads WhatsApp from encrypted backups as well as ordinary ones: it asks for the backup's password when you open it, and the chats are under WhatsApp. If there's no WhatsApp section, or it says WhatsApp's chats aren't in this backup, WhatsApp's own end-to-end encrypted backup is usually why. With it turned on, WhatsApp keeps its chats only in its iCloud backup, which only WhatsApp can open, and leaves them out of the iPhone's backup. To read them in OpenExtract, turn it off in WhatsApp (Settings > Chats > Chat Backup), then back up the iPhone again.",
   },
   {

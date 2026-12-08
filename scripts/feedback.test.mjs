@@ -1174,8 +1174,28 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
     'WhatsApp is not showing',
     "Whatsapp doesn't appear for my backup",
     'There is no WhatsApp in the list',
+    'WhatsApp chats are missing from my backup',
+    'My WhatsApp backup is encrypted end to end',
+    'whatsapp encrypted backup is turned on',
+    'Is there a way to read an encrypted WhatsApp backup?',
+    "WhatsApp's chats aren't in this backup",
+    "WhatsApp chats aren't showing, even though I gave the backup's password",
   ]) {
     assert.deepEqual(fixes(details), ['whatsapp-chats-not-in-backup'], details);
+  }
+  // An encrypted iPhone backup mentioned beside WhatsApp is the backup's own password, and WhatsApp's
+  // photos, videos or documents that aren't in the backup are another problem than its chats left out.
+  for (const details of [
+    'Every picture in the book club WhatsApp group says it isn\'t in the backup, and the iPhone backup is encrypted.',
+    'I opened an encrypted iPhone backup and the WhatsApp chats have odd names',
+    'WhatsApp photos and videos are missing from my encrypted backup',
+    "Voice notes and PDFs from WhatsApp don't appear anywhere; the backup is encrypted.",
+    'WhatsApp documents are marked missing',
+    'videos in WhatsApp are missing',
+    'The backup is encrypted with a password.\nWhatsApp photos are not showing',
+    'My iPhone backup is encrypted\nWhatsApp chats have odd names',
+  ]) {
+    assert.deepEqual(fixes(details), [], details);
   }
   for (const details of ['recover deleted whatsapp messages', 'WhatsApp chat I deleted last week']) {
     assert.deepEqual(fixes(details), ['deleted-whatsapp-messages'], details);
