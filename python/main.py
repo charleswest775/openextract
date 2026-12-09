@@ -4,6 +4,7 @@ OpenExtract Python Sidecar
 JSON-RPC server communicating over stdin/stdout with the Electron main process.
 """
 
+import contextlib
 import os
 import sys
 import json
@@ -132,6 +133,11 @@ def encode_response(response: dict, method=None) -> str:
         return json.dumps({"id": None, "error": error})
 
 from backup import BackupManager  # noqa: E402
+from app_copies import remove_stale_temp_dirs  # noqa: E402
+try:
+    from ios_backup_core.backup import TEMP_DIR_PREFIX as _DECRYPTED_COPIES_PREFIX  # noqa: E402
+except ImportError:  # an ios-backup-core from before it put the process id in the name
+    _DECRYPTED_COPIES_PREFIX = "iosbackup_"
 from messages import MessageExtractor  # noqa: E402
 from contacts import ContactResolver  # noqa: E402
 from photos import PhotoExtractor  # noqa: E402
@@ -159,6 +165,11 @@ import build_info  # noqa: E402
 class SidecarServer:
     def __init__(self):
         self.backup_manager = BackupManager()
+        # The app stops an engine by killing it, so an engine never removes the folder
+        # ios-backup-core decrypts an encrypted backup's files into ("iosbackup_<process
+        # id>-…"): remove those of engines that have ended, which hold their decrypted
+        # files, before they fill the temp folder (in-app report OE-270).
+        remove_stale_temp_dirs(_DECRYPTED_COPIES_PREFIX)
         self.message_extractor = MessageExtractor()
         self.contact_resolver = ContactResolver()
         self.photo_extractor = PhotoExtractor()
@@ -1130,6 +1141,18 @@ class SidecarServer:
             notify=_notify,
         )
 
+    def _saving(self, method, params):
+        """Around a save (export_…) from an open backup: its decrypted copies can go once each is written.
+
+        ios-backup-core then keeps a save to about one file's room in the temp
+        folder past its budget, not every file it saves (in-app report OE-270).
+        """
+        if not method.startswith("export_") or not isinstance(params, dict):
+            return contextlib.nullcontext()
+        backup = self.backup_manager.open_backup_if_any(params.get("udid"))
+        transient = getattr(backup, "transient_copies", None)
+        return transient() if callable(transient) else contextlib.nullcontext()
+
     def handle_request(self, request):
         if not isinstance(request, dict):
             # A batch array, a string, a number or null: answer instead of crashing on .get().
@@ -1149,7 +1172,8 @@ class SidecarServer:
 
         try:
             t0 = time.perf_counter()
-            result = self.methods[method](params)
+            with self._saving(method, params):
+                result = self.methods[method](params)
             _tlog(f"{method} total={time.perf_counter()-t0:.3f}s")
             return {"id": req_id, "result": result}
         except Exception as e:
