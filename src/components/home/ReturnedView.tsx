@@ -13,7 +13,7 @@ interface Props {
 
 export default function ReturnedView({ found, onGetMyData, onBrowseForBackup }: Props) {
   return (
-    <div className="h-screen flex flex-col bg-base">
+    <div className="flex-1 min-h-0 flex flex-col bg-base">
       <AppHeader />
 
       <div className="flex-1 overflow-y-auto px-7 py-8 max-w-2xl mx-auto w-full">

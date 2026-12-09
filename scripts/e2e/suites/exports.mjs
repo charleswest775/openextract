@@ -69,26 +69,15 @@ export default {
       const r = await app.openBackup(b.dir, b.password);
       if (!check('backup opens', r.opened, r)) return;
       const tiles = await app.homeTiles();
-      let shareSeen = null;
-      let thanksOpened = null;
-      let exportCheckSeen = 0;
+      // No card comes after a save (paying is in the pay bar all the time, and "Did that come out
+      // right?" is gone): any card in the bottom-right stack after a save is counted here. The
+      // "Saved…" notices (the aria-live strip at the bottom) aren't cards.
+      const cardsAfterSaves = [];
       const prompts = async () => {
-        const t = await app.text();
-        // The "Pay it forward" card after an export: its buttons, in order (it shouldn't come in this
-        // run: the price step on the first save is the run's ask). Say thanks opens the thank-you
-        // note (and, like the ×, quiets the ask for the rest of the run); Escape closes it.
-        const card = await app.eval(() => {
-          const pay = [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Pay $5');
-          const box = pay?.closest('[role=status]');
-          return box ? [...box.querySelectorAll('.hearth-ghost-btn, .hearth-primary-btn')].map(b => b.textContent.trim()) : null;
-        });
-        if (card && !shareSeen) {
-          shareSeen = card;
-          await app.eval(() => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Say thanks')?.click());
-          thanksOpened = await app.waitFor(() => document.getElementById('feedback-title')?.textContent, null, 5_000);
-          await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-        }
-        if (/Did that come out right/i.test(t)) exportCheckSeen++;
+        const cards = await app.eval(() => [...document.querySelectorAll('.fixed [role=status]')]
+          .filter(c => !c.closest('[aria-live]'))
+          .map(c => c.textContent.trim().slice(0, 60)));
+        cardsAfterSaves.push(...cards.filter(c => !/update|fixed|closed unexpectedly/i.test(c)));
         await app.eval(() => [...document.querySelectorAll('button')].filter(b => /^(Not now|Close|Dismiss|No thanks|×)$/.test(b.textContent.trim()) && b.closest('.fixed')).forEach(b => b.click()));
       };
 
@@ -268,26 +257,23 @@ export default {
         await prompts();
       }
 
-      // "What's this worth to you?" asks once a run, on the first save, and then no card after exports.
-      check('the price step asked once, on the first save: Pay $25 and save, then Save without paying',
-        app.priceSteps?.length === 1 && app.priceSteps[0].join() === 'Pay $25 and save,Save without paying', app.priceSteps);
-      check('no "Pay it forward" card after exports in a run where the price step asked', shareSeen === null && thanksOpened === null, shareSeen);
+      // "Did it get you what you came for?" asks once a run, after the first save, and no card comes after saves.
+      check('the price step asked once, after the first save: Yes, it did / Not really, then Pay $25 / Not now',
+        app.priceSteps?.length === 1 && app.priceSteps[0].join() === 'Yes, it did,Not really,Pay $25,Not now', app.priceSteps);
+      check('no card after saves: no "Pay what it\'s worth" card, no "Did that come out right?"', cardsAfterSaves.length === 0, cardsAfterSaves);
       {
-        // The card itself still opens from the header's Pay it forward button, and Say thanks on it
-        // opens the thank-you note.
-        await app.eval(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Pay it forward' && !b.closest('[role=status]'))?.click());
-        const headerCard = await app.waitFor(() => {
-          const pay = [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Pay $5');
-          const box = pay?.closest('[role=status]');
-          return box ? [...box.querySelectorAll('.hearth-ghost-btn, .hearth-primary-btn')].map(b => b.textContent.trim()) : null;
-        }, null, 5_000);
-        await app.eval(() => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Say thanks')?.click());
+        // The pay bar is on the screen the whole time, and Say thanks on it opens the thank-you note.
+        const payBar = await app.eval(() => {
+          const el = document.querySelector('[data-pay-bar]');
+          return el ? { stage: el.dataset.payBar, buttons: [...el.querySelectorAll('button')].map(b => b.textContent.trim()) } : null;
+        });
+        await app.eval(() => [...document.querySelectorAll('[data-pay-bar] button')].find(b => b.textContent.trim() === 'Say thanks')?.click());
         const thanks = await app.waitFor(() => document.getElementById('feedback-title')?.textContent, null, 5_000);
         await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-        check('the header\'s Pay it forward card has Say thanks and Pay $5, and Say thanks opens the thank-you note',
-          headerCard?.join() === 'Say thanks,Pay $5' && thanks === 'Say thanks to Charles', { headerCard, thanks });
+        check('the pay bar is there after saving, with tell me why / Already paid? / Say thanks / Pay what it\'s worth, and Say thanks opens the thank-you note',
+          payBar?.stage === 'ask' && payBar.buttons.join() === "tell me why,Already paid?,Say thanks,Pay what it's worth" && thanks === 'Say thanks to Charles',
+          { payBar, thanks });
       }
-      check('"Did this export come out right?" showed at most once', exportCheckSeen <= 1, exportCheckSeen);
 
       // ── One conversation, every format, and saving twice keeps both files ──
       await app.open('Messages', /\d+ conversations/);

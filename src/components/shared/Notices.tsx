@@ -41,7 +41,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   return (
     <NoticeContext.Provider value={notify}>
       {children}
-      <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 flex flex-col items-center gap-2 w-[min(480px,90vw)]" aria-live="polite">
+      <div className="fixed left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 w-[min(480px,90vw)]" style={{ bottom: 'calc(var(--pay-bar-h, 0px) + 1.5rem)' }} aria-live="polite">
         {notices.map(n => (
           <div
             key={n.id}

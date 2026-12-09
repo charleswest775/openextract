@@ -77,18 +77,18 @@ declare global {
       addSession: (session: RecentSession) => Promise<void>;
       removeSession: (id: string) => Promise<void>;
       getRecentSessions: () => Promise<RecentSession[]>;
-      /** `area` (e.g. 'calls') labels the follow-up "did it come out right?" card. */
+      /** Counts a successful save, which may bring the price step after it; `area` (e.g. 'calls') says what was saved. Returns the new total. */
       incrementExportCount: (area?: string) => Promise<number>;
-      /** Shows the "Pay it forward" card after an export; `intro` the first time. Returns a cleanup function. */
-      onSharePrompt: (callback: (area?: string, intro?: boolean) => void) => () => void;
-      /** The "Pay it forward" ask. Kept on this computer; the app never sees payments. */
+      /** Shows "Did it get you what you came for?" after a save. Returns a cleanup function. */
+      onPriceStep: (callback: (area?: string) => void) => () => void;
+      /** The "Pay what it's worth" ask. Kept on this computer; the app never sees payments. */
       support: {
         /** `paid`: the person said they paid. `thanksSent`: a thank-you went out from this computer.
-         *  `snoozed`: an ask was already shown or dismissed in this run (the price step or the card). */
+         *  `snoozed`: the price step came, or the pay bar was used, in this run. */
         status: () => Promise<{ paid: boolean; thanksSent: boolean; snoozed: boolean }>;
-        /** An ask was dismissed (the card's × or Say thanks) or the Save window's price step was shown: no more asks until the app is opened again. */
+        /** The pay bar was used: the price step doesn't come until the app is opened again. */
         snooze: () => Promise<void>;
-        /** "I've paid" / "Already paid? Stop asking": no more asks after exports, ever. */
+        /** "I've paid" / "Already paid?": the pay bar and the price step stop for good. */
         markPaid: () => Promise<void>;
         /** "Using it for paid work?": what the person answered. Kept on this computer. */
         answerBusiness: (answer: 'work' | 'personal') => Promise<void>;
@@ -111,12 +111,6 @@ declare global {
         lastTimeCrashed: () => Promise<'app' | 'window' | 'engine' | null>;
         /** Notes an error in the window for a later report. Nothing is sent. */
         windowError: (message: string) => void;
-        optOutOfExportCheck: () => Promise<void>;
-        /**
-         * Shown at most once per run after an export. `offerAsk` says whether
-         * "Looks right" leads to the "Pay it forward" card. Returns a cleanup function.
-         */
-        onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => () => void;
       };
       /** The activity log: actions and counts only, kept on this computer (electron/activityLog.ts). */
       activity: {

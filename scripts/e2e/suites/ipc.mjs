@@ -13,11 +13,11 @@ export const BRIDGE = [
   'openPath', 'showInFolder', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
   'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'incrementExportCount',
-  'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid',
+  'onPriceStep', 'support.status', 'support.snooze', 'support.markPaid',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
-  'feedback.markAnnounced', 'feedback.onFixed', 'feedback.optOutOfExportCheck',
-  'feedback.onExportCheck', 'feedback.lastTimeCrashed', 'feedback.windowError', 'copyText',
+  'feedback.markAnnounced', 'feedback.onFixed',
+  'feedback.lastTimeCrashed', 'feedback.windowError', 'copyText',
   // The activity log (electron/activityLog.ts)
   'activity.screen', 'activity.get', 'activity.setEnabled', 'activity.clear',
   // Media in the window (MediaAttachment.tsx, electron/localMedia.ts)
@@ -127,33 +127,24 @@ export default {
       check('removeSession / getRecentSessions', (await app.api('getRecentSessions')).value.map(s => s.id).join() === 'e2e-1');
       await app.api('removeSession', 'e2e-1');
 
-      // Exports counter, the "Pay it forward" ask (introduction first) and the export check (once per run).
+      // Exports counter, and "Did it get you what you came for?" after the first save of the run only.
       await app.eval(() => {
-        window.__share = [];
-        window.__check = [];
-        window.openextract.onSharePrompt((area, intro) => window.__share.push([area, intro]));
-        window.openextract.feedback.onExportCheck((area, offerAsk) => window.__check.push([area, offerAsk]));
+        window.__priceStep = [];
+        window.openextract.onPriceStep(area => window.__priceStep.push(area ?? null));
       });
+      const before = (await app.api('support.status')).value;
       const n1 = (await app.api('incrementExportCount', 'messages')).value;
       const n2 = (await app.api('incrementExportCount', 'photos')).value;
-      await app.api('incrementExportCount', 'notes');
       await sleep(300);
-      const prompts = await app.eval(() => ({ share: window.__share, check: window.__check }));
-      check('incrementExportCount counts; introduction, then the export check, then the short ask',
-        n2 === n1 + 1 && prompts.share.length === 2 && prompts.check.length === 1, { n1, n2, prompts });
-      check('the ask and the export check get the export\'s area; a fresh profile is asked',
-        prompts.share[0]?.[0] === 'messages' && prompts.share[0]?.[1] === true && prompts.check[0]?.[0] === 'photos'
-        && prompts.check[0]?.[1] === true && prompts.share[1]?.[0] === 'notes' && prompts.share[1]?.[1] === false, prompts);
-      const before = (await app.api('support.status')).value;
-      await app.api('support.snooze');
-      await app.api('incrementExportCount', 'calls');
+      const asked = await app.eval(() => window.__priceStep);
+      // The price step opened in the window: close it, so it doesn't sit over the screens.
+      await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+      check('incrementExportCount counts; the price step comes after the first save only, with what was saved',
+        n2 === n1 + 1 && JSON.stringify(asked) === '["messages"]', { n1, n2, asked });
       await app.api('support.markPaid');
       const after = (await app.api('support.status')).value;
-      await sleep(300);
-      const quiet = await app.eval(() => window.__share.length);
-      check('support.snooze quiets the ask; support.markPaid is remembered', before?.paid === false && after?.paid === true && quiet === 2,
-        { before, after, quiet });
-      await app.api('feedback.optOutOfExportCheck');
+      check('support.status: not asked at first, asked after the price step; support.markPaid is remembered',
+        before?.paid === false && before?.snoozed === false && after?.snoozed === true && after?.paid === true, { before, after });
 
       // "Using it for paid work?" needs saves from 6 different iPhones (scripts/main-ipc.test.mjs
       // covers that); here: the listener registers, and an answer goes through.
