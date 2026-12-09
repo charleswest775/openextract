@@ -357,12 +357,12 @@ describe('exportMessagesPdf', () => {
         return { file: link };
       },
     });
-    const run = pdf.exportMessagesPdf(engine, 'export_conversation', { output_dir: outputDir });
-    if (!linked) {
-      await run.catch(() => {});
-      return t.skip('this account can\'t create symlinks');
-    }
-    await assert.rejects(run, { message: 'Unexpected export file location' });
+    // Wait for the export before checking `linked`: the engine call that sets it comes after
+    // the export plans its parts, so it hasn't happened yet when exportMessagesPdf returns.
+    const failure = await pdf.exportMessagesPdf(engine, 'export_conversation', { output_dir: outputDir })
+      .then(() => null, err => err);
+    if (!linked) return t.skip('this account can\'t create symlinks');
+    assert.equal(failure?.message, 'Unexpected export file location');
     assert.equal(env.windows.length, 0);
   });
 
