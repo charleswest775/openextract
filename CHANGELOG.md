@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - The note after you send a thank-you now says how OpenExtract is paid for in the same words as the pay bar, "If it gives you value, pay what it's worth to you", and its button opens the amounts to choose from instead of a fixed $5. It no longer asks after "Can't pay? Say thanks", or once you've said you paid
+### Fixed
+- Pay bar: pressing Pay what it's worth and then Not yet no longer stops "Did it get you what you came for?" from coming after a save for the rest of the time OpenExtract is open. Opening the payment page isn't paying, so after Not yet the next save asks, unless it already asked since OpenExtract was opened. Say thanks and "tell me why" on the bar still mean it doesn't ask until OpenExtract is opened again
 
 ## [0.25.0] - 2026-12-09
 

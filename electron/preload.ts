@@ -102,7 +102,10 @@ contextBridge.exposeInMainWorld('openextract', {
   // The "Pay what it's worth" ask. Remembered on this computer only; the app never sees payments.
   support: {
     status: () => ipcRenderer.invoke('support:status'),
-    snooze: () => ipcRenderer.invoke('support:snooze'),
+    // 'pay' when the payment page was opened; nothing for Say thanks or "tell me why".
+    snooze: (reason?: 'pay') => ipcRenderer.invoke('support:snooze', reason),
+    // The pay bar's "Not yet": the payment page was opened but not paid.
+    notYet: () => ipcRenderer.invoke('support:not-yet'),
     markPaid: () => ipcRenderer.invoke('support:paid'),
     // "Using it for paid work?": 'work' or 'personal'.
     answerBusiness: (answer: 'work' | 'personal') => ipcRenderer.invoke('support:business-answer', answer),

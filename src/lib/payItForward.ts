@@ -90,12 +90,12 @@ export function onOpenFeedbackForm(listener: (area: FeedbackArea) => void): () =
 
 /**
  * Opens a payment page in the browser (the site's amounts unless another is given) and tells the
- * pay bar, which then asks to hear back once they've paid. Paying from anywhere counts as the
- * run's ask, so the price step doesn't come after a save in this run.
+ * pay bar, which then asks to hear back once they've paid. Until they answer, the price step
+ * doesn't come after a save; the bar's "Not yet" lets it come again.
  */
 export function openPayment(url: string = SUPPORT_AMOUNTS_URL) {
   window.openextract?.openExternal?.(url);
-  window.openextract?.support?.snooze?.();
+  window.openextract?.support?.snooze?.('pay');
   window.dispatchEvent?.(new Event(PAY_OPENED_EVENT));
 }
 

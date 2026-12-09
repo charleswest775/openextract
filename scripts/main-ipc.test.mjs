@@ -29,7 +29,7 @@ const EXPECTED_CHANNELS = [
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
   'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
-  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
+  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:not-yet', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
   'updates:download', 'updates:get-state', 'updates:install', 'updates:set-auto-check',
   // Media in the window (electron/localMedia.ts)
   'media:thumbnail',
@@ -967,10 +967,12 @@ describe('after an export: the price step once a run, and no other card', () => 
     assert.deepEqual(run2.env.senderSent, [['price-step:show', undefined]]);
   });
 
-  test('using the pay bar first (paying, Say thanks, tell me why) means no price step this run', async () => {
+  test('using the pay bar first (Say thanks, tell me why) means no price step this run', async () => {
     const userData = freshDir('main-userdata');
     const run1 = await loadMain({ userData });
     await run1.invoke('support:snooze');
+    await run1.invoke('support:not-yet');
+    assert.equal((await run1.invoke('support:status')).snoozed, true, '"Not yet" is only about the payment page');
     assert.equal((await run1.invoke('support:status')).snoozed, true);
     await run1.invoke('increment-export-count', 'messages');
     assert.deepEqual(run1.env.senderSent, []);
@@ -979,6 +981,42 @@ describe('after an export: the price step once a run, and no other card', () => 
     assert.equal((await run2.invoke('support:status')).snoozed, false, 'the next run may ask again');
     await run2.invoke('increment-export-count', 'notes');
     assert.deepEqual(run2.env.senderSent, [['price-step:show', 'notes']]);
+  });
+
+  test('opening the payment page holds the price step until "Not yet", since opening it isn\'t paying', async () => {
+    const userData = freshDir('main-userdata');
+    const run1 = await loadMain({ userData });
+    await run1.invoke('support:snooze', 'pay');
+    assert.equal((await run1.invoke('support:status')).snoozed, true);
+    await run1.invoke('increment-export-count', 'whatsapp');
+    assert.deepEqual(run1.env.senderSent, [], 'the bar is waiting to hear back: no price step meanwhile');
+    await run1.invoke('support:not-yet');
+    assert.equal((await run1.invoke('support:status')).snoozed, false);
+    await run1.invoke('increment-export-count', 'whatsapp');
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'whatsapp']], 'after "Not yet", the next save asks');
+    await run1.invoke('increment-export-count', 'notes');
+    assert.equal(run1.env.senderSent.length, 1, 'and only once');
+  });
+
+  test('"Not yet" never brings the price step back once it came in this run', async () => {
+    const run1 = await loadMain({ userData: freshDir('main-userdata') });
+    await run1.invoke('increment-export-count', 'messages');
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'messages']]);
+    // Paying from the price step or the bar, then "Not yet" on the bar.
+    await run1.invoke('support:snooze', 'pay');
+    await run1.invoke('support:not-yet');
+    assert.equal((await run1.invoke('support:status')).snoozed, true);
+    await run1.invoke('increment-export-count', 'photos');
+    assert.equal(run1.env.senderSent.length, 1);
+  });
+
+  test('Say thanks, then the payment page, then "Not yet": still no price step this run', async () => {
+    const run1 = await loadMain({ userData: freshDir('main-userdata') });
+    await run1.invoke('support:snooze');
+    await run1.invoke('support:snooze', 'pay');
+    await run1.invoke('support:not-yet');
+    await run1.invoke('increment-export-count', 'calls');
+    assert.deepEqual(run1.env.senderSent, []);
   });
 
   test('"I\'ve paid" ends it for good', async () => {

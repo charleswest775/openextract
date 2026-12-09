@@ -82,7 +82,8 @@ async function bar(t, status = { paid: false, thanksSent: false, snoozed: false 
   const bridge = fakeBridge({ openExternal: () => {} });
   bridge.api.support = {
     status: async () => { bridge.calls.push(['support.status']); return status; },
-    snooze: async () => { bridge.calls.push(['support.snooze']); },
+    snooze: async reason => { bridge.calls.push(['support.snooze', reason]); },
+    notYet: async () => { bridge.calls.push(['support.notYet']); },
     markPaid: async () => { bridge.calls.push(['support.markPaid']); },
   };
   // Window events, so the real payItForward module's events reach the bar.
@@ -131,7 +132,7 @@ test('Pay what it\'s worth opens the amounts in the browser, then asks to hear b
   const b = await bar(t);
   button(b.out, "Pay what it's worth").props.onClick();
   assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'openExternal'), [['openExternal', b.payItForward.SUPPORT_AMOUNTS_URL]]);
-  assert.equal(calls(b, 'support.snooze'), 1, 'the price step won\'t ask again in this run');
+  assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'support.snooze'), [['support.snooze', 'pay']], 'no price step while the page is open');
   let out = b.probe.rerender();
   assert.match(html(out), /The payment page is open in your browser\. Once you've paid, tell me here and I'll stop asking\./);
   assert.deepEqual(buttons(out), ['Not yet', "I've paid"]);
@@ -139,6 +140,7 @@ test('Pay what it\'s worth opens the amounts in the browser, then asks to hear b
   button(out, 'Not yet').props.onClick();
   out = b.probe.rerender();
   assert.match(html(out), /data-pay-bar="ask"/, 'Not yet: back to the ask');
+  assert.equal(calls(b, 'support.notYet'), 1, 'opening the page isn\'t paying: a save may bring the price step again');
   button(out, "Pay what it's worth").props.onClick();
   out = b.probe.rerender();
   button(out, "I've paid").props.onClick();
@@ -156,13 +158,14 @@ test('paying from somewhere else (the price step after a save, Settings, the tha
   b.payItForward.openPayment('https://www.openextract.app/support/pay/app/25');
   assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'openExternal').at(-1), ['openExternal', 'https://www.openextract.app/support/pay/app/25']);
   assert.match(html(b.probe.rerender()), /data-pay-bar="opened"/);
+  assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'support.snooze'), [['support.snooze', 'pay']]);
 });
 
 test('"tell me why" opens the feedback form and counts as the run\'s ask; the bar stays', async t => {
   const b = await bar(t);
   button(b.out, 'tell me why').props.onClick();
   assert.deepEqual(b.feedback, [{}], 'no kind picked, as from the price step\'s "Not really"');
-  assert.equal(calls(b, 'support.snooze'), 1);
+  assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'support.snooze'), [['support.snooze', undefined]], 'for the rest of the run');
   assert.equal(calls(b, 'openExternal'), 0, 'no payment page');
   assert.match(html(b.probe.rerender()), /data-pay-bar="ask"/);
 });
@@ -171,7 +174,7 @@ test('Say thanks opens the thank-you note and counts as the run\'s ask', async t
   const b = await bar(t);
   button(b.out, 'Say thanks').props.onClick();
   assert.deepEqual(b.feedback, [{ kind: 'thanks' }]);
-  assert.equal(calls(b, 'support.snooze'), 1);
+  assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'support.snooze'), [['support.snooze', undefined]], 'for the rest of the run');
 });
 
 test('"Already paid?" ends it for good, on trust', async t => {
