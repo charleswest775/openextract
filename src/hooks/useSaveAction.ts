@@ -17,7 +17,7 @@ export function useSaveAction(area: FeedbackArea) {
     try {
       const result = await save();
       if (!result) return;
-      window.openextract.incrementExportCount(area);
+      window.openextract.incrementExportCount();
       announceExport();
       notify({ kind: 'success', ...result });
     } catch (err: any) {

@@ -89,15 +89,7 @@ contextBridge.exposeInMainWorld('openextract', {
   addSession: (session: any) => ipcRenderer.invoke('add-session', session),
   removeSession: (id: string) => ipcRenderer.invoke('remove-session', id),
   getRecentSessions: () => ipcRenderer.invoke('get-recent-sessions'),
-  // `area` (e.g. 'calls') only labels the follow-up "did it come out right?" card.
-  incrementExportCount: (area?: string) => ipcRenderer.invoke('increment-export-count', area),
-
-  // "Pay what it's worth" card after an export (`intro` the first time). The main process decides when.
-  onSharePrompt: (callback: (area?: string, intro?: boolean) => void) => {
-    const listener = (_event: any, area?: string, intro?: boolean) => callback(area, intro);
-    ipcRenderer.on('share-prompt:show', listener);
-    return () => ipcRenderer.removeListener('share-prompt:show', listener);
-  },
+  incrementExportCount: () => ipcRenderer.invoke('increment-export-count'),
 
   // The "Pay what it's worth" ask. Remembered on this computer only; the app never sees payments.
   support: {
@@ -131,12 +123,6 @@ contextBridge.exposeInMainWorld('openextract', {
     lastTimeCrashed: () => ipcRenderer.invoke('feedback:last-time-crashed'),
     // An error in the window, for the report's list and the log (never sent by itself).
     windowError: (message: string) => ipcRenderer.send('app:window-error', String(message ?? '')),
-    optOutOfExportCheck: () => ipcRenderer.invoke('feedback:export-check-opt-out'),
-    onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => {
-      const listener = (_event: any, area?: string, offerAsk?: boolean) => callback(area, offerAsk);
-      ipcRenderer.on('export-check:show', listener);
-      return () => ipcRenderer.removeListener('export-check:show', listener);
-    },
   },
 
   // The activity log: actions and counts only, kept on this computer (electron/activityLog.ts).

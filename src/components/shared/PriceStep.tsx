@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Heart, MessageSquare } from 'lucide-react';
 import { ExportIcon } from './Icons';
-import { PRICE_STEP_AMOUNTS, PRICE_STEP_SUGGESTED, openFeedbackForm, openThanks, priceStepUrl, type PriceStepAmount } from '../../lib/payItForward';
+import { PRICE_STEP_AMOUNTS, PRICE_STEP_SUGGESTED, openFeedbackForm, openPayment, openThanks, priceStepUrl, type PriceStepAmount } from '../../lib/payItForward';
 import type { FeedbackArea } from '../../lib/feedback';
 
 /**
@@ -42,7 +42,8 @@ export default function PriceStep({ onContinue, onBack, thanksSent = false, area
   const chosen = PRICE_STEP_AMOUNTS.find(a => a.id === amount)!;
 
   const pay = () => {
-    window.openextract?.openExternal?.(priceStepUrl(amount));
+    // The pay bar then asks to hear back once they've paid.
+    openPayment(priceStepUrl(amount));
     onContinue();
   };
   const sayThanks = () => {

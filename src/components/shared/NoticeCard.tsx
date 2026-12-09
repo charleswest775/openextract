@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
 /**
- * Small card for the bottom-right notice stack (updates, the "Pay what it's worth"
- * ask). App.tsx positions the stack; this only draws the card. `highlight`
+ * Small card for the bottom-right notice stack (updates, "Using it for paid work?").
+ * App.tsx positions the stack; this only draws the card. `highlight`
  * gives it an accent edge and one soft glow as it appears (none under
  * reduced motion; see .notice-highlight in index.css).
  */

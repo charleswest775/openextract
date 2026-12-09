@@ -13,7 +13,7 @@ interface Props {
 
 export default function FirstVisitView({ found, onGetMyData, onBrowseForBackup, onFirstAction }: Props) {
   return (
-    <div className="h-screen flex flex-col bg-base">
+    <div className="flex-1 min-h-0 flex flex-col bg-base">
       <AppHeader showSettings={false} />
 
       <div className="flex-1 overflow-y-auto">
@@ -56,14 +56,6 @@ export default function FirstVisitView({ found, onGetMyData, onBrowseForBackup, 
               </div>
             </div>
           </div>
-
-          {/* The open value exchange, said once before they start (Charles, 2026-12-08): free to use,
-              free to decide what it's worth, and an expectation nobody has to meet. */}
-          <p className="text-xs text-text-tertiary leading-relaxed text-center max-w-md mt-2">
-            Free to use, and free to decide what it's worth. If it gets you what you came for,
-            the expectation is that you'll pay what it was worth to you. If it doesn't, tell me
-            why, so I can make it better. — Charles
-          </p>
         </div>
       </div>
 

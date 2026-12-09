@@ -4,7 +4,7 @@
 // checks the real wiring in a running app, including the engine behind `call`.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { check, launch, sleep } from '../harness.mjs';
+import { check, launch } from '../harness.mjs';
 
 // Every function on window.openextract, by its path. scripts/e2e-coverage.test.mjs fails if
 // preload.ts exposes something not listed here.
@@ -13,11 +13,11 @@ export const BRIDGE = [
   'openPath', 'showInFolder', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
   'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'incrementExportCount',
-  'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid',
+  'support.status', 'support.snooze', 'support.markPaid',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
-  'feedback.markAnnounced', 'feedback.onFixed', 'feedback.optOutOfExportCheck',
-  'feedback.onExportCheck', 'feedback.lastTimeCrashed', 'feedback.windowError', 'copyText',
+  'feedback.markAnnounced', 'feedback.onFixed',
+  'feedback.lastTimeCrashed', 'feedback.windowError', 'copyText',
   // The activity log (electron/activityLog.ts)
   'activity.screen', 'activity.get', 'activity.setEnabled', 'activity.clear',
   // Media in the window (MediaAttachment.tsx, electron/localMedia.ts)
@@ -127,33 +127,17 @@ export default {
       check('removeSession / getRecentSessions', (await app.api('getRecentSessions')).value.map(s => s.id).join() === 'e2e-1');
       await app.api('removeSession', 'e2e-1');
 
-      // Exports counter, the "Pay what it's worth" ask (introduction first) and the export check (once per run).
-      await app.eval(() => {
-        window.__share = [];
-        window.__check = [];
-        window.openextract.onSharePrompt((area, intro) => window.__share.push([area, intro]));
-        window.openextract.feedback.onExportCheck((area, offerAsk) => window.__check.push([area, offerAsk]));
-      });
-      const n1 = (await app.api('incrementExportCount', 'messages')).value;
-      const n2 = (await app.api('incrementExportCount', 'photos')).value;
-      await app.api('incrementExportCount', 'notes');
-      await sleep(300);
-      const prompts = await app.eval(() => ({ share: window.__share, check: window.__check }));
-      check('incrementExportCount counts; introduction, then the export check, then the short ask',
-        n2 === n1 + 1 && prompts.share.length === 2 && prompts.check.length === 1, { n1, n2, prompts });
-      check('the ask and the export check get the export\'s area; a fresh profile is asked',
-        prompts.share[0]?.[0] === 'messages' && prompts.share[0]?.[1] === true && prompts.check[0]?.[0] === 'photos'
-        && prompts.check[0]?.[1] === true && prompts.share[1]?.[0] === 'notes' && prompts.share[1]?.[1] === false, prompts);
+      // Exports counter; no card comes after a save (paying is in the pay bar, PayBar.tsx).
+      const n1 = (await app.api('incrementExportCount')).value;
+      const n2 = (await app.api('incrementExportCount')).value;
+      check('incrementExportCount counts', n2 === n1 + 1, { n1, n2 });
       const before = (await app.api('support.status')).value;
       await app.api('support.snooze');
-      await app.api('incrementExportCount', 'calls');
+      const snoozed = (await app.api('support.status')).value;
       await app.api('support.markPaid');
       const after = (await app.api('support.status')).value;
-      await sleep(300);
-      const quiet = await app.eval(() => window.__share.length);
-      check('support.snooze quiets the ask; support.markPaid is remembered', before?.paid === false && after?.paid === true && quiet === 2,
-        { before, after, quiet });
-      await app.api('feedback.optOutOfExportCheck');
+      check('support.snooze is the run\'s ask; support.markPaid is remembered',
+        before?.paid === false && before?.snoozed === false && snoozed?.snoozed === true && after?.paid === true, { before, snoozed, after });
 
       // "Using it for paid work?" needs saves from 6 different iPhones (scripts/main-ipc.test.mjs
       // covers that); here: the listener registers, and an answer goes through.

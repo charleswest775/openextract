@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useUpdates, releaseNotesUrl } from '../../hooks/useUpdates';
 import { SettingsIcon } from './Icons';
 import { useFeedback } from './Feedback';
-import { showAsk } from '../../lib/payItForward';
+import { openPayment } from '../../lib/payItForward';
 import { ActivityList } from './ReportPreview';
 import type { ActivityState, TextSize, UpdateStatus } from '../../types';
 
@@ -123,7 +123,7 @@ export default function SettingsDialog({ onClose }: Props) {
           <button className="hearth-ghost-btn" onClick={() => open(WEBSITE_URL)}>Website</button>
           <button className="hearth-ghost-btn" onClick={() => open(state?.releasesUrl ?? WEBSITE_URL)}>Release notes</button>
           <button className="hearth-ghost-btn" onClick={() => { onClose(); openFeedback({ kind: 'thanks' }); }}>Say thanks</button>
-          <button className="hearth-ghost-btn" onClick={() => { onClose(); showAsk({ mode: 'header' }); }}>Pay what it's worth</button>
+          <button className="hearth-ghost-btn" onClick={() => { onClose(); openPayment(); }}>Pay what it's worth</button>
           <button className="hearth-ghost-btn" onClick={() => { onClose(); openFeedback(); }}>Report a problem or send feedback</button>
         </div>
       </div>

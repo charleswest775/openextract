@@ -77,18 +77,16 @@ declare global {
       addSession: (session: RecentSession) => Promise<void>;
       removeSession: (id: string) => Promise<void>;
       getRecentSessions: () => Promise<RecentSession[]>;
-      /** `area` (e.g. 'calls') labels the follow-up "did it come out right?" card. */
-      incrementExportCount: (area?: string) => Promise<number>;
-      /** Shows the "Pay what it's worth" card after an export; `intro` the first time. Returns a cleanup function. */
-      onSharePrompt: (callback: (area?: string, intro?: boolean) => void) => () => void;
+      /** Counts a successful save (and may bring "Using it for paid work?"). Returns the new total. */
+      incrementExportCount: () => Promise<number>;
       /** The "Pay what it's worth" ask. Kept on this computer; the app never sees payments. */
       support: {
         /** `paid`: the person said they paid. `thanksSent`: a thank-you went out from this computer.
-         *  `snoozed`: an ask was already shown or dismissed in this run (the price step or the card). */
+         *  `snoozed`: the price step was shown or the pay bar was used in this run. */
         status: () => Promise<{ paid: boolean; thanksSent: boolean; snoozed: boolean }>;
-        /** An ask was dismissed (the card's × or Say thanks) or the Save window's price step was shown: no more asks until the app is opened again. */
+        /** The price step was shown or the pay bar was used: the price step doesn't ask again until the app is opened again. */
         snooze: () => Promise<void>;
-        /** "I've paid" / "Already paid? Stop asking": no more asks after exports, ever. */
+        /** "I've paid" / "Already paid?": the pay bar and the price step stop for good. */
         markPaid: () => Promise<void>;
         /** "Using it for paid work?": what the person answered. Kept on this computer. */
         answerBusiness: (answer: 'work' | 'personal') => Promise<void>;
@@ -111,12 +109,6 @@ declare global {
         lastTimeCrashed: () => Promise<'app' | 'window' | 'engine' | null>;
         /** Notes an error in the window for a later report. Nothing is sent. */
         windowError: (message: string) => void;
-        optOutOfExportCheck: () => Promise<void>;
-        /**
-         * Shown at most once per run after an export. `offerAsk` says whether
-         * "Looks right" leads to the "Pay what it's worth" card. Returns a cleanup function.
-         */
-        onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => () => void;
       };
       /** The activity log: actions and counts only, kept on this computer (electron/activityLog.ts). */
       activity: {

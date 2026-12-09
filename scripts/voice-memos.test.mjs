@@ -250,10 +250,4 @@ test('every recording in Recently Deleted: the home tile, Backup details and Sav
   assert.match(both, /5 voice memos, as the recordings/);
 });
 
-test('after a save, the thank-you card names what was saved', () => {
-  const { whatWasSaved } = loadTs('src/lib/payItForward.ts');
-  assert.deepEqual(whatWasSaved('voice_memos'), { noun: 'voice memos', plural: true });
-  assert.deepEqual(whatWasSaved('calendar'), { noun: 'calendar', plural: false });
-});
-
 rerunInTimeZones(import.meta.url);

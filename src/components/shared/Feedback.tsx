@@ -5,7 +5,7 @@ import {
   githubIssueUrl, newReportToken,
   type DetailPart, type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
 } from '../../lib/feedback';
-import { SUPPORT_PAY_URL, onOpenFeedbackForm, onOpenThanks, showAsk } from '../../lib/payItForward';
+import { SUPPORT_PAY_URL, onOpenFeedbackForm, onOpenThanks, openPayment } from '../../lib/payItForward';
 import { activityText, summaryText } from '../../lib/activity';
 import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
 import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
@@ -232,9 +232,8 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
           <button
             className="hearth-primary-btn"
             onClick={() => {
-              window.openextract.openExternal(SUPPORT_PAY_URL);
               onClose();
-              showAsk({ mode: 'header', stage: 'opened' });
+              openPayment(SUPPORT_PAY_URL);
             }}
           >
             <Heart size={14} fill="currentColor" aria-hidden="true" />

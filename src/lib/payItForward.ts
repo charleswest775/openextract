@@ -5,13 +5,12 @@ import type { FeedbackArea } from './feedback';
  * OpenExtract has no set price, because it's worth different things to different people:
  * people use it first, then pay what it was worth to them.
  *
- * The card (components/shared/PayItForwardPrompt.tsx) shows after exports, when the
- * main process says so (electron/main.ts, increment-export-count), and whenever the
- * header's "Pay what it's worth" button is clicked. Nothing here talks to the network:
- * "Pay $5" opens the site's /support/pay redirect in the user's browser, which
- * holds the payment link, so the payment service can change without a release.
+ * It lives in a bar along the bottom of the window (components/shared/PayBar.tsx), on the
+ * screen all the time instead of a card that popped up after saves (Charles, 2026-12-09), and
+ * in the Save window's price step once a run. Nothing here talks to the network: paying opens
+ * the site's /support pages in the user's browser, which hold the payment links, so the
+ * payment service can change without a release.
  */
-
 /** Goes straight to the payment page (vercel.json redirects it to Stripe). */
 export const SUPPORT_PAY_URL = 'https://www.openextract.app/support/pay';
 /** The site's amounts: $5, $25 (suggested), $100, any amount, and rates for paid work. */
@@ -21,10 +20,8 @@ export const SUPPORT_BUSINESS_URL = 'https://www.openextract.app/support#busines
 
 /**
  * The price step in the Save window ("Did it get you what you came for?", then "What was it
- * worth to you?", PriceStep.tsx): asked on
- * the first save of each run, before saving, until the person says they've paid. A test of
- * whether asking at the moment of saving gets more people to pay than the card after an
- * export, so in a run where it has asked, that card doesn't come (it's one ask a run).
+ * worth to you?", PriceStep.tsx): asked on the first save of each run, before saving, until the
+ * person says they've paid, and not in a run where they already used the pay bar.
  *
  * Its amounts go through their own redirects on the site (/support/pay/app/...), which send
  * people to the same Stripe links as the support page with client_reference_id=app_save_step,
@@ -88,26 +85,8 @@ export async function askPriceFirst(): Promise<boolean> {
   return new Promise(resolve => host({ thanksSent: status!.thanksSent, resolve }));
 }
 
-/** Which wording the card uses. */
-export type AskMode =
-  /** First export ever (or the first since this card replaced the thank-you card): Charles introduces himself. */
-  | 'intro'
-  /** Any later export: a shorter ask, signed. */
-  | 'repeat'
-  /** "Looks right" on the "Did that come out right?" card. */
-  | 'checked'
-  /** The header button or Settings: not tied to an export. */
-  | 'header';
-
-export interface AskRequest {
-  mode: AskMode;
-  area?: FeedbackArea;
-  /** 'opened' when the payment page was already opened from somewhere else (the thank-you screen). */
-  stage?: 'ask' | 'opened';
-}
-
-const ASK_EVENT = 'openextract:pay-it-forward';
 const EXPORTED_EVENT = 'openextract:exported';
+const PAY_OPENED_EVENT = 'openextract:pay-opened';
 
 const THANKS_EVENT = 'openextract:say-thanks';
 
@@ -139,18 +118,23 @@ export function onOpenFeedbackForm(listener: (area: FeedbackArea) => void): () =
   return () => window.removeEventListener(FEEDBACK_EVENT, handler);
 }
 
-/** Shows the card from anywhere in the window. */
-export function showAsk(request: AskRequest) {
-  window.dispatchEvent(new CustomEvent<AskRequest>(ASK_EVENT, { detail: request }));
+/**
+ * Opens a payment page in the browser (the site's amounts unless another is given) and tells the
+ * pay bar, which then asks to hear back once they've paid. Paying from anywhere counts as the
+ * run's ask, so the Save window's price step doesn't ask again in this run.
+ */
+export function openPayment(url: string = SUPPORT_AMOUNTS_URL) {
+  window.openextract?.openExternal?.(url);
+  window.openextract?.support?.snooze?.();
+  window.dispatchEvent?.(new Event(PAY_OPENED_EVENT));
 }
 
-export function onAsk(listener: (request: AskRequest) => void): () => void {
-  const handler = (e: Event) => listener((e as CustomEvent<AskRequest>).detail);
-  window.addEventListener(ASK_EVENT, handler);
-  return () => window.removeEventListener(ASK_EVENT, handler);
+export function onPayOpened(listener: () => void): () => void {
+  window.addEventListener(PAY_OPENED_EVENT, listener);
+  return () => window.removeEventListener(PAY_OPENED_EVENT, listener);
 }
 
-/** Every successful export, so the header button can glow once. */
+/** Every successful export, so the pay bar's button can glow once. */
 export function announceExport() {
   window.dispatchEvent(new Event(EXPORTED_EVENT));
 }
@@ -158,23 +142,4 @@ export function announceExport() {
 export function onExport(listener: () => void): () => void {
   window.addEventListener(EXPORTED_EVENT, listener);
   return () => window.removeEventListener(EXPORTED_EVENT, listener);
-}
-
-/** What the person just saved, in their words: "Your photos are saved", "getting your photos off your iPhone". */
-export function whatWasSaved(area?: FeedbackArea): { noun: string; plural: boolean } {
-  switch (area) {
-    case 'messages': return { noun: 'messages', plural: true };
-    case 'record_recovery': return { noun: 'deleted messages', plural: true };
-    case 'whatsapp': return { noun: 'WhatsApp chats', plural: true };
-    case 'photos': return { noun: 'photos', plural: true };
-    case 'contacts': return { noun: 'contacts', plural: true };
-    case 'calls': return { noun: 'call history', plural: false };
-    case 'notes': return { noun: 'notes', plural: true };
-    case 'voicemail': return { noun: 'voicemails', plural: true };
-    case 'podcasts': return { noun: 'podcasts', plural: true };
-    case 'voice_memos': return { noun: 'voice memos', plural: true };
-    case 'calendar': return { noun: 'calendar', plural: false };
-    case 'browser_history': return { noun: 'web history', plural: false };
-    default: return { noun: 'data', plural: false };
-  }
 }
