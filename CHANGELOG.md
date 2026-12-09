@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Saving: the question about what OpenExtract was worth now comes after your first save each time you open it, once you have what you came for, instead of before the save. It starts with "Did it get you what you came for?" Yes goes to "What was it worth to you?" and the amounts, with Not now right beside them. Not really means you owe nothing, and offers to tell Charles what was missing.
 - Paying is now a quiet bar along the bottom of the window, on the screen all the time instead of a card that popped up after saves: "OpenExtract is free. If it gives you value, pay what it's worth to you. If it doesn't, tell me why." It has Pay what it's worth, Say thanks and Already paid?, glows once after each save, and goes away for good once you say you've paid. It replaces the button in the title bar.
 - The "Did that come out right?" card after a save is gone. With the pay card and the saved notice, three notices came at once. Report a problem from Help, or "tell me why" on the pay bar.
-- The story while Back up my iPhone copies files is rewritten around why people back up (being careful, one thing they can't replace, a record they need) and why that means you set the price.
+- The story while Back up my iPhone copies files is rewritten around why people back up (being careful, one thing they can't replace, a record they need). It ends on the open value exchange: the thousands of hours that went into OpenExtract, why it's free in two ways, the expectation in the same words as the pay bar, and a question to each reader about what theirs is worth.
 - "Pay it forward" is now "Pay what it's worth".
 
 ## [0.24.0] - 2026-12-01

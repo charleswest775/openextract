@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import workshopPhoto from './story-photos/charles-workshop.jpg';
-import { PRICE_STEP_AMOUNTS, PRICE_STEP_SUGGESTED } from '../../lib/payItForward';
 
 /**
  * Charles's story, told while Back up my iPhone copies files. BackupFlow shows it once files are
@@ -13,21 +12,29 @@ import { PRICE_STEP_AMOUNTS, PRICE_STEP_SUGGESTED } from '../../lib/payItForward
  * careful, one thing they can't replace, a record for a dispute or a court date) → if today is
  * a hard day, this part should be easy → the usual free-download-then-locked-Save-button, and
  * nothing here is locked → the backup stays here, and the code is open → each reason paid off,
- * in the same order → what people wrote → the same backup isn't worth the same to everyone, so
- * it's free and you set the price → the expectation: if it gets you what you came for, pay what
- * it was worth; if it doesn't, say why → would you take the suggested amount to never see what
- * you came for again? → "When you have it, you'll know what it was worth. You're free either
- * way." The ask itself comes after the first save (PriceStep), which opens on "Did it get you what
- * you came for?", so the story ends on that thought. "Free" means two things here (Charles,
- * 2026-12-08): free to use, and free as in nobody holds you to paying.
+ * in the same order → what people wrote → thousands of hours went into it → the same backup isn't
+ * worth the same to everyone, so it's free, in two ways → the expectation, in the same words as
+ * the site's creed and the pay bar: if it gives you value, pay what it's worth to you; if it
+ * doesn't, tell me why → each reader asked what theirs is worth, in their own terms → "When you
+ * have it, you'll know what it was worth. You're free either way." The ask itself comes after the
+ * first save (PriceStep), which opens on "Did it get you what you came for?", so the story ends
+ * on that thought. "Free" means two things here (Charles, 2026-12-08): free to use, and free as
+ * in nobody holds you to paying.
+ *
+ * The end was reworked with Charles on 2026-12-09: one question for each reader replaced "Would
+ * you take $25 to never see it again?" and "Didn't think so.", which spoke clearly only to the
+ * reader looking for one thing, answered for the reader, and was the harshest line for someone
+ * saving a parent's voicemails. The slide on his hours is in his words ("thousands of hours
+ * dedicated to delivering the best value I can deliver").
  *
  * Why it's built this way: people trust what they conclude themselves over what they're told,
- * so the story asks rather than claims (the readers place themselves; they price their own thing
- * against the suggested amount, the same one the price step picks); people value what they have
- * about twice what they'd pay to get it; and users' own words make the price point ("$50")
- * instead of the maker. "You're free either way" is said, not implied: people agree more often
- * when they're reminded they can say no. It never puts a price on a reason (no "a court case is
- * worth $50"): the reasons explain why the price varies, the reader sets it.
+ * so the story asks rather than claims (the readers place themselves, then each is asked what
+ * theirs is worth, and nothing answers for them); the expectation repeats the creed word for
+ * word, so it's recognized wherever it's met (site, pay bar, price step); and users' own words
+ * make the price point ("$50") instead of the maker. "You're free either way" is said, not
+ * implied: people agree more often when they're reminded they can say no. It never puts a price
+ * on a reason (no "a court case is worth $50"): the reasons explain why the price varies, the
+ * reader sets it.
  *
  * The look (Charles, 2026-11-29): every slide is one big, bold statement in a card, with at most a
  * short line under it, so there are many short slides that move quickly. The thank-yous get one
@@ -46,8 +53,11 @@ import { PRICE_STEP_AMOUNTS, PRICE_STEP_SUGGESTED } from '../../lib/payItForward
  * which would make not paying the norm, and never "no strings", "only if you can" or "If you
  * can't, it's yours" (Charles, 2026-11-29 and 12-08): each says nothing is expected. Figures: downloads from GitHub's release counts
  * (installers, including Windows auto-updates; 20,879 on 2026-12-03), so "downloads", never
- * "people"; quotes from the site's published thank-yous (openextract.app/api/thanks). Nothing
- * here takes a payment, stores anything or sends anything.
+ * "people"; quotes from the site's published thank-yous (openextract.app/api/thanks); lines of
+ * code counted on 2026-12-09 as non-blank lines in tracked files: 53,835 in the app (screens,
+ * desktop shell, engine and ios-backup-core's library) and 67,599 testing it. It says
+ * "OpenExtract is", never "I wrote": much of it was written with Claude. Nothing here takes a
+ * payment, stores anything or sends anything.
  */
 
 type Media = { kind: 'photo'; alt: string; src: string; focus?: string };
@@ -67,8 +77,7 @@ interface Slide {
   quote?: boolean;
 }
 
-function slides(): Slide[] {
-  const suggested = PRICE_STEP_AMOUNTS.find(a => a.id === PRICE_STEP_SUGGESTED)!.label;
+export function slides(): Slide[] {
   return [
     {
       id: 'hello', name: 'Hello',
@@ -164,32 +173,44 @@ function slides(): Slide[] {
       id: 'quote-fifty', name: 'A thank-you', quote: true,
       title: 'This app made it easy to back up and save parts of my ios that I could not otherwise I would have to pay $50 for.',
     },
+    // What went into it, in Charles's words, and the size of it. The tests outnumbering the app
+    // is the point: care, not just bulk.
+    {
+      id: 'hours', name: 'Thousands of hours',
+      title: "I've put thousands of hours into giving you the most value I can.",
+      sub: 'OpenExtract is over 50,000 lines of code, with even more written to test it.',
+    },
     // Why there's no set price: the three readers again.
     {
       id: 'worth-differs', name: 'Worth differs',
       title: "The same backup isn't worth the same to everyone.",
       sub: "A copy before a new phone. A parent's voice. Proof for a court date.",
     },
+    // "Free", both ways, in the creed's words.
     {
-      id: 'no-price', name: 'You set the price',
-      title: "So it's free, and you set the price.",
-      sub: 'I call it an open value exchange. Nobody will hold you to paying.',
+      id: 'free-two-ways', name: 'Free, in two ways',
+      title: "So it's free, in two ways.",
+      sub: 'Free to use, and nobody will hold you to paying. I call it an open value exchange.',
     },
-    // The expectation, both halves: value for value, and a reason when there was none.
+    // The expectation, both halves, word for word as on the pay bar (present tense: the backup
+    // is still running): value for value, and a reason when there was none.
     {
       id: 'expectation', name: 'The expectation',
-      title: 'If it gets you what you came for, pay what it was worth.',
+      title: "If it gives you value, pay what it's worth to you.",
       sub: "If it doesn't, tell me why, so I can make it better.",
     },
-    // They price their own thing. What people ask to give something up is about twice what
-    // they'd pay to get it, and the amount is the price step's suggested one.
+    // Each reader prices their own thing, asked in the same words that named them above.
     {
-      id: 'would-you', name: 'Would you take it?',
-      title: `Think about what you came for.\nWould you take ${suggested} to never see it again?`,
+      id: 'careful-worth', name: 'Being careful',
+      title: 'Being careful? What would this copy be worth if your phone were lost tomorrow?',
     },
     {
-      id: 'didnt-think-so', name: "Didn't think so",
-      title: "Didn't think so.",
+      id: 'one-thing-worth', name: 'One thing',
+      title: "Looking for one thing? What's that voicemail, photo or conversation worth to you?",
+    },
+    {
+      id: 'record-worth', name: 'A record',
+      title: "Need a record? What's it worth to have it, in order, the day you need it?",
     },
     {
       id: 'hook', name: "You'll know",
