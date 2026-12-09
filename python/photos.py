@@ -1569,6 +1569,10 @@ class PhotoExtractor:
         own_name = self._name_in_backup(backup, file_hash) or os.path.basename(src)
         name = join_name(*split_name(own_name), "Video")
         if os.path.splitext(src)[1] and not _is_inside(src, getattr(backup, "backup_dir", None)):
+            # The window plays it from there, reading as it goes: keep it even when room is short.
+            hold = getattr(backup, "hold", None)
+            if callable(hold):
+                hold(src)
             return {"path": src, "filename": name, "openable": is_openable(src)}
         try:
             # A folder per backup and file: two videos can have one name. A short

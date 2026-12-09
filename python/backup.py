@@ -199,6 +199,9 @@ class OpenBackup(LocalBackupAccessor):
         if not os.path.exists(out):
             return None
         self._file_cache[cache_key] = out
+        track = getattr(self, "_track", None)  # ios-backup-core's budget for decrypted copies, when it has one
+        if callable(track):
+            track(cache_key, out)
         return out
 
     def _is_temp_copy(self, path) -> bool:
@@ -218,6 +221,9 @@ class OpenBackup(LocalBackupAccessor):
         so it needs room on this computer for one photo, not for all it saves.
         """
         if not self._is_temp_copy(path):
+            return
+        drop_copy = getattr(super(), "drop_copy", None)  # also takes it off the library's budget
+        if callable(drop_copy) and drop_copy(path):
             return
         for key in [key for key, value in self._file_cache.items() if value == path]:
             del self._file_cache[key]
@@ -754,6 +760,12 @@ class BackupManager:
         cache[key] = {"mtime": mtime, "size_bytes": total_size, "size_gb": size_gb}
         _save_size_cache(cache)
         return {"size_bytes": total_size, "size_gb": size_gb}
+
+    def open_backup_if_any(self, udid) -> Optional[OpenBackup]:
+        """The backup open as ``udid``, or None (never raises: for things done around a request)."""
+        if not isinstance(udid, str):
+            return None
+        return self._open_backups.get(self._norm_udid(udid))
 
     def get_open_backup(self, udid: str) -> OpenBackup:
         """Get an already-opened backup by UDID.
