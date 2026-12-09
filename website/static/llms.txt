@@ -1,6 +1,6 @@
 # OpenExtract
 
-> OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free, no strings attached: MIT licensed, no account, no limits, and your backup never leaves your computer.
+> OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free to use, and nobody will hold you to paying: it runs on an open value exchange, where people pay what it was worth to them if it got them what they came for, and say why if it didn't. MIT licensed, no account, no limits, and your backup never leaves your computer.
 
 It also reads voice memos, calendar events, podcasts and Safari and Firefox history, and it can make a new backup of an iPhone connected by cable. The Mac version runs on Apple Silicon (M1 and later) only.
 
@@ -58,7 +58,7 @@ OpenExtract is made by Charles West, an independent developer. Other, unrelated 
 - [OpenExtract vs iBackup Viewer](https://www.openextract.app/vs-ibackup-viewer)
 - [OpenExtract vs Reincubate](https://www.openextract.app/vs-reincubate)
 - [iMazing alternatives compared](https://www.openextract.app/imazing-alternatives): free and paid apps for reading backups or managing an iPhone, with prices and what each one's free version does.
-- [iMazing's free version and trial limits](https://www.openextract.app/imazing-trial-limits): every cap in iMazing's trial, what it costs, and how to open a backup iMazing made in OpenExtract.
+- [Is iMazing free? Its free version and trial limits](https://www.openextract.app/imazing-trial-limits): every cap in iMazing's trial, what it costs, and how to open a backup iMazing made in OpenExtract.
 - [Kostenlose iMazing-Alternative (Deutsch)](https://www.openextract.app/de/imazing-alternative): the free iMazing alternative page in German. The app itself is in English.
 - [Alternativa gratuita a iMazing (Español)](https://www.openextract.app/es/alternativa-a-imazing): the free iMazing alternative page in Spanish. The app itself is in English.
 - [Alternative gratuite à iMazing (Français)](https://www.openextract.app/fr/alternative-a-imazing): the free iMazing alternative page in French. The app itself is in English.

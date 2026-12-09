@@ -60,12 +60,86 @@ _FILES_NOT_SENT = (
     "then try again."
 )
 
+# pymobiledevice3 warns once for each file the iPhone couldn't send (DeviceLink.upload_files).
+_UNSENT_FILE_RE = re.compile(
+    r"^Failed to fully upload: .*\. Device file name: (?P<device_name>.*)\. Reason: (?P<reason>.*)$", re.DOTALL)
+
+# Where a file the iPhone couldn't send was, by its path on the iPhone, in words the app uses.
+# Only these words reach the error (and so a problem report), never the path: it can hold the
+# user's own names.
+_UNSENT_AREAS = (
+    ("Media/DCIM/", "Photos"),
+    ("Media/PhotoData/", "Photos"),
+    ("Library/SMS/", "Messages"),
+    ("Library/AddressBook/", "Contacts"),
+    ("Library/CallHistoryDB/", "Calls"),
+    ("Library/Voicemail/", "Voicemail"),
+    ("Media/Recordings/", "Voice Memos"),
+    ("Library/Calendar/", "Calendar"),
+    ("Library/Notes/", "Notes"),
+    ("Containers/Data/Application/", "apps"),
+    ("Containers/Shared/AppGroup/", "apps"),
+)
+_MAX_UNSENT_AREAS = 3
+
+
+def _unsent_files(caught) -> list:
+    """The iPhone's names for the files it couldn't send, from the warnings caught during a backup."""
+    names = []
+    for w in caught:
+        match = _UNSENT_FILE_RE.match(str(w.message))
+        if match:
+            names.append(match["device_name"])
+    return names
+
+
+def _unsent_area(device_name: str) -> Optional[str]:
+    path = device_name.replace("\\", "/")
+    for prefix in ("/private/var/mobile/", "/var/mobile/"):
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+            break
+    else:
+        return None
+    return next((area for start, area in _UNSENT_AREAS if path.startswith(start)), None)
+
+
+def _files_not_sent_message(unsent: list) -> str:
+    """_FILES_NOT_SENT, saying how many files and where on the iPhone they were (OE-239)."""
+    if not unsent:
+        return _FILES_NOT_SENT
+    counts: dict = {}
+    for name in unsent:
+        area = _unsent_area(name)
+        counts[area] = counts.get(area, 0) + 1
+    known = sorted((a for a in counts if a is not None), key=lambda a: -counts[a])  # stable: first seen first
+    named = known[:_MAX_UNSENT_AREAS]
+    places = [f"{counts[a]} in {a}" for a in named]
+    rest = len(unsent) - sum(counts[a] for a in named)
+    if rest and places:
+        places.append(f"{rest} elsewhere")
+    files = "1 of its files" if len(unsent) == 1 else f"{len(unsent)} of its files"
+    where = f" ({', '.join(places)})" if places else ""
+    return (f"Your iPhone couldn't send {files}{where}. Restart your iPhone, plug it back in, "
+            "then try again.")
+
 # MBErrorDomain/205, "Error reading backup manifest properties", after an earlier try left
 # an empty Manifest.plist in the folder; a file the iPhone expects there from that try can
 # be missing too ("[Errno 2] No such file or directory: '…\\Snapshot\\51\\…'"), both in OE-6.
 _UNFINISHED_BACKUP = (
     "The folder you chose has an unfinished backup of this iPhone from an earlier try, and "
     "the iPhone can't continue it. Choose a new, empty folder, then try again."
+)
+
+# MBErrorDomain/207 "No backup password set when required by device management": a work or
+# school profile (MDM) on the iPhone allows only encrypted backups, so it refuses any other
+# until a backup password is set (OE-242). 207 is also "User canceled authentication" (the
+# passcode prompt), so this matches the description, not the code alone.
+_MANAGED_NEEDS_PASSWORD_RE = re.compile(r"'ErrorCode': 207\b.*required by device management", re.DOTALL)
+_MANAGED_NEEDS_PASSWORD = (
+    "Your iPhone is managed by a work or school, and its rules allow only backups with a password. "
+    "Tick Encrypt backup, choose a password you'll remember (you'll need it to open the backup), "
+    "then try again."
 )
 
 # "[Errno 13] Permission denied", "[WinError 5] Access is denied" or "[WinError 32] The process
@@ -83,6 +157,25 @@ _FOLDER_IN_USE = (
 # while another app holds it: Apple Devices, iTunes or Finder syncing or backing up the iPhone.
 # 11.26 words it "Failed to lock itunes sync file", later 11.x "Could not lock the device's
 # sync lock file; another sync or backup may be running."
+# "[Errno 5] Input/output error" writing a file into the backup folder (OE-247, after three
+# hours on a Mac): the computer's drive failed a read or write. Often an external drive on a hub
+# or going to sleep, sometimes a failing drive. write() names no file, open() names the file.
+_DRIVE_IO_ERROR = (
+    "Your computer had trouble writing the backup to its drive (an input/output error). If the "
+    "backup goes to an external drive, plug it straight into the computer (not a hub) and keep "
+    "the computer awake. Then try again with a new, empty folder. If it happened on the "
+    "computer's own drive, restart the computer first."
+)
+# "[Errno 6] Device not configured" (ENXIO) writing a file into the backup folder (OE-275, after 38
+# minutes on a Mac): macOS says it when the drive a file is on has gone, as when an external
+# drive is unplugged, loses power or sleeps. Linux words ENXIO "No such device or address".
+_DRIVE_GONE = (
+    "The drive the backup was being written to stopped answering, as happens when an external "
+    "drive is unplugged, loses power or goes to sleep. Plug it straight into the computer (not a "
+    "hub), keep the computer awake, then try again with a new, empty folder. If the backup was "
+    "going to the computer's own drive, restart the computer first."
+)
+
 _SYNC_LOCK_RE = re.compile(r"Failed to lock itunes sync file|Could not lock the device's sync lock file")
 _SYNC_IN_PROGRESS = (
     "Another app is syncing or backing up your iPhone, such as Apple Devices, iTunes or Finder. "
@@ -150,6 +243,8 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
         return _FILES_NOT_SENT
     if code == 205:
         return _UNFINISHED_BACKUP
+    if code == 207 and _MANAGED_NEEDS_PASSWORD_RE.search(str(exc)):
+        return _MANAGED_NEEDS_PASSWORD
     if _SYNC_LOCK_RE.search(str(exc)):
         return _SYNC_IN_PROGRESS
     if isinstance(exc, OSError) and (_is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
@@ -157,6 +252,9 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
             return _FOLDER_IN_USE
         if isinstance(exc, FileNotFoundError):
             return _UNFINISHED_BACKUP
+    if isinstance(exc, OSError) and exc.errno in (errno.EIO, errno.ENXIO) and (
+            exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
+        return _DRIVE_IO_ERROR if exc.errno == errno.EIO else _DRIVE_GONE
     return None
 
 
@@ -1119,6 +1217,8 @@ class DeviceBackupManager:
         existing_password: list = [None]
         # The last backup the try started from (backup_incremental.Seeded), or None for a full one.
         seeded: list = [None]
+        # The iPhone's names for the files it couldn't send in the last try (MBErrorDomain/104).
+        unsent: list = []
 
         def _tracked_notify(phase: str, pct: int, fd: int, ft: int) -> None:
             """Emit a progress notification, enforcing monotone progress."""
@@ -1308,6 +1408,7 @@ class DeviceBackupManager:
                     bytes_reporter.cancel()
                     mb2_logger.removeHandler(passcode_watcher)
                     mb2_logger.setLevel(mb2_level)
+                    unsent[:] = _unsent_files(backup_warnings)
                     for w in backup_warnings[:_MAX_LOGGED_WARNINGS]:
                         _dev_log(f"during the backup: {w.category.__name__}: {w.message}")
                     if len(backup_warnings) > _MAX_LOGGED_WARNINGS:
@@ -1408,6 +1509,8 @@ class DeviceBackupManager:
             message = _backup_error_message(e, destination.root)
             if message is None:
                 raise
+            if message == _FILES_NOT_SENT:
+                message = _files_not_sent_message(unsent)
             _dev_log(f"backup failed: {e!r}")
             raise RuntimeError(message) from e
         attempt = backup_attempt[0]

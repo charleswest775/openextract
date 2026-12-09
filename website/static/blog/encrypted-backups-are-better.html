@@ -4,17 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#faf6f1" />
-  <title>Encrypted backups are better, actually — OpenExtract Blog</title>
-  <meta name="description" content="Ticking &quot;Encrypt local backup&quot; gives you more of your iPhone's data, not less. What the encryption actually does, and why you should turn it on." />
+  <title>Should you encrypt your iPhone backup? What "Encrypt local backup" means</title>
+  <meta name="description" content="Yes, for most people. &quot;Encrypt local backup&quot; adds saved passwords, Wi-Fi settings, website history, Health data and call history. The catch is the password." />
   <link rel="canonical" href="https://www.openextract.app/blog/encrypted-backups-are-better" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://www.openextract.app/blog/encrypted-backups-are-better" />
-  <meta property="og:title" content="Encrypted backups are better, actually" />
-  <meta property="og:description" content="Tick the box. You get more data, not less. A short, opinionated explainer." />
+  <meta property="og:title" content="Should you encrypt your iPhone backup? Yes." />
+  <meta property="og:description" content="Tick &quot;Encrypt local backup&quot; and you get more of your data, not less. What it adds, what it does, and the one catch." />
   <meta property="og:image" content="https://www.openextract.app/img/og-image.png" />
   <meta property="article:published_time" content="2026-04-24" />
-  <meta property="article:modified_time" content="2026-11-22" />
+  <meta property="article:modified_time" content="2026-12-03" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="/img/logo.svg" />
@@ -22,12 +22,12 @@
   {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
-    "headline": "Encrypted backups are better, actually",
-    "description": "Ticking \"Encrypt local backup\" gives you more of your iPhone's data, not less. What the encryption actually does, and why you should turn it on.",
+    "headline": "Should you encrypt your iPhone backup? What \"Encrypt local backup\" means",
+    "description": "Yes, for most people. \"Encrypt local backup\" adds saved passwords, Wi-Fi settings, website history, Health data and call history. The catch is the password.",
     "url": "https://www.openextract.app/blog/encrypted-backups-are-better",
     "mainEntityOfPage": "https://www.openextract.app/blog/encrypted-backups-are-better",
     "datePublished": "2026-04-24",
-    "dateModified": "2026-11-22",
+    "dateModified": "2026-12-03",
     "image": "https://www.openextract.app/img/og-image.png",
     "author": {
       "@type": "Organization",
@@ -64,7 +64,7 @@
       <a href="/about">About</a>
     </div>
     <div class="nav__right">
-      <a class="nav__pay" href="/support" aria-label="Pay it forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span class="nav__pay-label">Pay it forward</span></a>
+      <a class="nav__pay" href="/support" aria-label="Pay what it's worth"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span class="nav__pay-label">Pay what it's worth</span></a>
       <a class="nav__gh" href="https://github.com/charleswest775/openextract">GitHub ↗</a>
       <a class="nav__cta" href="/#download">Get it free</a>
     </div>
@@ -76,8 +76,8 @@
       <span class="blog-cat blog-cat--guide">Guide</span>
       <span class="blog-date"><time datetime="2026-04-24">2026-04-24</time> · 4 min read</span>
     </div>
-    <h1>Encrypted backups are<br /><span class="it">better, actually</span>.</h1>
-    <p class="post-header__lede">A small, counterintuitive truth about iPhone backups: ticking the "Encrypt local backup" box gives you <em>more</em> data to recover later, not less. Here's why — and what the encryption is actually doing under the hood.</p>
+    <h1>Should you encrypt your<br /><span class="it">iPhone backup</span>? Yes.</h1>
+    <p class="post-header__lede">For most people, the answer is a clear yes. It's a small, counterintuitive truth about iPhone backups: ticking the "Encrypt local backup" box gives you <em>more</em> data to recover later, not less. Here's what it adds, what the encryption is doing under the hood, and the one real catch.</p>
   </header>
 
   <article class="post-body">
@@ -85,18 +85,27 @@
 
     <p>It's the opposite. Encrypted iPhone backups contain <em>more</em> data than unencrypted ones, on purpose. Apple treats the encryption password as a signal that you're serious about controlling your data, and rewards that signal by including sensitive categories it otherwise withholds.</p>
 
+    <h2>What "Encrypt local backup" means</h2>
+
+    <p>"Encrypt local backup" is a checkbox in Finder on a Mac, and in the Apple Devices app or iTunes on Windows. "Local" means the backup your computer makes, as opposed to one in iCloud. Tick it and you choose a password. From then on, every backup of that iPhone is locked with that password, and nothing can read it without the password.</p>
+
+    <p>So if Finder, Apple Devices or iTunes asks whether you want this iPhone's backups encrypted, the short answer is yes, as long as you'll keep the password somewhere safe.</p>
+
     <h2>What you get only when encrypted</h2>
 
-    <p>The list of data that appears in encrypted backups and is <em>absent</em> from unencrypted ones:</p>
+    <p>Apple lists what an encrypted backup can include that an unencrypted one doesn't:</p>
 
     <ul>
-      <li><strong>Saved passwords.</strong> Every Wi-Fi password, every website login saved to iCloud Keychain. Without encryption, Apple strips these out of the backup entirely.</li>
-      <li><strong>Safari history and autofill.</strong> Browsing history, saved form data, credit-card autofill entries. Unencrypted backups have none of this. (Here's <a href="/use-cases/export-safari-history-from-iphone-backup">how to see Safari history from a backup</a>.)</li>
-      <li><strong>Home Wi-Fi settings.</strong> Every network your phone has ever joined, including passwords.</li>
-      <li><strong>Call history details.</strong> Encrypted backups preserve more of the metadata around calls — things like FaceTime session IDs that unencrypted ones drop.</li>
+      <li><strong>Saved passwords.</strong> The passwords your iPhone keeps in its keychain, such as logins for websites and apps.</li>
+      <li><strong>Wi-Fi settings.</strong> The networks your iPhone knows, with their passwords.</li>
+      <li><strong>Website history.</strong> Your Safari history. (Here's <a href="/use-cases/export-safari-history-from-iphone-backup">how to see Safari history from a backup</a>.)</li>
+      <li><strong>Health data.</strong> What the Health app keeps, such as steps, workouts and heart rate.</li>
+      <li><strong>Call history.</strong> Your recent calls and FaceTime calls.</li>
     </ul>
 
-    <p>If you've ever set up a new iPhone and had to re-enter every Wi-Fi password at every friend's house, that's why: your last backup was unencrypted, so Wi-Fi credentials were missing from it.</p>
+    <p>Even encrypted, a backup leaves out Face ID, Touch ID and your passcode. The list comes from Apple's page <a href="https://support.apple.com/en-us/108353">About encrypted backups</a>.</p>
+
+    <p>If you've ever restored a new iPhone from a computer backup and had to type every Wi-Fi password again, that's the likely reason: the backup wasn't encrypted, so the Wi-Fi passwords weren't in it.</p>
 
     <p>The extra data matters for security checks too. Amnesty International's free spyware checker, MVT, recommends an encrypted backup because there's more in it to check. Here's <a href="/use-cases/check-iphone-for-spyware">how to check an iPhone for known spyware</a> with one.</p>
 
@@ -105,14 +114,13 @@
     <p>When you tick "Encrypt local backup" and set a password, iOS does the following (simplified; the real scheme has more moving parts):</p>
 
     <ol>
-      <li>Derives a key from your password using PBKDF2 — a key-stretching algorithm that takes your password and hashes it a couple million times to make brute-force attacks slow. On recent iOS versions this is PBKDF2-SHA256 with 10,000,000 iterations.</li>
-      <li>Generates a random per-file key for every file in the backup.</li>
-      <li>Wraps each per-file key with the password-derived key, using AES key-wrap.</li>
-      <li>Writes the wrapped keys into <code>Manifest.plist</code> alongside the metadata.</li>
-      <li>Encrypts the file contents with the per-file keys using AES.</li>
+      <li>Gives every file in the backup its own random key and encrypts the file with it, using AES-256.</li>
+      <li>Locks each file's key with one of a handful of "class keys" (AES key wrap) and stores it in that file's entry in <code>Manifest.db</code>, the backup's index, which is encrypted too.</li>
+      <li>Derives a key from your password with PBKDF2, a key-stretching algorithm that hashes it over and over so that every guess is slow. Since iOS 10.2 that's 10,000,000 rounds of PBKDF2-SHA256, then 10,000 of PBKDF2-SHA1.</li>
+      <li>Locks the class keys with that password key and writes them into <code>Manifest.plist</code>.</li>
     </ol>
 
-    <p>The important property: <em>the password never leaves your computer</em>. Neither the phone nor Apple nor OpenExtract stores it anywhere. The password is only used to derive keys at the moment you open the backup.</p>
+    <p>The important property: <em>the password itself isn't in the backup</em>. Apple doesn't keep a copy, and OpenExtract doesn't save it. It's only used to work out the keys at the moment you open the backup.</p>
 
     <h2>The password protects the data, not the tool</h2>
 
@@ -126,14 +134,16 @@
 
     <ul>
       <li><strong>On a Mac</strong> (macOS Catalina or later): Open Finder, click your iPhone in the sidebar, tick "Encrypt local backup," set a password, click "Back Up Now."</li>
-      <li><strong>On Windows</strong>: Open iTunes (or the Apple Devices app on Windows 11), select your iPhone, tick "Encrypt local backup," set a password, click "Back Up Now."</li>
+      <li><strong>On Windows</strong>: Open the Apple Devices app (or iTunes, if your PC doesn't have Apple Devices), select your iPhone, tick "Encrypt local backup," set a password, click "Back Up Now."</li>
     </ul>
 
-    <p>Once you've turned encryption on, <em>every future backup</em> from that computer is encrypted with the same password until you turn it off. You don't have to do it again.</p>
+    <p>Once you've turned encryption on, <em>every future backup</em> of that iPhone is encrypted with the same password until you turn it off. You don't have to do it again.</p>
 
-    <h2>The one real tradeoff</h2>
+    <h2>The one real catch: the password</h2>
 
-    <p>There is no recovery. If you forget the password, Apple has no way to reset it, and neither does any third-party tool. We're not able to help you either. (We mean this literally — there is no clever workaround we're holding back. There's no backdoor.)</p>
+    <p>Without the password, an encrypted backup can't be opened. Apple can't recover it, and neither can any third-party tool. We can't help you either. (We mean this literally — there is no clever workaround we're holding back. There's no backdoor.)</p>
+
+    <p>If you forget it, you can start over. On the iPhone, Settings &gt; General &gt; Transfer or Reset iPhone &gt; Reset &gt; Reset All Settings removes the backup password. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. Then make a new encrypted backup with a new password. The old backups stay locked.</p>
 
     <p>So: pick a password you will genuinely remember, or write it somewhere permanent. A physical password manager, a notebook in a safe, a key in a sealed envelope. This is the kind of password you'll need in ten years, not next Tuesday.</p>
 
@@ -218,7 +228,7 @@
       <div class="footer__col-head">Project</div>
       <ul class="footer__list">
         <li><a href="/about">About</a></li>
-        <li><a href="/support">Pay it forward</a></li>
+        <li><a href="/support">Pay what it's worth</a></li>
         <li><a href="/what-people-say">What people say</a></li>
         <li><a href="/blog">Blog</a></li>
         <li><a href="/privacy">Privacy</a></li>

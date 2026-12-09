@@ -261,6 +261,27 @@ class TestOneCalendar(IcsCase):
                                  {"error": "That calendar isn't in this backup."}, unknown)
         self.assertFalse(out.exists())
 
+    def test_only_the_events_the_screen_shows(self):
+        # The screen's Save (Charles, 2026-12-03): the events its agenda shows, laid out as the
+        # save of their calendars. Here the Home events and one Work event: no holidays file.
+        events = self.server.methods["list_calendar_events"]({"udid": self.udid})["events"]
+        home = [e["id"] for e in events if e["calendar_id"] == cb.CAL_HOME]
+        work = [e["id"] for e in events if e["calendar_id"] == cb.CAL_WORK][:1]
+        result = self.save(event_ids=home + [str(i) for i in work])
+        folder = self.out / "Test iPhone Calendar"
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Home.ics", "Work.ics"])
+        self.assertEqual(result["count"], len(home) + 1)
+        self.assertEqual(len(self.vevents(folder / "Work.ics")), 1)
+        # One calendar open: its file, only the events shown
+        out = self.tmp / "one"
+        result = self.save(out=out, calendar_id=cb.CAL_HOME, event_ids=home[:1])
+        self.assertEqual((Path(result["path"]).name, result["count"]), ("Home.ics", 1))
+        csv_result = self.save("csv", out=self.tmp / "csv", event_ids=work)
+        self.assertEqual(len(read_csv(Path(csv_result["path"]))) - 1, 1)
+        never = self.tmp / "never"
+        self.assertEqual(self.save(out=never, event_ids=[999999]), {"error": "None of these events are in the backup now."})
+        self.assertFalse(never.exists())
+
     def test_one_calendar_as_a_spreadsheet(self):
         result = self.save("csv", calendar_id=cb.CAL_WORK)
         self.assertEqual(Path(result["path"]).name, "Work.csv")

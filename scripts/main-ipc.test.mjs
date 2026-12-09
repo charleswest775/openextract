@@ -25,7 +25,7 @@ import {
 // make sure they're wired through preload.
 const EXPECTED_CHANNELS = [
   'add-session', 'app:get-version', 'app:relaunch', 'clipboard:writeText', 'dialog:saveFile',
-  'dialog:saveFolder', 'dialog:selectFolder', 'export:pdf', 'export:pdf-html', 'feedback:export-check-opt-out',
+  'dialog:saveFolder', 'dialog:selectFolder', 'export:pdf', 'export:pdf-html',
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
   'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
@@ -954,103 +954,59 @@ describe('app state', () => {
   });
 });
 
-describe('after an export: "Pay it forward" and the export check', () => {
-  test('the introduction on the first export, the export check once per run, the short ask on every other export', async () => {
+describe('after an export: the price step once a run, and no other card', () => {
+  test('the first save of a run brings "Did it get you what you came for?", with what was saved; later saves bring nothing', async () => {
     const userData = freshDir('main-userdata');
     const run1 = await loadMain({ userData });
+    assert.equal((await run1.invoke('support:status')).snoozed, false);
     assert.equal(await run1.invoke('increment-export-count', 'messages'), 1);
-    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'messages', true]]);
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'messages']]);
+    assert.equal((await run1.invoke('support:status')).snoozed, true, 'it came: not again this run');
     assert.equal(await run1.invoke('increment-export-count', 'calls'), 2);
-    assert.deepEqual(run1.env.senderSent.at(-1), ['export-check:show', 'calls', true]);
-    assert.equal(await run1.invoke('increment-export-count', 'notes'), 3);
-    assert.deepEqual(run1.env.senderSent.at(-1), ['share-prompt:show', 'notes', false]);
-    assert.equal(await run1.invoke('increment-export-count', 'photos'), 4);
-    assert.deepEqual(run1.env.senderSent.at(-1), ['share-prompt:show', 'photos', false]);
-    assert.equal(run1.readState().payIntroShown, true);
-    assert.equal(run1.readState().stats.totalExports, 4);
+    assert.equal(await run1.invoke('increment-export-count', 42), 3);
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'messages']], 'no pay card, no "Did that come out right?"');
+    assert.equal(run1.readState().stats.totalExports, 3);
 
-    // Next run: no introduction again; the export check comes first, then the short ask.
+    // Next run: after the first save again.
     const run2 = await loadMain({ userData });
-    assert.equal(await run2.invoke('increment-export-count', 42), 5);
-    assert.equal(await run2.invoke('increment-export-count', 'photos'), 6);
-    assert.deepEqual(run2.env.senderSent, [['export-check:show', undefined, true], ['share-prompt:show', 'photos', false]]);
+    assert.equal(await run2.invoke('increment-export-count', 42), 4);
+    assert.deepEqual(run2.env.senderSent, [['price-step:show', undefined]]);
   });
 
-  test('dismissing the ask (its × or Say thanks) quiets it until the app is opened again', async () => {
+  test('using the pay bar first (paying, Say thanks, tell me why) means no price step this run', async () => {
     const userData = freshDir('main-userdata');
     const run1 = await loadMain({ userData });
-    await run1.invoke('increment-export-count', 'messages');
     await run1.invoke('support:snooze');
-    await run1.invoke('increment-export-count', 'calls');
-    await run1.invoke('increment-export-count', 'notes');
-    // The export check still comes, but "Looks right" won't lead to the ask.
-    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'messages', true], ['export-check:show', 'calls', false]]);
+    assert.equal((await run1.invoke('support:status')).snoozed, true);
+    await run1.invoke('increment-export-count', 'messages');
+    assert.deepEqual(run1.env.senderSent, []);
 
     const run2 = await loadMain({ userData });
-    await run2.invoke('increment-export-count', 'calls');
+    assert.equal((await run2.invoke('support:status')).snoozed, false, 'the next run may ask again');
     await run2.invoke('increment-export-count', 'notes');
-    assert.deepEqual(run2.env.senderSent, [['export-check:show', 'calls', true], ['share-prompt:show', 'notes', false]]);
+    assert.deepEqual(run2.env.senderSent, [['price-step:show', 'notes']]);
   });
 
-  test('the Save window\'s price step is the run\'s one ask: no introduction or ask after exports in that run', async () => {
-    const userData = freshDir('main-userdata');
-    const run1 = await loadMain({ userData });
-    assert.equal((await run1.invoke('support:status')).snoozed, false, 'a fresh run: the step may ask');
-    // SaveDialog snoozes when it shows the step, before the save runs.
-    await run1.invoke('support:snooze');
-    assert.equal((await run1.invoke('support:status')).snoozed, true, 'later saves in this run skip the step');
-    await run1.invoke('increment-export-count', 'messages');
-    await run1.invoke('increment-export-count', 'calls');
-    await run1.invoke('increment-export-count', 'notes');
-    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false]], 'no introduction, and "Looks right" won\'t ask');
-    assert.equal(run1.readState().payIntroShown, false, 'the introduction is still owed to a run with no step');
-
-    // Next run: the step may ask again.
-    const run2 = await loadMain({ userData });
-    assert.equal((await run2.invoke('support:status')).snoozed, false);
-  });
-
-  test('"I\'ve paid" ends the ask for good; the export check stays', async () => {
+  test('"I\'ve paid" ends it for good', async () => {
     const userData = freshDir('main-userdata');
     const run1 = await loadMain({ userData });
     assert.deepEqual(await run1.invoke('support:status'), { paid: false, thanksSent: false, snoozed: false });
     await run1.invoke('support:paid');
     assert.deepEqual(await run1.invoke('support:status'), { paid: true, thanksSent: false, snoozed: false });
     await run1.invoke('increment-export-count', 'messages');
-    await run1.invoke('increment-export-count', 'calls');
-    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false]]);
+    assert.deepEqual(run1.env.senderSent, []);
     assert.equal(run1.readState().paidItForward, true);
 
     const run2 = await loadMain({ userData });
     for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'photos');
-    assert.deepEqual(run2.env.senderSent, [['export-check:show', 'photos', false]]);
-  });
-
-  test('people who saw the older Say thanks card, or already sent thanks, get the introduction once', async () => {
-    const userData = freshDir('main-userdata');
-    const run1 = await loadMain({ userData, state: { thanksCardShown: true, thanksFollowUpShown: true, thanksSent: true, stats: { totalExports: 12 } } });
-    assert.deepEqual(await run1.invoke('support:status'), { paid: false, thanksSent: true, snoozed: false });
-    await run1.invoke('increment-export-count', 'calls');
-    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'calls', true]]);
-
-    const run2 = await loadMain({ userData });
-    await run2.invoke('increment-export-count', 'calls');
-    assert.deepEqual(run2.env.senderSent, [['export-check:show', 'calls', true]]);
-  });
-
-  test('"Don\'t ask again" stops the export check, in this run and the next; the ask goes on', async () => {
-    const userData = freshDir('main-userdata');
-    const run1 = await loadMain({ userData, state: { payIntroShown: true } });
-    await run1.invoke('feedback:export-check-opt-out');
-    await run1.invoke('increment-export-count', 'messages');
-    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'messages', false]]);
-    assert.equal(run1.readState().exportCheckOptOut, true);
-
-    const run2 = await loadMain({ userData });
-    await run2.invoke('support:paid');
-    for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'messages');
     assert.deepEqual(run2.env.senderSent, []);
-    assert.equal(run2.readState().stats.totalExports, 4);
+  });
+
+  test('a thank-you already sent from this computer is known, from older versions too', async () => {
+    const run1 = await loadMain({ state: { thanksCardShown: true, thanksSent: true, payIntroShown: true, exportCheckOptOut: true, stats: { totalExports: 12 } } });
+    assert.deepEqual(await run1.invoke('support:status'), { paid: false, thanksSent: true, snoozed: false });
+    assert.equal(await run1.invoke('increment-export-count', 'calls'), 13);
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'calls']]);
   });
 });
 
@@ -1068,7 +1024,7 @@ describe('"Using it for paid work?" after saves from many iPhones', () => {
       : { status: 'ready', info: { udid: params.udid.replace('folder-', '') } });
   };
 
-  test('the 6th different iPhone brings it once, in place of the other cards; only hashes are kept', async () => {
+  test('the 6th different iPhone brings it once, in place of anything else on that save; only hashes are kept', async () => {
     const userData = freshDir('main-userdata');
     const m = await loadMain({ userData });
     engineAnswersWith(m);
@@ -1078,7 +1034,7 @@ describe('"Using it for paid work?" after saves from many iPhones', () => {
     assert.deepEqual(m.env.senderSent.at(-1), ['business-card:show', 6]);
     await saveFrom(m, 'P7');
     assert.equal(m.env.senderSent.filter(s => s[0] === 'business-card:show').length, 1);
-    assert.equal(m.env.senderSent.at(-1)[0], 'share-prompt:show');
+    assert.deepEqual(m.env.senderSent.at(-1), ['business-card:show', 6], 'nothing else after a save');
 
     const state = m.readState();
     assert.equal(state.businessAskShown, true);

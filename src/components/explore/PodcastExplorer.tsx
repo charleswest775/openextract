@@ -4,7 +4,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { FORMATS, SaveButton } from '../shared/SaveDialog';
+import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import Highlight from '../shared/Highlight';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, savePodcasts } from '../../lib/saveData';
@@ -55,7 +55,9 @@ export default function PodcastExplorer({ udid, query }: Props) {
   const [lists, setLists] = useState<Record<string, EpisodeList>>({});
   const asked = useRef<Set<string>>(new Set());
   const [limit, setLimit] = useState(PAGE);
-  const [choosing, setChoosing] = useState(false);
+  // Which Save's dialog is open: the shows and episodes shown, or every one
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const { busy, run } = useSaveAction('podcasts');
 
   useEffect(() => {
@@ -146,10 +148,19 @@ export default function PodcastExplorer({ udid, query }: Props) {
     return list.episodes.filter(e => matches(query, ...episodeMatchFields(e)));
   }, [list, show, query]);
 
+  // Save saves what the screen shows: the shows in the list (a search) and the episodes open
+  // beside them (the listening history, or one show's). Save all every show and episode
+  // (SaveButtons). The episode list never holds every episode of every show, so Save all is
+  // always there.
   function save(format: PodcastSaveFormat) {
-    setChoosing(false);
-    run(() => savePodcasts(udid, format));
+    const scope = choosing ?? 'shown';
+    setChoosing(null);
+    setSavingScope(scope);
+    run(() => savePodcasts(udid, format, scope === 'shown'
+      ? { podcastIds: visible.map(p => p.id), episodeIds: episodes.map(e => e.id) }
+      : undefined));
   }
+  const toSave = choosing === 'shown' ? visible : podcasts;
 
   function chooseView(v: EpisodeView) {
     if (show) setViews(prev => ({ ...prev, [show.id]: v }));
@@ -162,7 +173,9 @@ export default function PodcastExplorer({ udid, query }: Props) {
         count={podcasts.length > 0
           ? (query ? `${shownCount} of ${plural(podcasts.length, 'podcast')}` : plural(podcasts.length, 'podcast'))
           : undefined}
-        actions={<SaveButton onClick={() => setChoosing(true)} busy={busy} disabled={podcasts.length === 0} label="Save" />}
+        actions={podcasts.length > 0
+          ? <SaveButtons onSave={setChoosing} narrowed busy={busy} busyScope={savingScope} disabled={visible.length === 0} />
+          : <SaveButtons onSave={setChoosing} narrowed={false} disabled />}
       />
       {loading && (
         <div className="flex justify-center py-12 text-accent">
@@ -267,10 +280,12 @@ export default function PodcastExplorer({ udid, query }: Props) {
       )}
       {choosing && (
         <SaveDialog
-          title="Save your podcasts"
-          formats={podcasts.some(p => p.followed && p.feed_url) ? [FORMATS.opml, FORMATS.csv] : [FORMATS.csv]}
+          title={choosing === 'shown'
+            ? `Save ${plural(visible.length, 'show')} and ${plural(episodes.length, 'episode')}`
+            : `Save all ${plural(podcasts.length, 'podcast')}`}
+          formats={toSave.some(p => p.followed && p.feed_url) ? [FORMATS.opml, FORMATS.csv] : [FORMATS.csv]}
           onSave={save}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </div>

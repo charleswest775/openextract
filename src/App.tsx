@@ -9,10 +9,9 @@ import type { RecentSession } from './lib/appState';
 import { backupMissingMessage, noBackupsMessage } from './lib/foundBackups';
 import FullDiskAccessDialog, { FULL_DISK_ACCESS_PREFIX } from './components/shared/FullDiskAccessDialog';
 import UpdateNotice from './components/shared/UpdateNotice';
-import PayItForwardPrompt from './components/shared/PayItForwardPrompt';
+import PayBar from './components/shared/PayBar';
 import PriceStepHost from './components/shared/PriceStepHost';
 import BusinessUsePrompt from './components/shared/BusinessUsePrompt';
-import ExportCheckPrompt from './components/shared/ExportCheckPrompt';
 import FixedReportNotice from './components/shared/FixedReportNotice';
 import CrashNotice, { CrashCatcher } from './components/shared/CrashNotice';
 import { FeedbackProvider, ReportProblemButton } from './components/shared/Feedback';
@@ -229,11 +228,12 @@ export default function App() {
         />
       )}
 
-      {/* Bottom-right notices, stacked so they never overlap */}
-      <div className="fixed right-6 bottom-6 z-40 flex flex-col items-end gap-3">
-        <PayItForwardPrompt />
+      {/* "Pay what it's worth", on the screen all the time; the backup flow's story speaks for it there */}
+      {screen !== 'create-backup' && <PayBar />}
+
+      {/* Bottom-right notices, stacked so they never overlap, above the pay bar */}
+      <div className="fixed right-6 z-40 flex flex-col items-end gap-3" style={{ bottom: 'calc(var(--pay-bar-h, 0px) + 1.5rem)' }}>
         <BusinessUsePrompt />
-        <ExportCheckPrompt />
         <FixedReportNotice />
         <CrashNotice />
         <UpdateNotice />
@@ -249,8 +249,9 @@ export default function App() {
       {openError && screen === 'home' && !openError.startsWith(FULL_DISK_ACCESS_PREFIX) && (
         <div
           role="alert"
-          className="fixed left-1/2 -translate-x-1/2 bottom-6 z-40 max-w-md w-[90%] px-4 py-3 rounded-xl flex items-start gap-3 text-sm"
+          className="fixed left-1/2 -translate-x-1/2 z-40 max-w-md w-[90%] px-4 py-3 rounded-xl flex items-start gap-3 text-sm"
           style={{
+            bottom: 'calc(var(--pay-bar-h, 0px) + 1.5rem)',
             background: 'var(--bg-surface)',
             border: '1px solid var(--border-strong)',
             color: 'var(--text-primary)',

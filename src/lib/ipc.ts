@@ -2,7 +2,6 @@
  * IPC client for communicating with the Python sidecar via Electron.
  * In dev mode without Electron, falls back to mock data.
  */
-import { askPriceFirst } from './payItForward';
 
 const isElectron = typeof window !== 'undefined' && window.openextract;
 
@@ -104,11 +103,9 @@ export async function syncedFolder(folder: string): Promise<string | null> {
 }
 
 /**
- * The folder for a save out of a backup: on the first save of a run, "What's this worth to
- * you?" comes first (askPriceFirst), then the folder picker. null when the person backs out of
- * either, which every caller already treats like closing the picker.
+ * The folder for a save out of a backup: the folder picker. null when the person closes it.
+ * ("Did it get you what you came for?" comes after the first save of a run, not before.)
  */
 export async function exportFolder(): Promise<string | null> {
-  if (!(await askPriceFirst())) return null;
   return saveFolder();
 }

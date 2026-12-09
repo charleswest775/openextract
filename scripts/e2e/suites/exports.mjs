@@ -69,26 +69,15 @@ export default {
       const r = await app.openBackup(b.dir, b.password);
       if (!check('backup opens', r.opened, r)) return;
       const tiles = await app.homeTiles();
-      let shareSeen = null;
-      let thanksOpened = null;
-      let exportCheckSeen = 0;
+      // No card comes after a save (paying is in the pay bar all the time, and "Did that come out
+      // right?" is gone): any card in the bottom-right stack after a save is counted here. The
+      // "Saved…" notices (the aria-live strip at the bottom) aren't cards.
+      const cardsAfterSaves = [];
       const prompts = async () => {
-        const t = await app.text();
-        // The "Pay it forward" card after an export: its buttons, in order (it shouldn't come in this
-        // run: the price step on the first save is the run's ask). Say thanks opens the thank-you
-        // note (and, like the ×, quiets the ask for the rest of the run); Escape closes it.
-        const card = await app.eval(() => {
-          const pay = [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Pay $5');
-          const box = pay?.closest('[role=status]');
-          return box ? [...box.querySelectorAll('.hearth-ghost-btn, .hearth-primary-btn')].map(b => b.textContent.trim()) : null;
-        });
-        if (card && !shareSeen) {
-          shareSeen = card;
-          await app.eval(() => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Say thanks')?.click());
-          thanksOpened = await app.waitFor(() => document.getElementById('feedback-title')?.textContent, null, 5_000);
-          await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-        }
-        if (/Did that come out right/i.test(t)) exportCheckSeen++;
+        const cards = await app.eval(() => [...document.querySelectorAll('.fixed [role=status]')]
+          .filter(c => !c.closest('[aria-live]'))
+          .map(c => c.textContent.trim().slice(0, 60)));
+        cardsAfterSaves.push(...cards.filter(c => !/update|fixed|closed unexpectedly/i.test(c)));
         await app.eval(() => [...document.querySelectorAll('button')].filter(b => /^(Not now|Close|Dismiss|No thanks|×)$/.test(b.textContent.trim()) && b.closest('.fixed')).forEach(b => b.click()));
       };
 
@@ -268,26 +257,23 @@ export default {
         await prompts();
       }
 
-      // "What's this worth to you?" asks once a run, on the first save, and then no card after exports.
-      check('the price step asked once, on the first save: Pay $25 and save, then Save without paying',
-        app.priceSteps?.length === 1 && app.priceSteps[0].join() === 'Pay $25 and save,Save without paying', app.priceSteps);
-      check('no "Pay it forward" card after exports in a run where the price step asked', shareSeen === null && thanksOpened === null, shareSeen);
+      // "Did it get you what you came for?" asks once a run, after the first save, and no card comes after saves.
+      check('the price step asked once, after the first save: Yes, it did / Not really, then Pay $25 / Not now',
+        app.priceSteps?.length === 1 && app.priceSteps[0].join() === 'Yes, it did,Not really,Pay $25,Not now', app.priceSteps);
+      check('no card after saves: no "Pay what it\'s worth" card, no "Did that come out right?"', cardsAfterSaves.length === 0, cardsAfterSaves);
       {
-        // The card itself still opens from the header's Pay it forward button, and Say thanks on it
-        // opens the thank-you note.
-        await app.eval(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Pay it forward' && !b.closest('[role=status]'))?.click());
-        const headerCard = await app.waitFor(() => {
-          const pay = [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Pay $5');
-          const box = pay?.closest('[role=status]');
-          return box ? [...box.querySelectorAll('.hearth-ghost-btn, .hearth-primary-btn')].map(b => b.textContent.trim()) : null;
-        }, null, 5_000);
-        await app.eval(() => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Say thanks')?.click());
+        // The pay bar is on the screen the whole time, and Say thanks on it opens the thank-you note.
+        const payBar = await app.eval(() => {
+          const el = document.querySelector('[data-pay-bar]');
+          return el ? { stage: el.dataset.payBar, buttons: [...el.querySelectorAll('button')].map(b => b.textContent.trim()) } : null;
+        });
+        await app.eval(() => [...document.querySelectorAll('[data-pay-bar] button')].find(b => b.textContent.trim() === 'Say thanks')?.click());
         const thanks = await app.waitFor(() => document.getElementById('feedback-title')?.textContent, null, 5_000);
         await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-        check('the header\'s Pay it forward card has Say thanks and Pay $5, and Say thanks opens the thank-you note',
-          headerCard?.join() === 'Say thanks,Pay $5' && thanks === 'Say thanks to Charles', { headerCard, thanks });
+        check('the pay bar is there after saving, with tell me why / Already paid? / Say thanks / Pay what it\'s worth, and Say thanks opens the thank-you note',
+          payBar?.stage === 'ask' && payBar.buttons.join() === "tell me why,Already paid?,Say thanks,Pay what it's worth" && thanks === 'Say thanks to Charles',
+          { payBar, thanks });
       }
-      check('"Did this export come out right?" showed at most once', exportCheckSeen <= 1, exportCheckSeen);
 
       // ── One conversation, every format, and saving twice keeps both files ──
       await app.open('Messages', /\d+ conversations/);
@@ -381,8 +367,8 @@ export default {
         { name: 'Notes', ready: /\d+ notes?/, button: 'Save note', formats: ['pdf', 'html', 'txt'] },
         { name: 'Address book', ready: /\d+ cards?/, button: 'Save contacts', formats: ['vcf', 'csv'] },
         { name: 'Calls', ready: /\d+ calls?/, button: 'Save', formats: RECORD },
-        { name: 'Voicemail', ready: /\d+ voicemails?/, button: 'Save all', formats: [null] },
-        { name: 'Web history', ready: /Most Visited Sites|Browsing Activity/, button: 'Save all', formats: RECORD },
+        { name: 'Voicemail', ready: /\d+ voicemails?/, button: 'Save', formats: [null] },
+        { name: 'Web history', ready: /Most Visited Sites|Browsing Activity/, button: 'Save', formats: RECORD },
         { name: 'Timeline', ready: /[\d,]+ events/, button: 'Save', formats: RECORD },
         // Only on a backup with a Podcasts library
         ...(podcasts.length ? [{ name: 'Podcasts', ready: /\d+ podcasts?/, button: 'Save', formats: ['opml', 'csv'] }] : []),
@@ -390,11 +376,12 @@ export default {
         ...(memos.length ? [{ name: 'Voice Memos', ready: /\d+ recordings?/, button: 'Save', formats: withAudio.length ? ['recordings', 'csv'] : ['csv'] }] : []),
         ...(events.length ? [{ name: 'Calendar', ready: /\d+ events?/, button: 'Save', formats: ['ics', 'csv'] }] : []),
       ];
-      const clickSave = label => app.eval(label => {
+      // Waits for the button: a screen's Save can turn up or be enabled after its ready text
+      const clickSave = async label => !!(await app.waitFor(label => {
         const el = [...document.querySelectorAll('button')].filter(b => !b.closest('.titlebar') && !b.disabled).find(b => b.textContent.trim() === label);
         el?.click();
         return !!el;
-      }, label);
+      }, label, 10_000));
       for (const s of screens) {
         if (s.formats[0] !== null) {
           // The dialog lists exactly these, in this order
@@ -426,6 +413,26 @@ export default {
         }
       }
 
+      // Voice Memos: Save on Recently Deleted saves only those, in their folder (in-app report
+      // OE-245: it saved every recording); Save all every one.
+      const gone = withAudio.filter(m => m.is_deleted);
+      if (gone.length) {
+        await app.open('Voice Memos', /\d+ recordings?/);
+        await app.click('Recently Deleted');
+        await app.waitForText(/deleted on the iPhone that are still in this backup/, 5_000);
+        const dir = path.join(root, 'voice-memos-recently-deleted');
+        const res = await run(dir, () => clickSave('Save'), 'recordings');
+        const audio = res.files.filter(f => /\.(m4a|qta|qt)$/i.test(f));
+        ok('Voice Memos: Save on Recently Deleted saves only those', res, {
+          pass: audio.length === gone.length && audio.every(f => f.includes('Recently Deleted/')), detail: { audio },
+        });
+        await prompts();
+        const all = await run(path.join(root, 'voice-memos-save-all'), () => clickSave('Save all'), 'recordings');
+        const every = all.files.filter(f => /\.(m4a|qta|qt)$/i.test(f));
+        ok('Voice Memos: Save all saves every recording', all, { pass: every.length === withAudio.length, detail: { every: every.length, want: withAudio.length } });
+        await prompts();
+      }
+
       // People: a person's whole history, in the four core formats (PDF first).
       for (const format of RECORD) {
         await app.open('People', /Most in touch first/);
@@ -438,16 +445,16 @@ export default {
         await prompts();
       }
 
-      // Photos: Save all copies the originals.
+      // Photos: Save on All Photos copies the originals.
       await app.open('Photos', /in this backup/);
       {
         const dir = path.join(root, 'photos-save-all');
-        const res = await run(dir, 'Save all', 'only', { timeoutMs: 600_000 });
+        const res = await run(dir, 'Save', 'only', { timeoutMs: 600_000 });
         const media = res.files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f));
-        ok('Photos: Save all', res, { pass: media.length === key.photos.length, detail: { media: media.length } });
+        ok('Photos: Save on All Photos', res, { pass: media.length === key.photos.length, detail: { media: media.length } });
         await prompts();
         // Only the changed one is saved again, beside it; the rest are there already
-        await keeps("Photos: saving again keeps what's in the folder and copies only what's missing", res, [media[0]], 'Save all', 'only', 1, { timeoutMs: 600_000 });
+        await keeps("Photos: saving again keeps what's in the folder and copies only what's missing", res, [media[0]], 'Save', 'only', 1, { timeoutMs: 600_000 });
       }
       // Photos: only the ones picked (OE-193, OE-195). Select, click the first, Shift-click the third.
       {

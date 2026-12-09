@@ -169,6 +169,32 @@ class TestRecordingsFolder(SaveCase):
         result = self.save(out=blocker)
         self.assertTrue(result["error"].startswith("Voice memos couldn't be saved there: "), result)
 
+    def test_a_backup_whose_drive_went_away_says_so(self):
+        # In-app report OE-245: saved once, then the backup's drive went away (unplugged,
+        # or back under another name after the computer slept). The second save said
+        # "There are no voice memos in this backup to save."
+        self.assertEqual(self.save()["status"], "success")
+        drive = self.tmp / "backup"
+        try:
+            drive.rename(self.tmp / "backup 1")
+        except PermissionError:
+            # Windows won't rename a folder while the engine has a file in it open. There an
+            # unplugged drive takes its letter with it, so the backup's folder reads as missing.
+            gone = self.server.backup_manager.get_open_backup(self.udid).backup_dir
+            isdir = os.path.isdir
+            patcher = mock.patch("os.path.isdir", lambda p: os.fspath(p) != gone and isdir(p))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        else:
+            self.addCleanup(lambda: (self.tmp / "backup 1").rename(drive))
+        out = self.tmp / "second"
+        response = self.server.handle_request({"id": 2, "method": "export_voice_memos", "params": {
+            "udid": self.udid, "output_dir": str(out), "format": "recordings"}})
+        message = response["error"]["message"]
+        self.assertTrue(message.startswith("OpenExtract can't reach this backup now."), message)
+        self.assertNotIn(NOTHING_TO_SAVE, message)
+        self.assertFalse(out.exists())
+
     def test_unsupported_format(self):
         out = self.tmp / "never"
         self.assertEqual(self.save("mp3", out=out), {"error": "Unsupported format: mp3"})
@@ -185,7 +211,8 @@ class TestChosenRecordings(SaveCase):
             audio = out / f"{self.stamp(vb.SITE_WALK)} Site walk.m4a"
             self.assertEqual(result, {"status": "success", "count": 1, "path": str(audio),
                                       "files": [str(audio), str(out / f"{self.stamp(vb.SITE_WALK)} Site walk.txt")],
-                                      "not_in_backup": 0, "failed": 0})
+                                      "not_in_backup": 0, "missing_from_folder": 0, "unreadable": 0, "failed": 0,
+                                      "recently_deleted": 0})
             self.assertEqual(audio.read_bytes(), self.scenario.audio[vb.SITE_WALK])
             self.assertEqual(_files(out), sorted(Path(f).name for f in result["files"]))  # no folder, no CSV
         again = self.save(out=out, memo_ids=[vb.SITE_WALK])
@@ -206,6 +233,26 @@ class TestChosenRecordings(SaveCase):
                          {"error": "This recording was kept in iCloud only, so it isn't in the backup.",
                           "empty_reason": "in_icloud_only"})
         self.assertFalse(out.exists())
+
+    def test_what_the_screen_shows_in_the_folder(self):
+        # The screen's Save of what it shows (in-app report OE-245): Recently Deleted alone
+        # makes the "Voice Memos" folder with only those, apart as always, and their spreadsheet.
+        result = self.save(memo_ids=[vb.DELETED], in_folder=True)
+        folder = self.out / "Voice Memos"
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(Path(result["path"]), folder)
+        self.assertEqual(_files(folder), [f"Recently Deleted/{self.stamp(vb.DELETED)} Old draft.m4a", "Voice Memos.csv"])
+        rows = read_csv(folder / "Voice Memos.csv")
+        self.assertEqual([r[0] for r in rows[1:]], ["Old draft"])
+        # All Recordings without Recently Deleted: no deleted one, no Recently Deleted folder.
+        kept = [i for i, m in self.scenario.memos.items() if not m["is_deleted"]]
+        out = self.tmp / "kept"
+        out.mkdir()
+        result = self.save(out=out, memo_ids=kept, in_folder=True)
+        names = _files(out / "Voice Memos")
+        self.assertFalse(any(n.startswith("Recently Deleted/") for n in names), names)
+        self.assertEqual(len(read_csv(out / "Voice Memos" / "Voice Memos.csv")) - 1, len(kept))
+        self.assertEqual(result["count"], len(set(kept) & self.scenario.available))
 
     def test_ids_that_are_not_recordings(self):
         out = self.tmp / "never"
@@ -255,21 +302,39 @@ class TestNothingToSave(unittest.TestCase):
         ext = VoiceMemoExtractor()
         for listed, reason in (({"voice_memos": [], "empty_reason": "not_in_backup"}, "not_in_backup"),
                                ({"voice_memos": [], "empty_reason": "no_records"}, "no_records")):
-            with mock.patch.object(ext, "list_voice_memos", return_value=listed):
+            with _listed(ext, listed):
                 for fmt in ("recordings", "csv"):
                     self.assertEqual(ext.export_voice_memos(None, str(out), fmt),
                                      {"error": NOTHING_TO_SAVE, "empty_reason": reason})
         unreadable = {"voice_memos": [], "error": "Voice Memos are in this backup but could not be read."}
-        with mock.patch.object(ext, "list_voice_memos", return_value=unreadable):
+        with _listed(ext, unreadable):
             self.assertEqual(ext.export_voice_memos(None, str(out), "csv"), {"error": unreadable["error"]})
         # Recordings only in iCloud: no audio files to save, but a spreadsheet of them.
         icloud = {"voice_memos": [_memo(1, audio=False, reason="in_icloud_only")], "folders": []}
-        with mock.patch.object(ext, "list_voice_memos", return_value=icloud):
+        with _listed(ext, icloud):
             result = ext.export_voice_memos(None, str(out), "recordings")
             self.assertEqual(result["empty_reason"], "not_in_backup")
             self.assertIn("Save them as a spreadsheet", result["error"])
             self.assertFalse(out.exists())
             self.assertEqual(ext.export_voice_memos(None, str(out), "csv")["count"], 1)
+
+
+class _Reading:
+    """Stands in for the library's reading of the recordings (VoiceMemoExtractor.audio): the list, no audio."""
+
+    def __init__(self, listed):
+        self.result = listed
+
+    def fetch(self, value):
+        return None, "not_in_backup"
+
+    def transcript(self, value, path=None):
+        return None
+
+
+def _listed(ext, listed):
+    """The adapter's saves reading ``listed`` as the library's list."""
+    return mock.patch.object(ext, "_reading", return_value=_Reading(listed))
 
 
 def _memo(memo_id, *, title="Memo", date="2024-07-06T00:48:12+00:00", seconds=3725.4, audio=True, reason=None,
@@ -294,7 +359,7 @@ class TestCsvCells(unittest.TestCase):
         memos = [_memo(1, title="-1 degrees", favorite=True, watch=True),
                  _memo(2, title="@here", seconds=None, audio=False, reason="not_in_backup", deleted=True),
                  _memo(3, title="+plan", seconds=59.6, favorite=False, watch=False)]
-        with mock.patch.object(ext, "list_voice_memos", return_value={"voice_memos": memos, "folders": []}):
+        with _listed(ext, {"voice_memos": memos, "folders": []}):
             result = ext.export_voice_memos(None, tmp.name, "csv")
         with open(result["path"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
@@ -320,7 +385,7 @@ class TestComputersTimeZone(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         ext = VoiceMemoExtractor()
         self.assertIsNone(ext.local_tz)
-        with mock.patch.object(ext, "list_voice_memos", return_value={"voice_memos": [_memo(1)], "folders": []}):
+        with _listed(ext, {"voice_memos": [_memo(1)], "folders": []}):
             result = ext.export_voice_memos(None, tmp.name, "csv")
         with open(result["path"], newline="", encoding="utf-8-sig") as f:
             self.assertEqual(list(csv.reader(f))[1][1], "2024-07-05T17:48:12-07:00")

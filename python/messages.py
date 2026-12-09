@@ -413,26 +413,14 @@ class MessageExtractor:
     # ── openextract-only: where one message sits in its conversation ─────────
 
     def get_message_offset(self, backup, chat_id: int, message_id: int) -> dict:
-        """How many of a conversation's messages are newer than this one.
+        """How many of a conversation's messages come before this one: ``{"offset", "found"}``.
 
-        get_messages pages from the newest message down (by message id), so
-        this is the offset of the page that starts at the message. The UI uses
-        it to open a long conversation at a message a search found.
+        get_messages pages from the newest message down, by date (the library
+        keeps the order, so this counts in it too), so this is the offset of
+        the page that starts at the message. The UI uses it to open a long
+        conversation at a message a search found.
         """
-        db_path = self._inner._get_sms_db(backup)
-        if not db_path:
-            return {"error": "sms.db not found"}
-
-        conn = self._inner._get_conn(db_path, backup)
-        newer = conn.execute(
-            "SELECT COUNT(DISTINCT message_id) FROM chat_message_join WHERE chat_id = ? AND message_id > ?",
-            (chat_id, message_id),
-        ).fetchone()[0]
-        found = conn.execute(
-            "SELECT 1 FROM chat_message_join WHERE chat_id = ? AND message_id = ? LIMIT 1",
-            (chat_id, message_id),
-        ).fetchone() is not None
-        return {"offset": newer, "found": found}
+        return self._inner.get_message_offset(backup, chat_id, message_id)
 
     # ── openextract-only: what a page's attachments are ──────────────────────
 
@@ -607,8 +595,11 @@ class MessageExtractor:
         return file_path
 
     @staticmethod
-    def _backup_places(sms_filename: str) -> list:
-        """(path, domain) of each place the backup may keep an attachment's file."""
+    def _backup_places(sms_filename: str, backup=None) -> list:
+        """(path, domain) of each place the backup may keep an attachment's file.
+
+        ``backup`` isn't needed here; WhatsApp's media (whatsapp.py) asks it which domain a file is in.
+        """
         relative_path = _relative_attachment_path(sms_filename)
         return [(relative_path, domain) for domain in _ATTACHMENT_DOMAINS] if relative_path else []
 
@@ -626,7 +617,7 @@ class MessageExtractor:
             src = self._attachment_file_path(backup, filename)
             again = getattr(backup, "get_file_again", None)
             if not src and listed and callable(again):
-                src = next(filter(None, (again(*place) for place in self._backup_places(filename))), None)
+                src = next(filter(None, (again(*place) for place in self._backup_places(filename, backup))), None)
         except SaveStopped:
             raise
         except Exception as e:  # a damaged entry must cost one file, not the save

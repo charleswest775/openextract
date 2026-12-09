@@ -23,7 +23,7 @@ for _path in (HERE, HERE.parent):
 
 from fake_iphone import FakeIPhone, InUse, failing_disk, run_backup, slow_disk  # noqa: E402
 from fake_iphone import plan as plans  # noqa: E402
-from fake_iphone.harness import is_root, stalling_disk  # noqa: E402
+from fake_iphone.harness import failing_open, is_root, stalling_disk  # noqa: E402
 from fake_iphone.real_modules import module  # noqa: E402
 
 import backup_status  # noqa: E402
@@ -336,6 +336,52 @@ def test_disk_fills_up_while_writing(out, monkeypatch):
     assert run.error.startswith("Not enough free space for this backup."), run.error
 
 
+def test_drive_fails_to_write_partway(out, monkeypatch):
+    # "[Errno 5] Input/output error" from write(): the computer's drive (often an external one
+    # on a hub, or one going to sleep) failed partway. Say so and what to do, not the raw text.
+    failing_disk(monkeypatch, after_bytes=5 * MiB, error=errno.EIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_IO_ERROR, run.error
+    assert isinstance(run.exception.__cause__, OSError)
+    assert run.exception.__cause__.errno == errno.EIO
+
+
+def test_drive_fails_to_create_a_file_partway(out, monkeypatch):
+    # The same error from open(), naming a file in the backup folder, as pymobiledevice3's
+    # upload_files raised it on a Mac after three hours of a backup.
+    failing_open(monkeypatch, after_files=5, error=errno.EIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_IO_ERROR, run.error
+    assert "Errno" not in run.error
+
+
+def test_drive_goes_away_partway(out, monkeypatch):
+    # "[Errno 6] Device not configured" from write(), as pymobiledevice3's upload_files raised it on a
+    # Mac 38 minutes into a backup: the backup folder's drive was gone. Say so, not the raw text.
+    failing_disk(monkeypatch, after_bytes=5 * MiB, error=errno.ENXIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_GONE, run.error
+    assert "Errno" not in run.error
+    assert run.exception.__cause__.errno == errno.ENXIO
+
+
+def test_drive_goes_away_while_creating_a_file(out, monkeypatch):
+    failing_open(monkeypatch, after_files=5, error=errno.ENXIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_GONE, run.error
+
+
+def test_drive_errors_outside_the_backup_folder_are_passed_on():
+    # Only the backup folder's drive is ours to explain.
+    for code in (errno.EIO, errno.ENXIO):
+        elsewhere = OSError(code, os.strerror(code), os.path.abspath(os.sep + "elsewhere"))
+        assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
+
+
 def test_iphone_needs_more_space_than_the_drive_has(out):
     # BackupAgent2 asks for more space (DLMessagePurgeDiskSpace), then refuses (MBErrorDomain/105).
     plan = [dict(op, needs_more_than_reported=5 * 10**9) if op["op"] == "GetFreeDiskSpace" else op
@@ -565,12 +611,30 @@ def test_iphone_cannot_read_some_files(out, tmp_path, monkeypatch):
     run = run_backup(phone, out)
 
     assert phone.final_answers[-1]["ErrorCode"] == 104
-    assert run.error == device_backup._FILES_NOT_SENT
+    assert run.error == ("Your iPhone couldn't send 3 of its files (1 in Messages, 1 in Contacts, "
+                         "1 in Calls). Restart your iPhone, plug it back in, then try again.")
     # Which files, and why, reach the engine's log on this computer. (Feedback reports keep only
     # error entries from it, and no file paths from inside a backup.)
     logged = log.read_text(encoding="utf-8")
     for f in batch["files"][:3]:
         assert f["device_name"] in logged and "Operation not permitted" in logged
+
+
+def test_iphone_cannot_send_some_files_says_where_they_are(out):
+    # OE-239: the same 104 twice, 90 minutes each, and nothing said which files. The error (which
+    # a problem report keeps) now says how many and where on the iPhone, never their names.
+    ops = plans.synthetic_backup()
+    batch = _first_file_batch(ops)
+    failing = [f for f in batch["files"] if f["device_name"].startswith("/var/mobile/Media/DCIM/")][:2]
+    failing.append(next(f for f in batch["files"] if f["device_name"] == "/var/mobile/Library/SMS/sms.db"))
+    for f in failing:
+        f["error"] = "Operation not permitted"
+    run = run_backup(FakeIPhone(ops), out)
+
+    assert run.error.startswith("Your iPhone couldn't send 3 of its files (2 in Photos, 1 in Messages).")
+    assert "Restart your iPhone" in run.error
+    for f in failing:
+        assert f["device_name"] not in run.error and f["device_name"].rsplit("/", 1)[1] not in run.error
 
 
 def test_iphone_sends_a_file_into_a_folder_it_did_not_create(out):
@@ -625,6 +689,28 @@ def test_unencrypted_backup_of_an_iphone_with_a_backup_password(out):
     assert run.error is None, run.error
     assert phone.password_changes == []
     assert run.result["existing_password"] is True
+
+
+def test_a_managed_iphone_that_allows_only_encrypted_backups(out):
+    # OE-242: a work or school profile (MDM) makes the iPhone refuse an unencrypted backup with
+    # MBErrorDomain/207 "No backup password set when required by device management". The user
+    # got pymobiledevice3's raw text, asking them to report it to pymobiledevice3.
+    phone = FakeIPhone(requires_password=True)
+    run = run_backup(phone, out)
+
+    assert phone.final_answers[-1]["ErrorCode"] == 207
+    assert run.error == device_backup._MANAGED_NEEDS_PASSWORD
+    assert "pymobiledevice3" not in run.error
+
+
+def test_a_managed_iphone_backs_up_once_encrypt_backup_is_ticked(out):
+    # What _MANAGED_NEEDS_PASSWORD tells them to do works: the password is set first.
+    phone = FakeIPhone(requires_password=True)
+    run = run_backup(phone, out, encrypted=True, password="correct horse")
+
+    assert run.error is None, run.error
+    assert phone.will_encrypt
+    assert [c["NewPassword"] for c in phone.password_changes] == ["correct horse"]
 
 
 def test_a_failed_try_keeps_the_last_backups_manifest(out):

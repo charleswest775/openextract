@@ -12,14 +12,14 @@ import { percentDone } from '../../lib/exportProgress';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import DateRange from '../shared/DateRange';
-import { SaveButton, SaveProgress } from '../shared/SaveDialog';
+import { SaveButtons, SaveProgress, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { useExportProgress } from '../../hooks/useExportProgress';
 import { checkEngineResult, plural } from '../../lib/saveData';
 import { TimelinePhotoLightbox } from '../timeline/TimelineEntryCard';
 import type { TimelineEntry } from '../../types/timeline';
 import {
-  albumCount, AlbumNode, albumTitle, hasSidebar, isFolder, PhotoAlbum, photoSidebar, saveLabel, savedTitle,
+  ALL_PHOTOS, albumCount, AlbumNode, albumTitle, hasSidebar, HIDDEN, isFolder, PhotoAlbum, photoSidebar, saveLabel, savedTitle,
 } from '../../lib/photoAlbums';
 import {
   datesWords, hasDates, isVideo, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
@@ -400,6 +400,37 @@ export default function PhotoExplorer({ udid, open }: Props) {
     });
   }
 
+  // Save all: every photo and video, hidden ones too (python/photos.py LIBRARY), whatever the
+  // screen shows. Into the same month folders as Save, so a folder used before gets only what's new.
+  function handleSaveAll() {
+    run(async () => {
+      const outputDir = await exportFolder();
+      if (!outputDir) return null;
+      const result = checkEngineResult(await sidecarCall<PhotoExportResult>('export_photos', {
+        udid,
+        output_dir: outputDir,
+        options: {
+          include_videos: true,
+          include_live_photo_videos: false,
+          format: 'original',
+          jpeg_quality: 90,
+          folder_structure: 'by_date',
+          export_originals_if_edited: true,
+          include_metadata_sidecar: false,
+          album_id: '__library__',
+        },
+      }));
+      return { title: 'Saved all photos and videos', detail: photoExportSummary(result), path: outputDir };
+    });
+  }
+
+  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
+  function chooseSave(scope: SaveScope) {
+    setSavingScope(scope);
+    if (scope === 'all') handleSaveAll();
+    else handleSave();
+  }
+
   async function handlePhotoClick(photo: PhotoAsset) {
     if (!isVideo(photo)) {
       setViewing({ fileHash: photo.file_hash, filename: photo.filename });
@@ -525,6 +556,12 @@ export default function PhotoExplorer({ udid, open }: Props) {
   const selecting = picking || picked.size > 0;
   const dated = !!(range.from || range.to);
   const narrowed = dated || kindFilter !== 'all';
+  // Save saves what the grid shows; Save all is beside it whenever that's less than every photo
+  // and video: an album, Favorites, people, dates, a kind, photos picked, or All Photos while
+  // some are hidden (All Photos leaves those out, as on the iPhone).
+  const hiddenAlbum = sidebar.smart.find(a => a.id === HIDDEN);
+  const showsEverything = pickedPhotos.length === 0 && !narrowed && pickedPeople.length === 0
+    && (selectedAlbum === null || selectedAlbum === ALL_PHOTOS) && !(hiddenAlbum && albumCount(hiddenAlbum) > 0);
   const nothingShown = !loading && !hasMore && filteredPhotos.length === 0;
 
   // Escape stops picking, unless a photo is open on top (Escape closes that).
@@ -574,9 +611,11 @@ export default function PhotoExplorer({ udid, open }: Props) {
             >
               {selecting ? 'Cancel' : 'Select'}
             </button>
-            <SaveButton
-              onClick={handleSave}
+            <SaveButtons
+              onSave={chooseSave}
+              narrowed={!showsEverything}
               busy={busy}
+              busyScope={savingScope}
               disabled={pickedPhotos.length === 0 && (shownCount === 0 || (narrowed && nothingShown))}
               label={pickedPhotos.length === 0 && !narrowed && pickedPeople.length > 0
                 ? SAVE_PEOPLE : saveLabel(selectedAlbum, pickedPhotos.length, narrowed)}

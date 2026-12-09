@@ -364,7 +364,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
     && (!useEncryption || existingPassword || password !== '') && status === 'idle';
 
   return (
-    <div className="h-screen flex flex-col bg-base">
+    <div className="flex-1 min-h-0 flex flex-col bg-base">
       {/* Top row; on macOS also the window's title bar */}
       <div className="titlebar px-5 border-b border-rule flex items-center gap-3">
         <button onClick={onBack} className="hearth-ghost-btn !px-3 !py-1.5">

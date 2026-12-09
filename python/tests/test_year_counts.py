@@ -401,6 +401,21 @@ class TestCaching(_Base):
 
 @unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is POSIX-only")
 class TestMessagesOnDay(_Base):
+    def _page_by_date(self, rows):
+        """get_messages and get_message_offset as the library has them: newest first by date, then id."""
+        order = sorted(rows, key=lambda r: (r[1], r[0]), reverse=True)
+        ids = [r[0] for r in order]
+        iso = lambda d: datetime.fromtimestamp(d / _NANO + 978307200, timezone.utc).isoformat()  # noqa: E731
+
+        def get_messages(_backup, chat_id, _contacts, offset, limit):
+            return {"messages": [{"message_id": r[0], "date": iso(r[1])} for r in order[offset:offset + limit]][::-1]}
+
+        def get_message_offset(_backup, chat_id, message_id):
+            return {"offset": ids.index(message_id), "found": True} if message_id in ids else {"offset": 0, "found": False}
+
+        self.messages.get_messages.side_effect = get_messages
+        self.messages.get_message_offset.side_effect = get_message_offset
+
     def test_finds_a_day_far_older_than_the_newest_messages(self):
         _use_time_zone(self, "UTC")
         target = _apple(_utc(2019, 2, 3, 12)) * _NANO
@@ -408,20 +423,29 @@ class TestMessagesOnDay(_Base):
         rows += [(i, target, 0, None, [1]) for i in (3, 5)]
         rows += [(4, _apple(_utc(2019, 2, 4, 12)) * _NANO, 0, None, [1])]  # between them, a day later
         backup = self._sms(rows)
+        self._page_by_date(rows)
 
-        def get_messages(_backup, chat_id, _contacts, offset, limit):
-            ids = sorted((r[0] for r in rows), reverse=True)[offset:offset + limit]
-            by_id = {r[0]: r for r in rows}
-            iso = lambda d: datetime.fromtimestamp(d / _NANO + 978307200, timezone.utc).isoformat()  # noqa: E731
-            return {"messages": [{"message_id": i, "date": iso(by_id[i][1])} for i in ids]}
-
-        self.messages.get_messages.side_effect = get_messages
         result = self.counter.messages_on_day(backup, {}, "2019-02-03")
         self.assertEqual([c["chat_id"] for c in result["conversations"]], [1])
         self.assertEqual({m["message_id"] for m in result["conversations"][0]["messages"]}, {3, 5})
         # It asked for only the page holding the day, not the whole chat.
         _, _, _, _, limit = self.messages.get_messages.call_args.args
-        self.assertEqual(limit, 3)
+        self.assertEqual(limit, 2)
+
+    def test_finds_the_day_when_ids_run_against_the_dates(self):
+        # History downloaded newest first: the day's messages have ids far apart, with other days' between
+        _use_time_zone(self, "UTC")
+        day = [(900, _apple(_utc(2019, 2, 3, 9)) * _NANO), (20, _apple(_utc(2019, 2, 3, 21)) * _NANO)]
+        others = [(i, _apple(_utc(2019, 2, 1, 12)) * _NANO + i) for i in range(100, 800)]
+        others += [(i, _apple(_utc(2019, 2, 5, 12)) * _NANO + i) for i in range(1, 20)]
+        rows = [(i, d, 0, None, [1]) for i, d in day + others]
+        backup = self._sms(rows)
+        self._page_by_date(rows)
+
+        result = self.counter.messages_on_day(backup, {}, "2019-02-03")
+        self.assertEqual([m["message_id"] for m in result["conversations"][0]["messages"]], [900, 20])
+        _, _, _, offset, limit = self.messages.get_messages.call_args.args
+        self.assertEqual((offset, limit), (19, 2))
 
     def test_a_day_without_messages_is_empty(self):
         backup = self._sms([(1, _apple(_utc(2024, 1, 1, 12)) * _NANO, 0, None, [1])])

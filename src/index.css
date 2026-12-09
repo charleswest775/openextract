@@ -222,9 +222,9 @@ h1.text-lg, h1.text-base, h2.text-lg {
   box-shadow: none;
 }
 
-/* "Pay it forward" in the title bar: always there, never moving, except one soft
-   glow after an export (PayItForwardButton.tsx). The ask card gets one glow as it
-   appears (NoticeCard highlight). Neither animates under reduced motion. */
+/* "Pay what it's worth" in the pay bar: always there, never moving, except one soft
+   glow after an export (PayBar.tsx). Highlighted notice cards get one glow as they
+   appear (NoticeCard highlight). Neither animates under reduced motion. */
 .pay-it-forward {
   color: var(--accent);
   background: var(--accent-wash);

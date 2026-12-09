@@ -454,7 +454,9 @@ def case_get_message_offset(ctx):
     assert len(messages) == conv["message_count"]
     for target in (messages[-1], messages[len(messages) // 2], messages[3], messages[0]):
         result = m.rpc("get_message_offset", chat_id=conv["chat_id"], message_id=target["message_id"])
-        newer = sum(1 for msg in messages if msg["message_id"] > target["message_id"])
+        # get_messages' order: newest first by date, then message id
+        key = (target["date"], target["message_id"])
+        newer = sum(1 for msg in messages if (msg["date"], msg["message_id"]) > key)
         assert result == {"offset": newer, "found": True}
         # That offset opens the conversation at the message
         page = m.rpc("get_messages", chat_id=conv["chat_id"], offset=result["offset"], limit=1)
@@ -1947,6 +1949,14 @@ def case_export_recovered_messages(ctx):
     assert Path(again["file"]).name == "recovered_messages (2).html"
     assert_error_dict(rec.rpc("export_recovered_messages", format="docx", output_dir=str(ctx.folder("recovered-docx"))),
                       "Unsupported format")
+    # Save of what the screen shows (Charles, 2026-12-03): only the conversations a search leaves
+    found = rec.rpc("recover_messages")
+    first = found["conversations"][0]["recovery_id"]
+    shown = rec.rpc("export_recovered_messages", format="csv", output_dir=str(ctx.folder("recovered-shown")),
+                    recovery_ids=[first])
+    assert (shown["conversation_count"], shown["message_count"]) == (1, len(found["messages_by_conversation"][first]))
+    assert_error_dict(rec.rpc("export_recovered_messages", format="csv", output_dir=str(ctx.folder("recovered-none")),
+                              recovery_ids=["recent:999999"]), "None of these conversations")
 
 
 @contract("write_file")

@@ -173,6 +173,20 @@ class TestCsv(AdapterCase):
         self.assertEqual(len(os.listdir(self.out)), 4)
         self.assertEqual(read_csv(Path(first["path"])), read_csv(Path(second["path"])))
 
+    def test_only_what_the_screen_shows(self):
+        # The screen's Save (Charles, 2026-12-03): the shows its list shows and the episodes open
+        # beside them. Ids as text too, as the app may send them.
+        result = self.pod.export_podcasts(self.backup, str(self.out), "csv", now=NOW,
+                                          podcast_ids=[1, "2"], episode_ids=[11])
+        self.assertEqual(result["count"], 2)
+        self.assertEqual([r[0] for r in read_csv(Path(result["files"][0]))[1:]], ["Field Notes & <Margins>", "'=1+1 Radio"])
+        self.assertEqual([r[1] for r in read_csv(Path(result["files"][1]))[1:]], ["Moss, measured"])
+        opml = self.pod.export_podcasts(self.backup, str(self.out), "opml", now=NOW, podcast_ids=[2, 3, 4])
+        self.assertEqual(opml["count"], 1)  # of those, only "=1+1 Radio" is followed with a feed
+        self.assertEqual(self.pod.export_podcasts(self.backup, str(self.out / "none"), "csv", now=NOW, podcast_ids=[99]),
+                         {"error": "None of these podcasts are in the backup now."})
+        self.assertFalse((self.out / "none").exists())
+
     def test_no_episodes_still_saves_the_shows(self):
         self.inner.episodes = {"episodes": [], "empty_reason": "no_records"}
         result = self.save("csv")

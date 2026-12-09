@@ -15,8 +15,10 @@
       messages and iMessages, WhatsApp chats, photos, voicemails, contacts, call history, notes and podcasts.
     </p>
     <p>
-      It is free with no strings attached. There is no account, no trial and no paid tier, and
-      nothing you open is ever uploaded. This Flatpak has no network access at all.
+      It is free to use, and nobody will hold you to paying. There is no account, no trial and no
+      paid tier, and nothing you open is ever uploaded. This Flatpak has no network access at all.
+      OpenExtract runs on an open value exchange: if it gets you what you came for, pay what it was
+      worth to you; if it doesn't, tell the developer why.
     </p>
     <ul>
       <li>Read whole conversations as chat bubbles, with photos</li>
@@ -65,6 +67,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.24.0" date="2026-12-01">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.24.0</url>
+      <description>
+        <p>A second backup of the same iPhone now sends only what changed, so it takes minutes instead of hours. Back up my iPhone works over a cable only. The Messages and WhatsApp date filter now narrows what's shown and saved, and voice messages play in the app.</p>
+      </description>
+    </release>
     <release version="0.23.0" date="2026-11-29">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.23.0</url>
       <description>

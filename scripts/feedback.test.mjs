@@ -396,6 +396,49 @@ test('FeedbackRecorder keeps backup facts but not names, and scrubs recorded err
   assert.doesNotMatch(JSON.stringify(d), /Kim Phone|MyBackups|abcd1234efgh/);
 });
 
+test('a device name that is only the product name is not private (OE-235)', () => {
+  for (const name of ['iPhone', 'iphone', ' IPHONE ', 'iPhone 15 Pro', 'iPhone15Pro', 'iPhone  15  Pro Max', 'iPhone 16e',
+    'iPhone 6s Plus', 'iPhone SE (3rd generation)', 'iPhone XS Max', 'iPhone XR', 'iPhone Air', 'iPad',
+    'iPad Air (5th generation)', 'iPad Pro (12.9-inch) (6th generation)', 'iPad Pro 11-inch (M4)', 'iPad mini 4',
+    'iPad (10th generation)', 'iPod touch', 'iPod touch (7th generation)']) {
+    assert.equal(main.isProductName(name), true, name);
+  }
+  for (const name of ["Kim's iPhone", 'Kim’s iPhone', 'iPhone de Kim', 'iPhone von Kim', 'iPhone Kim', 'iPhone Max',
+    'iPhone 15 Pro Kim', 'Work phone', 'Kim', 'iPhone 1985']) {
+    assert.equal(main.isProductName(name), false, name);
+  }
+});
+
+test('a phone named "iPhone" leaves the word iPhone readable in a report (OE-235)', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.23.0');
+  const info = { udid: 'abcd1234efgh', device_name: 'iPhone', product_type: 'iPhone14,2', product_version: '26.1', encrypted: false, size_gb: 12, backup_dir: '/b/abcd1234efgh' };
+  rec.recordCall('list_backups', {}, {
+    ok: true,
+    result: { backups: [info, { udid: 'ijkl5678mnop', device_name: 'iPhone 15 Pro', backup_dir: '/b/ijkl5678mnop' }] },
+  });
+  rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, { ok: true, result: { status: 'open', info } });
+  const error = "DEVICE_SERVICE_REQUIRED: To find your iPhone, OpenExtract needs Apple Devices, Apple's free iPhone app for Windows";
+  rec.recordCall('list_devices', {}, { ok: false, error });
+
+  const d = rec.diagnostics('My iPhone 15 Pro backup in /b/ijkl5678mnop');
+  assert.equal(d.recentErrors[0].message, error);
+  assert.equal(d.reportedError, 'My iPhone 15 Pro backup in <backup folder>');
+  assert.doesNotMatch(JSON.stringify(d), /<device name>/);
+});
+
+test("a phone's own name is still replaced in full, and the word iPhone on its own is not", () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.23.0');
+  rec.recordCall('list_backups', {}, {
+    ok: true,
+    result: { backups: [{ udid: 'abcd1234efgh', device_name: "Kim's iPhone", backup_dir: '/b/abcd1234efgh' }] },
+  });
+  rec.recordCall('list_devices', {}, { ok: false, error: "Kim's iPhone is locked. Unlock your iPhone, then search again" });
+
+  const d = rec.diagnostics();
+  assert.equal(d.recentErrors[0].message, '<device name> is locked. Unlock your iPhone, then search again');
+  assert.doesNotMatch(JSON.stringify(d), /Kim/);
+});
+
 test('a backup that stopped partway is noted in the facts (OE-31)', () => {
   const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.9.0');
   rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, {
@@ -899,6 +942,18 @@ const REAL_ERRORS = [
     area: 'create_backup',
     errors: [['backup.start', "Your iPhone couldn't send some of its files. Restart your iPhone, plug it back in, then try again."]],
   },
+  // MBErrorDomain/207 from a work or school managed iPhone (OE-242), and the later wording.
+  {
+    fix: 'managed-iphone-needs-backup-password',
+    os: WINDOWS,
+    area: 'create_backup',
+    errors: [['backup.start', "The device reported an error: {'ErrorCode': 207, 'ErrorDescription': 'No backup password set when required by device management (MBErrorDomain/207)', 'MessageName': 'Response'}.\nPlease report it at https://github.com/doronz88/pymobiledevice3/issues, with the output of the same command run with -v (`pymobiledevice3 -v ...`), so support for it can be added."]],
+  },
+  {
+    fix: 'managed-iphone-needs-backup-password',
+    area: 'create_backup',
+    errors: [['backup.start', "Your iPhone is managed by a work or school, and its rules allow only backups with a password. Tick Encrypt backup, choose a password you'll remember (you'll need it to open the backup), then try again."]],
+  },
   // MBErrorDomain/205 after an earlier try stopped partway (OE-6), and the later wording.
   {
     fix: 'unfinished-backup-folder',
@@ -1024,6 +1079,69 @@ const REAL_ERRORS = [
     area: 'record_recovery',
     details: 'Can I get back WhatsApp messages I deleted?',
   },
+  // An iPhone that already has a backup password keeps Encrypt backup ticked (src/components/backup/
+  // BackupFlow.tsx), and people ask why encryption became compulsory.
+  {
+    fix: 'iphone-already-has-backup-password',
+    os: WINDOWS,
+    area: 'create_backup',
+    details: "Encrypt backup stays ticked and I can't untick it. Why is encryption compulsory now?",
+  },
+  // python/device_backup.py _DRIVE_GONE and _DRIVE_IO_ERROR, and the ENXIO that 0.24.0 showed as it was.
+  {
+    fix: 'backup-drive-stopped',
+    area: 'create_backup',
+    version: '0.24.0',
+    errors: [['backup.start', '[Errno 6] Device not configured']],
+  },
+  {
+    fix: 'backup-drive-stopped',
+    area: 'create_backup',
+    errors: [['backup.start', "The drive the backup was being written to stopped answering, as happens when an external drive is unplugged, loses power or goes to sleep. Plug it straight into the computer (not a hub), keep the computer awake, then try again with a new, empty folder. If the backup was going to the computer's own drive, restart the computer first."]],
+  },
+  {
+    fix: 'backup-drive-stopped',
+    area: 'create_backup',
+    errors: [['backup.start', "Your computer had trouble writing the backup to its drive (an input/output error). If the backup goes to an external drive, plug it straight into the computer (not a hub) and keep the computer awake. Then try again with a new, empty folder. If it happened on the computer's own drive, restart the computer first."]],
+  },
+  // Things that aren't in a backup, in people's own words (made up, as every phrase here is).
+  {
+    fix: 'pictures-only-in-icloud',
+    os: WINDOWS,
+    kind: 'missing',
+    area: 'photos',
+    details: 'Lots of our older pictures are missing, only the recent ones are there',
+  },
+  {
+    fix: 'pictures-only-in-icloud',
+    os: WINDOWS,
+    area: 'messages',
+    details: 'Older photos in this thread will not open. I can only download pictures in it from the last month',
+  },
+  {
+    fix: 'messages-start-later',
+    kind: 'missing',
+    area: 'messages',
+    details: 'My texts with my brother only go back to last spring',
+  },
+  {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
+    details: 'The phone has dozens of voicemails but only 4 show up here',
+  },
+  {
+    fix: 'other-chat-apps',
+    kind: 'idea',
+    area: 'messages',
+    details: 'Could it also save my Telegram chats?',
+  },
+  {
+    fix: 'put-back-on-iphone',
+    kind: 'other',
+    area: 'general',
+    details: 'Can I copy the contacts I saved back onto my new iPhone?',
+  },
 ];
 
 test('each known fix shows for the app\'s real error, and only that fix', async () => {
@@ -1112,21 +1230,67 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
   ].join('\n');
   const fixes = details => matchKnownFixes({ kind: 'broken', details, diagnostics }).map(f => f.id);
   assert.deepEqual(fixes('The photos are blurry'), []);
-  assert.deepEqual(fixes('Voicemail is missing'), []);
+  // Voicemail gets its own fix, not WhatsApp's.
+  assert.deepEqual(fixes('Voicemail is missing'), ['voicemails-differ-from-iphone']);
   for (const details of [
     'How to see encrypted whatsapp chats',
     "WhatsApp's end-to-end backup is on, can I still read it?",
     'WhatsApp is not showing',
     "Whatsapp doesn't appear for my backup",
     'There is no WhatsApp in the list',
+    'WhatsApp chats are missing from my backup',
+    'My WhatsApp backup is encrypted end to end',
+    'whatsapp encrypted backup is turned on',
+    'Is there a way to read an encrypted WhatsApp backup?',
+    "WhatsApp's chats aren't in this backup",
+    "WhatsApp chats aren't showing, even though I gave the backup's password",
   ]) {
     assert.deepEqual(fixes(details), ['whatsapp-chats-not-in-backup'], details);
+  }
+  // An encrypted iPhone backup mentioned beside WhatsApp is the backup's own password, and WhatsApp's
+  // photos, videos or documents that aren't in the backup are another problem than its chats left out.
+  for (const details of [
+    'Every picture in the book club WhatsApp group says it isn\'t in the backup, and the iPhone backup is encrypted.',
+    'I opened an encrypted iPhone backup and the WhatsApp chats have odd names',
+    'WhatsApp photos and videos are missing from my encrypted backup',
+    "Voice notes and PDFs from WhatsApp don't appear anywhere; the backup is encrypted.",
+    'WhatsApp documents are marked missing',
+    'videos in WhatsApp are missing',
+    'The backup is encrypted with a password.\nWhatsApp photos are not showing',
+    'My iPhone backup is encrypted\nWhatsApp chats have odd names',
+  ]) {
+    assert.deepEqual(fixes(details), [], details);
   }
   for (const details of ['recover deleted whatsapp messages', 'WhatsApp chat I deleted last week']) {
     assert.deepEqual(fixes(details), ['deleted-whatsapp-messages'], details);
   }
   assert.deepEqual(fixes('deleted WhatsApp messages are missing'), ['whatsapp-chats-not-in-backup', 'deleted-whatsapp-messages']);
   assert.deepEqual(matchKnownFixes({ kind: 'thanks', details: 'encrypted WhatsApp worked!', diagnostics: '' }), []);
+});
+
+test('fixes for what isn\'t in a backup show only for that, and stand aside for a known cause', async () => {
+  // Things that sound alike but have other causes: a viewer that won't show, part of one day missing
+  // (not a cut-off date), voice memos, a choice of dates to save, WhatsApp's media, a weak signal, an
+  // encrypted backup that opened fine, and getting things back from a backup (not onto the iPhone).
+  for (const details of [
+    'I am unable to view the photos',
+    'A few texts from last Tuesday are missing in one chat',
+    'Voice memos are missing',
+    'I want to save the conversation only from last week',
+    'Every picture in the WhatsApp group is missing',
+    'The USB signal keeps dropping',
+    'The backup is encrypted with a password and opened fine',
+    'How do I get back my photos from the backup?',
+    'Encrypt backup worked, thank you',
+  ]) {
+    assert.deepEqual(await knownFixesFor({ kind: 'missing', area: 'general', details }), [], details);
+  }
+  // Photo files gone from the backup's folder are the reason, so iCloud isn't offered as well.
+  const missingFiles = REAL_ERRORS.find(c => c.fix === 'files-missing-from-backup-folder');
+  assert.deepEqual(await knownFixesFor({ ...missingFiles, details: 'Some photos are missing' }), ['files-missing-from-backup-folder']);
+  assert.deepEqual(await knownFixesFor({ area: 'photos', details: 'Some photos are missing' }), ['pictures-only-in-icloud']);
+  // Python's own I/O error while saving has other causes than a backup's drive.
+  assert.deepEqual(await knownFixesFor({ area: 'photos', version: '0.24.0', errors: [['export_photos', '[Errno 5] Input/output error']] }), []);
 });
 
 test('a report\'s status comes from its labels, then open or closed', () => {
@@ -1430,6 +1594,7 @@ test('activity lines bring up no known fix by themselves', () => {
     '- 10:08 OpenExtract hit an error (window-gone)', '- 10:09 Looked for iPhones to back up: 0 iPhones found (40.1 s)',
     '- 10:10 Entered a backup password that was wrong',
     '- 10:12 Tried to save WhatsApp chats as PDF, and it failed', '- 10:13 Saved photos: 0 saved, 1,200 not in the backup',
+    '- 10:14 Saved voicemails: 3 saved, 2 were missing from the backup',
   ].join('\n');
   const report = site.validateReport(goodReport({
     details: 'It went wrong',

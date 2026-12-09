@@ -113,6 +113,18 @@ test('describeCall: photos, PDF handler, a failed save', () => {
   assert.deepEqual(photos.n, { saved: 120, already_there: 4, failed: 0, not_in_backup: 30, missing_from_folder: 2 });
   assert.equal(log.describeEvent(photos), "Saved 120 photos; 4 were already in the folder, 30 weren't in the backup, 2 were missing from the backup's folder");
 
+  // OE-270: a Voice Memos spreadsheet read like a second save of the recordings themselves.
+  const sheet = log.describeCall('export_voice_memos', { format: 'csv', output_dir: '/Users/jane' },
+    { ok: true, result: { status: 'success', count: 12, not_in_backup: 0, failed: 0 } }, 4000);
+  assert.equal(sheet.format, 'csv');
+  assert.equal(log.describeEvent(sheet), 'Saved 12 voice memos as a spreadsheet (CSV) (took 4 seconds)');
+  const recordings = log.describeCall('export_voice_memos', { format: 'recordings', output_dir: '/Users/jane' },
+    { ok: true, result: { status: 'success', count: 9, not_in_backup: 1, missing_from_folder: 0, unreadable: 2, failed: 0 } });
+  assert.equal(recordings.format, 'files');
+  assert.equal(log.describeEvent(recordings), "Saved 9 voice memos; 1 wasn't in the backup, 2 couldn't be read from the backup");
+  assert.equal(log.describeCall('export_podcasts', { format: 'csv' }, { ok: true, result: { count: 3 } }).format, 'csv');
+  assert.equal(log.describeCall('export_podcasts', { format: 'opml' }, { ok: true, result: { count: 3 } }).format, 'files');
+
   const pdf = log.describeCall('pdf:export_notes', { note_ids: [1, 2] }, { ok: true, result: { files: ['/x/y.pdf'] } });
   assert.equal(pdf.kind, 'notes');
   assert.equal(pdf.format, 'pdf');

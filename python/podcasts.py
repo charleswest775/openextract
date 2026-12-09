@@ -12,6 +12,10 @@ saves.
   * ``csv``: "Podcasts.csv" (every show) and "Podcast episodes.csv" (every
     episode), dates in local time, for a spreadsheet.
 
+``podcast_ids`` and ``episode_ids`` narrow either save to what the screen
+shows: the shows in its list (a search) and the episodes open beside them
+(the listening history, or one show's).
+
 A save never overwrites a file: a second one is "Podcasts (2).opml". When
 there is nothing to save, nothing is written and the answer is an error with
 an ``empty_reason``, which the app shows as a calm notice.
@@ -28,6 +32,7 @@ from datetime import datetime, timezone
 from email.utils import format_datetime
 
 from local_dates import csv_date
+from record_document import wanted_ids
 
 try:
     from ios_backup_core.extractors.podcasts import (
@@ -154,8 +159,10 @@ class PodcastExtractor:
 
     # ── Saving ───────────────────────────────────────────────────────────────
 
-    def export_podcasts(self, backup, output_dir: str, fmt: str = "opml", now=None) -> dict:
-        """Save the podcasts as OPML or CSV into ``output_dir``.
+    def export_podcasts(self, backup, output_dir: str, fmt: str = "opml", now=None,
+                        podcast_ids=None, episode_ids=None) -> dict:
+        """Save the podcasts as OPML or CSV into ``output_dir``; with ``podcast_ids``
+        only those shows, with ``episode_ids`` only those episodes (what the screen shows).
 
         Returns ``{"status": "success", "count", "path", "files"}``: count is
         the shows written, path the main file, files every file written.
@@ -170,10 +177,15 @@ class PodcastExtractor:
         podcasts = listed.get("podcasts") or []
         if not podcasts:
             return {"error": NOTHING_TO_SAVE, "empty_reason": listed.get("empty_reason") or "no_records"}
+        shows = wanted_ids(podcast_ids)
+        if shows is not None:
+            podcasts = [p for p in podcasts if str(p.get("id")) in shows]
+            if not podcasts:
+                return {"error": "None of these podcasts are in the backup now."}
         try:
             if fmt == "opml":
                 return self._write_opml(backup, podcasts, output_dir, now)
-            return self._write_csv(backup, podcasts, output_dir)
+            return self._write_csv(backup, podcasts, output_dir, wanted_ids(episode_ids))
         except OSError as e:
             return {"error": f"The podcasts couldn't be saved there: {e.strerror or e}"}
 
@@ -192,13 +204,15 @@ class PodcastExtractor:
             f.write(text)
         return {"status": "success", "count": len(shows), "path": path, "files": [path]}
 
-    def _write_csv(self, backup, podcasts, output_dir) -> dict:
+    def _write_csv(self, backup, podcasts, output_dir, episode_ids=None) -> dict:
         # Read every episode before writing anything, so a library that fails
         # halfway leaves no half-saved pair of files behind.
         episodes_result = self.list_episodes(backup)
         if episodes_result.get("error"):
             return {"error": episodes_result["error"]}
         episodes = episodes_result.get("episodes") or []
+        if episode_ids is not None:
+            episodes = [e for e in episodes if str(e.get("id")) in episode_ids]
         os.makedirs(output_dir, exist_ok=True)
         shows_path = os.path.join(output_dir, _unused_name(output_dir, SHOWS_CSV_NAME, ".csv"))
         self._write_rows(shows_path, _SHOWS_HEADER, (self._show_row(p) for p in podcasts))

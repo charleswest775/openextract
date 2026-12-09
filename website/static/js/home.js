@@ -78,10 +78,8 @@
   function file(label, key, title, cap, alt) {
     return { label: label, kind: 'shot', thumb: H_ + 'file-' + key + '-1200.webp', img: H_ + 'file-' + key + '-2000.webp', title: title, cap: cap, alt: alt };
   }
-  var ASK = { label: 'Then one ask', kind: 'card', thumb: H_ + 'pay-ask-680.webp', img: H_ + 'pay-ask-680.webp',
-    title: 'Then the app asks, once',
-    cap: 'Only after your file is saved. If it helped, pay what it was worth to you, and help me prove there’s a better way to make software. If you can’t pay, say thank you instead. Close it, and it won’t ask again until you next open the app.',
-    alt: 'The card after saving: Your messages are saved. Hi, I’m Charles. OpenExtract is free for everyone, no strings. If getting your messages off your iPhone helped, pay what it’s worth to you, but only if you can. If you can’t pay, say thank you instead. Buttons: Say thanks, Pay $5.' };
+  // The flow used to end on the app's pay card (pay-ask-680.webp, a 'card' step). That screenshot shows
+  // the old pay wording, so it's left out until the new card is screenshotted.
   var FLOWS = {
     messages: [
       pick('messages', 'Save conversation', { cap: 'A web page, a PDF to read or print, a spreadsheet or plain text. Then you choose where it goes on your computer.',
@@ -95,8 +93,7 @@
       { label: 'Or a web page', kind: 'shot', thumb: H_ + 'file-messages-web-1200.webp', img: H_ + 'file-messages-web-2000.webp',
         title: 'Or the web page it saves',
         cap: 'The same conversation as a page that opens in any browser, with the photos saved in a folder beside it.',
-        alt: 'The saved web page open in a browser, with the Diablo Lake photo in the conversation.' },
-      ASK
+        alt: 'The saved web page open in a browser, with the Diablo Lake photo in the conversation.' }
     ],
     whatsapp: [
       pick('whatsapp', 'Save chat', { cap: 'A web page, a PDF, a spreadsheet or plain text. Then you choose where it goes.',

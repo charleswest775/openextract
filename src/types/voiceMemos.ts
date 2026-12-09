@@ -119,8 +119,14 @@ export interface VoiceMemoExportResult {
   /** The "Voice Memos" folder, the CSV, or the one recording saved. */
   path: string;
   files: string[];
-  /** Recordings whose audio wasn't in the backup, so weren't copied. */
+  /** Recordings the backup has no audio file for, so weren't copied (for a spreadsheet alone, as the list says). */
   not_in_backup?: number;
+  /** Audio files: recordings the backup lists whose file is missing from the backup's folder. */
+  missing_from_folder?: number;
+  /** Audio files: recordings the backup lists whose file is there but couldn't be read or decrypted. */
+  unreadable?: number;
   /** Recordings that couldn't be copied. */
   failed?: number;
+  /** Audio files: how many of those copied are in Recently Deleted (saved in a folder of that name). */
+  recently_deleted?: number;
 }

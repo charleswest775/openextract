@@ -90,8 +90,8 @@ img { max-width: 100%; display: block; }
   padding: 10px 20px; border-radius: 999px;
   font-size: 14px; font-weight: 500;
 }
-/* "Pay it forward" on every page: always there, never moving, except one soft glow
-   a moment after the page loads (none under reduced motion). On phones it's just the heart. */
+/* "Pay what it's worth" on every page: always there, never moving, except one soft glow
+   a moment after the page loads (none under reduced motion). On narrow screens it's just the heart. */
 .nav__pay {
   display: inline-flex; align-items: center; gap: 7px;
   padding: 9px 16px; border-radius: 999px;
@@ -109,6 +109,15 @@ img { max-width: 100%; display: block; }
 @media (prefers-reduced-motion: reduce) {
   .nav__pay { animation: none; }
   .pay-tier { transition: none; }
+}
+/* Tablets: the full top bar needs about 940px, so it makes room before the links wrap. GitHub goes
+   first (it's in the footer), then the "Pay what it's worth" words, leaving the heart, as on phones. */
+@media (max-width: 1024px) {
+  .nav__gh { display: none; }
+}
+@media (max-width: 900px) {
+  .nav__pay { padding: 9px 11px; }
+  .nav__pay-label { display: none; }
 }
 
 /* ── Atoms ──────────────────────────────────────────── */
@@ -792,6 +801,20 @@ details.qa p a:hover, .uc-reason__v a:hover, .step-note p a:hover, .step-body p 
 
 .snags { padding: 48px 56px 72px; max-width: 1100px; margin: 0 auto; }
 .snags h2 { font-size: 44px; letter-spacing: -0.02em; font-weight: 500; margin-bottom: 28px; line-height: 1.02; }
+.snags__intro { font-size: 15px; color: var(--ink-soft); margin: -12px 0 20px; max-width: 720px; line-height: 1.65; }
+.snags__intro a { color: var(--coral); }
+.snags__intro a:hover { text-decoration: underline; }
+/* Rows like details.qa, each a link to its answer on /fixes. */
+.snags__list { list-style: none; margin: 0; padding: 0; }
+.snags__list li { border-bottom: 1px solid var(--line); }
+.snags__list li:first-child { border-top: 1px solid var(--line); }
+.snags__list a {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 20px;
+  padding: 22px 0; color: inherit; text-decoration: none;
+  font-size: 19px; font-weight: 500; letter-spacing: -0.01em;
+}
+.snags__list a::after { content: "→"; color: var(--coral); font-size: 20px; line-height: 1; flex: none; }
+.snags__list a:hover { color: var(--coral); }
 
 /* ── vs-iMazing page ───────────────────────────────── */
 .verdict-wrap { padding: 16px 56px 56px; max-width: 1100px; margin: 0 auto; }
@@ -1157,8 +1180,12 @@ details.qa p a:hover, .uc-reason__v a:hover, .step-note p a:hover, .step-body p 
 }
 
 /* ── Support page ─────────────────────────────────── */
-/* Support page ("Pay what it was worth"): the three rules, the amounts, paid work, the letter */
+/* Support page ("The Open Value Exchange"): the creed, the three rules, the amounts, paid work, the letter */
 .pay-head h1 .it { color: var(--coral); }
+.pay-head__creed p + p { margin-top: 12px; }
+.pay-head__creed a, .pay-creed__list a { color: var(--coral); }
+.pay-head__creed a:hover, .pay-creed__list a:hover { text-decoration: underline; }
+.pay-head__creed .pay-head__sign { margin-top: 18px; font-family: var(--serif); font-style: italic; font-size: 28px; color: var(--ink); }
 .prose__inner a.support-pay:hover { filter: brightness(0.95); }
 .pay-creed { max-width: 980px; margin: 0 auto; padding: 0 56px 56px; }
 .pay-creed__list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
@@ -1172,7 +1199,7 @@ details.qa p a:hover, .uc-reason__v a:hover, .step-note p a:hover, .step-body p 
 .pay-creed__list strong { color: var(--ink); font-weight: 600; }
 .pay-scale-wrap { max-width: 980px; margin: 0 auto; padding: 0 56px 64px; scroll-margin-top: 90px; }
 .pay-scale__title { font-size: 32px; font-weight: 500; letter-spacing: -0.02em; margin-bottom: 18px; }
-.pay-scale { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; align-items: stretch; }
+.pay-scale { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: stretch; }
 .pay-tier {
   position: relative; display: flex; flex-direction: column;
   padding: 22px 20px 20px; border-radius: 18px;
@@ -1180,7 +1207,6 @@ details.qa p a:hover, .uc-reason__v a:hover, .step-note p a:hover, .step-body p 
   transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
 }
 a.pay-tier:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(31, 29, 26, 0.08); border-color: var(--coral-44); }
-.pay-tier--free { background: transparent; border-style: dashed; }
 .pay-tier--suggested { border: 2px solid var(--coral); background: #fff8f3; }
 .pay-tier__flag {
   position: absolute; top: -11px; left: 18px; padding: 3px 10px; border-radius: 999px;
@@ -1223,8 +1249,6 @@ a.pay-tier:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(31,
 
 /* Support page on smaller screens (after the rules above, so these win) */
 @media (max-width: 1024px) {
-  .pay-scale { grid-template-columns: 1fr 1fr; }
-  .pay-scale .pay-tier--free, .pay-scale .pay-tier:last-child { grid-column: 1 / -1; }
   .pay-pro { flex-direction: column; align-items: stretch; }
 }
 @media (max-width: 720px) {
@@ -1232,12 +1256,15 @@ a.pay-tier:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(31,
   .pay-creed__list { grid-template-columns: 1fr; gap: 10px; }
   .pay-creed__list li { padding: 16px 16px 18px; }
   .pay-creed__list p { font-size: 17px; }
-  .pay-scale { gap: 12px; }
+  /* Phones: $5 and the suggested $25 side by side, $100 across the row below. */
+  .pay-scale { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pay-scale .pay-tier:last-child { grid-column: 1 / -1; }
   .pay-tier { padding: 20px 16px 16px; }
   .pay-tier__amount { font-size: 38px; }
   .pay-pro { padding: 20px; gap: 16px; }
   .pay-again { padding: 22px 20px 6px; }
   .pay-letter { font-size: 18px; }
+  .pay-head__creed .pay-head__sign { font-size: 24px; }
 }
 
 /* Home "how it's paid for" on smaller screens */

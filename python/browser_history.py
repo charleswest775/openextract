@@ -26,6 +26,7 @@ from record_document import (
     date_span,
     plural,
     unused_path,
+    wanted_ids,
     write_document,
 )
 
@@ -70,9 +71,10 @@ class BrowserHistoryExtractor:
         return self.export_browser_history(backup, output_dir, browser, "csv")
 
     def export_browser_history(self, backup, output_dir: str, browser: str = "all",
-                               fmt: str = "csv") -> dict:
+                               fmt: str = "csv", visit_ids=None) -> dict:
         """Save every visit (in ``browser``: 'all', 'safari' or 'firefox') into a
-        new file in ``output_dir``.
+        new file in ``output_dir``; with ``visit_ids``, just those (what the
+        screen shows: a browser, a day, a site, a search).
 
         fmt: 'csv' (default), 'html', 'txt' or 'pdf_source'. Returns
         {success: True, path, file, count}; no history is {success: False,
@@ -84,6 +86,9 @@ class BrowserHistoryExtractor:
 
         result = self.list_browser_history(backup, browser, limit=0)
         visits = result.get("visits", [])
+        wanted = wanted_ids(visit_ids)
+        if wanted is not None:
+            visits = [v for v in visits if str(v.get("visit_id")) in wanted]
         if not visits:
             return {"success": False, "error": "No browser history found to export."}
 

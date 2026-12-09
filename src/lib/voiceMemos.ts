@@ -207,11 +207,21 @@ export function noMatchCopy(query: string): { title: string; detail: string } {
 /** What a save says under "Saved …": what was written, and what couldn't be. */
 export function voiceMemoSaveDetail(result: Partial<VoiceMemoExportResult>, format: VoiceMemoSaveFormat): string {
   const parts = [format === 'csv' ? 'A spreadsheet of the recordings' : 'Audio files, as recorded'];
+  const deleted = result.recently_deleted ?? 0;
   const missing = result.not_in_backup ?? 0;
+  const gone = result.missing_from_folder ?? 0;
+  const unreadable = result.unreadable ?? 0;
   const failed = result.failed ?? 0;
+  // The count above includes these, while All Recordings leaves them out (OE-270). Not said when
+  // every one saved is from there (a save of the Recently Deleted list).
+  if (format === 'recordings' && deleted > 0 && deleted < (result.count ?? 0)) {
+    parts.push(`${count(deleted, 'of them', 'of them')} from Recently Deleted`);
+  }
   if (format === 'recordings' && missing > 0) {
     parts.push(`${count(missing, 'recording')} ${missing === 1 ? "wasn't" : "weren't"} in the backup`);
   }
+  if (gone > 0) parts.push(`${count(gone, 'recording')} ${gone === 1 ? 'was' : 'were'} missing from the backup's folder`);
+  if (unreadable > 0) parts.push(`${count(unreadable, 'recording')} couldn't be read from the backup`);
   if (failed > 0) parts.push(`${count(failed, 'recording')} couldn't be copied`);
   return parts.join('. ');
 }

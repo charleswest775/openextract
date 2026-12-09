@@ -247,6 +247,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
             query={screenQuery}
             openChatId={target.chatId ?? select?.message?.chatId ?? null}
             openMessageId={select?.type === 'message' ? Number(select.id.slice('message:'.length)) : null}
+            onOpenPerson={openPersonAt}
           />
         );
       case 'whatsapp':
@@ -329,7 +330,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
   const area = searchingAll ? 'search' : FEEDBACK_AREAS.has(activeTab) ? activeTab : 'general';
 
   return (
-    <div className="h-screen flex flex-col bg-base">
+    <div className="flex-1 min-h-0 flex flex-col bg-base">
       <TitleBar
         left={left}
         center={

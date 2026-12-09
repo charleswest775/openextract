@@ -89,17 +89,17 @@ contextBridge.exposeInMainWorld('openextract', {
   addSession: (session: any) => ipcRenderer.invoke('add-session', session),
   removeSession: (id: string) => ipcRenderer.invoke('remove-session', id),
   getRecentSessions: () => ipcRenderer.invoke('get-recent-sessions'),
-  // `area` (e.g. 'calls') only labels the follow-up "did it come out right?" card.
+  // `area` (e.g. 'calls') goes to the price step after it, for the thank-you note and the feedback form.
   incrementExportCount: (area?: string) => ipcRenderer.invoke('increment-export-count', area),
 
-  // "Pay it forward" card after an export (`intro` the first time). The main process decides when.
-  onSharePrompt: (callback: (area?: string, intro?: boolean) => void) => {
-    const listener = (_event: any, area?: string, intro?: boolean) => callback(area, intro);
-    ipcRenderer.on('share-prompt:show', listener);
-    return () => ipcRenderer.removeListener('share-prompt:show', listener);
+  // "Did it get you what you came for?" after a save. The main process decides when.
+  onPriceStep: (callback: (area?: string) => void) => {
+    const listener = (_event: any, area?: string) => callback(area);
+    ipcRenderer.on('price-step:show', listener);
+    return () => ipcRenderer.removeListener('price-step:show', listener);
   },
 
-  // The "Pay it forward" ask. Remembered on this computer only; the app never sees payments.
+  // The "Pay what it's worth" ask. Remembered on this computer only; the app never sees payments.
   support: {
     status: () => ipcRenderer.invoke('support:status'),
     snooze: () => ipcRenderer.invoke('support:snooze'),
@@ -131,12 +131,6 @@ contextBridge.exposeInMainWorld('openextract', {
     lastTimeCrashed: () => ipcRenderer.invoke('feedback:last-time-crashed'),
     // An error in the window, for the report's list and the log (never sent by itself).
     windowError: (message: string) => ipcRenderer.send('app:window-error', String(message ?? '')),
-    optOutOfExportCheck: () => ipcRenderer.invoke('feedback:export-check-opt-out'),
-    onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => {
-      const listener = (_event: any, area?: string, offerAsk?: boolean) => callback(area, offerAsk);
-      ipcRenderer.on('export-check:show', listener);
-      return () => ipcRenderer.removeListener('export-check:show', listener);
-    },
   },
 
   // The activity log: actions and counts only, kept on this computer (electron/activityLog.ts).

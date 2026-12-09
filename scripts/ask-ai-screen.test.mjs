@@ -566,9 +566,10 @@ describe('wiring', () => {
   test('never in the save, pay or thanks moments', () => {
     const app = read('src/App.tsx');
     const stack = app.slice(app.indexOf('{/* Bottom-right notices'), app.indexOf('</div>', app.indexOf('{/* Bottom-right notices')));
-    assert.match(stack, /PayItForwardPrompt/);
+    assert.match(stack, /BusinessUsePrompt/);
     assert.doesNotMatch(stack, /AskAi/);
-    for (const file of ['src/components/shared/PayItForwardPrompt.tsx', 'src/components/shared/BusinessUsePrompt.tsx', 'src/components/shared/ExportCheckPrompt.tsx',
+    for (const file of ['src/components/shared/PayBar.tsx', 'src/components/shared/PriceStep.tsx', 'src/components/shared/PriceStepHost.tsx',
+      'src/components/shared/BusinessUsePrompt.tsx', 'src/lib/payItForward.ts',
       'src/components/shared/Feedback.tsx', 'src/components/shared/SaveDialog.tsx', 'src/components/explore/ExportPanel.tsx', 'src/hooks/useSaveAction.ts']) {
       assert.doesNotMatch(read(file), /askAi|AskAi|ask-ai/, file);
     }

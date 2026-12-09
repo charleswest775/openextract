@@ -125,6 +125,24 @@
       },
       {
         "@type": "Question",
+        "name": "Backup stops at once: the iPhone needs a backup password",
+        "url": "https://www.openextract.app/fixes#managed-iphone-needs-backup-password",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Encrypt backup can't be turned off",
+        "url": "https://www.openextract.app/fixes#iphone-already-has-backup-password",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. A work or school iPhone can also require a backup password."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "An unfinished backup in the folder",
         "url": "https://www.openextract.app/fixes#unfinished-backup-folder",
         "acceptedAnswer": {
@@ -157,6 +175,15 @@
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "A backup can take hours, and the iPhone drops off if the computer goes to sleep or the USB connection is interrupted, even while it stays plugged in. OpenExtract 0.13.0 and later keep the computer awake during a backup, so if you have an older version, install the latest from openextract.app first. Keep the computer plugged in, keep a laptop's lid open, and don't let it sleep until the backup finishes. Plug the iPhone straight into the computer, not through a hub, dock or monitor, and try another USB port if it keeps happening. Then try the backup again."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "The backup drive stopped working partway",
+        "url": "https://www.openextract.app/fixes#backup-drive-stopped",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The drive the backup was being saved to stopped working partway through. This usually happens when an external drive is unplugged, loses power or goes to sleep, or when it's connected through a hub. Plug the drive straight into the computer, use its own power supply if it has one, and keep the computer plugged in and awake. Then try again with a new, empty folder. If the backup was going to the computer's own drive, restart the computer first. If it keeps happening with the same drive, the drive may be failing: try another one."
         }
       },
       {
@@ -212,6 +239,51 @@
           "@type": "Answer",
           "text": "Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as \"This message was deleted\", and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Older photos and videos aren't in the backup",
+        "url": "https://www.openextract.app/fixes#pictures-only-in-icloud",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A backup has a photo or video only if its full-size file was on the iPhone when the backup was made. With iCloud Photos and Optimize iPhone Storage turned on, the iPhone keeps small previews of older photos and videos and leaves the originals in iCloud, so the backup doesn't have them; OpenExtract says how many are only in iCloud. To get them into a backup, set the iPhone to keep the originals: Settings > your name > iCloud > Photos, then Download and Keep Originals (on iOS 27 it's under iPhone Storage there). It needs room on the iPhone for all of them. Wait for them to download, then back up again. Or download them from iCloud.com. Pictures in Messages can be kept only in iCloud too, when Messages in iCloud is on: tap one in the conversation on the iPhone to download it, then back up again. Photos in Shared Albums are never in a backup. If you saved photos with OpenExtract 0.18.0 or earlier, photos with the same name could replace each other: install the latest version and save them again."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Messages start later than expected",
+        "url": "https://www.openextract.app/fixes#messages-start-later",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A backup has only the messages that were on the iPhone when it was made. If they start a year or 30 days back, the iPhone is probably set to delete older ones: look in Settings > Apps > Messages > Keep Messages (Settings > Messages before iOS 18). Messages it has already deleted aren't in later backups, but an older backup may still have them, so open that one if you have it. With Messages in iCloud turned on, the iPhone keeps only the messages you've opened recently and leaves the rest in iCloud, and a new or reset iPhone downloads older ones gradually. Open the conversation on the iPhone and scroll back to the oldest messages you need, leave the iPhone charging on Wi-Fi for a while, then back up again."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Voicemails don't match the iPhone",
+        "url": "https://www.openextract.app/fixes#voicemails-differ-from-iphone",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Messenger, Instagram, Telegram and other chat apps",
+        "url": "https://www.openextract.app/fixes#other-chat-apps",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenExtract reads Messages (iMessages and texts) and WhatsApp. It doesn't read Facebook Messenger, Instagram, Snapchat, Telegram, Signal or other chat apps. Some of those keep your chats on their own servers rather than on the iPhone, and some leave them out of the iPhone's backup, so a backup often doesn't have them anyway. To keep those chats, use the app's own download or export, where it has one."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Putting what you saved back on an iPhone",
+        "url": "https://www.openextract.app/fixes#put-back-on-iphone",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup."
+        }
       }
     ]
   }
@@ -236,7 +308,7 @@
       <a href="/about">About</a>
     </div>
     <div class="nav__right">
-      <a class="nav__pay" href="/support" aria-label="Pay it forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span class="nav__pay-label">Pay it forward</span></a>
+      <a class="nav__pay" href="/support" aria-label="Pay what it's worth"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span class="nav__pay-label">Pay what it's worth</span></a>
       <a class="nav__gh" href="https://github.com/charleswest775/openextract">GitHub ↗</a>
       <a class="nav__cta" href="/#download">Get it free</a>
     </div>
@@ -284,6 +356,16 @@
         <p class="fix__seen">What you see: <code>Your iPhone couldn't send some of its files</code> or <code>Multiple errors uploading files (MBErrorDomain/104)</code></p>
         <p>The iPhone couldn't read or send some of its files during the backup. Restart your iPhone, plug it back in, unlock it, then try the backup again.</p>
       </div>
+      <div class="fix" id="managed-iphone-needs-backup-password">
+        <h3>Backup stops at once: the iPhone needs a backup password</h3>
+        <p class="fix__seen">What you see: <code>managed by a work or school</code> or <code>No backup password set when required by device management (MBErrorDomain/207)</code></p>
+        <p>Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again.</p>
+      </div>
+      <div class="fix" id="iphone-already-has-backup-password">
+        <h3>Encrypt backup can't be turned off</h3>
+        <p class="fix__seen">What you see: <code>This iPhone already has a backup password</code></p>
+        <p>Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings &gt; General &gt; Transfer or Reset iPhone &gt; Reset &gt; Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. A work or school iPhone can also require a backup password.</p>
+      </div>
       <div class="fix" id="unfinished-backup-folder">
         <h3>An unfinished backup in the folder</h3>
         <p class="fix__seen">What you see: <code>unfinished backup of this iPhone from an earlier try</code> or <code>Error reading backup manifest properties (MBErrorDomain/205)</code></p>
@@ -304,6 +386,11 @@
         <h3>The iPhone disconnected partway through a backup</h3>
         <p class="fix__seen">What you see: <code>Your iPhone was disconnected before the backup finished</code> or <code>The connection to your iPhone dropped partway through the backup</code> or <code>Your computer went to sleep during the backup</code> or <code>The connection to your iPhone was terminated unexpectedly</code></p>
         <p>A backup can take hours, and the iPhone drops off if the computer goes to sleep or the USB connection is interrupted, even while it stays plugged in. OpenExtract 0.13.0 and later keep the computer awake during a backup, so if you have an older version, install the latest from openextract.app first. Keep the computer plugged in, keep a laptop's lid open, and don't let it sleep until the backup finishes. Plug the iPhone straight into the computer, not through a hub, dock or monitor, and try another USB port if it keeps happening. Then try the backup again.</p>
+      </div>
+      <div class="fix" id="backup-drive-stopped">
+        <h3>The backup drive stopped working partway</h3>
+        <p class="fix__seen">What you see: <code>Your computer had trouble writing the backup to its drive</code> or <code>The drive the backup was being written to stopped answering</code> or <code>[Errno 6] Device not configured</code> or <code>[Errno 5] Input/output error</code></p>
+        <p>The drive the backup was being saved to stopped working partway through. This usually happens when an external drive is unplugged, loses power or goes to sleep, or when it's connected through a hub. Plug the drive straight into the computer, use its own power supply if it has one, and keep the computer plugged in and awake. Then try again with a new, empty folder. If the backup was going to the computer's own drive, restart the computer first. If it keeps happening with the same drive, the drive may be failing: try another one.</p>
       </div>
       <div class="fix" id="iphone-search-timed-out">
         <h3>Searching for the iPhone stopped after 5 minutes</h3>
@@ -355,6 +442,29 @@
         <h3>Deleted WhatsApp messages</h3>
         <p class="fix__seen">What you see: <code>Recover deleted messages</code> or <code>This message was deleted</code></p>
         <p>Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as &quot;This message was deleted&quot;, and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one.</p>
+      </div>
+      <div class="fix" id="pictures-only-in-icloud">
+        <h3>Older photos and videos aren't in the backup</h3>
+        <p class="fix__seen">What you see: <code>only in iCloud, so this backup doesn't have them</code> or <code>Photo not in this backup</code> or <code>Video not in this backup</code></p>
+        <p>A backup has a photo or video only if its full-size file was on the iPhone when the backup was made. With iCloud Photos and Optimize iPhone Storage turned on, the iPhone keeps small previews of older photos and videos and leaves the originals in iCloud, so the backup doesn't have them; OpenExtract says how many are only in iCloud. To get them into a backup, set the iPhone to keep the originals: Settings &gt; your name &gt; iCloud &gt; Photos, then Download and Keep Originals (on iOS 27 it's under iPhone Storage there). It needs room on the iPhone for all of them. Wait for them to download, then back up again. Or download them from iCloud.com. Pictures in Messages can be kept only in iCloud too, when Messages in iCloud is on: tap one in the conversation on the iPhone to download it, then back up again. Photos in Shared Albums are never in a backup. If you saved photos with OpenExtract 0.18.0 or earlier, photos with the same name could replace each other: install the latest version and save them again.</p>
+      </div>
+      <div class="fix" id="messages-start-later">
+        <h3>Messages start later than expected</h3>
+        <p class="fix__seen">What you see: <code>This backup's messages start on</code></p>
+        <p>A backup has only the messages that were on the iPhone when it was made. If they start a year or 30 days back, the iPhone is probably set to delete older ones: look in Settings &gt; Apps &gt; Messages &gt; Keep Messages (Settings &gt; Messages before iOS 18). Messages it has already deleted aren't in later backups, but an older backup may still have them, so open that one if you have it. With Messages in iCloud turned on, the iPhone keeps only the messages you've opened recently and leaves the rest in iCloud, and a new or reset iPhone downloads older ones gradually. Open the conversation on the iPhone and scroll back to the oldest messages you need, leave the iPhone charging on Wi-Fi for a while, then back up again.</p>
+      </div>
+      <div class="fix" id="voicemails-differ-from-iphone">
+        <h3>Voicemails don't match the iPhone</h3>
+        <p class="fix__seen">What you see: <code>Voicemails the iPhone put in Spam.</code> or <code>Voicemails deleted on the iPhone that are still in this backup.</code></p>
+        <p>OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself.</p>
+      </div>
+      <div class="fix" id="other-chat-apps">
+        <h3>Messenger, Instagram, Telegram and other chat apps</h3>
+        <p>OpenExtract reads Messages (iMessages and texts) and WhatsApp. It doesn't read Facebook Messenger, Instagram, Snapchat, Telegram, Signal or other chat apps. Some of those keep your chats on their own servers rather than on the iPhone, and some leave them out of the iPhone's backup, so a backup often doesn't have them anyway. To keep those chats, use the app's own download or export, where it has one.</p>
+      </div>
+      <div class="fix" id="put-back-on-iphone">
+        <h3>Putting what you saved back on an iPhone</h3>
+        <p>OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup.</p>
       </div>
 
       <h2 id="app">Starting OpenExtract</h2>
@@ -445,7 +555,7 @@
       <div class="footer__col-head">Project</div>
       <ul class="footer__list">
         <li><a href="/about">About</a></li>
-        <li><a href="/support">Pay it forward</a></li>
+        <li><a href="/support">Pay what it's worth</a></li>
         <li><a href="/what-people-say">What people say</a></li>
         <li><a href="/blog">Blog</a></li>
         <li><a href="/privacy">Privacy</a></li>
