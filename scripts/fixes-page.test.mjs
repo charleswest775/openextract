@@ -48,8 +48,10 @@ test('the app\'s "Read more" opens the fix\'s own section of the page', () => {
   for (const { id } of KNOWN_FIXES) assert.ok(page.includes(`<div class="fix" id="${id}">`), `no section for ${id}`);
 });
 
-test('links to a fix elsewhere on the site lead to a fix that exists', () => {
-  const ids = new Set(KNOWN_FIXES.map(f => f.id));
+test('links to a fix elsewhere on the site lead to a fix, or a section of the page, that exists', () => {
+  // A fix, or another part of the page with an id, like "Not here?" (#not-here), where the open
+  // value exchange's "tell me why" links go.
+  const ids = new Set([...KNOWN_FIXES.map(f => f.id), ...[...page.matchAll(/\bid="([^"]+)"/g)].map(m => m[1])]);
   const pages = fs.readdirSync(path.join(root, 'website/static'), { recursive: true })
     .filter(f => f.endsWith('.html'));
   let links = 0;
@@ -57,7 +59,7 @@ test('links to a fix elsewhere on the site lead to a fix that exists', () => {
     const html = fs.readFileSync(path.join(root, 'website/static', file), 'utf8');
     for (const [, id] of html.matchAll(/href="(?:https:\/\/www\.openextract\.app)?\/fixes#([^"]+)"/g)) {
       links++;
-      assert.ok(ids.has(id), `${file} links to /fixes#${id}, and there's no such fix`);
+      assert.ok(ids.has(id), `${file} links to /fixes#${id}, and there's no such fix or section on the page`);
     }
   }
   assert.ok(links >= 5, 'how-it-works.html links its common snags to /fixes');
