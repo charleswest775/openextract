@@ -184,9 +184,13 @@ if (!(process as any)[ERROR_HOOK]) {
 // Asks about open feedback reports this long after startup, if a check is due.
 const FEEDBACK_CHECK_DELAY_MS = 15_000;
 
-// The price step was shown after a save, or the pay bar was used (paying, Say thanks, tell me
-// why): the price step doesn't come again until the app is opened again.
+// The price step was shown after a save, or the pay bar's Say thanks or "tell me why" was used:
+// the price step doesn't come again until the app is opened again.
 let askSnoozedThisRun = false;
+// The payment page was opened (from the pay bar, the price step or the thank-you note) and the
+// bar is waiting to hear back: no price step meanwhile. The bar's "Not yet" clears it, since
+// opening the page isn't paying (Charles, 2026-12-09).
+let payPageOpenThisRun = false;
 // The iPhone whose backup is open (its ID from the last open_backup that opened), so a save
 // can be counted against it for "Using it for paid work?".
 let openDeviceId: string | null = null;
@@ -911,11 +915,19 @@ app.whenReady().then(async () => {
   ipcMain.handle('support:status', () => ({
     paid: store.get('paidItForward', false) === true,
     thanksSent: store.get('thanksSent', false) === true,
-    // Whether the price step already came, or the pay bar was used, in this run.
-    snoozed: askSnoozedThisRun,
+    // Whether a save in this run won't bring the price step: it already came, the pay bar was
+    // used, or the payment page is open.
+    snoozed: askSnoozedThisRun || payPageOpenThisRun,
   }));
-  ipcMain.handle('support:snooze', () => {
-    askSnoozedThisRun = true;
+  // 'pay': the payment page was opened. Anything else: the pay bar's Say thanks or "tell me why".
+  ipcMain.handle('support:snooze', (_event: any, reason?: unknown) => {
+    if (reason === 'pay') payPageOpenThisRun = true;
+    else askSnoozedThisRun = true;
+  });
+  // The pay bar's "Not yet": the payment page was opened but they didn't pay, so a save may still
+  // bring the price step, unless it already came in this run.
+  ipcMain.handle('support:not-yet', () => {
+    payPageOpenThisRun = false;
   });
   ipcMain.handle('support:paid', () => {
     store.set('paidItForward', true);
@@ -933,7 +945,8 @@ app.whenReady().then(async () => {
     // before or during one. Remembered locally; nothing is sent anywhere.
     //  - The price step ("Did it get you what you came for?", PriceStepHost): after the first
     //    save of each run (Charles moved it here from before the save, 2026-12-09), never after
-    //    "I've paid", and not in a run where the pay bar was used.
+    //    "I've paid", not in a run where the pay bar's Say thanks or "tell me why" was used, and
+    //    not while the payment page is open ("Not yet" on the bar lets it come again).
     //  - No other card: paying is in the pay bar all the time, and "Did this export come out
     //    right?" is gone (Charles, 2026-12-09).
     const exportArea = typeof area === 'string' ? area : undefined;
@@ -949,7 +962,7 @@ app.whenReady().then(async () => {
         return stats.totalExports;
       }
     }
-    if (!paid && !askSnoozedThisRun) {
+    if (!paid && !askSnoozedThisRun && !payPageOpenThisRun) {
       askSnoozedThisRun = true;
       event.sender.send('price-step:show', exportArea);
     }

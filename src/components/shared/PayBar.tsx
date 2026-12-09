@@ -18,9 +18,11 @@ type Stage = 'ask' | 'opened' | 'paid' | 'hidden';
  * Nothing here talks to the network. "Pay what it's worth" opens the site's amounts in the
  * browser, and then the bar asks to hear back once they've paid. "I've paid" and "Already
  * paid?" are kept on this computer, on trust (the app can't see payments), and the bar goes
- * away for good after a thank-you ("Already paid?" in the price step too). Any of its actions
- * counts as the run's ask, so the price step doesn't come after a save in this run. After each save its button glows once
- * (.pay-glow in index.css), and not at all under reduced motion.
+ * away for good after a thank-you ("Already paid?" in the price step too). Say thanks and
+ * "tell me why" count as the run's ask, so the price step doesn't come after a save in this run.
+ * Opening the payment page holds it only until "Not yet": opening the page isn't paying
+ * (Charles, 2026-12-09). After each save its button glows once (.pay-glow in index.css), and not
+ * at all under reduced motion.
  *
  * App.tsx lays it out under the screen. Its height is kept in --pay-bar-h, so the notices and
  * toasts that sit at the bottom of the window stay above it.
@@ -84,6 +86,12 @@ export default function PayBar() {
   if (!shown) return null;
 
   const pay = () => openPayment();
+  // They opened the payment page but didn't pay: back to the ask, and a save may bring the price
+  // step after all (unless it already came in this run).
+  const notYet = () => {
+    window.openextract?.support?.notYet?.();
+    setStage('ask');
+  };
   const sayThanks = () => {
     window.openextract?.support?.snooze?.();
     openFeedback({ kind: 'thanks' });
@@ -131,7 +139,7 @@ export default function PayBar() {
             The payment page is open in your browser. Once you've paid, tell me here and I'll stop asking.
           </p>
           <div className="flex items-center gap-4 ml-auto">
-            <button type="button" onClick={() => setStage('ask')} className={link}>Not yet</button>
+            <button type="button" onClick={notYet} className={link}>Not yet</button>
             <button type="button" onClick={markPaid} className={payButton}>I've paid</button>
           </div>
         </>

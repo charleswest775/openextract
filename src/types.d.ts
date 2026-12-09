@@ -84,10 +84,13 @@ declare global {
       /** The "Pay what it's worth" ask. Kept on this computer; the app never sees payments. */
       support: {
         /** `paid`: the person said they paid. `thanksSent`: a thank-you went out from this computer.
-         *  `snoozed`: the price step came, or the pay bar was used, in this run. */
+         *  `snoozed`: a save in this run won't bring the price step (it came, the pay bar was used, or the payment page is open). */
         status: () => Promise<{ paid: boolean; thanksSent: boolean; snoozed: boolean }>;
-        /** The pay bar was used: the price step doesn't come until the app is opened again. */
-        snooze: () => Promise<void>;
+        /** Say thanks or "tell me why" on the pay bar: the price step doesn't come until the app is
+         *  opened again. `'pay'`: the payment page was opened, and no price step comes until "Not yet". */
+        snooze: (reason?: 'pay') => Promise<void>;
+        /** The pay bar's "Not yet": opening the payment page wasn't paying, so a save may bring the price step again. */
+        notYet: () => Promise<void>;
         /** "I've paid" / "Already paid?": the pay bar and the price step stop for good. */
         markPaid: () => Promise<void>;
         /** "Using it for paid work?": what the person answered. Kept on this computer. */
