@@ -357,10 +357,29 @@ def test_drive_fails_to_create_a_file_partway(out, monkeypatch):
     assert "Errno" not in run.error
 
 
-def test_input_output_error_outside_the_backup_folder_is_passed_on():
+def test_drive_goes_away_partway(out, monkeypatch):
+    # "[Errno 6] Device not configured" from write(), as pymobiledevice3's upload_files raised it on a
+    # Mac 38 minutes into a backup: the backup folder's drive was gone. Say so, not the raw text.
+    failing_disk(monkeypatch, after_bytes=5 * MiB, error=errno.ENXIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_GONE, run.error
+    assert "Errno" not in run.error
+    assert run.exception.__cause__.errno == errno.ENXIO
+
+
+def test_drive_goes_away_while_creating_a_file(out, monkeypatch):
+    failing_open(monkeypatch, after_files=5, error=errno.ENXIO)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_GONE, run.error
+
+
+def test_drive_errors_outside_the_backup_folder_are_passed_on():
     # Only the backup folder's drive is ours to explain.
-    elsewhere = OSError(errno.EIO, os.strerror(errno.EIO), os.path.abspath(os.sep + "elsewhere"))
-    assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
+    for code in (errno.EIO, errno.ENXIO):
+        elsewhere = OSError(code, os.strerror(code), os.path.abspath(os.sep + "elsewhere"))
+        assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
 
 
 def test_iphone_needs_more_space_than_the_drive_has(out):

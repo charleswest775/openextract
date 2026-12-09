@@ -55,7 +55,7 @@
       <a href="/about">About</a>
     </div>
     <div class="nav__right">
-      <a class="nav__pay" href="/support" aria-label="Pay it forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span class="nav__pay-label">Pay it forward</span></a>
+      <a class="nav__pay" href="/support" aria-label="Pay what it's worth"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span class="nav__pay-label">Pay what it's worth</span></a>
       <a class="nav__gh" href="https://github.com/charleswest775/openextract">GitHub ↗</a>
       <a class="nav__cta" href="/#download">Get it free</a>
     </div>
@@ -191,26 +191,16 @@
 
   <section class="snags">
     <h2>Common snags</h2>
-    <details class="qa">
-      <summary>OpenExtract says "no backups found."</summary>
-      <p>Your backup lives somewhere non-default (external drive, different user account). On the start screen, click &ldquo;Open a backup folder&rdquo; and browse to it. Any folder with a Manifest.db file will work.</p>
-    </details>
-    <details class="qa">
-      <summary>It's asking for a password I don't remember.</summary>
-      <p>There's no workaround. Apple designed encrypted backups so no tool can get in without the password. If you have an older unencrypted backup lying around, try that instead.</p>
-    </details>
-    <details class="qa">
-      <summary>The photo dates are wrong after export.</summary>
-      <p>Check your OS — both macOS and Windows sometimes hide EXIF dates in favor of "date modified." Open the photo's info panel; the original capture date will be there.</p>
-    </details>
-    <details class="qa">
-      <summary>My messages only go back a year.</summary>
-      <p>iOS may have been set to auto-delete old messages. Check Settings → Messages → Keep Messages. For everything in the backup to show, the backup must have been made while the messages still existed on the phone.</p>
-    </details>
-    <details class="qa">
-      <summary>Where are my WhatsApp chats?</summary>
-      <p>WhatsApp has its own tile on the backup's home page, next to Messages. If there's no WhatsApp tile, WhatsApp wasn't on the iPhone, or its chats weren't in the backup. OpenExtract reads WhatsApp from the iPhone backup, not the chat backup WhatsApp makes to iCloud. More in the guide to <a href="/use-cases/export-whatsapp-chats-from-iphone-backup">exporting WhatsApp chats</a>.</p>
-    </details>
+    <!-- The answers live on /fixes, made from the same list as the answers the app gives after a
+         report, so they're written once. scripts/fixes-page.test.mjs checks these links. -->
+    <p class="snags__intro">Why each one happens and what to do is on <a href="/fixes">Fixes for common problems</a>, along with the rest. The ones people ask most:</p>
+    <ul class="snags__list">
+      <li><a href="/fixes#no-backups-found">OpenExtract says &ldquo;no backups found.&rdquo;</a></li>
+      <li><a href="/fixes#backup-password">It's asking for a password I don't remember.</a></li>
+      <li><a href="/fixes#messages-start-later">My messages only go back a year.</a></li>
+      <li><a href="/fixes#pictures-only-in-icloud">Older photos and videos aren't in the backup.</a></li>
+      <li><a href="/fixes#whatsapp-chats-not-in-backup">Where are my WhatsApp chats?</a></li>
+    </ul>
   </section>
 
   <section class="cta-strip">
@@ -277,7 +267,7 @@
       <div class="footer__col-head">Project</div>
       <ul class="footer__list">
         <li><a href="/about">About</a></li>
-        <li><a href="/support">Pay it forward</a></li>
+        <li><a href="/support">Pay what it's worth</a></li>
         <li><a href="/what-people-say">What people say</a></li>
         <li><a href="/blog">Blog</a></li>
         <li><a href="/privacy">Privacy</a></li>

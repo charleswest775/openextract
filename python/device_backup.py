@@ -166,6 +166,15 @@ _DRIVE_IO_ERROR = (
     "the computer awake. Then try again with a new, empty folder. If it happened on the "
     "computer's own drive, restart the computer first."
 )
+# "[Errno 6] Device not configured" (ENXIO) writing a file into the backup folder (OE-275, after 38
+# minutes on a Mac): macOS says it when the drive a file is on has gone, as when an external
+# drive is unplugged, loses power or sleeps. Linux words ENXIO "No such device or address".
+_DRIVE_GONE = (
+    "The drive the backup was being written to stopped answering, as happens when an external "
+    "drive is unplugged, loses power or goes to sleep. Plug it straight into the computer (not a "
+    "hub), keep the computer awake, then try again with a new, empty folder. If the backup was "
+    "going to the computer's own drive, restart the computer first."
+)
 
 _SYNC_LOCK_RE = re.compile(r"Failed to lock itunes sync file|Could not lock the device's sync lock file")
 _SYNC_IN_PROGRESS = (
@@ -243,9 +252,9 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
             return _FOLDER_IN_USE
         if isinstance(exc, FileNotFoundError):
             return _UNFINISHED_BACKUP
-    if isinstance(exc, OSError) and exc.errno == errno.EIO and (
+    if isinstance(exc, OSError) and exc.errno in (errno.EIO, errno.ENXIO) and (
             exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
-        return _DRIVE_IO_ERROR
+        return _DRIVE_IO_ERROR if exc.errno == errno.EIO else _DRIVE_GONE
     return None
 
 

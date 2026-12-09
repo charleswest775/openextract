@@ -1,9 +1,9 @@
-// Tests for the price step in the Save window ("What's this worth to you?",
-// src/components/shared/PriceStep.tsx) and when SaveDialog shows it (priceStepDue in
-// src/lib/payItForward.ts): on the first save of a run, before saving, never after "I've paid"
-// or once an ask has come in this run, and never in the way of the save. The components run in
-// a small stand-in for React's hooks (as in pay-it-forward-card.test.mjs) and render with
-// react-dom/server.
+// Tests for the price step ("Did it get you what you came for?", then "What was it worth to
+// you?", src/components/shared/PriceStep.tsx) and the window it opens in after a save
+// (PriceStepHost.tsx). Charles moved it from before the save to after it on 2026-12-09: the main
+// process sends it after the first save of a run (scripts/main-ipc.test.mjs covers when), the
+// save is already done, and every answer closes it. The components run in a small stand-in for
+// React's hooks (as in pay-bar.test.mjs) and render with react-dom/server.
 // Run with: node --test scripts/price-step.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,15 +63,7 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(r => 
 
 const pay = loadTs('src/lib/payItForward.ts');
 
-// ── priceStepDue and the amounts ─────────────────────────────────────────────
-
-test('the step is due only when unpaid and nothing has asked in this run; unknown means no', () => {
-  assert.equal(pay.priceStepDue({ paid: false, thanksSent: false, snoozed: false }), true);
-  assert.equal(pay.priceStepDue({ paid: true, snoozed: false }), false, 'never after "I\'ve paid"');
-  assert.equal(pay.priceStepDue({ paid: false, snoozed: true }), false, 'one ask a run');
-  assert.equal(pay.priceStepDue(null), false, 'no status (no bridge, or it failed): straight to the save');
-  assert.equal(pay.priceStepDue(undefined), false);
-});
+// ── The amounts ──────────────────────────────────────────────────────────────
 
 test('amounts: $5, $25 suggested and picked first, $100, or any amount, each through the site\'s app redirect', () => {
   assert.deepEqual(pay.PRICE_STEP_AMOUNTS.map(a => a.label), ['$5', '$25', '$100', 'Other']);
@@ -89,238 +81,202 @@ test('amounts: $5, $25 suggested and picked first, $100, or any amount, each thr
 
 function step(t, props = {}) {
   const bridge = fakeBridge({ openExternal: () => {} });
-  bridge.api.support = { markPaid: async () => { bridge.calls.push(['support.markPaid']); } };
+  bridge.api.support = {
+    markPaid: async () => { bridge.calls.push(['support.markPaid']); },
+    snooze: async () => { bridge.calls.push(['support.snooze']); },
+  };
   t.after(bridge.restore);
   const { R, mount } = hooksRuntime();
   const feedback = [];
-  const continued = [];
-  const back = [];
-  // "Can't pay? Say thanks" opens the thank-you note through a window event (openThanks).
-  globalThis.window.dispatchEvent = e => { if (e.type === 'openextract:say-thanks') feedback.push({ kind: 'thanks', area: e.detail }); };
+  const events = [];
+  const closed = [];
+  // "Can't pay? Say thanks" (openThanks) and "Not really" (openFeedbackForm) open their forms,
+  // and paying and "Already paid?" tell the pay bar, through window events.
+  globalThis.window.dispatchEvent = e => {
+    if (e.type === 'openextract:say-thanks') feedback.push({ kind: 'thanks', area: e.detail });
+    else if (e.type === 'openextract:what-was-missing') feedback.push({ kind: 'any', area: e.detail });
+    else events.push(e.type);
+    return true;
+  };
   const PriceStep = loadTs('src/components/shared/PriceStep.tsx', { stubs: { react: R } }).default;
-  const probe = mount(PriceStep, { onContinue: () => continued.push(true), onBack: () => back.push(true), ...props });
-  return { bridge, feedback, continued, back, probe, opened: () => bridge.calls.filter(([m]) => m === 'openExternal').map(([, u]) => u) };
+  const probe = mount(PriceStep, { onClose: () => closed.push(true), ...props });
+  return { bridge, feedback, events, closed, probe, opened: () => bridge.calls.filter(([m]) => m === 'openExternal').map(([, u]) => u) };
 }
+/** Answers the first question and returns the next screen. */
+const answer = (s, label) => { button(s.probe.out, label).props.onClick(); return s.probe.rerender(); };
+// "Free" is allowed: here it means free to decide (Charles, 2026-12-08). These say nothing is expected.
+const NEVER = /only if you can|it's yours|no strings|fewer than|how few|amount due|balance|invoice|No thanks/i;
 
-test('free comes first, then the ask, signed; $25 is picked and "Save without paying" is a full button', t => {
+test('it opens on "Did it get you what you came for?": no set price, worth differs, Yes or Not really, or Not now', t => {
   const s = step(t);
   const page = html(s.probe.out);
-  assert.match(page, /What's this worth to you\?/);
-  assert.match(page, /OpenExtract is free, and this save is yours either way\./);
-  assert.match(page, /Apps like this cost \$30 to \$50\. I build and fix OpenExtract on my own time\. If it's getting\s+you what you came for, pay what it was worth to you, and help me prove there's a better way to make software\./);
-  assert.doesNotMatch(page, /fewer than|only if you can/);
-  assert.match(page, /— Charles/);
-  assert.ok(page.indexOf('yours either way') < page.indexOf('pay what it was worth'), 'free before the ask');
-  assert.ok(button(s.probe.out, 'Pay $25 and save'), 'the suggested amount is picked when it opens');
-  const free = button(s.probe.out, 'Save without paying');
-  assert.match(free.props.className, /hearth-ghost-btn/, 'saving free is a real button, not a hidden link');
-  assert.doesNotMatch(page, /autofocus/i, 'Enter from the format step doesn\'t open a payment page');
-  assert.doesNotMatch(page, /amount due|balance|invoice|No thanks/i, 'no bills, no guilt-trip refusal');
-  assert.match(page, /The payment page opens in your browser\. Your save starts right away\./);
+  assert.match(page, /Did it get you what you came for\?/);
+  assert.match(page, /OpenExtract is free, and you're free to decide what it was worth\. It's worth more to some people than others, so there's no set price\./);
+  assert.ok(button(s.probe.out, 'Yes, it did'));
+  assert.match(button(s.probe.out, 'Not really').props.className, /hearth-ghost-btn/, '"Not really" is a real button');
+  assert.doesNotMatch(page, NEVER, 'nothing that makes paying an optional extra, and no guilt-trip refusal');
+  assert.doesNotMatch(page, /don't use it/i, '"please don\'t use it" belongs before people start, not here');
+  assert.doesNotMatch(page, /autofocus/i, 'a stray Enter goes nowhere');
+  assert.doesNotMatch(page, /Pay \$/, 'no amounts until they say it was worth something');
+  assert.doesNotMatch(page, /\bsave\b/i, 'the save is already done: nothing here says "save"');
+  button(s.probe.out, 'Not now').props.onClick();
+  assert.equal(s.closed.length, 1, 'Not now closes it');
 });
 
-test('picking an amount changes the Pay button; Pay opens that amount\'s page and goes on with the save', t => {
+test('Yes: "What was it worth to you?", the deal and the reference price, signed; $25 is picked and "Not now" is a full button', t => {
   const s = step(t);
+  const out = answer(s, 'Yes, it did');
+  const page = html(out);
+  assert.match(page, /What was it worth to you\?/);
+  assert.match(page, /Then here's the expectation: if it gave you value, pay what it was worth to you\. Nobody will hold you to it\./);
+  assert.match(page, /Apps like this cost \$30 to \$50\. I build and fix OpenExtract on my own time, and what you\s+pay is what keeps it going\./);
+  assert.match(page, /— Charles/);
+  assert.doesNotMatch(page, NEVER);
+  assert.ok(button(out, 'Pay $25'), 'the suggested amount is picked when it opens');
+  assert.match(button(out, 'Not now').props.className, /hearth-ghost-btn/, 'not paying is a real button, not a hidden link');
+  assert.doesNotMatch(page, /autofocus/i, 'no button is focused, so a stray Enter opens no payment page');
+  assert.match(page, /The payment page opens in your browser\./);
+  assert.doesNotMatch(page, /\bsave\b/i);
+});
+
+test('picking an amount changes the Pay button; Pay opens that amount\'s page, tells the pay bar and closes', t => {
+  const s = step(t);
+  answer(s, 'Yes, it did');
   const radio = label => findAll(s.probe.out, el => el.props?.role === 'radio' && text(el).startsWith(label))[0];
   radio('$100').props.onClick();
   let out = s.probe.rerender();
-  assert.ok(button(out, 'Pay $100 and save'));
+  assert.ok(button(out, 'Pay $100'));
   radio('Other').props.onClick();
   out = s.probe.rerender();
-  button(out, 'Pay what you want and save').props.onClick();
+  button(out, 'Pay what you want').props.onClick();
   assert.deepEqual(s.opened(), ['https://www.openextract.app/support/pay/app/any']);
-  assert.equal(s.continued.length, 1, 'the save starts right away');
+  assert.deepEqual(s.events, ['openextract:pay-opened'], 'the pay bar asks to hear back once paid');
+  assert.equal(s.closed.length, 1);
 });
 
-test('"Save without paying" saves and opens nothing', t => {
+test('"Not now" closes it and opens nothing', t => {
   const s = step(t);
-  button(s.probe.out, 'Save without paying').props.onClick();
-  assert.equal(s.continued.length, 1);
+  button(answer(s, 'Yes, it did'), 'Not now').props.onClick();
+  assert.equal(s.closed.length, 1);
   assert.deepEqual(s.opened(), []);
   assert.deepEqual(s.feedback, []);
 });
 
-test('"Can\'t pay? Say thanks" saves and opens the thank-you note; gone once thanks went out', t => {
+test('"Can\'t pay? Say thanks" opens the thank-you note for what was saved; gone once thanks went out', t => {
   const s = step(t, { area: 'messages' });
-  button(s.probe.out, "Can't pay? Say thanks").props.onClick();
-  assert.equal(s.continued.length, 1);
+  const out = answer(s, 'Yes, it did');
+  button(out, "Can't pay? Say thanks").props.onClick();
+  assert.equal(s.closed.length, 1);
   assert.deepEqual(s.feedback, [{ kind: 'thanks', area: 'messages' }]);
 
   const sent = step(t, { thanksSent: true });
-  assert.equal(button(sent.probe.out, "Can't pay? Say thanks"), undefined);
+  assert.equal(button(answer(sent, 'Yes, it did'), "Can't pay? Say thanks"), undefined);
 });
 
-test('"Already paid?" ends the asks for good and saves; Back goes back to the formats', t => {
+test('Not really: they owe nothing, and are asked what was missing; neither button opens a payment page', t => {
+  const s = step(t, { area: 'voicemail' });
+  const out = answer(s, 'Not really');
+  const page = html(out);
+  assert.match(page, /Then you owe nothing\./);
+  assert.match(page, /Tell me what was missing, so I can make it better for the next person\./);
+  assert.doesNotMatch(page, /Pay \$|Say thanks/);
+  button(out, 'Tell me what was missing').props.onClick();
+  assert.equal(s.closed.length, 1);
+  assert.deepEqual(s.feedback, [{ kind: 'any', area: 'voicemail' }], 'the feedback form, with the kind left to them');
+
+  const quiet = step(t);
+  button(answer(quiet, 'Not really'), 'Not now').props.onClick();
+  assert.equal(quiet.closed.length, 1);
+  assert.deepEqual(quiet.feedback, []);
+  assert.deepEqual(quiet.opened(), []);
+});
+
+test('"Already paid?" ends the asks for good and the pay bar thanks them; Back goes back a question', t => {
   const s = step(t);
   button(s.probe.out, "Already paid? Don't ask again").props.onClick();
   assert.ok(s.bridge.calls.some(([m]) => m === 'support.markPaid'));
-  assert.equal(s.continued.length, 1);
-  button(s.probe.out, '← Back').props.onClick();
-  assert.equal(s.back.length, 1);
+  assert.deepEqual(s.events, ['openextract:paid']);
+  assert.equal(s.closed.length, 1);
+
+  const b = step(t);
+  let out = answer(b, 'Yes, it did');
+  assert.ok(button(out, "Already paid? Don't ask again"), 'on the amounts too');
+  button(out, '← Back').props.onClick();
+  out = b.probe.rerender();
+  assert.match(html(out), /Did it get you what you came for\?/);
+  out = answer(b, 'Not really');
+  button(out, '← Back').props.onClick();
+  assert.match(html(b.probe.rerender()), /Did it get you what you came for\?/);
+  assert.equal(b.closed.length, 0);
 });
 
-// ── SaveDialog: when the step comes ──────────────────────────────────────────
+// ── The Save window and exportFolder: nothing before the save ─────────────────
 
-function dialog(t, status) {
+test('the Save window saves straight away: no question before the save', async t => {
   const bridge = fakeBridge({});
-  bridge.api.support = {
-    status: status === 'missing' ? undefined : status === 'fails'
-      ? async () => { throw new Error('no'); }
-      : async () => status,
-    snooze: async () => { bridge.calls.push(['support.snooze']); },
-  };
+  bridge.api.support = { status: async () => ({ paid: false, thanksSent: false, snoozed: false }) };
   // SaveDialog listens for Escape on the window.
   globalThis.window.addEventListener = () => {};
   globalThis.window.removeEventListener = () => {};
   t.after(bridge.restore);
   const { R, mount } = hooksRuntime();
   const saved = [];
-  const PriceStepStub = props => ({ type: 'price-step', props });
-  const SaveDialog = loadTs('src/components/shared/SaveDialog.tsx', { stubs: { react: R, './PriceStep': { __esModule: true, default: PriceStepStub } } }).default;
+  const SaveDialog = loadTs('src/components/shared/SaveDialog.tsx', { stubs: { react: R } }).default;
   const probe = mount(SaveDialog, {
     title: 'Save your conversation', formats: [{ id: 'pdf', label: 'PDF', detail: '' }, { id: 'csv', label: 'CSV', detail: '' }],
     onSave: f => saved.push(f), onCancel: () => {},
   });
-  const priceStep = () => findAll(probe.rerender(), el => el.type === PriceStepStub)[0];
-  return { bridge, saved, probe, priceStep, snoozed: () => bridge.calls.filter(([m]) => m === 'support.snooze').length };
-}
-
-test('first save of a run, not paid: the step comes before saving, and asks once a run', async t => {
-  const d = dialog(t, { paid: false, thanksSent: false, snoozed: false });
   await settle();
-  await button(d.probe.rerender(), 'Save').props.onClick();
-  assert.deepEqual(d.saved, [], 'nothing saved yet');
-  assert.equal(d.snoozed(), 1, 'no more asks in this run, the card after an export included');
-  const stepEl = d.priceStep();
-  assert.ok(stepEl, 'the price step shows');
-  assert.equal(stepEl.props.thanksSent, false);
-  stepEl.props.onContinue();
-  assert.deepEqual(d.saved, ['pdf'], 'then the save goes on, in the format picked');
+  button(probe.rerender(), 'Save').props.onClick();
+  assert.deepEqual(saved, ['pdf']);
+  assert.doesNotMatch(html(probe.rerender()), /Did it get you what you came for/);
 });
 
-test('Back from the step shows the formats again', async t => {
-  const d = dialog(t, { paid: false, thanksSent: true, snoozed: false });
-  await settle();
-  await button(d.probe.rerender(), 'Save').props.onClick();
-  d.priceStep().props.onBack();
-  assert.equal(d.priceStep(), undefined);
-  assert.ok(button(d.probe.rerender(), 'Save'));
-});
-
-for (const [why, status] of [
-  ['after "I\'ve paid"', { paid: true, thanksSent: false, snoozed: false }],
-  ['once an ask came in this run', { paid: false, thanksSent: false, snoozed: true }],
-  ['without a bridge', 'missing'],
-  ['when the status fails', 'fails'],
-]) {
-  test(`no step ${why}: Save saves straight away`, async t => {
-    const d = dialog(t, status);
-    await settle();
-    await button(d.probe.rerender(), 'Save').props.onClick();
-    assert.deepEqual(d.saved, ['pdf']);
-    assert.equal(d.priceStep(), undefined);
-    assert.equal(d.snoozed(), 0);
-  });
-}
-
-test('Save clicked before the status is in waits for it', async t => {
-  const d = dialog(t, { paid: false, thanksSent: false, snoozed: false });
-  // No settle(): the status promise hasn't resolved into state yet.
-  await button(d.probe.out, 'Save').props.onClick();
-  assert.deepEqual(d.saved, []);
-  assert.ok(d.priceStep());
-});
-
-// ── askPriceFirst, exportFolder and PriceStepHost: saves that skip the Save window ─────
-
-function withBridge(t, status, extra = {}) {
-  const bridge = fakeBridge({ saveFolder: async () => '/chosen', ...extra });
-  bridge.api.support = {
-    status: async () => status,
-    snooze: async () => { bridge.calls.push(['support.snooze']); },
-  };
+test('exportFolder is the folder picker, with nothing before it', async t => {
+  const bridge = fakeBridge({ saveFolder: async () => '/chosen' });
+  bridge.api.support = { status: async () => ({ paid: false, thanksSent: false, snoozed: false }) };
   t.after(bridge.restore);
-  return bridge;
-}
-
-test('askPriceFirst: with no host mounted, or nothing due, it goes straight on', async t => {
-  const bridge = withBridge(t, { paid: false, thanksSent: false, snoozed: false });
-  const lib = loadTs('src/lib/payItForward.ts');
-  assert.equal(await lib.askPriceFirst(), true, 'no host: never waits on a window that isn\'t there');
-  const asked = [];
-  lib.setPriceStepHost(r => asked.push(r));
-  bridge.api.support.status = async () => ({ paid: true, thanksSent: false, snoozed: false });
-  assert.equal(await lib.askPriceFirst(), true, 'paid: no step');
-  bridge.api.support.status = async () => ({ paid: false, thanksSent: false, snoozed: true });
-  assert.equal(await lib.askPriceFirst(), true, 'already asked in this run (the Save window): no second ask');
-  assert.deepEqual(asked, []);
-  assert.ok(!bridge.calls.some(([m]) => m === 'support.snooze'));
-});
-
-test('askPriceFirst: when due, the host shows the step (once a run) and its answer decides', async t => {
-  const bridge = withBridge(t, { paid: false, thanksSent: true, snoozed: false });
-  const lib = loadTs('src/lib/payItForward.ts');
-  const asked = [];
-  const off = lib.setPriceStepHost(r => asked.push(r));
-  const goOn = lib.askPriceFirst();
-  await settle();
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0].thanksSent, true);
-  assert.ok(bridge.calls.some(([m]) => m === 'support.snooze'), 'shown, so no more asks this run');
-  asked[0].resolve(true);
-  assert.equal(await goOn, true);
-
-  const back = lib.askPriceFirst();
-  await settle();
-  asked[1].resolve(false);
-  assert.equal(await back, false);
-  off();
-  assert.equal(await lib.askPriceFirst(), true, 'unmounted host: straight on');
-});
-
-test('exportFolder: the step first when due, then the folder picker; backing out saves nothing', async t => {
-  const bridge = withBridge(t, { paid: false, thanksSent: false, snoozed: false });
-  const lib = loadTs('src/lib/payItForward.ts');
-  const ipc = loadTs('src/lib/ipc.ts', { stubs: { './payItForward': lib } });
-  let answer = false;
-  lib.setPriceStepHost(r => r.resolve(answer));
-  assert.equal(await ipc.exportFolder(), null, 'Back: no folder picker');
-  assert.ok(!bridge.calls.some(([m]) => m === 'saveFolder'));
-  answer = true;
+  const ipc = loadTs('src/lib/ipc.ts');
   assert.equal(await ipc.exportFolder(), '/chosen');
-  assert.equal(bridge.calls.filter(([m]) => m === 'saveFolder').length, 1);
-  assert.equal(await ipc.saveFolder(), '/chosen', 'saveFolder itself (the backup destination) never asks');
+  assert.deepEqual(bridge.calls.map(([m]) => m), ['saveFolder']);
 });
 
-test('PriceStepHost: opens the step for a request; going on or backing out answers it and closes', async t => {
-  const bridge = fakeBridge({});
-  globalThis.window.addEventListener = () => {};
-  globalThis.window.removeEventListener = () => {};
+// ── PriceStepHost: the window after a save ───────────────────────────────────
+
+test('PriceStepHost: the main process opens it after a save, for what was saved; any answer, Escape or a click outside closes it', async t => {
+  let fromMain = null;
+  const bridge = fakeBridge({ onPriceStep: cb => { fromMain = cb; return () => {}; } });
+  let status = { paid: false, thanksSent: false, snoozed: true };
+  bridge.api.support = { status: async () => status };
+  const keys = [];
+  globalThis.window.addEventListener = (type, fn) => { if (type === 'keydown') keys.push(fn); };
+  globalThis.window.removeEventListener = (type, fn) => { const i = keys.indexOf(fn); if (i >= 0) keys.splice(i, 1); };
   t.after(bridge.restore);
   const { R, mount } = hooksRuntime();
-  let host = null;
   const PriceStepStub = props => ({ type: 'price-step', props });
   const PriceStepHost = loadTs('src/components/shared/PriceStepHost.tsx', {
-    stubs: {
-      react: R,
-      './PriceStep': { __esModule: true, default: PriceStepStub },
-      '../../lib/payItForward': { setPriceStepHost: h => { host = h; return () => { host = null; }; } },
-    },
+    stubs: { react: R, './PriceStep': { __esModule: true, default: PriceStepStub } },
   }).default;
   const probe = mount(PriceStepHost, {});
-  assert.equal(probe.out, null, 'nothing until a save asks');
-  assert.equal(typeof host, 'function', 'registered as the host');
+  assert.equal(probe.out, null, 'nothing until a save brings it');
+  assert.equal(typeof fromMain, 'function', 'listening for the main process');
 
-  const answers = [];
-  host({ thanksSent: false, resolve: v => answers.push(v) });
-  let stepEl = findAll(probe.rerender(), el => el.type === PriceStepStub)[0];
+  const open = async area => { fromMain(area); await settle(); return findAll(probe.rerender(), el => el.type === PriceStepStub)[0]; };
+  let stepEl = await open('photos');
   assert.ok(stepEl);
-  stepEl.props.onContinue();
-  assert.equal(probe.rerender(), null);
+  assert.equal(stepEl.props.area, 'photos');
+  assert.equal(stepEl.props.thanksSent, false);
+  stepEl.props.onClose();
+  assert.equal(probe.rerender(), null, 'an answer closes it');
 
-  host({ thanksSent: false, resolve: v => answers.push(v) });
-  findAll(probe.rerender(), el => el.type === PriceStepStub)[0].props.onBack();
-  host({ thanksSent: false, resolve: v => answers.push(v) });
+  status = { paid: false, thanksSent: true, snoozed: true };
+  stepEl = await open('not-an-area');
+  assert.equal(stepEl.props.area, 'export', 'an unknown area is "export"');
+  assert.equal(stepEl.props.thanksSent, true, 'no second thank-you asked for');
+  keys.at(-1)({ key: 'Escape' });
+  assert.equal(probe.rerender(), null, 'Escape closes it');
+
+  await open('calls');
   probe.rerender().props.onClick();
-  assert.deepEqual(answers, [true, false, false], 'go on; Back; a click outside');
+  assert.equal(probe.rerender(), null, 'a click outside closes it');
 });

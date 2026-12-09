@@ -12,9 +12,14 @@
 // their real error messages through here, so add yours there when you add a fix.
 // Keep `text` plain (no Markdown), short, and written for someone who isn't technical.
 //
-// For the page: `area` is the section it goes in ('backup', 'open' or 'app'), `seen`
+// For the page: `area` is the section it goes in ('backup', 'open', 'data' or 'app'), `seen`
 // is the words the app shows, so people can search for them, and `fixedIn` is the
-// version that fixed a bug of ours. Nothing from a private report goes in here.
+// version that fixed a bug of ours. A 'data' fix can leave out `seen` when it answers a
+// question with nothing on screen to point at ("Can it read Messenger?"). Nothing from a
+// private report goes in here.
+//
+// Write a fix only for what OpenExtract can't change: how iPhones, iCloud and other apps
+// work, or a bug a release has fixed. When the app could do better, fix the app.
 //
 // `hides`, if given, lists fixes not to show alongside this one, for a vaguer fix whose
 // advice would be wrong once this one matches (the app shows at most two).
@@ -25,6 +30,14 @@
 const WHATSAPP = String.raw`\bwhats ?app?`;
 const WHATSAPP_MEDIA = String.raw`(?:photos?|pictures?|pics|images?|videos?|media|attachments?|documents?|docs|pdfs?|files?|audio|voice|stickers?|gifs?)`;
 const SPACE = String.raw`[^\S\n]+`;
+// For pictures-only-in-icloud and messages-start-later.
+const MEDIA = String.raw`(?:photos?|pictures?|pics|images?|videos?|attachments?)`;
+// A line the person wrote without WhatsApp in it: not one of the diagnostics' timed lines
+// ("- 10:13 Saved photos: 0 saved, 1,200 not in the backup"), and not about WhatsApp, which keeps
+// its own chats and media.
+// Also used for voicemails, whose saves log "were missing from the backup".
+const PERSONS_LINE = String.raw`(?!- \d{1,2}:\d\d)(?=(?:(?!${WHATSAPP})[^\n])*$)[^\n]*?`;
+const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
 
 const KNOWN_FIXES = [
   {
@@ -175,6 +188,18 @@ const KNOWN_FIXES = [
     text: 'Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you\'ll remember (you\'ll need it to open the backup), then start the backup again.',
   },
   {
+    id: 'iphone-already-has-backup-password',
+    title: "Encrypt backup can't be turned off",
+    area: 'backup',
+    seen: ['This iPhone already has a backup password'],
+    // src/components/backup/BackupFlow.tsx ticks Encrypt backup for good when the iPhone already
+    // has a backup password (OE-68): the iPhone encrypts every backup with it, asked or not. People
+    // ask why encryption became compulsory (OE-253). "Required" alone isn't enough: a work or school
+    // iPhone's rule (MBErrorDomain/207) says "required by device management" with no "encrypt".
+    match: /already has a backup password|\bencrypt\w*[^\n]{0,60}?\b(?:mandatory|compulsory|required|forced|(?:no longer|not) (?:an )?option(?:al)?|can['’]?t (?:be )?(?:turn(?:ed)? off|switch(?:ed)? off|untick(?:ed)?|uncheck(?:ed)?|disabled?))|\b(?:forc(?:es|ed|ing)|demands?|insists? on|makes? me|have to|has to)\b[^\n]{0,30}?\bencrypt|\bcan['’]?t (?:turn off|switch off|untick|uncheck|disable|deselect) (?:the )?encrypt/i,
+    text: "Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. A work or school iPhone can also require a backup password.",
+  },
+  {
     id: 'unfinished-backup-folder',
     title: 'An unfinished backup in the folder',
     area: 'backup',
@@ -225,6 +250,22 @@ const KNOWN_FIXES = [
     text: 'A backup can take hours, and the iPhone drops off if the computer goes to sleep or the USB connection is interrupted, even while it stays plugged in. OpenExtract 0.13.0 and later keep the computer awake during a backup, so if you have an older version, install the latest from openextract.app first. Keep the computer plugged in, keep a laptop\'s lid open, and don\'t let it sleep until the backup finishes. Plug the iPhone straight into the computer, not through a hub, dock or monitor, and try another USB port if it keeps happening. Then try the backup again.',
   },
   {
+    id: 'backup-drive-stopped',
+    title: 'The backup drive stopped working partway',
+    area: 'backup',
+    seen: [
+      'Your computer had trouble writing the backup to its drive',
+      'The drive the backup was being written to stopped answering',
+      '[Errno 6] Device not configured',
+      '[Errno 5] Input/output error',
+    ],
+    // python/device_backup.py _DRIVE_IO_ERROR (EIO, OE-247) and _DRIVE_GONE (ENXIO, OE-275), from
+    // writing a file into the backup folder. 0.24.0 and earlier showed ENXIO, and some EIO, as
+    // Python's own words; those count only for a backup, since saving has its own messages.
+    match: /had trouble writing the backup to its drive|drive the backup was being written to stopped answering|backup\.start: \[Errno (?:5\] Input\/output error|6\] Device not configured)/,
+    text: "The drive the backup was being saved to stopped working partway through. This usually happens when an external drive is unplugged, loses power or goes to sleep, or when it's connected through a hub. Plug the drive straight into the computer, use its own power supply if it has one, and keep the computer plugged in and awake. Then try again with a new, empty folder. If the backup was going to the computer's own drive, restart the computer first. If it keeps happening with the same drive, the drive may be failing: try another one.",
+  },
+  {
     id: 'iphone-search-timed-out',
     title: 'Searching for the iPhone stopped after 5 minutes',
     area: 'backup',
@@ -271,6 +312,8 @@ const KNOWN_FIXES = [
     // (get_photo_path). After 0.17.0 the app leaves such photos out and says how many files are
     // missing (python/backup_files.py, src/lib/backupFiles.ts); the diagnostics say it too.
     match: /get_photo(?:_thumbnail)?(?: \(×\d+\))?: Photo not found|get_photo_path(?: \(×\d+\))?: File not found|\d+ files? missing from its folder|of this backup's files (?:is|are) missing from its folder/,
+    // Files gone from the folder are why, not iCloud.
+    hides: ['pictures-only-in-icloud'],
     text: "The backup lists these files, but they aren't in its folder, so OpenExtract can't open them. This usually happens when a backup folder is copied or moved and the copy stops partway, or when another program, such as a cleanup tool or cloud storage, removes files from it. If you copied or moved the backup, copy the whole folder again from where it came from and open the new copy. Otherwise, make a new backup.",
   },
   {
@@ -312,6 +355,88 @@ const KNOWN_FIXES = [
     // (ios-backup-core extractors/whatsapp.py), so there's no text to recover.
     match: /\bdelet[^\n]*\bwhats ?app?|\bwhats ?app?[^\n]*\bdelet/i,
     text: "Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as \"This message was deleted\", and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one.",
+  },
+  {
+    id: 'pictures-only-in-icloud',
+    title: "Older photos and videos aren't in the backup",
+    area: 'data',
+    seen: ["only in iCloud, so this backup doesn't have them", 'Photo not in this backup', 'Video not in this backup'],
+    // A library original is in a backup exactly when it was on the iPhone (measured on public iOS
+    // 15–17 backups); with Optimize iPhone Storage the rest are only in iCloud, and Shared Albums
+    // never are (src/lib/photoCounts.ts). Messages in iCloud keeps only recently opened messages on
+    // the iPhone (Apple's iCloud guide), and their pictures with them (OE-274). Saves up to 0.18.0
+    // overwrote photos with the same name (OE-131), hence that sentence. Only on a line without
+    // WhatsApp: its photos and documents are another problem.
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:${[
+      // "some photos are missing", "videos aren't in the backup", "pictures not showing".
+      String.raw`\b${MEDIA}\b[^\n]{0,60}?(?:\bmissing\b|\bnot (?:all )?(?:there|showing|shown|appearing|in (?:the|this|my) backup)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in (?:the|this|my) backup))`,
+      // "missing photos", "not all my photos", "can't find my old videos".
+      String.raw`\b(?:missing|not all)(?: of)?(?: (?:my|the|some|our))?(?: old(?:er)?)? ${MEDIA}\b`,
+      String.raw`\b(?:can['’]?t|cannot|could ?n['’]?t|unable to|not able to) (?:find|see|get|access|download)(?: (?:all|any|my|the|some|of|old|older)){0,3} ${MEDIA}\b`,
+      // "only the recent photos", "pictures only from recent dates", "it only shows pictures from
+      // the last month", "how do I get the older photos".
+      String.raw`\bonly (?:the )?(?:recent|newer|latest|last few) ${MEDIA}\b`,
+      String.raw`\bonly (?:shows?|has|have|see|get|download|save|open)(?: me)? (?:the |my )?${MEDIA}\b[^\n]{0,40}?\b(?:recent|newer|latest|last|past)\b`,
+      String.raw`\b(?:get|find|download|see|recover) (?:the |my |any )?older ${MEDIA}\b`,
+      String.raw`\b${MEDIA}\b[^\n]{0,80}?\bonly (?:from |for |since )?(?:recent|the last|the past|this year|newer)`,
+      // People who know iCloud is involved, and the app's own words pasted in.
+      // Not iCloud Drive, iCloud storage or an iCloud backup: those are other questions.
+      String.raw`\bicloud photos?\b|\boptimi[sz]e (?:iphone |my )?storage\b`,
+      String.raw`\b(?:because of|due to|in|on|from) icloud\b(?! drive| storage| backups?)[^\n]{0,60}?\b${MEDIA}\b`,
+      String.raw`\b${MEDIA}\b[^\n]{0,60}?\b(?:in|on|from) icloud\b(?! drive| storage| backups?)`,
+      String.raw`\bonly in icloud\b|\b(?:photo|video)s? not in this backup\b`,
+    ].join('|')})`, 'im'),
+    text: "A backup has a photo or video only if its full-size file was on the iPhone when the backup was made. With iCloud Photos and Optimize iPhone Storage turned on, the iPhone keeps small previews of older photos and videos and leaves the originals in iCloud, so the backup doesn't have them; OpenExtract says how many are only in iCloud. To get them into a backup, set the iPhone to keep the originals: Settings > your name > iCloud > Photos, then Download and Keep Originals (on iOS 27 it's under iPhone Storage there). It needs room on the iPhone for all of them. Wait for them to download, then back up again. Or download them from iCloud.com. Pictures in Messages can be kept only in iCloud too, when Messages in iCloud is on: tap one in the conversation on the iPhone to download it, then back up again. Photos in Shared Albums are never in a backup. If you saved photos with OpenExtract 0.18.0 or earlier, photos with the same name could replace each other: install the latest version and save them again.",
+  },
+  {
+    id: 'messages-start-later',
+    title: 'Messages start later than expected',
+    area: 'data',
+    seen: ["This backup's messages start on"],
+    // Keep Messages (30 days or 1 year) deletes older messages on the iPhone itself, and Messages in
+    // iCloud keeps only recently opened ones there, so a backup can start well after the first
+    // message (src/components/year/YearView.tsx says when they start). Settings moved under Apps in
+    // iOS 18. Only on a line without WhatsApp, which keeps its own chats.
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:${[
+      // "my texts only go back a year", "the chat only from June 8", "the thread only starts in 2025".
+      String.raw`\b(?:messages|texts|imessages|sms|chats?|conversations?|threads?)\b[^\n]{0,60}?\bonly (?:go(?:es)? back|start(?:s|ing)?|begin(?:s|ning)?|back to|(?:the )?(?:last|past) (?:year|\d+ days|month)|(?:from|since) (?:${MONTH}|20\d\d|last year|a year ago)\b)`,
+      // "I only see messages from March", "it only has texts since 2025".
+      String.raw`\bonly (?:see|get|have|got|shows?|has) (?:the )?(?:messages|texts|imessages|chats?) (?:from|since) (?:${MONTH}|20\d\d|last year|a year ago)\b`,
+      // "older messages are missing", "messages before 2024 are gone".
+      String.raw`\b(?:older|old|earlier) (?:messages|texts|imessages|chats?|conversations?)\b[^\n]{0,40}?(?:\bmissing\b|\bgone\b|\bnot (?:there|showing|in)\b|\b(?:aren|don|weren)['’]?t (?:there|show|in))`,
+      String.raw`\b(?:messages|texts|imessages)\b (?:from |before )(?:${MONTH} )?20\d\d\b[^\n]{0,30}?(?:\bmissing\b|\bgone\b|\bnot (?:there|showing)\b|\b(?:aren|don|weren)['’]?t (?:there|show))`,
+      String.raw`\bkeep messages\b`,
+    ].join('|')})`, 'im'),
+    text: "A backup has only the messages that were on the iPhone when it was made. If they start a year or 30 days back, the iPhone is probably set to delete older ones: look in Settings > Apps > Messages > Keep Messages (Settings > Messages before iOS 18). Messages it has already deleted aren't in later backups, but an older backup may still have them, so open that one if you have it. With Messages in iCloud turned on, the iPhone keeps only the messages you've opened recently and leaves the rest in iCloud, and a new or reset iPhone downloads older ones gradually. Open the conversation on the iPhone and scroll back to the oldest messages you need, leave the iPhone charging on Wi-Fi for a while, then back up again.",
+  },
+  {
+    id: 'voicemails-differ-from-iphone',
+    title: "Voicemails don't match the iPhone",
+    area: 'data',
+    seen: ['Voicemails the iPhone put in Spam.', 'Voicemails deleted on the iPhone that are still in this backup.'],
+    // 0.17.0 split voicemails into the Phone app's Voicemail, Spam and Deleted lists and read each
+    // line's own store (OE-79, OE-85, OE-135). Some iPhones list voicemails that no backup holds
+    // (OE-79); where they're kept isn't known, so the text doesn't say. Not "voice memos".
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few)\b|\bdon['’]?t match\b|\bdifferent\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some)(?: of)?(?: my)?(?: \w+)?)[^\n]{0,20}?\bvoice ?mails?\b)`, 'im'),
+    text: "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself.",
+  },
+  {
+    id: 'other-chat-apps',
+    title: 'Messenger, Instagram, Telegram and other chat apps',
+    area: 'data',
+    // OpenExtract reads Messages (sms.db) and WhatsApp only (OE-235 asked about Messenger). "Signal"
+    // only as the app, not a USB or phone signal.
+    // Instagram only for its messages: its password or photos are another question.
+    match: /\b(?:messenger|telegram|snapchat|viber|wechat|signal (?:app|messages?|chats?|conversations?))\b|\b(?:instagram|insta)\b[^\n]{0,40}?\b(?:messages?|chats?|conversations?|dms?)\b|\b(?:messages?|chats?|conversations?|dms?) (?:on|from|in) (?:instagram|insta)\b/i,
+    text: "OpenExtract reads Messages (iMessages and texts) and WhatsApp. It doesn't read Facebook Messenger, Instagram, Snapchat, Telegram, Signal or other chat apps. Some of those keep your chats on their own servers rather than on the iPhone, and some leave them out of the iPhone's backup, so a backup often doesn't have them anyway. To keep those chats, use the app's own download or export, where it has one.",
+  },
+  {
+    id: 'put-back-on-iphone',
+    title: 'Putting what you saved back on an iPhone',
+    area: 'data',
+    // OpenExtract never writes to a backup or an iPhone (OE-84 hoped to put a few things back).
+    match: /\b(?:put|move|copy|transfer|send|import|load|bring|get) (?:\w+ ){0,4}?back (?:on|onto|to|into) (?:my |the |a |an |another )?(?:new )?(?:iphone|phone|device)\b|\brestor\w* (?:only |just |selected |some |part of |individual )[^\n]{0,30}?\b(?:to|on|onto) (?:my |the |a )?(?:new )?(?:iphone|phone)\b|\bselective(?:ly)? restor/i,
+    text: "OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup.",
   },
 ];
 

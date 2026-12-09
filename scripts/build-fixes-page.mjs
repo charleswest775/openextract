@@ -30,11 +30,12 @@ const escape = s => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function fixHtml(fix) {
-  const seen = fix.seen.map(s => `<code>${escape(s)}</code>`).join(' or ');
+  // A question with nothing on screen to point at has no `seen` (known-fixes.js).
+  const seen = (fix.seen || []).map(s => `<code>${escape(s)}</code>`).join(' or ');
   return [
     `      <div class="fix" id="${escape(fix.id)}">`,
     `        <h3>${escape(fix.title)}</h3>`,
-    `        <p class="fix__seen">What you see: ${seen}</p>`,
+    ...(seen ? [`        <p class="fix__seen">What you see: ${seen}</p>`] : []),
     ...(fix.fixedIn
       ? [`        <p class="fix__status">Fixed in OpenExtract ${escape(fix.fixedIn)}. <a href="/#download">Get the latest version</a>.</p>`]
       : []),
