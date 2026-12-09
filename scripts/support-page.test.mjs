@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 const site = 'website/static';
-const pages = fs.readdirSync(path.join(root, site), { recursive: true }).filter(f => f.endsWith('.html'));
+// Forward slashes on every OS, so "de/..." matches on Windows too.
+const pages = fs.readdirSync(path.join(root, site), { recursive: true }).filter(f => f.endsWith('.html')).map(f => f.split(path.sep).join('/'));
 
 test('the app pays through the site\'s /support/pay redirect', () => {
   const m = read('src/lib/payItForward.ts').match(/export const SUPPORT_PAY_URL = '([^']+)'/);
