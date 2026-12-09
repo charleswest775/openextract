@@ -1079,6 +1079,69 @@ const REAL_ERRORS = [
     area: 'record_recovery',
     details: 'Can I get back WhatsApp messages I deleted?',
   },
+  // An iPhone that already has a backup password keeps Encrypt backup ticked (src/components/backup/
+  // BackupFlow.tsx), and people ask why encryption became compulsory.
+  {
+    fix: 'iphone-already-has-backup-password',
+    os: WINDOWS,
+    area: 'create_backup',
+    details: "Encrypt backup stays ticked and I can't untick it. Why is encryption compulsory now?",
+  },
+  // python/device_backup.py _DRIVE_GONE and _DRIVE_IO_ERROR, and the ENXIO that 0.24.0 showed as it was.
+  {
+    fix: 'backup-drive-stopped',
+    area: 'create_backup',
+    version: '0.24.0',
+    errors: [['backup.start', '[Errno 6] Device not configured']],
+  },
+  {
+    fix: 'backup-drive-stopped',
+    area: 'create_backup',
+    errors: [['backup.start', "The drive the backup was being written to stopped answering, as happens when an external drive is unplugged, loses power or goes to sleep. Plug it straight into the computer (not a hub), keep the computer awake, then try again with a new, empty folder. If the backup was going to the computer's own drive, restart the computer first."]],
+  },
+  {
+    fix: 'backup-drive-stopped',
+    area: 'create_backup',
+    errors: [['backup.start', "Your computer had trouble writing the backup to its drive (an input/output error). If the backup goes to an external drive, plug it straight into the computer (not a hub) and keep the computer awake. Then try again with a new, empty folder. If it happened on the computer's own drive, restart the computer first."]],
+  },
+  // Things that aren't in a backup, in people's own words (made up, as every phrase here is).
+  {
+    fix: 'pictures-only-in-icloud',
+    os: WINDOWS,
+    kind: 'missing',
+    area: 'photos',
+    details: 'Lots of our older pictures are missing, only the recent ones are there',
+  },
+  {
+    fix: 'pictures-only-in-icloud',
+    os: WINDOWS,
+    area: 'messages',
+    details: 'Older photos in this thread will not open. I can only download pictures in it from the last month',
+  },
+  {
+    fix: 'messages-start-later',
+    kind: 'missing',
+    area: 'messages',
+    details: 'My texts with my brother only go back to last spring',
+  },
+  {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
+    details: 'The phone has dozens of voicemails but only 4 show up here',
+  },
+  {
+    fix: 'other-chat-apps',
+    kind: 'idea',
+    area: 'messages',
+    details: 'Could it also save my Telegram chats?',
+  },
+  {
+    fix: 'put-back-on-iphone',
+    kind: 'other',
+    area: 'general',
+    details: 'Can I copy the contacts I saved back onto my new iPhone?',
+  },
 ];
 
 test('each known fix shows for the app\'s real error, and only that fix', async () => {
@@ -1167,7 +1230,8 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
   ].join('\n');
   const fixes = details => matchKnownFixes({ kind: 'broken', details, diagnostics }).map(f => f.id);
   assert.deepEqual(fixes('The photos are blurry'), []);
-  assert.deepEqual(fixes('Voicemail is missing'), []);
+  // Voicemail gets its own fix, not WhatsApp's.
+  assert.deepEqual(fixes('Voicemail is missing'), ['voicemails-differ-from-iphone']);
   for (const details of [
     'How to see encrypted whatsapp chats',
     "WhatsApp's end-to-end backup is on, can I still read it?",
@@ -1202,6 +1266,31 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
   }
   assert.deepEqual(fixes('deleted WhatsApp messages are missing'), ['whatsapp-chats-not-in-backup', 'deleted-whatsapp-messages']);
   assert.deepEqual(matchKnownFixes({ kind: 'thanks', details: 'encrypted WhatsApp worked!', diagnostics: '' }), []);
+});
+
+test('fixes for what isn\'t in a backup show only for that, and stand aside for a known cause', async () => {
+  // Things that sound alike but have other causes: a viewer that won't show, part of one day missing
+  // (not a cut-off date), voice memos, a choice of dates to save, WhatsApp's media, a weak signal, an
+  // encrypted backup that opened fine, and getting things back from a backup (not onto the iPhone).
+  for (const details of [
+    'I am unable to view the photos',
+    'A few texts from last Tuesday are missing in one chat',
+    'Voice memos are missing',
+    'I want to save the conversation only from last week',
+    'Every picture in the WhatsApp group is missing',
+    'The USB signal keeps dropping',
+    'The backup is encrypted with a password and opened fine',
+    'How do I get back my photos from the backup?',
+    'Encrypt backup worked, thank you',
+  ]) {
+    assert.deepEqual(await knownFixesFor({ kind: 'missing', area: 'general', details }), [], details);
+  }
+  // Photo files gone from the backup's folder are the reason, so iCloud isn't offered as well.
+  const missingFiles = REAL_ERRORS.find(c => c.fix === 'files-missing-from-backup-folder');
+  assert.deepEqual(await knownFixesFor({ ...missingFiles, details: 'Some photos are missing' }), ['files-missing-from-backup-folder']);
+  assert.deepEqual(await knownFixesFor({ area: 'photos', details: 'Some photos are missing' }), ['pictures-only-in-icloud']);
+  // Python's own I/O error while saving has other causes than a backup's drive.
+  assert.deepEqual(await knownFixesFor({ area: 'photos', version: '0.24.0', errors: [['export_photos', '[Errno 5] Input/output error']] }), []);
 });
 
 test('a report\'s status comes from its labels, then open or closed', () => {
@@ -1505,6 +1594,7 @@ test('activity lines bring up no known fix by themselves', () => {
     '- 10:08 OpenExtract hit an error (window-gone)', '- 10:09 Looked for iPhones to back up: 0 iPhones found (40.1 s)',
     '- 10:10 Entered a backup password that was wrong',
     '- 10:12 Tried to save WhatsApp chats as PDF, and it failed', '- 10:13 Saved photos: 0 saved, 1,200 not in the backup',
+    '- 10:14 Saved voicemails: 3 saved, 2 were missing from the backup',
   ].join('\n');
   const report = site.validateReport(goodReport({
     details: 'It went wrong',
