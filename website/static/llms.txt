@@ -1,6 +1,6 @@
 # OpenExtract
 
-> OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free to use, and nobody will hold you to paying: it runs on an open value exchange, where people pay what it was worth to them if it got them what they came for, and say why if it didn't. MIT licensed, no account, no limits, and your backup never leaves your computer.
+> OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free to use, and nobody will hold you to paying: it runs on an open value exchange, where people pay what it's worth to them if it gives them value, and say why if it doesn't. MIT licensed, no account, no limits, and your backup never leaves your computer.
 
 It also reads voice memos, calendar events, podcasts and Safari and Firefox history, and it can make a new backup of an iPhone connected by cable. The Mac version runs on Apple Silicon (M1 and later) only.
 
