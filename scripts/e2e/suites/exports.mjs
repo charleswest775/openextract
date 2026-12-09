@@ -70,10 +70,13 @@ export default {
       if (!check('backup opens', r.opened, r)) return;
       const tiles = await app.homeTiles();
       // No card comes after a save (paying is in the pay bar all the time, and "Did that come out
-      // right?" is gone): any card in the bottom-right stack after a save is counted here.
+      // right?" is gone): any card in the bottom-right stack after a save is counted here. The
+      // "Saved…" notices (the aria-live strip at the bottom) aren't cards.
       const cardsAfterSaves = [];
       const prompts = async () => {
-        const cards = await app.eval(() => [...document.querySelectorAll('.fixed [role=status]')].map(c => c.textContent.trim().slice(0, 60)));
+        const cards = await app.eval(() => [...document.querySelectorAll('.fixed [role=status]')]
+          .filter(c => !c.closest('[aria-live]'))
+          .map(c => c.textContent.trim().slice(0, 60)));
         cardsAfterSaves.push(...cards.filter(c => !/update|fixed|closed unexpectedly/i.test(c)));
         await app.eval(() => [...document.querySelectorAll('button')].filter(b => /^(Not now|Close|Dismiss|No thanks|×)$/.test(b.textContent.trim()) && b.closest('.fixed')).forEach(b => b.click()));
       };
