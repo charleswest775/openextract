@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Heart } from 'lucide-react';
 import { useFeedback } from './Feedback';
-import { onExport, onPayOpened, openPayment, readSupportStatus } from '../../lib/payItForward';
+import { markPaid, onExport, onPaid, onPayOpened, openPayment, readSupportStatus } from '../../lib/payItForward';
 
 type Stage = 'ask' | 'opened' | 'paid' | 'hidden';
 
@@ -18,8 +18,8 @@ type Stage = 'ask' | 'opened' | 'paid' | 'hidden';
  * Nothing here talks to the network. "Pay what it's worth" opens the site's amounts in the
  * browser, and then the bar asks to hear back once they've paid. "I've paid" and "Already
  * paid?" are kept on this computer, on trust (the app can't see payments), and the bar goes
- * away for good after a thank-you. Any of its actions counts as the run's ask, so the Save
- * window's price step doesn't ask again in this run. After each save its button glows once
+ * away for good after a thank-you ("Already paid?" in the price step too). Any of its actions
+ * counts as the run's ask, so the price step doesn't come after a save in this run. After each save its button glows once
  * (.pay-glow in index.css), and not at all under reduced motion.
  *
  * App.tsx lays it out under the screen. Its height is kept in --pay-bar-h, so the notices and
@@ -42,6 +42,8 @@ export default function PayBar() {
     });
     // The payment page was opened somewhere else (Settings, the thank-you note, the price step).
     const offOpened = onPayOpened(() => setStage(s => (s === 'hidden' || s === 'paid' ? s : 'opened')));
+    // "Already paid?" in the price step: thank them here.
+    const offPaid = onPaid(() => setStage(s => (s === 'hidden' ? s : 'paid')));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const offExport = onExport(() => {
       setGlowing(false);
@@ -54,6 +56,7 @@ export default function PayBar() {
     return () => {
       live = false;
       offOpened();
+      offPaid();
       offExport();
       clearTimeout(timer);
     };
@@ -90,10 +93,6 @@ export default function PayBar() {
   const tellWhy = () => {
     window.openextract?.support?.snooze?.();
     openFeedback({});
-  };
-  const markPaid = () => {
-    window.openextract?.support?.markPaid?.();
-    setStage('paid');
   };
 
   const link = 'hover:text-text-primary hover:underline underline-offset-2';

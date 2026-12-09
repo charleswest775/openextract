@@ -151,7 +151,7 @@ test('Pay what it\'s worth opens the amounts in the browser, then asks to hear b
   assert.equal(b.probe.rerender(), null);
 });
 
-test('paying from somewhere else (the price step, Settings, the thank-you note) also asks to hear back', async t => {
+test('paying from somewhere else (the price step after a save, Settings, the thank-you note) also asks to hear back', async t => {
   const b = await bar(t);
   b.payItForward.openPayment('https://www.openextract.app/support/pay/app/25');
   assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'openExternal').at(-1), ['openExternal', 'https://www.openextract.app/support/pay/app/25']);
@@ -179,6 +179,13 @@ test('"Already paid?" ends it for good, on trust', async t => {
   button(b.out, 'Already paid?').props.onClick();
   assert.equal(calls(b, 'support.markPaid'), 1);
   assert.match(html(b.probe.rerender()), /Thank you, truly/);
+});
+
+test('"Already paid?" in the price step: the bar thanks them', async t => {
+  const b = await bar(t);
+  b.payItForward.markPaid();
+  assert.equal(calls(b, 'support.markPaid'), 1);
+  assert.match(html(b.probe.rerender()), /data-pay-bar="paid"/);
 });
 
 test('once they\'ve said they paid, there\'s no bar', async t => {

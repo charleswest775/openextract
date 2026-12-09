@@ -17,7 +17,7 @@ import { PRICE_STEP_AMOUNTS, PRICE_STEP_SUGGESTED } from '../../lib/payItForward
  * it's free and you set the price → the expectation: if it gets you what you came for, pay what
  * it was worth; if it doesn't, say why → would you take the suggested amount to never see what
  * you came for again? → "When you have it, you'll know what it was worth. You're free either
- * way." The ask itself comes at the first save (PriceStep), which opens on "Did it get you what
+ * way." The ask itself comes after the first save (PriceStep), which opens on "Did it get you what
  * you came for?", so the story ends on that thought. "Free" means two things here (Charles,
  * 2026-12-08): free to use, and free as in nobody holds you to paying.
  *

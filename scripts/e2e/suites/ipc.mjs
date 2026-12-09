@@ -4,7 +4,7 @@
 // checks the real wiring in a running app, including the engine behind `call`.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { check, launch } from '../harness.mjs';
+import { check, launch, sleep } from '../harness.mjs';
 
 // Every function on window.openextract, by its path. scripts/e2e-coverage.test.mjs fails if
 // preload.ts exposes something not listed here.
@@ -13,7 +13,7 @@ export const BRIDGE = [
   'openPath', 'showInFolder', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
   'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'incrementExportCount',
-  'support.status', 'support.snooze', 'support.markPaid',
+  'onPriceStep', 'support.status', 'support.snooze', 'support.markPaid',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
   'feedback.markAnnounced', 'feedback.onFixed',
@@ -127,17 +127,24 @@ export default {
       check('removeSession / getRecentSessions', (await app.api('getRecentSessions')).value.map(s => s.id).join() === 'e2e-1');
       await app.api('removeSession', 'e2e-1');
 
-      // Exports counter; no card comes after a save (paying is in the pay bar, PayBar.tsx).
-      const n1 = (await app.api('incrementExportCount')).value;
-      const n2 = (await app.api('incrementExportCount')).value;
-      check('incrementExportCount counts', n2 === n1 + 1, { n1, n2 });
+      // Exports counter, and "Did it get you what you came for?" after the first save of the run only.
+      await app.eval(() => {
+        window.__priceStep = [];
+        window.openextract.onPriceStep(area => window.__priceStep.push(area ?? null));
+      });
       const before = (await app.api('support.status')).value;
-      await app.api('support.snooze');
-      const snoozed = (await app.api('support.status')).value;
+      const n1 = (await app.api('incrementExportCount', 'messages')).value;
+      const n2 = (await app.api('incrementExportCount', 'photos')).value;
+      await sleep(300);
+      const asked = await app.eval(() => window.__priceStep);
+      // The price step opened in the window: close it, so it doesn't sit over the screens.
+      await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+      check('incrementExportCount counts; the price step comes after the first save only, with what was saved',
+        n2 === n1 + 1 && JSON.stringify(asked) === '["messages"]', { n1, n2, asked });
       await app.api('support.markPaid');
       const after = (await app.api('support.status')).value;
-      check('support.snooze is the run\'s ask; support.markPaid is remembered',
-        before?.paid === false && before?.snoozed === false && snoozed?.snoozed === true && after?.paid === true, { before, snoozed, after });
+      check('support.status: not asked at first, asked after the price step; support.markPaid is remembered',
+        before?.paid === false && before?.snoozed === false && after?.snoozed === true && after?.paid === true, { before, after });
 
       // "Using it for paid work?" needs saves from 6 different iPhones (scripts/main-ipc.test.mjs
       // covers that); here: the listener registers, and an answer goes through.

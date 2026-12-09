@@ -89,7 +89,15 @@ contextBridge.exposeInMainWorld('openextract', {
   addSession: (session: any) => ipcRenderer.invoke('add-session', session),
   removeSession: (id: string) => ipcRenderer.invoke('remove-session', id),
   getRecentSessions: () => ipcRenderer.invoke('get-recent-sessions'),
-  incrementExportCount: () => ipcRenderer.invoke('increment-export-count'),
+  // `area` (e.g. 'calls') goes to the price step after it, for the thank-you note and the feedback form.
+  incrementExportCount: (area?: string) => ipcRenderer.invoke('increment-export-count', area),
+
+  // "Did it get you what you came for?" after a save. The main process decides when.
+  onPriceStep: (callback: (area?: string) => void) => {
+    const listener = (_event: any, area?: string) => callback(area);
+    ipcRenderer.on('price-step:show', listener);
+    return () => ipcRenderer.removeListener('price-step:show', listener);
+  },
 
   // The "Pay what it's worth" ask. Remembered on this computer only; the app never sees payments.
   support: {

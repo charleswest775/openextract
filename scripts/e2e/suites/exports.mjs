@@ -254,9 +254,9 @@ export default {
         await prompts();
       }
 
-      // "Did it get you what you came for?" asks once a run, on the first save, and no card comes after saves.
-      check('the price step asked once, on the first save: Yes, it did / Not really, then Pay $25 and save / Save without paying',
-        app.priceSteps?.length === 1 && app.priceSteps[0].join() === 'Yes, it did,Not really,Pay $25 and save,Save without paying', app.priceSteps);
+      // "Did it get you what you came for?" asks once a run, after the first save, and no card comes after saves.
+      check('the price step asked once, after the first save: Yes, it did / Not really, then Pay $25 / Not now',
+        app.priceSteps?.length === 1 && app.priceSteps[0].join() === 'Yes, it did,Not really,Pay $25,Not now', app.priceSteps);
       check('no card after saves: no "Pay what it\'s worth" card, no "Did that come out right?"', cardsAfterSaves.length === 0, cardsAfterSaves);
       {
         // The pay bar is on the screen the whole time, and Say thanks on it opens the thank-you note.

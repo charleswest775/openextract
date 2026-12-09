@@ -77,14 +77,16 @@ declare global {
       addSession: (session: RecentSession) => Promise<void>;
       removeSession: (id: string) => Promise<void>;
       getRecentSessions: () => Promise<RecentSession[]>;
-      /** Counts a successful save (and may bring "Using it for paid work?"). Returns the new total. */
-      incrementExportCount: () => Promise<number>;
+      /** Counts a successful save, which may bring the price step after it; `area` (e.g. 'calls') says what was saved. Returns the new total. */
+      incrementExportCount: (area?: string) => Promise<number>;
+      /** Shows "Did it get you what you came for?" after a save. Returns a cleanup function. */
+      onPriceStep: (callback: (area?: string) => void) => () => void;
       /** The "Pay what it's worth" ask. Kept on this computer; the app never sees payments. */
       support: {
         /** `paid`: the person said they paid. `thanksSent`: a thank-you went out from this computer.
-         *  `snoozed`: the price step was shown or the pay bar was used in this run. */
+         *  `snoozed`: the price step came, or the pay bar was used, in this run. */
         status: () => Promise<{ paid: boolean; thanksSent: boolean; snoozed: boolean }>;
-        /** The price step was shown or the pay bar was used: the price step doesn't ask again until the app is opened again. */
+        /** The pay bar was used: the price step doesn't come until the app is opened again. */
         snooze: () => Promise<void>;
         /** "I've paid" / "Already paid?": the pay bar and the price step stop for good. */
         markPaid: () => Promise<void>;

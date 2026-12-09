@@ -184,8 +184,8 @@ if (!(process as any)[ERROR_HOOK]) {
 // Asks about open feedback reports this long after startup, if a check is due.
 const FEEDBACK_CHECK_DELAY_MS = 15_000;
 
-// The Save window's price step was shown, or the pay bar was used (paying, Say thanks, tell me
-// why): the price step doesn't ask again until the app is opened again.
+// The price step was shown after a save, or the pay bar was used (paying, Say thanks, tell me
+// why): the price step doesn't come again until the app is opened again.
 let askSnoozedThisRun = false;
 // The iPhone whose backup is open (its ID from the last open_backup that opened), so a save
 // can be counted against it for "Using it for paid work?".
@@ -911,7 +911,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('support:status', () => ({
     paid: store.get('paidItForward', false) === true,
     thanksSent: store.get('thanksSent', false) === true,
-    // The Save window shows its price step only when no ask has come yet in this run.
+    // Whether the price step already came, or the pay bar was used, in this run.
     snoozed: askSnoozedThisRun,
   }));
   ipcMain.handle('support:snooze', () => {
@@ -925,16 +925,21 @@ app.whenReady().then(async () => {
     if (isBusinessAnswer(answer)) store.set('businessUse', answer);
   });
 
-  ipcMain.handle('increment-export-count', (event: any) => {
+  ipcMain.handle('increment-export-count', (event: any, area?: string) => {
     const stats = store.get('stats', { totalExports: 0 }) as any;
     stats.totalExports = (stats.totalExports || 0) + 1;
     store.set('stats', stats);
-    // Every export calls this after it succeeds. No card follows a save: paying is in the pay
-    // bar all the time (Charles, 2026-12-09), and "Did this export come out right?" is gone.
-    // The one exception is below. Remembered locally; nothing is sent anywhere.
+    // Every export calls this after it succeeds, so what comes after a save starts here, never
+    // before or during one. Remembered locally; nothing is sent anywhere.
+    //  - The price step ("Did it get you what you came for?", PriceStepHost): after the first
+    //    save of each run (Charles moved it here from before the save, 2026-12-09), never after
+    //    "I've paid", and not in a run where the pay bar was used.
+    //  - No other card: paying is in the pay bar all the time, and "Did this export come out
+    //    right?" is gone (Charles, 2026-12-09).
+    const exportArea = typeof area === 'string' ? area : undefined;
     const paid = store.get('paidItForward', false) === true;
-    // Many different iPhones in a year: once, ask whether it's paid work (businessUse.ts).
-    // Only hashed IDs are kept.
+    // Many different iPhones in a year: once, ask whether it's paid work, instead of the price
+    // step on this save (businessUse.ts). Only hashed IDs are kept.
     if (openDeviceId) {
       const saved = recordSave(store.get('devicesSaved', {}), openDeviceId, Date.now());
       store.set('devicesSaved', saved.log);
@@ -943,6 +948,10 @@ app.whenReady().then(async () => {
         event.sender.send('business-card:show', saved.count);
         return stats.totalExports;
       }
+    }
+    if (!paid && !askSnoozedThisRun) {
+      askSnoozedThisRun = true;
+      event.sender.send('price-step:show', exportArea);
     }
     return stats.totalExports;
   });
