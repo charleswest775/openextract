@@ -69,15 +69,17 @@ export default {
       const r = await app.openBackup(b.dir, b.password);
       if (!check('backup opens', r.opened, r)) return;
       const tiles = await app.homeTiles();
-      // No card comes after a save (paying is in the pay bar all the time, and "Did that come out
-      // right?" is gone): any card in the bottom-right stack after a save is counted here. The
-      // "Saved…" notices (the aria-live strip at the bottom) aren't cards.
+      // No pay card comes after a save (paying is in the pay bar all the time) and no "Did that
+      // come out right?": the bottom-right stack is checked after each save for those two. Other
+      // notices may be there and aren't counted: an installed build asks "Keep OpenExtract up to
+      // date?", and the "Saved…" notices sit in the aria-live strip at the bottom.
       const cardsAfterSaves = [];
       const prompts = async () => {
         const cards = await app.eval(() => [...document.querySelectorAll('.fixed [role=status]')]
           .filter(c => !c.closest('[aria-live]'))
-          .map(c => c.textContent.trim().slice(0, 60)));
-        cardsAfterSaves.push(...cards.filter(c => !/update|fixed|closed unexpectedly/i.test(c)));
+          .map(c => c.textContent.trim().slice(0, 80)));
+        // The old pay card: "Your messages are saved … Pay $5". The export check: "Did that come out right?"
+        cardsAfterSaves.push(...cards.filter(c => /\b(is|are) saved\b|Pay \$\d|Did that come out right/i.test(c)));
         await app.eval(() => [...document.querySelectorAll('button')].filter(b => /^(Not now|Close|Dismiss|No thanks|×)$/.test(b.textContent.trim()) && b.closest('.fixed')).forEach(b => b.click()));
       };
 
