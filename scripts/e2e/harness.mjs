@@ -288,16 +288,23 @@ export class App {
     return clicked;
   }
 
-  /** The price step is open: keep its main buttons, in order, in `priceSteps`, and save without paying. */
+  /**
+   * The price step is open: answer "Yes, it did" to its first question, keep both screens' main
+   * buttons, in order, in `priceSteps` (the question's, then the amounts'), and save without paying.
+   */
   async passPriceStep() {
-    const buttons = await this.page.evaluate(() => {
+    const mainButtons = () => this.page.evaluate(() => {
       const s = document.querySelector('[data-price-step]');
-      if (!s) return null;
-      const seen = [...s.querySelectorAll('.hearth-primary-btn, .hearth-ghost-btn')].map(b => b.textContent.trim());
-      [...s.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save without paying')?.click();
-      return seen;
+      return s ? [...s.querySelectorAll('.hearth-primary-btn, .hearth-ghost-btn')].map(b => b.textContent.trim()) : null;
     });
-    if (buttons) (this.priceSteps ??= []).push(buttons);
+    const asked = await mainButtons();
+    if (!asked) return null;
+    await this.page.evaluate(() => [...document.querySelectorAll('[data-price-step] button')].find(b => b.textContent.trim() === 'Yes, it did')?.click());
+    await this.waitFor(() => document.querySelector('[data-price-step="amount"]') ? true : null, null, 3_000);
+    const amounts = await mainButtons();
+    await this.page.evaluate(() => [...document.querySelectorAll('[data-price-step] button')].find(b => b.textContent.trim() === 'Save without paying')?.click());
+    const buttons = [...asked, ...(amounts ?? [])];
+    (this.priceSteps ??= []).push(buttons);
     return buttons;
   }
 

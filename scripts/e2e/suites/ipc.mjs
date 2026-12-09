@@ -127,7 +127,7 @@ export default {
       check('removeSession / getRecentSessions', (await app.api('getRecentSessions')).value.map(s => s.id).join() === 'e2e-1');
       await app.api('removeSession', 'e2e-1');
 
-      // Exports counter, the "Pay it forward" ask (introduction first) and the export check (once per run).
+      // Exports counter, the "Pay what it's worth" ask (introduction first) and the export check (once per run).
       await app.eval(() => {
         window.__share = [];
         window.__check = [];

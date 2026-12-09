@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - Save now saves what the screen shows, and Save all saves everything. On Voice Memos, Save on Recently Deleted saves the recordings in it, and Save on All Recordings leaves the deleted ones out; on Voicemail, Save saves the list that's open (Voicemail, Spam or Deleted). The same goes for a search on Calls, the Address book and Recover deleted messages; the shows and episodes listed on Podcasts; Upcoming or Past on Calendar; a browser, day or site on Web history; and the filters on the Timeline. Save all sits beside Save whenever the screen shows less than everything. Before, Save on Voice Memos, Voicemail, Calls, Podcasts and Web history saved everything whatever the screen showed, and Save on All calendars wrote the holidays and birthdays calendars too. On Photos, All Photos now says Save, and Save all saves every photo and video, hidden ones too
 - Notes: a picture, drawing, scan or table in a note now reads [Picture], [Drawing], [Scanned document] or [Table], on the Notes screen and in a note saved as PDF, web page or text. Before, a box or an odd symbol stood where it was. A hashtag in a note shows its text. The pictures themselves still aren't shown or saved
+- OpenExtract now says how it's paid for: an open value exchange. It's still free to use, and nobody will hold you to paying. On top of that there's one expectation: if it gets you what you came for, pay what it was worth to you; if it doesn't, tell Charles why, so he can make it better. The welcome screen, the pay card after a save and the feedback form say so.
+- Saving: the question on your first save each time you open OpenExtract now starts with "Did it get you what you came for?" Yes goes to "What was it worth to you?" and the amounts, with Save without paying right beside them. Not really means you owe nothing, and offers to save and tell Charles what was missing. Your save goes ahead either way.
+- The pay card after a save has a "Not what you needed? Tell me why" link.
+- The story while Back up my iPhone copies files is rewritten around why people back up (being careful, one thing they can't replace, a record they need) and why that means you set the price.
+- The "Pay it forward" button is now "Pay what it's worth".
 
 ## [0.24.0] - 2026-12-01
 

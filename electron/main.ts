@@ -131,7 +131,7 @@ const store = new JsonStore({
   updatesAutoCheck: null,
   // When "Not now" was picked on that question: the time (ms) to ask it again. 0 = ask now.
   updatesAskAfter: 0,
-  // True once the "Pay it forward" card has introduced Charles (the first export). Later
+  // True once the "Pay what it's worth" card has introduced Charles (the first export). Later
   // exports get the shorter ask. It replaced `thanksCardShown` (the older "Say thanks"
   // card), so people who saw that one get the introduction once too.
   payIntroShown: false,
@@ -919,7 +919,7 @@ app.whenReady().then(async () => {
     store.set('exportCheckOptOut', true);
   });
 
-  // "Pay it forward": all of it stays on this computer. The app never sees payments.
+  // "Pay what it's worth": all of it stays on this computer. The app never sees payments.
   ipcMain.handle('support:status', () => ({
     paid: store.get('paidItForward', false) === true,
     thanksSent: store.get('thanksSent', false) === true,
@@ -943,7 +943,7 @@ app.whenReady().then(async () => {
     store.set('stats', stats);
     // Every export calls this after it succeeds, so the card after an export starts
     // here, never before or during one. Remembered locally; nothing is sent anywhere.
-    //  - First export: "Pay it forward" with Charles's introduction, unless the price step
+    //  - First export: "Pay what it's worth" with Charles's introduction, unless the price step
     //    in the Save window already asked in this run.
     //  - Once per run: "Did this export come out right?", which catches exports that finish
     //    without an error but come out empty or wrong. "Looks right" leads to the ask.

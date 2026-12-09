@@ -1,4 +1,5 @@
-// Tests for the price step in the Save window ("What's this worth to you?",
+// Tests for the price step in the Save window ("Did it get you what you came for?", then "What
+// was it worth to you?",
 // src/components/shared/PriceStep.tsx) and when SaveDialog shows it (priceStepDue in
 // src/lib/payItForward.ts): on the first save of a run, before saving, never after "I've paid"
 // or once an ask has come in this run, and never in the way of the save. The components run in
@@ -95,32 +96,54 @@ function step(t, props = {}) {
   const feedback = [];
   const continued = [];
   const back = [];
-  // "Can't pay? Say thanks" opens the thank-you note through a window event (openThanks).
-  globalThis.window.dispatchEvent = e => { if (e.type === 'openextract:say-thanks') feedback.push({ kind: 'thanks', area: e.detail }); };
+  // "Can't pay? Say thanks" (openThanks) and "Not really" (openFeedbackForm) open their forms
+  // through window events.
+  globalThis.window.dispatchEvent = e => {
+    if (e.type === 'openextract:say-thanks') feedback.push({ kind: 'thanks', area: e.detail });
+    if (e.type === 'openextract:what-was-missing') feedback.push({ kind: 'any', area: e.detail });
+  };
   const PriceStep = loadTs('src/components/shared/PriceStep.tsx', { stubs: { react: R } }).default;
   const probe = mount(PriceStep, { onContinue: () => continued.push(true), onBack: () => back.push(true), ...props });
   return { bridge, feedback, continued, back, probe, opened: () => bridge.calls.filter(([m]) => m === 'openExternal').map(([, u]) => u) };
 }
+/** Answers the first question and returns the next screen. */
+const answer = (s, label) => { button(s.probe.out, label).props.onClick(); return s.probe.rerender(); };
+// "Free" is allowed: here it means free to decide (Charles, 2026-12-08). These say nothing is expected.
+const NEVER = /only if you can|it's yours|no strings|fewer than|how few|amount due|balance|invoice|No thanks/i;
 
-test('free comes first, then the ask, signed; $25 is picked and "Save without paying" is a full button', t => {
+test('it opens on "Did it get you what you came for?": no set price, worth differs, Yes or Not really, and the save goes on either way', t => {
   const s = step(t);
   const page = html(s.probe.out);
-  assert.match(page, /What's this worth to you\?/);
-  assert.match(page, /OpenExtract is free, and this save is yours either way\./);
-  assert.match(page, /Apps like this cost \$30 to \$50\. I build and fix OpenExtract on my own time\. If it's getting\s+you what you came for, pay what it was worth to you, and help me prove there's a better way to make software\./);
-  assert.doesNotMatch(page, /fewer than|only if you can/);
+  assert.match(page, /Did it get you what you came for\?/);
+  assert.match(page, /OpenExtract is free, and you're free to decide what it was worth\. It's worth more to some people than others, so there's no set price\./);
+  assert.match(page, /Your save starts either way\./);
+  assert.ok(button(s.probe.out, 'Yes, it did'));
+  assert.match(button(s.probe.out, 'Not really').props.className, /hearth-ghost-btn/, '"Not really" is a real button');
+  assert.doesNotMatch(page, NEVER, 'nothing that makes paying an optional extra, and no guilt-trip refusal');
+  assert.doesNotMatch(page, /don't use it/i, '"please don\'t use it" belongs before people start, not here');
+  assert.doesNotMatch(page, /autofocus/i, 'Enter from the format step goes nowhere');
+  assert.doesNotMatch(page, /Pay \$/, 'no amounts until they say it was worth something');
+  assert.equal(s.continued.length, 0);
+});
+
+test('Yes: "What was it worth to you?", the deal and the reference price, signed; $25 is picked and "Save without paying" is a full button', t => {
+  const s = step(t);
+  const out = answer(s, 'Yes, it did');
+  const page = html(out);
+  assert.match(page, /What was it worth to you\?/);
+  assert.match(page, /Then here's the expectation: if it gave you value, pay what it was worth to you\. Nobody will hold you to it\./);
+  assert.match(page, /Apps like this cost \$30 to \$50\. I build and fix OpenExtract on my own time, and what you\s+pay is what keeps it going\./);
   assert.match(page, /— Charles/);
-  assert.ok(page.indexOf('yours either way') < page.indexOf('pay what it was worth'), 'free before the ask');
-  assert.ok(button(s.probe.out, 'Pay $25 and save'), 'the suggested amount is picked when it opens');
-  const free = button(s.probe.out, 'Save without paying');
-  assert.match(free.props.className, /hearth-ghost-btn/, 'saving free is a real button, not a hidden link');
-  assert.doesNotMatch(page, /autofocus/i, 'Enter from the format step doesn\'t open a payment page');
-  assert.doesNotMatch(page, /amount due|balance|invoice|No thanks/i, 'no bills, no guilt-trip refusal');
+  assert.doesNotMatch(page, NEVER);
+  assert.ok(button(out, 'Pay $25 and save'), 'the suggested amount is picked when it opens');
+  assert.match(button(out, 'Save without paying').props.className, /hearth-ghost-btn/, 'saving without paying is a real button, not a hidden link');
+  assert.doesNotMatch(page, /autofocus/i, 'no button is focused, so a stray Enter opens no payment page');
   assert.match(page, /The payment page opens in your browser\. Your save starts right away\./);
 });
 
 test('picking an amount changes the Pay button; Pay opens that amount\'s page and goes on with the save', t => {
   const s = step(t);
+  answer(s, 'Yes, it did');
   const radio = label => findAll(s.probe.out, el => el.props?.role === 'radio' && text(el).startsWith(label))[0];
   radio('$100').props.onClick();
   let out = s.probe.rerender();
@@ -134,7 +157,8 @@ test('picking an amount changes the Pay button; Pay opens that amount\'s page an
 
 test('"Save without paying" saves and opens nothing', t => {
   const s = step(t);
-  button(s.probe.out, 'Save without paying').props.onClick();
+  const out = answer(s, 'Yes, it did');
+  button(out, 'Save without paying').props.onClick();
   assert.equal(s.continued.length, 1);
   assert.deepEqual(s.opened(), []);
   assert.deepEqual(s.feedback, []);
@@ -142,21 +166,50 @@ test('"Save without paying" saves and opens nothing', t => {
 
 test('"Can\'t pay? Say thanks" saves and opens the thank-you note; gone once thanks went out', t => {
   const s = step(t, { area: 'messages' });
-  button(s.probe.out, "Can't pay? Say thanks").props.onClick();
+  const out = answer(s, 'Yes, it did');
+  button(out, "Can't pay? Say thanks").props.onClick();
   assert.equal(s.continued.length, 1);
   assert.deepEqual(s.feedback, [{ kind: 'thanks', area: 'messages' }]);
 
   const sent = step(t, { thanksSent: true });
-  assert.equal(button(sent.probe.out, "Can't pay? Say thanks"), undefined);
+  assert.equal(button(answer(sent, 'Yes, it did'), "Can't pay? Say thanks"), undefined);
 });
 
-test('"Already paid?" ends the asks for good and saves; Back goes back to the formats', t => {
+test('Not really: they owe nothing, and are asked what was missing; both buttons save, neither opens a payment page', t => {
+  const s = step(t, { area: 'voicemail' });
+  const out = answer(s, 'Not really');
+  const page = html(out);
+  assert.match(page, /Then you owe nothing\./);
+  assert.match(page, /Tell me what was missing, so I can make it better for the next person\./);
+  assert.doesNotMatch(page, /Pay \$|Say thanks/);
+  button(out, 'Save and tell me what was missing').props.onClick();
+  assert.equal(s.continued.length, 1);
+  assert.deepEqual(s.feedback, [{ kind: 'any', area: 'voicemail' }], 'the feedback form, with the kind left to them');
+
+  const quiet = step(t);
+  button(answer(quiet, 'Not really'), 'Just save').props.onClick();
+  assert.equal(quiet.continued.length, 1);
+  assert.deepEqual(quiet.feedback, []);
+  assert.deepEqual(quiet.opened(), []);
+});
+
+test('"Already paid?" ends the asks for good and saves; Back goes back a question, then to the formats', t => {
   const s = step(t);
   button(s.probe.out, "Already paid? Don't ask again").props.onClick();
   assert.ok(s.bridge.calls.some(([m]) => m === 'support.markPaid'));
   assert.equal(s.continued.length, 1);
-  button(s.probe.out, '← Back').props.onClick();
-  assert.equal(s.back.length, 1);
+
+  const b = step(t);
+  let out = answer(b, 'Yes, it did');
+  assert.ok(button(out, "Already paid? Don't ask again"), 'on the amounts too');
+  button(out, '← Back').props.onClick();
+  out = b.probe.rerender();
+  assert.match(html(out), /Did it get you what you came for\?/);
+  out = answer(b, 'Not really');
+  button(out, '← Back').props.onClick();
+  out = b.probe.rerender();
+  button(out, '← Back').props.onClick();
+  assert.equal(b.back.length, 1);
 });
 
 // ── SaveDialog: when the step comes ──────────────────────────────────────────

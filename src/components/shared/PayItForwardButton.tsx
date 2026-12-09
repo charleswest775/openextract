@@ -3,7 +3,7 @@ import { Heart } from 'lucide-react';
 import { onExport, showAsk } from '../../lib/payItForward';
 
 /**
- * "Pay it forward" in the title bar, on every screen. It stays still, except for
+ * "Pay what it's worth" in the title bar, on every screen. It stays still, except for
  * one soft glow (about two seconds) after each export, for people who haven't
  * said they paid; none under reduced motion (.pay-glow in index.css). Clicking
  * it shows the ask card.
@@ -31,12 +31,12 @@ export default function PayItForwardButton({ labelClass = 'hidden lg:inline' }: 
   return (
     <button
       onClick={() => showAsk({ mode: 'header' })}
-      title="Pay it forward"
-      aria-label="Pay it forward"
+      title="Pay what it's worth"
+      aria-label="Pay what it's worth"
       className={`pay-it-forward flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${glowing ? 'pay-glow' : ''}`}
     >
       <Heart size={16} fill="currentColor" aria-hidden="true" />
-      <span className={labelClass}>Pay it forward</span>
+      <span className={labelClass}>Pay what it's worth</span>
     </button>
   );
 }

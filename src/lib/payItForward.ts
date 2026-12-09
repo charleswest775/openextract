@@ -1,24 +1,27 @@
 import type { FeedbackArea } from './feedback';
 
 /**
- * "Pay it forward": the app's ask for $5 from people OpenExtract helped.
+ * "Pay what it's worth": the app's side of the open value exchange (Charles, 2026-12-03).
+ * OpenExtract has no set price, because it's worth different things to different people:
+ * people use it first, then pay what it was worth to them.
  *
  * The card (components/shared/PayItForwardPrompt.tsx) shows after exports, when the
  * main process says so (electron/main.ts, increment-export-count), and whenever the
- * header's "Pay it forward" button is clicked. Nothing here talks to the network:
+ * header's "Pay what it's worth" button is clicked. Nothing here talks to the network:
  * "Pay $5" opens the site's /support/pay redirect in the user's browser, which
  * holds the payment link, so the payment service can change without a release.
  */
 
 /** Goes straight to the payment page (vercel.json redirects it to Stripe). */
 export const SUPPORT_PAY_URL = 'https://www.openextract.app/support/pay';
-/** The site's amounts: $0 if money's tight, $5, $25, $100, and rates for paid work. */
+/** The site's amounts: $5, $25 (suggested), $100, any amount, and rates for paid work. */
 export const SUPPORT_AMOUNTS_URL = 'https://www.openextract.app/support#pay';
 /** The site's business rates ($50 a case, $200 a year, with a receipt), for "Using it for paid work?". */
 export const SUPPORT_BUSINESS_URL = 'https://www.openextract.app/support#business';
 
 /**
- * The price step in the Save window ("What's this worth to you?", PriceStep.tsx): asked on
+ * The price step in the Save window ("Did it get you what you came for?", then "What was it
+ * worth to you?", PriceStep.tsx): asked on
  * the first save of each run, before saving, until the person says they've paid. A test of
  * whether asking at the moment of saving gets more people to pay than the card after an
  * export, so in a run where it has asked, that card doesn't come (it's one ask a run).
@@ -31,7 +34,7 @@ export const SUPPORT_BUSINESS_URL = 'https://www.openextract.app/support#busines
 export const PRICE_STEP_AMOUNTS = [
   { id: '5', label: '$5', note: '' },
   { id: '25', label: '$25', note: 'Suggested' },
-  { id: '100', label: '$100', note: 'Covers others' },
+  { id: '100', label: '$100', note: '' },
   { id: 'any', label: 'Other', note: 'Any amount' },
 ] as const;
 export type PriceStepAmount = (typeof PRICE_STEP_AMOUNTS)[number]['id'];
@@ -117,6 +120,23 @@ export function onOpenThanks(listener: (area: FeedbackArea) => void): () => void
   const handler = (e: Event) => listener((e as CustomEvent<FeedbackArea>).detail);
   window.addEventListener(THANKS_EVENT, handler);
   return () => window.removeEventListener(THANKS_EVENT, handler);
+}
+
+const FEEDBACK_EVENT = 'openextract:what-was-missing';
+
+/**
+ * Opens the feedback form (FeedbackProvider listens), with the person choosing what kind of
+ * report: the price step's "Not really" path, where OpenExtract didn't get them what they came
+ * for, so they owe nothing and are asked what was missing.
+ */
+export function openFeedbackForm(area: FeedbackArea) {
+  window.dispatchEvent(new CustomEvent<FeedbackArea>(FEEDBACK_EVENT, { detail: area }));
+}
+
+export function onOpenFeedbackForm(listener: (area: FeedbackArea) => void): () => void {
+  const handler = (e: Event) => listener((e as CustomEvent<FeedbackArea>).detail);
+  window.addEventListener(FEEDBACK_EVENT, handler);
+  return () => window.removeEventListener(FEEDBACK_EVENT, handler);
 }
 
 /** Shows the card from anywhere in the window. */

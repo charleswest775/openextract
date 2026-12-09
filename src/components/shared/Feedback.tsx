@@ -5,7 +5,7 @@ import {
   githubIssueUrl, newReportToken,
   type DetailPart, type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
 } from '../../lib/feedback';
-import { SUPPORT_PAY_URL, onOpenThanks, showAsk } from '../../lib/payItForward';
+import { SUPPORT_PAY_URL, onOpenFeedbackForm, onOpenThanks, showAsk } from '../../lib/payItForward';
 import { activityText, summaryText } from '../../lib/activity';
 import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
 import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
@@ -42,6 +42,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const openFeedback = useCallback((req: FeedbackRequest = {}) => setRequest(req), []);
   // The price step's "Can't pay? Say thanks" (openThanks), which sits outside this context's users.
   useEffect(() => onOpenThanks(area => setRequest({ kind: 'thanks', area })), []);
+  // The price step's "Not really": the form with no kind picked, so they say what was missing.
+  useEffect(() => onOpenFeedbackForm(area => setRequest({ area })), []);
 
   return (
     <FeedbackContext.Provider value={{ openFeedback }}>

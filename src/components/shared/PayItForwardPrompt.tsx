@@ -8,7 +8,11 @@ import { SUPPORT_AMOUNTS_URL, SUPPORT_PAY_URL, onAsk, whatWasSaved, type AskRequ
 type Stage = 'ask' | 'opened' | 'paid';
 
 /**
- * "Pay it forward": Charles asks for $5 from people OpenExtract helped.
+ * "Pay what it's worth": Charles asks for $5 from people OpenExtract helped. It speaks for the
+ * open value exchange (Charles, 2026-12-08): OpenExtract is free in two ways, free to use and free
+ * as in nobody holds you to paying, with one expectation on top: if it gave you value, pay what it
+ * was worth to you; if it didn't, say why. Never "no strings", "If you can't, it's yours" or
+ * "only if you can": each says nothing is expected.
  *
  * The main process sends it after exports (electron/main.ts decides: the intro the
  * first time, then after every export unless the card was dismissed in this run or the
@@ -62,6 +66,12 @@ export default function PayItForwardPrompt() {
     snooze();
     openFeedback({ kind: 'thanks', area: request.area ?? 'export' });
   };
+  // The other half of the exchange: if it didn't get them what they came for, they owe nothing
+  // and are asked why: the feedback form with no kind picked.
+  const tellWhy = () => {
+    snooze();
+    openFeedback({ area: request.area ?? 'export' });
+  };
   const pay = (url = SUPPORT_PAY_URL) => {
     window.openextract.openExternal(url);
     setStage('opened');
@@ -76,7 +86,7 @@ export default function PayItForwardPrompt() {
     return (
       <NoticeCard title="Thank you, truly" icon={<Heart size={16} fill="currentColor" />} onClose={() => setRequest(null)}>
         <p className="text-xs text-text-secondary leading-relaxed mb-3">
-          You just helped keep OpenExtract free for someone who can't pay. I won't ask again.
+          That's the exchange working. What you paid goes into the next fix. I won't ask again.
         </p>
         <p className="text-xs text-text-primary mb-3">— Charles</p>
         <div className="flex justify-end">
@@ -90,7 +100,7 @@ export default function PayItForwardPrompt() {
     return (
       <NoticeCard title="Thank you" icon={<Heart size={16} fill="currentColor" />} onClose={snooze}>
         <p className="text-xs text-text-secondary leading-relaxed mb-3">
-          The payment page is open in your browser. Pay what it was worth to you; any amount helps.
+          The payment page is open in your browser. Pay what it was worth to you.
           Once you've paid, let me know here and I'll stop asking.
         </p>
         <div className="flex flex-wrap justify-end gap-2">
@@ -101,7 +111,7 @@ export default function PayItForwardPrompt() {
     );
   }
 
-  const title = request.mode === 'header' ? 'Pay it forward'
+  const title = request.mode === 'header' ? "Pay what it's worth"
     : request.mode === 'checked' ? 'Glad it worked'
     : request.area ? `Your ${noun} ${plural ? 'are' : 'is'} saved`
     : 'Your file is saved';
@@ -109,22 +119,21 @@ export default function PayItForwardPrompt() {
   const what = request.mode === 'header'
     ? 'If it got your photos, messages or contacts off your iPhone'
     : `If getting your ${noun} off your iPhone helped`;
-  // Free first, then the ask: pay what it was worth, and help prove there's a better way to make
-  // software (Charles, 2026-11-29: no "only if you can"); if you can't, say thanks.
-  // Once a thank-you went out, the card doesn't ask for another one.
+  // The deal first (free, and free to decide), then the question, so they put the number on it
+  // themselves; if they can't pay, say thanks. Once a thank-you went out, the card doesn't ask for
+  // another one.
   const canThank = !status.thanksSent;
-  const ask = `${what}, pay what it was worth to you, and help me prove there's a better way to make software. `
-    + (canThank ? "If you can't pay, say thank you instead." : "If you can't, it's yours.");
+  const ask = `${what}, what was that worth to you?` + (canThank ? " If you can't pay, say thank you instead." : '');
 
   return (
     <NoticeCard title={title} icon={<Heart size={16} fill="currentColor" />} onClose={snooze} highlight>
       {introduce && (
         <p className="text-xs text-text-secondary leading-relaxed mb-2">
-          Hi, I'm Charles. OpenExtract is free for everyone, no strings.
+          Hi, I'm Charles. OpenExtract is free, and nobody will hold you to paying. It's worth different things to different people, so there's an expectation instead of a price: if it gives you value, pay what it was worth to you.
         </p>
       )}
       <p className="text-xs text-text-secondary leading-relaxed mb-3">
-        {introduce ? ask : `OpenExtract is free, no strings. ${ask}`}
+        {introduce ? ask : `OpenExtract is free, and you decide what it was worth. ${ask}`}
         {!introduce && <span className="text-text-primary whitespace-nowrap"> — Charles</span>}
       </p>
       <div className="flex flex-wrap justify-end gap-2">
@@ -137,6 +146,9 @@ export default function PayItForwardPrompt() {
       <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 mt-2.5 text-[11px] text-text-tertiary">
         <button className="hover:text-text-primary hover:underline" onClick={() => pay(SUPPORT_AMOUNTS_URL)}>
           Other amounts
+        </button>
+        <button className="hover:text-text-primary hover:underline" onClick={tellWhy}>
+          Not what you needed? Tell me why
         </button>
         {!status.paid && (
           <button className="hover:text-text-primary hover:underline" onClick={markPaid}>

@@ -92,14 +92,14 @@ contextBridge.exposeInMainWorld('openextract', {
   // `area` (e.g. 'calls') only labels the follow-up "did it come out right?" card.
   incrementExportCount: (area?: string) => ipcRenderer.invoke('increment-export-count', area),
 
-  // "Pay it forward" card after an export (`intro` the first time). The main process decides when.
+  // "Pay what it's worth" card after an export (`intro` the first time). The main process decides when.
   onSharePrompt: (callback: (area?: string, intro?: boolean) => void) => {
     const listener = (_event: any, area?: string, intro?: boolean) => callback(area, intro);
     ipcRenderer.on('share-prompt:show', listener);
     return () => ipcRenderer.removeListener('share-prompt:show', listener);
   },
 
-  // The "Pay it forward" ask. Remembered on this computer only; the app never sees payments.
+  // The "Pay what it's worth" ask. Remembered on this computer only; the app never sees payments.
   support: {
     status: () => ipcRenderer.invoke('support:status'),
     snooze: () => ipcRenderer.invoke('support:snooze'),

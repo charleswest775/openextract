@@ -79,9 +79,9 @@ declare global {
       getRecentSessions: () => Promise<RecentSession[]>;
       /** `area` (e.g. 'calls') labels the follow-up "did it come out right?" card. */
       incrementExportCount: (area?: string) => Promise<number>;
-      /** Shows the "Pay it forward" card after an export; `intro` the first time. Returns a cleanup function. */
+      /** Shows the "Pay what it's worth" card after an export; `intro` the first time. Returns a cleanup function. */
       onSharePrompt: (callback: (area?: string, intro?: boolean) => void) => () => void;
-      /** The "Pay it forward" ask. Kept on this computer; the app never sees payments. */
+      /** The "Pay what it's worth" ask. Kept on this computer; the app never sees payments. */
       support: {
         /** `paid`: the person said they paid. `thanksSent`: a thank-you went out from this computer.
          *  `snoozed`: an ask was already shown or dismissed in this run (the price step or the card). */
@@ -114,7 +114,7 @@ declare global {
         optOutOfExportCheck: () => Promise<void>;
         /**
          * Shown at most once per run after an export. `offerAsk` says whether
-         * "Looks right" leads to the "Pay it forward" card. Returns a cleanup function.
+         * "Looks right" leads to the "Pay what it's worth" card. Returns a cleanup function.
          */
         onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => () => void;
       };

@@ -948,7 +948,7 @@ describe('app state', () => {
   });
 });
 
-describe('after an export: "Pay it forward" and the export check', () => {
+describe('after an export: "Pay what it\'s worth" and the export check', () => {
   test('the introduction on the first export, the export check once per run, the short ask on every other export', async () => {
     const userData = freshDir('main-userdata');
     const run1 = await loadMain({ userData });

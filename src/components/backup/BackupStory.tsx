@@ -1,21 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import workshopPhoto from './story-photos/charles-workshop.jpg';
+import { PRICE_STEP_AMOUNTS, PRICE_STEP_SUGGESTED } from '../../lib/payItForward';
 
 /**
  * Charles's story, told while Back up my iPhone copies files. BackupFlow shows it once files are
  * copying, never while the iPhone waits for its passcode or gets ready: a problem there should be
  * dealt with before any story.
  *
- * The arc (rewritten from scratch with Charles, 2026-11-29): a person, not a company, out to
- * prove software can be done better → if today is a hard day, this part should be easy → no
- * account, no telemetry, no paywalls, no hidden fees → your backup stays on your computer, and the
- * code is open → what you can save when this finishes → what people say, 18,000 downloads later →
- * so good you want to pay, not made to → what's free stays free (paid extras won't limit it or
- * nag) → the hook: "Pay what it was worth to you, and help me prove there's a better way to make
- * software." The real ask still comes at the first save (PriceStep).
+ * The arc (rewritten with Charles, 2026-12-03, around the open value exchange): a person, not a
+ * company → people back up for different reasons, named so each reader finds theirs (being
+ * careful, one thing they can't replace, a record for a dispute or a court date) → if today is
+ * a hard day, this part should be easy → the usual free-download-then-locked-Save-button, and
+ * nothing here is locked → the backup stays here, and the code is open → each reason paid off,
+ * in the same order → what people wrote → the same backup isn't worth the same to everyone, so
+ * it's free and you set the price → the expectation: if it gets you what you came for, pay what
+ * it was worth; if it doesn't, say why → would you take the suggested amount to never see what
+ * you came for again? → "When you have it, you'll know what it was worth. You're free either
+ * way." The ask itself comes at the first save (PriceStep), which opens on "Did it get you what
+ * you came for?", so the story ends on that thought. "Free" means two things here (Charles,
+ * 2026-12-08): free to use, and free as in nobody holds you to paying.
  *
- * The look (Charles, same day): every slide is one big, bold statement in a card, with at most a
+ * Why it's built this way: people trust what they conclude themselves over what they're told,
+ * so the story asks rather than claims (the readers place themselves; they price their own thing
+ * against the suggested amount, the same one the price step picks); people value what they have
+ * about twice what they'd pay to get it; and users' own words make the price point ("$50")
+ * instead of the maker. "You're free either way" is said, not implied: people agree more often
+ * when they're reminded they can say no. It never puts a price on a reason (no "a court case is
+ * worth $50"): the reasons explain why the price varies, the reader sets it.
+ *
+ * The look (Charles, 2026-11-29): every slide is one big, bold statement in a card, with at most a
  * short line under it, so there are many short slides that move quickly. The thank-yous get one
  * slide each, big. Only his photo gets a picture. Sans-serif, not the serif (its f's read as odd
  * at this size).
@@ -29,11 +43,11 @@ import workshopPhoto from './story-photos/charles-workshop.jpg';
  * Wording rules: every claim is something the app really does, with OpenExtract as the one doing
  * it, and no "all", "everything" or "anything" (photos kept only in iCloud and some voicemails
  * aren't in a backup; the app only goes online when asked). It never says how few people pay,
- * which would make not paying the norm, and never "only if you can" (Charles, 2026-11-29).
- * Figures: downloads from GitHub's release counts (installers, including Windows auto-updates;
- * 18,852 on 2026-11-29), so "downloads", never "people"; quotes from the site's published
- * thank-yous (openextract.app/api/thanks). Nothing here takes a payment, stores anything or sends
- * anything.
+ * which would make not paying the norm, and never "no strings", "only if you can" or "If you
+ * can't, it's yours" (Charles, 2026-11-29 and 12-08): each says nothing is expected. Figures: downloads from GitHub's release counts
+ * (installers, including Windows auto-updates; 20,879 on 2026-12-03), so "downloads", never
+ * "people"; quotes from the site's published thank-yous (openextract.app/api/thanks). Nothing
+ * here takes a payment, stores anything or sends anything.
  */
 
 type Media = { kind: 'photo'; alt: string; src: string; focus?: string };
@@ -54,6 +68,7 @@ interface Slide {
 }
 
 function slides(): Slide[] {
+  const suggested = PRICE_STEP_AMOUNTS.find(a => a.id === PRICE_STEP_SUGGESTED)!.label;
   return [
     {
       id: 'hello', name: 'Hello',
@@ -66,30 +81,43 @@ function slides(): Slide[] {
       title: "OpenExtract isn't made by a company.",
       sub: "It's made by a person. Me.",
     },
+    // Three readers, named so each finds theirs. They come back in the same order below, and
+    // again when the story says why there's no price tag.
     {
-      id: 'better', name: 'Done better',
-      title: 'I know software can be done better.',
-      sub: 'My goal is to prove that to you.',
+      id: 'reasons', name: 'Different reasons',
+      title: 'People back up their iPhone for different reasons.',
+      sub: 'Maybe one of these is yours.',
+    },
+    {
+      id: 'careful', name: 'Being careful',
+      title: 'Some are just being careful.',
+      sub: 'Photos off a full phone. A copy before a new one. Peace of mind.',
+    },
+    {
+      id: 'one-thing', name: 'One thing',
+      title: "Some are looking for one thing they can't replace.",
+      sub: 'A voicemail. A conversation. A photo from one particular day.',
+    },
+    {
+      id: 'record', name: 'A record',
+      title: 'Some need a record of who said what, and when.',
+      sub: 'For a dispute, a lawyer or a court date.',
     },
     {
       id: 'hard-day', name: 'A hard day',
-      title: "Maybe you're just backing up.\nIf today is a hard day, I'm sorry.",
-      sub: 'A lot of people back up their iPhone when something is wrong.',
+      title: "If today is a hard day, I'm sorry.",
+      sub: 'Whatever brought you here, this part should be easy.',
+    },
+    // A frustration the reader has probably felt, without naming anyone.
+    {
+      id: 'usual', name: 'How it usually goes',
+      title: "You've seen how this usually goes.",
+      sub: 'Free download. Then a locked Save button.',
     },
     {
-      id: 'easy', name: 'This part is easy',
-      title: 'Either way, getting your things off your phone should be easy.',
-      sub: 'Not one more thing to deal with. Maybe even pleasant.',
-    },
-    {
-      id: 'no-account', name: 'No account',
-      title: 'No account. No tracking.',
-      sub: "You don't sign up, and nothing about what you do leaves your computer unless you send it.",
-    },
-    {
-      id: 'no-paywall', name: 'No paywalls',
-      title: 'No paywalls. No hidden fees.',
-      sub: "You'd think that would be normal. It isn't.",
+      id: 'nothing-locked', name: 'Nothing locked',
+      title: 'Nothing here is locked.',
+      sub: 'No account. No tracking. No paywall.',
     },
     {
       id: 'stays-here', name: 'Stays here',
@@ -102,52 +130,70 @@ function slides(): Slide[] {
       sub: 'OpenExtract is open source. Anyone can read the code and check.',
     },
     {
-      id: 'can-do', name: 'When it finishes',
-      title: 'When this finishes, save what you need.',
-      sub: 'Photos, texts, WhatsApp chats, the voicemails in your backup and more, as many times as you like.',
+      id: 'careful-done', name: 'A copy',
+      title: 'Being careful? When this finishes, you have a copy.',
+      sub: "It's on your own computer. Save the photos in it whenever you like.",
+    },
+    {
+      id: 'one-thing-done', name: 'Find it',
+      title: 'Looking for one thing? Search for a name or a word.',
+      sub: 'Then save the original voicemail, photo or conversation.',
+    },
+    {
+      id: 'record-done', name: 'In order',
+      title: 'Need a record? Save it in order, with dates and times.',
+      sub: 'A PDF to print, or a spreadsheet, as many times as you need.',
     },
     {
       id: 'people-say', name: 'What people say',
-      title: "After 18,000 downloads, here's what people are saying.",
+      title: "After 20,000 downloads, here's what people wrote.",
     },
-    // From the site's published thank-yous (openextract.app/api/thanks, 2026-11-28), typos and
-    // all; "…" where words are cut. One to a slide, big.
-    {
-      id: 'quote-mother', name: 'A thank-you', quote: true,
-      title: 'My mother passed away last December… Its a keepsake… This is something I can share with my family.',
-    },
+    // From the site's published thank-yous (openextract.app/api/thanks, 2026-12-03), typos and
+    // all; "…" where words are cut (the dad quote goes on to say he'll pay "when I can in the
+    // future", which would make paying later the norm). One to a slide, big: one reader each,
+    // and the last makes the price point in a user's words.
     {
       id: 'quote-dad', name: 'A thank-you', quote: true,
       title: 'Recovered sentimental voicemails from my passed Dad. Thank you so much, this means a lot…',
     },
     {
-      id: 'quote-crying', name: 'A thank-you', quote: true,
-      title: 'i am crying - thank you so much',
+      id: 'quote-photos', name: 'A thank-you', quote: true,
+      title: "Made a backup, and thanks to OpenExtract I could retrieve it easily. Otherwise years of photo's would've been gone :)",
     },
     {
-      id: 'money-first', name: 'Money first',
-      title: 'Most software has to make money first.',
-      sub: "That's how you end up with trials, sign-ups and locked buttons.",
+      id: 'quote-fifty', name: 'A thank-you', quote: true,
+      title: 'This app made it easy to back up and save parts of my ios that I could not otherwise I would have to pay $50 for.',
+    },
+    // Why there's no set price: the three readers again.
+    {
+      id: 'worth-differs', name: 'Worth differs',
+      title: "The same backup isn't worth the same to everyone.",
+      sub: "A copy before a new phone. A parent's voice. Proof for a court date.",
     },
     {
-      id: 'want-to-pay', name: 'Want to pay',
-      title: "My goal is to make software so good you'll want to pay for it.",
-      sub: 'Not be made to.',
+      id: 'no-price', name: 'You set the price',
+      title: "So it's free, and you set the price.",
+      sub: 'I call it an open value exchange. Nobody will hold you to paying.',
+    },
+    // The expectation, both halves: value for value, and a reason when there was none.
+    {
+      id: 'expectation', name: 'The expectation',
+      title: 'If it gets you what you came for, pay what it was worth.',
+      sub: "If it doesn't, tell me why, so I can make it better.",
+    },
+    // They price their own thing. What people ask to give something up is about twice what
+    // they'd pay to get it, and the amount is the price step's suggested one.
+    {
+      id: 'would-you', name: 'Would you take it?',
+      title: `Think about what you came for.\nWould you take ${suggested} to never see it again?`,
     },
     {
-      id: 'stays-free', name: 'Free stays free',
-      title: "What's free stays free.",
-      sub: "Backing up and saving what you want, as many times as you want. Paid extras are coming, and they won't limit it or nag you.",
+      id: 'didnt-think-so', name: "Didn't think so",
+      title: "Didn't think so.",
     },
     {
-      // Something to bring up at dinner (Charles, 2026-11-29): the story he hopes goes around.
-      id: 'tell-someone', name: 'Tell someone',
-      title: 'Some guy in Reno made this.',
-      sub: 'No account. No nagging. Just useful. If it helped you, tell someone.',
-    },
-    {
-      id: 'hook', name: 'Pay what it was worth',
-      title: "Pay what it was worth to you, and help me prove there's a better way to make software.",
+      id: 'hook', name: "You'll know",
+      title: "When you have it, you'll know what it was worth.\nYou're free either way.",
       closing: true,
     },
   ];

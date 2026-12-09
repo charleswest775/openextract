@@ -9,10 +9,10 @@ import { showAsk } from '../../lib/payItForward';
  * "Did this export come out right?" after an export. Catches exports that
  * finish without an error but come out empty or wrong, which nothing else
  * would tell us about. The main process shows it at most once per run and
- * never on the same export as the "Pay it forward" introduction. The answer
+ * never on the same export as the "Pay what it's worth" introduction. The answer
  * isn't recorded or sent anywhere: "Looks right" just closes the card, or,
  * when the main process allows it (not after "Not now" in this run, never
- * after "I've paid"), turns into the "Pay it forward" ask.
+ * after "I've paid"), turns into the "Pay what it's worth" ask.
  */
 export default function ExportCheckPrompt() {
   const [area, setArea] = useState<FeedbackArea | null>(null);

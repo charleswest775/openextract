@@ -123,7 +123,7 @@ export default function SettingsDialog({ onClose }: Props) {
           <button className="hearth-ghost-btn" onClick={() => open(WEBSITE_URL)}>Website</button>
           <button className="hearth-ghost-btn" onClick={() => open(state?.releasesUrl ?? WEBSITE_URL)}>Release notes</button>
           <button className="hearth-ghost-btn" onClick={() => { onClose(); openFeedback({ kind: 'thanks' }); }}>Say thanks</button>
-          <button className="hearth-ghost-btn" onClick={() => { onClose(); showAsk({ mode: 'header' }); }}>Pay it forward</button>
+          <button className="hearth-ghost-btn" onClick={() => { onClose(); showAsk({ mode: 'header' }); }}>Pay what it's worth</button>
           <button className="hearth-ghost-btn" onClick={() => { onClose(); openFeedback(); }}>Report a problem or send feedback</button>
         </div>
       </div>
