@@ -1,5 +1,5 @@
-// "Pay it forward": the app's "Pay $5" buttons open openextract.app/support/pay, the site's
-// "Pay it forward" links go to /support, and that page's buttons go to /support/pay, which
+// "Pay what it's worth": the app's pay buttons open openextract.app/support/pay, the site's
+// "Pay what it's worth" links go to /support, and that page's buttons go to /support/pay, which
 // vercel.json redirects to the Stripe payment link. Keeping the link in that one redirect means
 // the payment service can change without an app release. These tests keep the pieces pointing
 // at each other.
@@ -62,22 +62,76 @@ test('every page footer links to the support page', () => {
   const withFooter = pages.filter(f => read(`${site}/${f}`).includes('<li><a href="/about">About</a></li>'));
   assert.ok(withFooter.length > 10);
   for (const f of withFooter) {
-    assert.ok(read(`${site}/${f}`).includes('<li><a href="/support">Pay it forward</a></li>'), `${f} footer`);
+    assert.ok(read(`${site}/${f}`).includes('<li><a href="/support">Pay what it\'s worth</a></li>'), `${f} footer`);
   }
 });
 
-test('the home page top bar has "Pay it forward", next to GitHub', () => {
+test('the home page top bar has "Pay what it\'s worth", next to GitHub', () => {
   // The home page has its own design (css/home.css), so it isn't caught by the shared top-bar check below.
   const html = read(`${site}/index.html`);
-  assert.match(html, /<a class="top__pay" href="\/support"><svg[^>]*aria-hidden="true">.*?<\/svg><span>Pay it forward<\/span><\/a>\s*<a class="top__gh"/);
+  assert.match(html, /<a class="top__pay" href="\/support"><svg[^>]*aria-hidden="true">.*?<\/svg><span>Pay what it's worth<\/span><\/a>\s*<a class="top__gh"/);
 });
 
-test('every page with the top bar has "Pay it forward" in it, next to GitHub', () => {
+test('every page with the top bar has "Pay what it\'s worth" in it, next to GitHub', () => {
+  // The pages in other languages (de/, es/ and so on) say it in their own words, so only the English ones are held to it.
   const withNav = pages.filter(f => read(`${site}/${f}`).includes('class="nav__gh"'));
   assert.ok(withNav.length > 10);
   for (const f of withNav) {
     const html = read(`${site}/${f}`);
     assert.match(html, /<a class="nav__pay" href="\/support" aria-label="[^"]+"><svg[^>]*aria-hidden="true">.*?<\/svg><span class="nav__pay-label">[^<]+<\/span><\/a>\s*<a class="nav__gh"/, `${f} top bar`);
+    if (!/^(de|es|fr|it|ja|pt)\//.test(f)) {
+      assert.match(html, /<a class="nav__pay" href="\/support" aria-label="Pay what it's worth">.*?<span class="nav__pay-label">Pay what it's worth<\/span>/, `${f} top bar label`);
+    }
+  }
+});
+
+test('the support page suggests $25, and every amount on it is a payment', () => {
+  // The open value exchange: no $0 tier, $5 / $25 (suggested) / $100, each a link to its Stripe redirect.
+  const page = read(`${site}/support.html`);
+  const tiers = [...page.matchAll(/<(a|div) class="pay-tier((?: [^"]*)?)"(?: href="([^"]+)")?>/g)].map(m => ({ tag: m[1], cls: m[2].trim(), href: m[3] }));
+  assert.deepEqual(tiers.map(x => x.href), ['/support/pay/5', '/support/pay/25', '/support/pay/100']);
+  assert.ok(tiers.every(x => x.tag === 'a'), 'every tier is a pay link');
+  assert.deepEqual(tiers.filter(x => x.cls.includes('pay-tier--suggested')).map(x => x.href), ['/support/pay/25']);
+  assert.equal((page.match(/class="pay-tier__flag"/g) || []).length, 1, 'one Suggested flag');
+});
+
+test('the download pages and the support page state the open value exchange before people use it', () => {
+  // "Free" in two ways, then the expectation, both halves (Charles, 2026-12-08). Tags and curly
+  // apostrophes are dropped first, so a link inside a line or &rsquo; doesn't hide it.
+  for (const f of ['support.html', 'index.html', 'download/mac.html', 'download/windows.html', 'download/linux.html', 'download/linux-appimage.html']) {
+    const words = read(`${site}/${f}`).replace(/<[^>]+>/g, '').replaceAll('&rsquo;', "'").replace(/\s+/g, ' ');
+    for (const line of ['OpenExtract is free, in two ways.',
+      "And you're free: the code is open, nothing is locked, and nobody will hold you to paying.",
+      "isn't worth the same to everyone.",
+      "So instead of a price, there's an expectation:",
+      'If it gave you value, pay what it was worth to you.',
+      "If it didn't, tell me why, so I can make it better.",
+      "You're free either way."]) {
+      assert.ok(words.includes(line), `${f}: ${line}`);
+    }
+    // Dropped 2026-12-08: it told people not to use something they're free to use.
+    assert.doesNotMatch(words, /don't use it/i, `${f}: no "please don't use it"`);
+  }
+});
+
+test('"free" stays where people search for it', () => {
+  // Charles, 2026-12-08: "Free" is kept, as a double meaning, and for search.
+  assert.match(read(`${site}/index.html`), /<title>[^<]*Free[^<]*<\/title>/);
+  for (const f of pages.filter(f => !/^(de|es|fr|it|ja|pt)\//.test(f))) {
+    const html = read(`${site}/${f}`);
+    if (html.includes('class="nav__cta"')) assert.match(html, /class="nav__cta"[^>]*>Get it free</, `${f}: the nav button says "Get it free"`);
+  }
+});
+
+test('the English site makes none of the old "free, no strings" promises', () => {
+  // The old pay message told people paying was an optional extra. Search terms like "free iMazing
+  // alternative" are fine; these promises aren't. The pages in other languages are checked by hand.
+  const banned = [/no strings/i, /only if (you|they) can/i, /if you can.t, it.s yours/i, /paid for by those who can/i,
+    /free for everyone/i, /(cover|covers|covering) someone who can.t/i, /hard feelings/i, /Pay it forward/];
+  const files = [...pages.filter(f => !/^(de|es|fr|it|ja|pt)\//.test(f)), 'llms.txt', 'js/home.js'];
+  for (const f of files) {
+    const text = read(`${site}/${f}`);
+    for (const re of banned) assert.doesNotMatch(text, re, `${f} still says ${re}`);
   }
 });
 

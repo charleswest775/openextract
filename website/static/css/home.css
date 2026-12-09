@@ -279,8 +279,14 @@ html.has-lightbox { overflow: hidden; }
 .price__h { margin-top: 18px; font: 700 64px/1.05 var(--sans); letter-spacing: -0.035em; }
 .price__h .dim { display: block; text-wrap: balance; }
 .price__lead { margin-top: 24px; max-width: 46ch; font-size: 22px; line-height: 1.5; color: var(--ink-2); }
-/* How paying works: plain words and the app's own cards, no pay buttons on this page. */
+/* The open value exchange (Charles's note, in a warm panel) beside how paying works. No pay buttons on this page. */
 .pay { margin-top: 56px; display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: start; }
+.creed { padding: 36px 36px 30px; border-radius: 22px; background: #f7efe6; }
+.creed__h { font: 700 26px/1.2 var(--sans); letter-spacing: -0.02em; }
+.creed p { margin-top: 14px; font-size: 18px; line-height: 1.55; color: var(--ink-2); }
+.creed__h + p { margin-top: 18px; }
+.creed a, .pay__steps a { color: var(--ink); font-weight: 600; }
+.creed .creed__sign { margin-top: 22px; color: var(--ink); font-weight: 600; }
 .pay__h { font: 700 26px/1.2 var(--sans); letter-spacing: -0.02em; }
 .pay__steps { margin-top: 20px; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 16px; }
 .pay__steps li { counter-increment: step; position: relative; padding-left: 44px; font-size: 17px; line-height: 1.55; color: var(--ink-2); }
@@ -290,6 +296,7 @@ html.has-lightbox { overflow: hidden; }
 .amounts div { display: grid; grid-template-columns: 96px 1fr; gap: 16px; align-items: baseline; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .amounts dt { font: 700 30px/1 var(--sans); letter-spacing: -0.03em; }
 .amounts dd { margin: 0; font-size: 16px; line-height: 1.5; color: var(--ink-2); }
+.amounts__flag { display: inline-block; margin-right: 6px; padding: 3px 9px; border-radius: 999px; background: var(--accent); color: #fff; font: 700 11px/1.3 var(--sans); letter-spacing: 0.06em; text-transform: uppercase; vertical-align: 2px; }
 .pay__shots { position: relative; margin: 0; padding: 36px 32px 28px; border-radius: 22px; background: #f7efe6; }
 .pay__card img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: 0 24px 48px -20px rgba(60, 40, 20, 0.35), 0 2px 6px rgba(60, 40, 20, 0.08); }
 .pay__card--ask { width: 78%; }
@@ -351,6 +358,7 @@ html.has-lightbox { overflow: hidden; }
 @media (max-width: 1080px) {
   .pay { grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .pay__shots { max-width: 620px; }
+  .creed { max-width: 680px; }
   .work { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .foot__cols { grid-template-columns: repeat(3, 1fr); }
   .foot__about { grid-column: 1 / -1; }
@@ -384,6 +392,9 @@ html.has-lightbox { overflow: hidden; }
   .amounts div { grid-template-columns: 72px 1fr; }
   .amounts dt { font-size: 24px; }
   .pay__shots { padding: 24px 16px 20px; }
+  .creed { padding: 26px 20px 22px; }
+  .creed__h { font-size: 22px; }
+  .creed p { font-size: 16px; }
   .pay__card--ask { width: 92%; }
   .pay__card--thanks { width: 84%; }
   .work { margin-top: 40px; padding: 28px 22px; }

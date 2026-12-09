@@ -1,6 +1,8 @@
 # OpenExtract
 
-OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free, no strings attached: MIT licensed, no account, no limits, and your backup never leaves your computer.
+OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free to use, and nobody will hold you to paying: MIT licensed, no account, no limits, and your backup never leaves your computer.
+
+It runs on an [open value exchange](https://www.openextract.app/support). It's worth different things to different people, so instead of a price there's an expectation: if it gets you what you came for, pay what it was worth to you. If it doesn't, [tell me why](https://www.openextract.app/fixes#not-here), so I can make it better. You're free either way.
 
 Made by Charles West, an independent developer.
 
@@ -281,6 +283,8 @@ The only network request the app makes is an update check: it asks GitHub for th
 ## License
 
 MIT — use it however you want.
+
+The open value exchange is an expectation, not a condition of the license: if OpenExtract got you what you came for, [pay what it was worth to you](https://www.openextract.app/support); if it didn't, [tell me why](https://www.openextract.app/fixes#not-here). Nothing in the app changes either way.
 
 If you use OpenExtract for paid work (a repair shop, an investigator, a law firm, an IT team), I ask that you pay [$50 a case or $200 a year](https://www.openextract.app/support#business), with a receipt you can bill to your client. It's a request, not a condition of the license: nothing in the app changes either way.
 
