@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- The note after you send a thank-you now says how OpenExtract is paid for in the same words as the pay bar, "If it gives you value, pay what it's worth to you", and its button opens the amounts to choose from instead of a fixed $5. It no longer asks after "Can't pay? Say thanks", or once you've said you paid
+
 ## [0.25.0] - 2026-12-09
 
 Messages now read in date order and say when your messages with someone are split across conversations. Save saves what the screen shows, with Save all beside it, and more of Back up my iPhone's problems are explained in plain words. OpenExtract also says how it's paid for: it's free to use, and if it gives you value, the expectation is that you'll pay what it's worth to you, from a bar along the bottom of the window.

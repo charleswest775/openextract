@@ -72,6 +72,8 @@ export interface FeedbackRequest {
   area?: FeedbackArea;
   /** Error text to report; it is scrubbed by the main process before it's shown. */
   error?: string;
+  /** A thank-you from the price step's "Can't pay? Say thanks": its thank-you note doesn't ask them to pay. */
+  cantPay?: boolean;
 }
 
 export interface FeedbackForm {

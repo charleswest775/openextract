@@ -57,7 +57,10 @@ const PAID_EVENT = 'openextract:paid';
 
 const THANKS_EVENT = 'openextract:say-thanks';
 
-/** Opens the thank-you note (FeedbackProvider listens) from places that don't use its context, like the price step. */
+/**
+ * Opens the thank-you form (FeedbackProvider listens) from the price step's "Can't pay? Say
+ * thanks", which doesn't use its context. Its thank-you note then doesn't ask them to pay.
+ */
 export function openThanks(area: FeedbackArea) {
   window.dispatchEvent(new CustomEvent<FeedbackArea>(THANKS_EVENT, { detail: area }));
 }
