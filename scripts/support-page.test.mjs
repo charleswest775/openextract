@@ -107,8 +107,9 @@ test('the download pages and the support page state the open value exchange befo
       "I've put thousands of hours into giving you the most value I can.",
       "isn't worth the same to everyone.",
       "So instead of a price, there's an expectation:",
-      'If it gave you value, pay what it was worth to you.',
-      "If it didn't, tell me why, so I can make it better.",
+      // The creed's own words, the same as the app's pay bar and the backup story.
+      "If it gives you value, pay what it's worth to you.",
+      "If it doesn't, tell me why, so I can make it better.",
       "You're free either way."]) {
       assert.ok(words.includes(line), `${f}: ${line}`);
     }
@@ -117,6 +118,27 @@ test('the download pages and the support page state the open value exchange befo
     // The heart button is at the top of the app up to 0.24 and in a bar along the bottom after,
     // so the site says only that it's in the app.
     assert.doesNotMatch(words, /top of the app/i, `${f}: the heart button is "in the app", not "at the top"`);
+  }
+});
+
+test('the site, README and store listings say the expectation in the creed\'s words', () => {
+  // Older text said "if it gets you what you came for, pay what it was worth to you". The creed
+  // says "if it gives you value, pay what it's worth to you; if it doesn't, tell me why". The app's
+  // own question after the first save, "Did it get you what you came for?", is a different line
+  // and stays. The pages in other languages are checked by hand. Only the newest winget folder
+  // counts: the release copies it for the next version, and older ones are already published.
+  const winget = fs.readdirSync(path.join(root, 'packaging/winget'))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+  const listings = ['packaging/chocolatey/openextract.nuspec', 'packaging/flathub/app.openextract.OpenExtract.metainfo.xml',
+    `packaging/winget/${winget}/OpenExtract.OpenExtract.locale.en-US.yaml`];
+  const files = [...pages.filter(f => !/^(de|es|fr|it|ja|pt)\//.test(f)).map(f => `${site}/${f}`), `${site}/llms.txt`, 'README.md', ...listings];
+  const old = [/\b(gets|got) (you|them) what (you|they) came for\b/i, /\bif it gave (you|them) value\b/i];
+  for (const f of files) {
+    const text = read(f).replace(/\s+/g, ' ');
+    for (const re of old) assert.doesNotMatch(text, re, `${f} still says ${re}`);
+  }
+  for (const f of listings) {
+    assert.ok(read(f).replace(/\s+/g, ' ').includes("if it gives you value, pay what it's worth to you; if it doesn't, tell the developer why."), `${f}: the creed's words`);
   }
 });
 
