@@ -251,6 +251,15 @@
       },
       {
         "@type": "Question",
+        "name": "Saved HEIC photos won't open",
+        "url": "https://www.openextract.app/fixes#heic-photos-wont-open",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenExtract saves photos exactly as the iPhone stored them, and recent iPhones take photos as HEIC. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. Macs open them. On Windows, install Microsoft's HEIF Image Extensions from the Microsoft Store. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "Messages start later than expected",
         "url": "https://www.openextract.app/fixes#messages-start-later",
         "acceptedAnswer": {
@@ -447,6 +456,10 @@
         <h3>Older photos and videos aren't in the backup</h3>
         <p class="fix__seen">What you see: <code>only in iCloud, so this backup doesn't have them</code> or <code>Photo not in this backup</code> or <code>Video not in this backup</code></p>
         <p>A backup has a photo or video only if its full-size file was on the iPhone when the backup was made. With iCloud Photos and Optimize iPhone Storage turned on, the iPhone keeps small previews of older photos and videos and leaves the originals in iCloud, so the backup doesn't have them; OpenExtract says how many are only in iCloud. To get them into a backup, set the iPhone to keep the originals: Settings &gt; your name &gt; iCloud &gt; Photos, then Download and Keep Originals (on iOS 27 it's under iPhone Storage there). It needs room on the iPhone for all of them. Wait for them to download, then back up again. Or download them from iCloud.com. Pictures in Messages can be kept only in iCloud too, when Messages in iCloud is on: tap one in the conversation on the iPhone to download it, then back up again. Photos in Shared Albums are never in a backup. If you saved photos with OpenExtract 0.18.0 or earlier, photos with the same name could replace each other: install the latest version and save them again.</p>
+      </div>
+      <div class="fix" id="heic-photos-wont-open">
+        <h3>Saved HEIC photos won't open</h3>
+        <p>OpenExtract saves photos exactly as the iPhone stored them, and recent iPhones take photos as HEIC. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. Macs open them. On Windows, install Microsoft's HEIF Image Extensions from the Microsoft Store. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP.</p>
       </div>
       <div class="fix" id="messages-start-later">
         <h3>Messages start later than expected</h3>

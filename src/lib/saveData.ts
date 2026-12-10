@@ -144,12 +144,28 @@ export async function saveNote(udid: string, note: { note_id: number | string; t
   return { title: `Saved "${note.title || 'Untitled'}"`, path: savedFile(result) ?? outputDir };
 }
 
-/** Save every note in one file (Notes.pdf, .html or .txt) into a folder the person picks. */
-export async function saveAllNotes(udid: string, format: NotesFormat): Promise<SaveResult | null> {
+/**
+ * Save several notes into a folder the person picks: those in `noteIds` (what the Notes
+ * screen shows), or every note when it's left out; all in one file (Notes.pdf, .html or
+ * .txt) or one file each. In-app report OE-279: the screen could only save one note.
+ */
+export async function saveNotes(
+  udid: string,
+  format: NotesFormat,
+  opts: { noteIds?: (number | string)[]; mode?: 'merged' | 'separate' } = {},
+): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const result = await exportRecords('export_notes', { udid, output_dir: outputDir, mode: 'merged' }, format);
-  return { title: `Saved ${plural(result?.count ?? 0, 'note')}`, detail: 'In one file', path: savedFile(result) ?? outputDir };
+  const mode = opts.mode ?? 'merged';
+  const params: Record<string, unknown> = { udid, output_dir: outputDir, mode };
+  if (opts.noteIds) params.note_ids = opts.noteIds;
+  const result = await exportRecords('export_notes', params, format);
+  const files: string[] = result?.files ?? result?.exported ?? [];
+  return {
+    title: `Saved ${plural(result?.count ?? 0, 'note')}`,
+    detail: mode === 'merged' ? 'In one file' : `In ${plural(files.length, 'file')}`,
+    path: mode === 'merged' || files.length === 1 ? savedFile(result) ?? outputDir : outputDir,
+  };
 }
 
 /** Save calls into a folder the person picks: every call, or with `callIds` just those (what the screen shows). */

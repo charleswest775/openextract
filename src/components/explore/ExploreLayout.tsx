@@ -285,7 +285,15 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
           />
         );
       case 'voicemail':
-        return <VoicemailExplorer key={selectKey} udid={udid} query={screenQuery} selectId={select?.type === 'voicemail' ? select.id : undefined} />;
+        return (
+          <VoicemailExplorer
+            key={selectKey}
+            udid={udid}
+            query={screenQuery}
+            selectId={select?.type === 'voicemail' ? select.id : undefined}
+            backupDate={overview?.last_backup || null}
+          />
+        );
       case 'podcasts':
         return <PodcastExplorer udid={udid} query={screenQuery} />;
       case 'voice_memos':

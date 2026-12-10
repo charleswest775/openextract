@@ -98,9 +98,13 @@ const SESSION_MARK = /^\[START\] OpenExtract (\S+) at \S+$/;
 const SESSION_MARK_MAX_BYTES = 256;
 // Errors in OpenExtract itself, written to the same log by the main process (logAppError), so
 // they outlast a crash: "[APP ERROR] window: …", "[APP ERROR] window-gone: crashed (code 5)".
-const APP_ERROR = /^\[APP ERROR\] /;
+// The main process puts the time in front ("[21:11:03] [APP ERROR] …", appendLog in main.ts);
+// the engine's own lines have none. Matching only the bare line left every window crash out
+// of reports and blamed the engine for it at the next start (in-app report OE-287).
+const LOG_TIME = String.raw`(?:\[\d\d:\d\d:\d\d\] )?`;
+const APP_ERROR = new RegExp(String.raw`^${LOG_TIME}\[APP ERROR\] `);
 // The ones that mean the app, its window or its engine stopped: worth asking about at the next start.
-const CRASH_LINE = /^\[APP ERROR\] (?:main|window-gone):|^\[EXIT\] code (?!null$|0$)\S+$/;
+const CRASH_LINE = new RegExp(String.raw`^${LOG_TIME}\[APP ERROR\] (?:main|window-gone):|^\[EXIT\] code (?!null$|0$)\S+$`);
 
 /** A line for the engine log saying OpenExtract hit an error in `where`. One line, so the log stays one entry per line. */
 export function appErrorLine(where: string, message: string): string {
@@ -116,8 +120,9 @@ export function crashIn(logText: string): 'app' | 'window' | 'engine' | null {
   let found: 'app' | 'window' | 'engine' | null = null;
   for (const line of logText.split(/\r?\n/)) {
     if (!CRASH_LINE.test(line)) continue;
-    if (line.startsWith('[APP ERROR] main:')) return 'app';
-    if (line.startsWith('[APP ERROR] window-gone:')) found = 'window';
+    const bare = line.replace(/^\[\d\d:\d\d:\d\d\] /, '');
+    if (bare.startsWith('[APP ERROR] main:')) return 'app';
+    if (bare.startsWith('[APP ERROR] window-gone:')) found = 'window';
     else if (!found) found = 'engine';
   }
   return found;
