@@ -5,7 +5,7 @@ import {
   githubIssueUrl, newReportToken,
   type DetailPart, type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
 } from '../../lib/feedback';
-import { SUPPORT_PAY_URL, onOpenFeedbackForm, onOpenThanks, openPayment } from '../../lib/payItForward';
+import { onOpenFeedbackForm, onOpenThanks, openPayment, readSupportStatus } from '../../lib/payItForward';
 import { activityText, summaryText } from '../../lib/activity';
 import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
 import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
@@ -41,7 +41,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<FeedbackRequest | null>(null);
   const openFeedback = useCallback((req: FeedbackRequest = {}) => setRequest(req), []);
   // The price step's "Can't pay? Say thanks" (openThanks), which sits outside this context's users.
-  useEffect(() => onOpenThanks(area => setRequest({ kind: 'thanks', area })), []);
+  useEffect(() => onOpenThanks(area => setRequest({ kind: 'thanks', area, cantPay: true })), []);
   // The price step's "Not really": the form with no kind picked, so they say what was missing.
   useEffect(() => onOpenFeedbackForm(area => setRequest({ area })), []);
 
@@ -106,6 +106,8 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   const [log, setLog] = useState<ActivityState | null>(null);
   const [includeActivity, setIncludeActivity] = useState(request.kind !== 'thanks');
   const [leftOut, setLeftOut] = useState<ReadonlySet<number>>(new Set());
+  // Whether they've said they paid (on this computer), so the thank-you note doesn't ask again.
+  const [paid, setPaid] = useState(false);
   const thanks = kind === 'thanks';
   // Opened straight to "Say thanks" (from a card after an export): skip the list of problem kinds.
   const thanksOnly = request.kind === 'thanks';
@@ -120,6 +122,7 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     window.openextract?.activity?.get()
       .then((a: ActivityState) => { if (!cancelled && a.enabled) setLog(a); })
       .catch(() => {});
+    readSupportStatus().then(s => { if (!cancelled && s?.paid) setPaid(true); });
     const load = api?.getDiagnostics;
     if (!load || request.kind === 'thanks') {
       setDiag('none');
@@ -201,45 +204,18 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   };
 
   if (done?.via === 'app' && thanks) {
+    const copyLink = async () => {
+      try {
+        await window.openextract.copyText(SITE_URL);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      } catch {
+        // Clipboard unavailable: leave the button as it was.
+      }
+    };
     return (
       <Shell onClose={onClose} thanks>
-        <p className="text-[15px] text-text-primary mb-2">Thank you. Charles will read every word.</p>
-        <p className="text-sm text-text-secondary leading-relaxed mb-2">
-          Hearing that OpenExtract helped is what keeps it going. If you know someone who could use it,
-          passing on the link helps them find it.
-        </p>
-        <p className="text-sm text-text-secondary leading-relaxed mb-5">
-          And if it was worth something to you and you can afford it, pay what it was worth. If you
-          can't, your thank-you is plenty. <span className="text-text-primary whitespace-nowrap">— Charles</span>
-        </p>
-        <div className="flex justify-end gap-2">
-          <button
-            className="hearth-ghost-btn"
-            aria-live="polite"
-            onClick={async () => {
-              try {
-                await window.openextract.copyText(SITE_URL);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2500);
-              } catch {
-                // Clipboard unavailable: leave the button as it was.
-              }
-            }}
-          >
-            {copied ? 'Link copied' : 'Copy link'}
-          </button>
-          <button className="hearth-ghost-btn" onClick={onClose}>Done</button>
-          <button
-            className="hearth-primary-btn"
-            onClick={() => {
-              onClose();
-              openPayment(SUPPORT_PAY_URL);
-            }}
-          >
-            <Heart size={14} fill="currentColor" aria-hidden="true" />
-            Pay $5
-          </button>
-        </div>
+        <ThanksNote askToPay={!request.cantPay && !paid} copied={copied} onCopyLink={copyLink} onClose={onClose} />
       </Shell>
     );
   }
@@ -520,6 +496,53 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
         </button>
       </div>
     </Shell>
+  );
+}
+
+/**
+ * The note after a thank-you is sent. With `askToPay` it states the open value exchange in the
+ * creed's words, as the pay bar does, and offers the site's amounts (Charles, 2026-12-09: it used
+ * to say "if you can afford it… your thank-you is plenty" with a fixed $5). Not after "Can't pay?
+ * Say thanks", and not once they've said they paid.
+ */
+export function ThanksNote({ askToPay, copied, onCopyLink, onClose }: {
+  askToPay: boolean;
+  copied: boolean;
+  onCopyLink: () => void;
+  onClose: () => void;
+}) {
+  const signed = <span className="text-text-primary whitespace-nowrap">— Charles</span>;
+  return (
+    <>
+      <p className="text-[15px] text-text-primary mb-2">Thank you. Charles will read every word.</p>
+      <p className={`text-sm text-text-secondary leading-relaxed ${askToPay ? 'mb-2' : 'mb-5'}`}>
+        Hearing that OpenExtract helped is what keeps it going. If you know someone who could use it,
+        passing on the link helps them find it.{!askToPay && <> {signed}</>}
+      </p>
+      {askToPay && (
+        <p className="text-sm text-text-secondary leading-relaxed mb-5">
+          If it gives you value, pay what it's worth to you. {signed}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button className="hearth-ghost-btn" aria-live="polite" onClick={onCopyLink}>
+          {copied ? 'Link copied' : 'Copy link'}
+        </button>
+        <button className={askToPay ? 'hearth-ghost-btn' : 'hearth-primary-btn'} onClick={onClose}>Done</button>
+        {askToPay && (
+          <button
+            className="hearth-primary-btn"
+            onClick={() => {
+              onClose();
+              openPayment();
+            }}
+          >
+            <Heart size={14} fill="currentColor" aria-hidden="true" />
+            Pay what it's worth
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
