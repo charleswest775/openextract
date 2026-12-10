@@ -21,7 +21,7 @@ import record_document as rd  # noqa: E402
 from browser_history import BrowserHistoryExtractor  # noqa: E402
 from calls import CallExtractor, call_duration, call_kind  # noqa: E402
 from message_recovery import _document as recovered_document  # noqa: E402
-from notes import NoteExtractor  # noqa: E402
+from notes import LOCKED_NOTE, NoteExtractor  # noqa: E402
 
 PDT = timezone(timedelta(hours=-7), "PDT")
 EVIL = '<script>alert("x")</script> & <img src=x onerror=alert(1)>'
@@ -365,6 +365,18 @@ class TestNotesSave(_TempDir):
         self.assertIn("Created Jul 5, 2024, 9:10 AM · Edited Jul 5, 2024, 5:48 PM · Recently Deleted", page)
         merged = _read(ext.export_notes(None, None, "html", self.out, "merged")["file"])
         self.assertEqual(merged.count("Recently Deleted"), 1)
+
+    def test_a_locked_note_says_so_and_how_to_save_it(self):
+        # In-app report OE-286: a note locked in Notes saved as blank, with nothing said why
+        notes = [dict(_note(7, "Bank codes", ""), is_locked=True), _note(8, "Kept", "Kept\nstill here")]
+        ext = self._ext(notes)
+        text = _read(ext.export_notes(None, [7], "txt", self.out)["exported"][0])
+        self.assertTrue(text.endswith("=" * 40 + "\n\n" + LOCKED_NOTE))
+        page = _read(ext.export_notes(None, [7], "html", self.out)["exported"][0])
+        self.assertIn("Locked in Notes.", page)
+        merged = _read(ext.export_notes(None, None, "txt", self.out, "merged")["file"])
+        self.assertEqual(merged.count("Locked in Notes."), 1)
+        self.assertIn("Kept\nstill here", merged)
 
     def test_merged_only_the_notes_asked_for(self):
         result = self._ext().export_notes(None, ["x3", 4], "txt", self.out, "merged")

@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { exportFolder, sidecarCall } from '../../lib/ipc';
 import { VoicemailIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
-import { formatDateTime, formatDuration } from '../../lib/dates';
+import { formatDate, formatDateTime, formatDuration } from '../../lib/dates';
 import { displayName } from '../../lib/people';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
@@ -60,6 +60,8 @@ interface Props {
   query: string;
   /** The voicemail a search found, as a timeline id ("voicemail:7"): opened and scrolled to. */
   selectId?: string;
+  /** When the backup was made (the overview's last_backup), said above the list. */
+  backupDate?: string | null;
 }
 
 function formatTime(seconds: number) {
@@ -69,7 +71,7 @@ function formatTime(seconds: number) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function VoicemailExplorer({ udid, query, selectId }: Props) {
+export default function VoicemailExplorer({ udid, query, selectId, backupDate }: Props) {
   const [voicemails, setVoicemails] = useState<Voicemail[]>([]);
   const [loading, setLoading] = useState(false);
   const [folder, setFolder] = useState<Folder>('voicemail');
@@ -285,6 +287,13 @@ export default function VoicemailExplorer({ udid, query, selectId }: Props) {
           </div>
           {folderNote && <div className="mt-2 text-sm text-text-tertiary">{folderNote}</div>}
         </div>
+      )}
+      {/* A backup holds what was on the iPhone the day it was made. In-app report OE-291 looked
+          for the newest voicemails in a backup older than them, and nothing said its date. */}
+      {!loading && voicemails.length > 0 && backupDate && formatDate(backupDate) && (
+        <p className="px-6 py-2 text-xs text-text-tertiary border-b border-rule">
+          From the backup made {formatDate(backupDate)}. Voicemails that came in after that aren't in it.
+        </p>
       )}
       <div className="flex-1 overflow-y-auto">
         {loading && (

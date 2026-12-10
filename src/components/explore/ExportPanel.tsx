@@ -8,8 +8,8 @@ import {
   type BundleChoice, type BundleResult,
 } from '../../lib/bundle';
 import {
-  checkEngineResult, contactsToCsv, contactsToVcard, plural, saveAllNotes, saveBrowserHistory, saveCalendar, saveCalls,
-  saveConversations, savePodcasts, saveTextFile, saveVoiceMemos, saveWhatsAppChats,
+  checkEngineResult, contactsToCsv, contactsToVcard, plural, saveBrowserHistory, saveCalendar, saveCalls,
+  saveConversations, saveNotes, savePodcasts, saveTextFile, saveVoiceMemos, saveWhatsAppChats,
   type ContactRecord, type ConversationFormat, type NotesFormat, type RecordFormat, type SaveResult,
 } from '../../lib/saveData';
 import type { WhatsAppChatsResult } from '../../types/whatsapp';
@@ -205,8 +205,8 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
         return path ? { title: `Saved ${plural(contacts.length, 'contact')}`, path } : null;
       }
       case 'notes':
-        // Every note in one file, written by the engine (the Notes screen saves one at a time)
-        return saveAllNotes(udid, format as NotesFormat);
+        // Every note in one file, written by the engine
+        return saveNotes(udid, format as NotesFormat);
       case 'calls':
         return saveCalls(udid, format as RecordFormat);
       case 'browser_history':

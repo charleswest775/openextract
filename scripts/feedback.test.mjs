@@ -1131,6 +1131,32 @@ const REAL_ERRORS = [
     details: 'The phone has dozens of voicemails but only 4 show up here',
   },
   {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
+    details: 'the latest voicemails on my iPhone are not in here',
+  },
+  {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
+    details: 'Voicemails in the list are not the same ones my phone shows',
+  },
+  {
+    fix: 'heic-photos-wont-open',
+    os: 'Linux 6.8.0 (x64)',
+    kind: 'missing',
+    area: 'photos',
+    details: 'A few saved .HEIC photos will not open in my image viewer, they look fine in the app',
+  },
+  {
+    fix: 'heic-photos-wont-open',
+    os: WINDOWS,
+    kind: 'broken',
+    area: 'photos',
+    details: "I can't open the HEIC files it saved",
+  },
+  {
     fix: 'other-chat-apps',
     kind: 'idea',
     area: 'messages',
@@ -1500,6 +1526,29 @@ test('crashIn tells a crash from a normal quit', () => {
   assert.equal(main.crashIn('[EXIT] code 3221225477\n'), 'engine');
   assert.equal(main.crashIn('[EXIT] code 1\n[APP ERROR] window-gone: crashed (code 5)\n'), 'window');
   assert.equal(main.crashIn('[APP ERROR] window-gone: oom\n[APP ERROR] main: Error: boom\n'), 'app');
+});
+
+test('app errors as the main process writes them, with the time in front, reach the report (OE-287)', () => {
+  // main.ts appendLog writes "[HH:MM:SS] " before every line. Matching only the bare line left
+  // OE-287's window crash out of its report, and the next start blamed the engine instead.
+  const main_ts = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf-8');
+  assert.match(main_ts, /appendFileSync\(logPath, `\[\$\{new Date\(\)\.toTimeString\(\)\.slice\(0, 8\)\}\] \$\{line\}\\n`\)/,
+    'the main process still writes the time in front; if that changes, change LOG_TIME in feedback.ts');
+  const log = [
+    '[START] OpenExtract 0.24.0 at 2026-12-09T05:07:00Z',
+    '[RPC ERROR] backup.list_devices: Traceback (most recent call last):',
+    'RuntimeError: DEVICE_SERVICE_REQUIRED: To find your iPhone, OpenExtract needs Apple Devices',
+    '[21:10:40] [APP ERROR] not-responding: The window stopped responding.',
+    '[21:11:03] [APP ERROR] window-gone: killed (code 1), while a file picker was open',
+    '[EXIT] code 1',
+  ].join('\n');
+  const excerpt = main.extractLogExcerpt(log);
+  assert.match(excerpt, /\[21:11:03\] \[APP ERROR\] window-gone: killed \(code 1\), while a file picker was open/);
+  assert.match(excerpt, /\[APP ERROR\] not-responding/);
+  assert.match(excerpt, /DEVICE_SERVICE_REQUIRED/);
+  assert.equal(main.crashIn(log), 'window', 'the window went; the engine stopping after it is not the cause');
+  assert.equal(main.crashIn('[09:00:00] [APP ERROR] main: Error: boom\n[EXIT] code 1\n'), 'app');
+  assert.equal(main.crashIn('[09:00:00] [APP ERROR] not-responding: y\n'), null, 'a hang the window came back from is no crash');
 });
 
 test('an engine the app stopped (code 1 on Windows) is not a crash, in the log or a report', () => {

@@ -32,6 +32,13 @@ MODES = ("separate", "merged")
 # What a saved note in the iPhone's Recently Deleted folder says it is
 RECENTLY_DELETED = "Recently Deleted"
 
+# What a saved note that's locked in Notes says in place of its text, which a backup holds
+# encrypted with the note's password (in-app report OE-286: such notes saved as blank)
+LOCKED_NOTE = (
+    "Locked in Notes. Its text is encrypted with the Notes password or the iPhone's passcode, so OpenExtract can't read it. "
+    "To save it, open the note on the iPhone, unlock it, tap More, then Remove, and make a new backup."
+)
+
 # The one file a merged save writes ("Notes.txt", or "Notes (2).txt" beside an earlier one)
 MERGED_NAME = "Notes"
 
@@ -49,6 +56,11 @@ class NoteExtractor:
         return self._inner.list_notes(backup)
 
     # ── openextract-only: export ─────────────────────────────────────────────
+
+    @staticmethod
+    def _text(note) -> str:
+        """The note as written, or for a locked note what it is and how to save it."""
+        return LOCKED_NOTE if note.get("is_locked") else note.get("body") or ""
 
     def export_notes(self, backup, note_ids, format: str, output_dir: str, mode: str = "separate"):
         """Save notes into ``output_dir``: those in ``note_ids`` (every note when
@@ -118,14 +130,14 @@ class NoteExtractor:
         created, modified = self._dates(note)
         folder = f"Folder: {RECENTLY_DELETED}\n" if note.get("is_deleted") else ""
         return (f"Title: {note['title']}\nCreated: {created}\nModified: {modified}\n{folder}"
-                + "=" * 40 + "\n\n" + (note.get("body") or ""))
+                + "=" * 40 + "\n\n" + self._text(note))
 
     def _document(self, notes: list, merged: bool) -> RecordDocument:
         """One note: its title on top, its dates, its text. Several: "Notes",
         then each under its own title."""
         def body(note) -> str:
             # A note starts with its title, which is already the heading (the Notes screen skips it too)
-            text = note.get("body") or ""
+            text = self._text(note)
             title = note.get("title") or ""
             return text[len(title):].lstrip("\n") if title and text.startswith(title) else text
 
@@ -167,7 +179,7 @@ class NoteExtractor:
                 y -= 15
 
             c.setFont("Helvetica", 11)
-            for line in (note.get("body") or "").split("\n"):
+            for line in self._text(note).split("\n"):
                 wrapped = [line[i:i + 80] for i in range(0, len(line) or 1, 80)]
                 for wline in wrapped:
                     if y < 50:

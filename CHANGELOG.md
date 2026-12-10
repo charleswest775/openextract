@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Notes: Save and Save all, like the other screens. Save saves the notes the list shows (every note, or those a search finds), and Save all, there while a search hides some, saves every note. Several notes go in one file or one file per note, as you choose. Save note, above the open note, still saves just that one. Before, Notes could only save one note at a time
+- Voicemail now says which backup you're looking at: "From the backup made Dec 8, 2026. Voicemails that came in after that aren't in it." A backup has only what was on the iPhone the day it was made, and nothing on the screen said when that was
+- Fixes for common problems: saved HEIC photos that won't open in another app (the file is fine; that app needs HEIC support, with what to install on Windows and Linux), and the newest voicemails not being in a backup
+
+### Fixed
+- Notes: a note locked in the Notes app no longer shows as blank. It's tagged Locked, and it says its text is encrypted with the Notes password or the iPhone's passcode, so OpenExtract can't read it, and how to save it: unlock it on the iPhone, remove the lock, then make a new backup. A saved locked note says the same
+- Notes: a long note is no longer cut short. Every note's text stopped at 20,000 characters, on the Notes screen, in searches and in every save, without a word
+- Telling Charles about a problem: when OpenExtract's window crashed or was closed from outside, the report now says so and why. The line saying what happened was in the log, but the report left it out, and at the next start OpenExtract said its engine had stopped instead of its window. The line also says when a file picker was open at the time
+
 ### Changed
 - The note after you send a thank-you now says how OpenExtract is paid for in the same words as the pay bar, "If it gives you value, pay what it's worth to you", and its button opens the amounts to choose from instead of a fixed $5. It no longer asks after "Can't pay? Say thanks", or once you've said you paid
 
