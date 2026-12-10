@@ -131,9 +131,9 @@ const store = new JsonStore({
   updatesAutoCheck: null,
   // When "Not now" was picked on that question: the time (ms) to ask it again. 0 = ask now.
   updatesAskAfter: 0,
-  // True once the person says they paid ("I've paid" / "Already paid?" on the pay bar). The app
-  // can't see payments, so this is on trust; the pay bar and the price step stop for good.
-  paidItForward: false,
+  // (Up to 0.25, "paidItForward" stayed true once the person said they paid, and the pay bar and
+  // the price step stopped for good. It's no longer read: saying you paid lasts for that run
+  // only, paidThisRun below.)
   // True once a thank-you was sent from the feedback form; the ask then drops its Say thanks button.
   thanksSent: false,
   // "Using it for paid work?" (businessUse.ts): hashed iPhone IDs → when something was last
@@ -191,6 +191,11 @@ let askSnoozedThisRun = false;
 // bar is waiting to hear back: no price step meanwhile. The bar's "Not yet" clears it, since
 // opening the page isn't paying (Charles, 2026-12-09).
 let payPageOpenThisRun = false;
+// The person said they paid ("I've paid" or "Already paid?", on trust: the app can't see
+// payments). The pay bar thanks them and the price step doesn't come, for this run only: the next
+// time OpenExtract is opened both are back, because someone who keeps getting value is reminded
+// that it's a value exchange (Charles, 2026-12-09; it used to stop for good).
+let paidThisRun = false;
 // The iPhone whose backup is open (its ID from the last open_backup that opened), so a save
 // can be counted against it for "Using it for paid work?".
 let openDeviceId: string | null = null;
@@ -913,7 +918,7 @@ app.whenReady().then(async () => {
 
   // "Pay what it's worth": all of it stays on this computer. The app never sees payments.
   ipcMain.handle('support:status', () => ({
-    paid: store.get('paidItForward', false) === true,
+    paid: paidThisRun,
     thanksSent: store.get('thanksSent', false) === true,
     // Whether a save in this run won't bring the price step: it already came, the pay bar was
     // used, or the payment page is open.
@@ -930,7 +935,7 @@ app.whenReady().then(async () => {
     payPageOpenThisRun = false;
   });
   ipcMain.handle('support:paid', () => {
-    store.set('paidItForward', true);
+    paidThisRun = true;
   });
   // "Using it for paid work?": 'work' or 'personal'. Kept on this computer only.
   ipcMain.handle('support:business-answer', (_event: any, answer: unknown) => {
@@ -944,13 +949,13 @@ app.whenReady().then(async () => {
     // Every export calls this after it succeeds, so what comes after a save starts here, never
     // before or during one. Remembered locally; nothing is sent anywhere.
     //  - The price step ("Did it get you what you came for?", PriceStepHost): after the first
-    //    save of each run (Charles moved it here from before the save, 2026-12-09), never after
-    //    "I've paid", not in a run where the pay bar's Say thanks or "tell me why" was used, and
-    //    not while the payment page is open ("Not yet" on the bar lets it come again).
+    //    save of each run (Charles moved it here from before the save, 2026-12-09), not in a run
+    //    where they said they paid or used the pay bar's Say thanks or "tell me why", and not
+    //    while the payment page is open ("Not yet" on the bar lets it come again).
     //  - No other card: paying is in the pay bar all the time, and "Did this export come out
     //    right?" is gone (Charles, 2026-12-09).
     const exportArea = typeof area === 'string' ? area : undefined;
-    const paid = store.get('paidItForward', false) === true;
+    const paid = paidThisRun;
     // Many different iPhones in a year: once, ask whether it's paid work, instead of the price
     // step on this save (businessUse.ts). Only hashed IDs are kept.
     if (openDeviceId) {

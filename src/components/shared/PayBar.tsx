@@ -17,8 +17,10 @@ type Stage = 'ask' | 'opened' | 'paid' | 'hidden';
  *
  * Nothing here talks to the network. "Pay what it's worth" opens the site's amounts in the
  * browser, and then the bar asks to hear back once they've paid. "I've paid" and "Already
- * paid?" are kept on this computer, on trust (the app can't see payments), and the bar goes
- * away for good after a thank-you ("Already paid?" in the price step too). Say thanks and
+ * paid?" (in the price step too) are taken on trust (the app can't see payments): the bar thanks
+ * them and goes away for the rest of this run. The next time OpenExtract is opened it's back,
+ * since there's no "don't show this again": someone who keeps getting value is reminded that
+ * it's a value exchange (Charles, 2026-12-09). Say thanks and
  * "tell me why" count as the run's ask, so the price step doesn't come after a save in this run.
  * Opening the payment page holds it only until "Not yet": opening the page isn't paying
  * (Charles, 2026-12-09). After each save its button glows once (.pay-glow in index.css), and not
@@ -136,7 +138,7 @@ export default function PayBar() {
       {stage === 'opened' && (
         <>
           <p className="flex-1 min-w-[16rem] leading-snug">
-            The payment page is open in your browser. Once you've paid, tell me here and I'll stop asking.
+            The payment page is open in your browser. Once you've paid, tell me here.
           </p>
           <div className="flex items-center gap-4 ml-auto">
             <button type="button" onClick={notYet} className={link}>Not yet</button>

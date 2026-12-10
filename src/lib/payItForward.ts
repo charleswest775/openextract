@@ -105,8 +105,9 @@ export function onPayOpened(listener: () => void): () => void {
 }
 
 /**
- * "I've paid" / "Already paid?" from anywhere: kept on this computer, on trust (the app can't
- * see payments), and the pay bar thanks them and then goes away for good.
+ * "I've paid" / "Already paid?" from anywhere, on trust (the app can't see payments): the pay
+ * bar thanks them, and it and the price step are quiet for the rest of this run. The next time
+ * OpenExtract is opened, both are back.
  */
 export function markPaid() {
   window.openextract?.support?.markPaid?.();

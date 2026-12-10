@@ -191,16 +191,17 @@ test('Not really: they owe nothing, and are asked what was missing; neither butt
   assert.deepEqual(quiet.opened(), []);
 });
 
-test('"Already paid?" ends the asks for good and the pay bar thanks them; Back goes back a question', t => {
+test('"Already paid?" (no "don\'t ask again") and the pay bar thanks them; Back goes back a question', t => {
   const s = step(t);
-  button(s.probe.out, "Already paid? Don't ask again").props.onClick();
+  assert.doesNotMatch(html(s.probe.out), /ask again|show this again/i, 'it comes back the next time OpenExtract is opened');
+  button(s.probe.out, 'Already paid?').props.onClick();
   assert.ok(s.bridge.calls.some(([m]) => m === 'support.markPaid'));
   assert.deepEqual(s.events, ['openextract:paid']);
   assert.equal(s.closed.length, 1);
 
   const b = step(t);
   let out = answer(b, 'Yes, it did');
-  assert.ok(button(out, "Already paid? Don't ask again"), 'on the amounts too');
+  assert.ok(button(out, 'Already paid?'), 'on the amounts too');
   button(out, '← Back').props.onClick();
   out = b.probe.rerender();
   assert.match(html(out), /Did it get you what you came for\?/);

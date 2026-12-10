@@ -91,7 +91,7 @@ declare global {
         snooze: (reason?: 'pay') => Promise<void>;
         /** The pay bar's "Not yet": opening the payment page wasn't paying, so a save may bring the price step again. */
         notYet: () => Promise<void>;
-        /** "I've paid" / "Already paid?": the pay bar and the price step stop for good. */
+        /** "I've paid" / "Already paid?": the pay bar and the price step are quiet until the app is opened again. */
         markPaid: () => Promise<void>;
         /** "Using it for paid work?": what the person answered. Kept on this computer. */
         answerBusiness: (answer: 'work' | 'personal') => Promise<void>;

@@ -8,8 +8,8 @@ interface Request { area: FeedbackArea; thanksSent: boolean }
 /**
  * The price step ("Did it get you what you came for?") in a window of its own, after a save:
  * the main process sends it after the first save of each run (electron/main.ts,
- * increment-export-count), never after "I've paid", not in a run where the pay bar's Say thanks
- * or "tell me why" was used, and not while the payment page is open (until the bar's "Not yet").
+ * increment-export-count), not in a run where they said they paid or used the pay bar's Say
+ * thanks or "tell me why", and not while the payment page is open (until the bar's "Not yet").
  * The save is already done, so every answer, Escape and a click outside just close it. Mounted
  * once, in App.
  */
