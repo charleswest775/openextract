@@ -124,6 +124,7 @@ links instead of a versioned GitHub file wherever the form takes a link, and add
 |---|---|
 | openextract.app | The download links and the home page's version label follow the newest published release (`website/static/api/_lib/download.js`); other pages don't name the current version. |
 | GitHub releases | The release itself; the in-app updater reads it. |
+| Homebrew (`openextract` cask, once [Homebrew/homebrew-cask#309801](https://github.com/Homebrew/homebrew-cask/pull/309801) merges) | Homebrew's bot bumps the cask to each new release by itself ([autobump](https://docs.brew.sh/Autobump), every 3 hours). If [its page](https://formulae.brew.sh/cask/openextract) still shows the old version a day later, run `brew bump --cask --open-pr openextract`. Homebrew's AI rules apply to PRs there: you answer the maintainers yourself, without AI. The cask points at `OpenExtract-<version>-arm64.dmg`, so it needs a PR by hand if the Mac file's name changes (an Intel build, say). |
 | SourceForge (once mirrored) | GitHub integration copies each release automatically, as long as the files are on the release when it's published (the workflow uploads everything before publishing). |
 | FileHorse, MajorGeeks, TechSpot | Their editors track new versions. If a listing still shows an old version a week later, send them the stable links. |
 | AlternativeTo, OpenAlternative | No version or file on the listing. Update the features or screenshots there when the app changes visibly. |
