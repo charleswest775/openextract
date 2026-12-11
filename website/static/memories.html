@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Memories digital book preview | OpenExtract</title>
-  <meta name="description" content="Turn the pages of a fictional conversation book. Explore the proposed Memories digital keepsake and free ways to save a conversation.">
+  <meta name="description" content="Create a printable conversation book from an OpenExtract Messages CSV. Choose a date range, edit the cover and save a PDF offline.">
   <meta name="robots" content="noindex">
   <link rel="canonical" href="https://www.openextract.app/memories">
   <link rel="icon" href="/img/logo.svg">
@@ -26,11 +26,12 @@
   <main id="main">
     <section class="split">
       <div>
-        <p class="eyebrow">OpenExtract Memories · Concept preview</p>
+        <p class="eyebrow">OpenExtract Memories · Offline beta</p>
         <h1>One friendship, <em>chapter by chapter.</em></h1>
-        <p class="intro">Imagine choosing your favorite messages and arranging them into a digital book. Turn the pages of this fictional collection, or print a copy to keep.</p>
-        <p>Proposed price <strong>$39 per digital book.</strong> This sample uses made-up messages. The book creator isn’t available yet.</p>
-        <button class="button" id="print" hidden>Print sample book</button>
+        <p class="intro">Make a book from your messages. Choose a conversation, add a dedication and keep the moments that matter. Print it or save a PDF.</p>
+        <a href="/memories-book" class="button" download="OpenExtract-Memories.html">Download the offline book maker</a>
+        <p>Open the downloaded HTML file in your browser and choose a <strong>Messages CSV</strong> saved by OpenExtract. Your messages stay on your device. This beta uses text only.</p>
+        <button id="print" hidden>Print sample book</button>
       </div>
       <figure class="sample">
         <figcaption>Weekend letters · Fictional sample</figcaption>
@@ -65,8 +66,8 @@
       </figure>
     </section>
     <section class="band">
-      <h2>Save a conversation today, free.</h2>
-      <p>Choose someone in People to see your history together. Save the full record or pick a date range. OpenExtract already makes printable PDFs and web pages you can read offline.</p>
+      <h2>Prepare your messages</h2>
+      <p>Open Messages in OpenExtract, choose a conversation and save it as a Spreadsheet (CSV). If you already have a data bundle, you can also use messages.jsonl. Keep your exports private. The book maker reads files up to 32 MiB and prints up to 3,000 messages at a time.</p>
       <a href="/features">See what’s included →</a>
     </section>
     <script src="/js/memories.js"></script>
