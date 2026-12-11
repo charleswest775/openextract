@@ -5,6 +5,7 @@ import { useFeedback } from './Feedback';
 import { openPayment } from '../../lib/payItForward';
 import { ActivityList } from './ReportPreview';
 import type { ActivityState, TextSize, UpdateStatus } from '../../types';
+import AskAiSetting from '../ai/AskAiSetting';
 
 const TEXT_SIZES: { id: TextSize; label: string }[] = [
   { id: 'default', label: 'Default' },
@@ -68,6 +69,8 @@ export default function SettingsDialog({ onClose }: Props) {
           ))}
         </div>
         <p className="text-xs text-text-tertiary mb-6">Makes everything in the window bigger, including icons.</p>
+
+        <AskAiSetting />
 
         <div className="hearth-eyebrow mb-2">Updates</div>
         {!state ? (
