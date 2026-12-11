@@ -389,6 +389,16 @@ const KNOWN_FIXES = [
     text: "A backup has a photo or video only if its full-size file was on the iPhone when the backup was made. With iCloud Photos and Optimize iPhone Storage turned on, the iPhone keeps small previews of older photos and videos and leaves the originals in iCloud, so the backup doesn't have them; OpenExtract says how many are only in iCloud. To get them into a backup, set the iPhone to keep the originals: Settings > your name > iCloud > Photos, then Download and Keep Originals (on iOS 27 it's under iPhone Storage there). It needs room on the iPhone for all of them. Wait for them to download, then back up again. Or download them from iCloud.com. Pictures in Messages can be kept only in iCloud too, when Messages in iCloud is on: tap one in the conversation on the iPhone to download it, then back up again. Photos in Shared Albums are never in a backup. If you saved photos with OpenExtract 0.18.0 or earlier, photos with the same name could replace each other: install the latest version and save them again.",
   },
   {
+    id: 'heic-photos-wont-open',
+    title: "Saved HEIC photos won't open",
+    area: 'data',
+    // Photos are saved byte for byte as the iPhone stored them (python/photos.py), and the app
+    // shows HEIC with its own libheif, so a photo that shows in OpenExtract is a good file. Other
+    // apps may have no HEIC support, or too old a libheif for newer iPhones' files (OE-289, Linux).
+    match: /\bhei[cf]\b[^\n]{0,80}?(?:\b(?:won['’]?t|can['’]?t|cannot|can not|couldn['’]?t|doesn['’]?t|don['’]?t|aren['’]?t able to|not able to|unable to|fails? to)(?: be)? open|\bnot open(?:ing)?\b|\bopen(?:s|ing)? (?:as )?(?:black|blank|grey|gray)\b|\bcorrupt)|\b(?:can['’]?t|cannot|won['’]?t|unable to) open\b[^\n]{0,60}?\bhei[cf]\b/i,
+    text: "OpenExtract saves photos exactly as the iPhone stored them, and recent iPhones take photos as HEIC. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. Macs open them. On Windows, install Microsoft's HEIF Image Extensions from the Microsoft Store. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP.",
+  },
+  {
     id: 'messages-start-later',
     title: 'Messages start later than expected',
     area: 'data',
@@ -415,9 +425,10 @@ const KNOWN_FIXES = [
     area: 'data',
     seen: ['Voicemails the iPhone put in Spam.', 'Voicemails deleted on the iPhone that are still in this backup.'],
     // 0.17.0 split voicemails into the Phone app's Voicemail, Spam and Deleted lists and read each
-    // line's own store (OE-79, OE-85, OE-135). Some iPhones list voicemails that no backup holds
+    // line's own store (OE-79, OE-85, OE-135). The newest ones missing is most often an older
+    // backup opened (OE-291), which the Voicemail screen now dates. Some iPhones list voicemails that no backup holds
     // (OE-79); where they're kept isn't known, so the text doesn't say. Not "voice memos".
-    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few)\b|\bdon['’]?t match\b|\bdifferent\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some)(?: of)?(?: my)?(?: \w+)?)[^\n]{0,20}?\bvoice ?mails?\b)`, 'im'),
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few)\b|\bdon['’]?t match\b|\bdifferent\b|\bnot (?:these|the same)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some)(?: of)?(?: my)?(?: \w+)?)[^\n]{0,20}?\bvoice ?mails?\b|\b(?:most recent|recent|newest|latest|newer|new) voice ?mails?\b[^\n]*?\b(?:missing|not|no|aren['’]?t|isn['’]?t|don['’]?t|can['’]?t)\b)`, 'im'),
     text: "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself.",
   },
   {

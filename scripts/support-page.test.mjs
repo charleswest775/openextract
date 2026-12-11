@@ -103,6 +103,8 @@ test('the download pages and the support page state the open value exchange befo
     const words = read(`${site}/${f}`).replace(/<[^>]+>/g, '').replaceAll('&rsquo;', "'").replace(/\s+/g, ' ');
     for (const line of ['OpenExtract is free, in two ways.',
       "And you're free: the code is open, nothing is locked, and nobody will hold you to paying.",
+      // What went into it, in Charles's words (2026-12-09), as in the backup story.
+      "I've put thousands of hours into giving you the most value I can.",
       "isn't worth the same to everyone.",
       "So instead of a price, there's an expectation:",
       'If it gave you value, pay what it was worth to you.',
@@ -112,6 +114,9 @@ test('the download pages and the support page state the open value exchange befo
     }
     // Dropped 2026-12-08: it told people not to use something they're free to use.
     assert.doesNotMatch(words, /don't use it/i, `${f}: no "please don't use it"`);
+    // The heart button is at the top of the app up to 0.24 and in a bar along the bottom after,
+    // so the site says only that it's in the app.
+    assert.doesNotMatch(words, /top of the app/i, `${f}: the heart button is "in the app", not "at the top"`);
   }
 });
 

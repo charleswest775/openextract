@@ -604,24 +604,49 @@ test('saveNote: one note in the chosen format, the PDF through the PDF exporter'
   assert.equal((await save.saveNote('u', { note_id: 1, title: '' }, 'txt')).title, 'Saved "Untitled"');
 });
 
-test('saveAllNotes: every note in one file, merged by the engine', async t => {
+test('saveNotes: every note in one file, merged by the engine', async t => {
   const { lib: save, calls } = loadWith(t, {
     saveFolder: async () => 'D:\\Exports',
     call: async (_m, p) => ({ success: true, data: { status: 'ok', exported: [`D:\\Exports\\Notes.${p.format}`], files: [`D:\\Exports\\Notes.${p.format}`], file: `D:\\Exports\\Notes.${p.format}`, count: 1234 } }),
     exportPdf: async () => ({ success: true, data: { files: ['D:\\Exports\\Notes.pdf'], message_count: 0, count: 2 } }),
   });
-  const txt = await save.saveAllNotes('u', 'txt');
+  const txt = await save.saveNotes('u', 'txt');
   assert.deepEqual(calls[1], ['call', 'export_notes', { udid: 'u', output_dir: 'D:\\Exports', mode: 'merged', format: 'txt' }]);
   assert.deepEqual(txt, { title: `Saved ${(1234).toLocaleString()} notes`, detail: 'In one file', path: 'D:\\Exports\\Notes.txt' });
-  const pdf = await save.saveAllNotes('u', 'pdf');
+  const pdf = await save.saveNotes('u', 'pdf');
   assert.deepEqual(calls[3], ['exportPdf', 'export_notes', { udid: 'u', output_dir: 'D:\\Exports', mode: 'merged' }]);
   assert.deepEqual(pdf, { title: 'Saved 2 notes', detail: 'In one file', path: 'D:\\Exports\\Notes.pdf' });
+});
+
+test('saveNotes: just the notes the screen shows, in one file or one file each (OE-279)', async t => {
+  const { lib: save, calls } = loadWith(t, {
+    saveFolder: async () => '/Users/jane/Desktop',
+    call: async (_m, p) => {
+      const files = p.mode === 'merged' ? [`${p.output_dir}/Notes.${p.format}`] : p.note_ids.map(id => `${p.output_dir}/Note ${id}.${p.format}`);
+      return { success: true, data: { status: 'ok', exported: files, files, count: p.note_ids.length, ...(p.mode === 'merged' ? { file: files[0] } : {}) } };
+    },
+    exportPdf: async (_m, p) => ({ success: true, data: { files: p.note_ids.map(id => `/Users/jane/Desktop/Note ${id}.pdf`), message_count: 0, count: p.note_ids.length } }),
+  });
+  const merged = await save.saveNotes('u', 'html', { noteIds: [3, 'x7'] });
+  assert.deepEqual(calls[1], ['call', 'export_notes', { udid: 'u', output_dir: '/Users/jane/Desktop', mode: 'merged', note_ids: [3, 'x7'], format: 'html' }]);
+  assert.deepEqual(merged, { title: 'Saved 2 notes', detail: 'In one file', path: '/Users/jane/Desktop/Notes.html' });
+  const separate = await save.saveNotes('u', 'txt', { noteIds: [3, 4, 5], mode: 'separate' });
+  assert.deepEqual(calls[3], ['call', 'export_notes', { udid: 'u', output_dir: '/Users/jane/Desktop', mode: 'separate', note_ids: [3, 4, 5], format: 'txt' }]);
+  // Several files: the folder they're in, not one of them
+  assert.deepEqual(separate, { title: 'Saved 3 notes', detail: 'In 3 files', path: '/Users/jane/Desktop' });
+  const pdf = await save.saveNotes('u', 'pdf', { noteIds: [8, 9], mode: 'separate' });
+  assert.deepEqual(calls[5], ['exportPdf', 'export_notes', { udid: 'u', output_dir: '/Users/jane/Desktop', mode: 'separate', note_ids: [8, 9] }]);
+  assert.deepEqual(pdf, { title: 'Saved 2 notes', detail: 'In 2 files', path: '/Users/jane/Desktop' });
+  // A cancelled folder picker saves nothing
+  const { lib: cancelled, calls: none } = loadWith(t, { saveFolder: async () => null });
+  assert.equal(await cancelled.saveNotes('u', 'txt', { noteIds: [1, 2] }), null);
+  assert.equal(none.filter(c => c[1] === 'export_notes').length, 0);
 });
 
 test('saving notes reports what the engine says went wrong', async t => {
   let data = { status: 'error', message: 'No matching notes found.' };
   const { lib: save } = loadWith(t, { saveFolder: async () => '/tmp/out', call: async () => ({ success: true, data }) });
-  await assert.rejects(save.saveAllNotes('u', 'html'), { message: 'No matching notes found.' });
+  await assert.rejects(save.saveNotes('u', 'html'), { message: 'No matching notes found.' });
   data = { error: 'Unsupported format: docx' };
   await assert.rejects(save.saveNote('u', { note_id: 1, title: 'x' }, 'docx'), { message: 'Unsupported format: docx' });
 });

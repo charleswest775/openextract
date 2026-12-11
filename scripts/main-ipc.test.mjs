@@ -1785,6 +1785,22 @@ describe('errors in the app itself', () => {
     ]);
   });
 
+  test('a window that goes while a file picker is open says so (OE-287)', async () => {
+    const m = await loadMain();
+    let answer;
+    m.env.dialogResults.open = new Promise(resolve => { answer = resolve; });
+    const picking = m.invoke('dialog:saveFolder');
+    await new Promise(resolve => setImmediate(resolve));
+    m.env.electron.app.emit('render-process-gone', {}, m.window.webContents, { reason: 'killed', exitCode: 1 });
+    answer({ canceled: true, filePaths: [] });
+    assert.equal(await picking, null);
+    m.env.electron.app.emit('render-process-gone', {}, m.window.webContents, { reason: 'crashed', exitCode: 5 });
+    assert.deepEqual(m.recorder.appErrors, [
+      ['window-gone', 'killed (code 1), while a file picker was open'],
+      ['window-gone', 'crashed (code 5)'],
+    ]);
+  });
+
   test('says what stopped the time before, as the recorder found it', async () => {
     const m = await loadMain();
     assert.equal(await m.invoke('feedback:last-time-crashed'), null);

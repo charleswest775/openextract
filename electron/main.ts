@@ -161,6 +161,8 @@ const store = new JsonStore({
 // a crash (feedback.ts), in the report's list of recent errors, and in the activity log as
 // a bare "OpenExtract hit an error". Set once the log is ready (app.whenReady below).
 let appErrorSink: ((where: string, message: string) => void) | null = null;
+// True while a folder or save picker is open (pickOutsideInstallFolder), so a crash then says so.
+let openPicker = false;
 function logAppError(where: string, message: string) {
   try {
     appErrorSink?.(where, message);
@@ -345,7 +347,13 @@ async function pickOutsideInstallFolder(
 ): Promise<string | null> {
   let startIn: string | undefined;
   for (;;) {
-    const chosen = await pick(startIn);
+    let chosen: string | null | undefined;
+    openPicker = true;
+    try {
+      chosen = await pick(startIn);
+    } finally {
+      openPicker = false;
+    }
     if (!chosen) return null;
     if (!insideInstallFolder(chosen)) return chosen;
     const { message, detail } = installFolderWarning();
@@ -467,11 +475,13 @@ app.whenReady().then(async () => {
     activity.record({ t: Date.now(), e: 'app.error', where: where as any });
   };
   // A window's page crashed or was killed. The main window's is "window-gone" (it went
-  // blank); a hidden one printing a PDF, "child-gone".
+  // blank); a hidden one printing a PDF, "child-gone". It says when a file picker was open:
+  // in-app report OE-287's window went while choosing a folder, and nothing said more.
   app.on('render-process-gone', (_e: any, contents: any, details: any) => {
     if (details?.reason === 'clean-exit') return;
     const main = mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents;
-    logAppError(main ? 'window-gone' : 'child-gone', `${details?.reason} (code ${details?.exitCode})`);
+    const during = openPicker ? ', while a file picker was open' : '';
+    logAppError(main ? 'window-gone' : 'child-gone', `${details?.reason} (code ${details?.exitCode})${during}`);
   });
   app.on('child-process-gone', (_e: any, details: any) => {
     if (details?.reason === 'clean-exit' || details?.reason === 'killed') return;

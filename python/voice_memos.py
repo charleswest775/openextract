@@ -56,6 +56,7 @@ from app_copies import AppCopies, is_openable, title_stem
 from export_progress import ExportProgress
 from local_dates import csv_date, local_datetime
 from podcasts import _csv_cell, _unused_name
+from save_files import NO_ROOM_TO_DECRYPT, SaveStopped
 
 try:
     from ios_backup_core.extractors.voice_memos import VoiceMemoExtractor as _CoreVoiceMemoExtractor
@@ -265,7 +266,10 @@ def _fetch_error(why) -> dict:
 
     Unreadable is a failure (no empty_reason, so the app offers a report);
     missing from the backup's folder is said calmly, like a file not in it.
+    No room to decrypt it (an encrypted backup) is said as such: freeing space fixes it.
     """
+    if why == "no_space":
+        return {"error": NO_ROOM_TO_DECRYPT}
     if why == "unreadable":
         return {"error": FILE_UNREADABLE}
     if why == "missing_from_folder":
@@ -458,6 +462,8 @@ class VoiceMemoExtractor:
             if memo_ids is not None and not in_folder:
                 return self._write_chosen(reading, memos, output_dir, on_progress)
             return self._write_folder(reading, memos, output_dir, on_progress)
+        except SaveStopped as e:
+            return {"error": str(e)}
         except OSError as e:
             return {"error": f"Voice memos couldn't be saved there: {e.strerror or e}"}
 
@@ -483,6 +489,10 @@ class VoiceMemoExtractor:
         for memo in available:
             handled += 1
             src, why = reading.fetch(memo["id"])
+            if why == "no_space":
+                # Even after the library deleted its older copies there's no room to decrypt one
+                # recording on this computer: every one after would fail the same way (OE-270).
+                raise SaveStopped(NO_ROOM_TO_DECRYPT).after(done["exported"], "voice memo")
             if not src or not os.path.isfile(src):
                 # Listed in the manifest, but not had from the backup: missing from its folder, or unreadable.
                 why = why if why in _FETCH_WORDS else "missing_from_folder"
