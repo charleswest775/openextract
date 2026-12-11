@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="msvalidate.01" content="30F718C34B6BBA41A92CCFA6881CB5EE" />
-  <meta name="theme-color" content="#ffffff" />
+  <meta name="theme-color" content="#fcf9f4" />
   <title>OpenExtract — Free, open-source iPhone backup extractor</title>
   <meta name="description" content="OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. Save texts, WhatsApp chats, photos and voicemails, with no limits." />
   <link rel="canonical" href="https://www.openextract.app/" />
@@ -15,7 +15,7 @@
   <meta property="og:site_name" content="OpenExtract" />
   <meta property="og:url" content="https://www.openextract.app/" />
   <meta property="og:title" content="OpenExtract — Free, open-source iPhone backup extractor" />
-  <meta property="og:description" content="Get everything off your iPhone, free: messages, WhatsApp chats, photos, voicemails and contacts, saved as files you keep. No trial, no limits, no account. Open source, and nothing is uploaded." />
+  <meta property="og:description" content="Save what matters from your iPhone backup, free: messages, WhatsApp chats, photos, voicemails and contacts, saved as files you keep. No trial, no limits, no account. Open source, and nothing is uploaded." />
   <meta property="og:image" content="https://www.openextract.app/img/og-image.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -24,7 +24,7 @@
 
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="OpenExtract — Free, open-source iPhone backup extractor" />
-  <meta name="twitter:description" content="Get everything off your iPhone, free: messages, WhatsApp chats, photos, voicemails and contacts. No trial, no limits, no account. Open source." />
+  <meta name="twitter:description" content="Save what matters from your iPhone backup, free: messages, WhatsApp chats, photos, voicemails and contacts. No trial, no limits, no account. Open source." />
   <meta name="twitter:image" content="https://www.openextract.app/img/og-image.png" />
   <meta name="twitter:image:alt" content="OpenExtract, free iPhone backup extractor: read and save the messages, photos and voicemails in any iPhone backup. Windows, Mac and Linux. Open source, MIT." />
 
@@ -39,7 +39,7 @@
     "@id": "https://www.openextract.app/#software",
     "name": "OpenExtract",
     "alternateName": "openextract",
-    "description": "OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free to use, and nobody will hold you to paying: it runs on an open value exchange, where you pay what it was worth to you if it got you what you came for. MIT licensed, no account, no limits, and your backup never leaves your computer.",
+    "description": "OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. It opens iPhone backups on your computer, encrypted or not, and saves the texts, WhatsApp chats, photos, contacts, call history, notes and voicemails in them. Free to use with optional contributions. MIT licensed, no account, no limits, and your backup never leaves your computer.",
     "disambiguatingDescription": "The desktop app for reading iPhone backups, made by Charles West and published at openextract.app.",
     "applicationCategory": "UtilityApplication",
     "applicationSubCategory": "DataExtraction",
@@ -92,6 +92,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/home.css" />
+  <link rel="stylesheet" href="/css/home-refresh.css" />
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -99,62 +100,98 @@
   <header class="top">
     <div class="wrap top__in">
       <a class="brand" href="/" aria-label="OpenExtract, home"><img src="/img/home/icon-64.png" width="28" height="28" alt="" />OpenExtract</a>
-      <nav class="top__nav" aria-label="Sections">
-        <a href="#inside">Look inside</a>
+      <nav class="top__nav" id="site-menu" aria-label="Sections">
+        <a href="/features">Features</a>
+        <a href="#inside">Demo</a>
         <a href="#privacy">Privacy</a>
-        <a href="#price">Price (Free)</a>
-        <a href="#questions">Questions</a>
+        <a href="/pricing">Pricing</a>
         <a href="/guides">Guides</a>
       </nav>
       <div class="top__end">
-        <a class="top__pay" href="/support"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span>Pay what it's worth</span></a>
+        <button type="button" id="menu-switch" hidden aria-expanded="false" aria-controls="site-menu">Menu</button>
         <a class="top__gh" href="https://github.com/charleswest775/openextract">GitHub</a>
-        <a class="btn btn--sm" href="#download">Download <span class="btn__free">— free</span></a>
+        <a class="btn btn--sm" href="#download">Download free</a>
       </div>
     </div>
   </header>
 
   <main id="main">
 
-    <!-- Hero: free, front and center -->
-    <section class="hero" id="top">
-      <div class="wrap hero__in">
-        <a class="chip" href="https://github.com/charleswest775/openextract">22,500+ downloads · Open source on GitHub <span aria-hidden="true">&rarr;</span></a>
-        <h1 class="hero__h1"><span class="hero__kicker">The free, open-source iPhone backup extractor</span> Get everything off your iPhone. <mark>Free.</mark></h1>
-        <p class="hero__sub">Texts, photos, WhatsApp chats and voicemails, saved from your iPhone to your computer as files you keep. Phone lost or broken? It works from an old backup too.</p>
+    <section class="intro" id="top">
+      <div class="wrap intro__grid">
+        <div class="intro__copy">
+          <h1><span class="eyebrow">Free iPhone backup extractor</span>Your iPhone history, <em>yours to keep.</em></h1>
+          <p>Find a conversation, save a voicemail or copy years of photos to your computer. Open an old backup or make a new one with OpenExtract.</p>
+          <div class="intro__actions">
+            <a class="btn btn--accent" id="get-app" href="#download">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+              <span>Download free</span>
+            </a>
+            <a href="#inside">Explore the demo <span aria-hidden="true">↓</span></a>
+          </div>
+          <div class="intro__systems" role="group" aria-label="All downloads">
+            <a href="/download/windows" data-dl="windows">Windows</a>
+            <a href="/download/mac" data-dl="mac">Mac (Apple Silicon)</a>
+            <a href="/download/linux" data-dl="linux">Linux</a>
+          </div>
+        </div>
+        <figure class="peek">
+          <div class="peek__frame">
+            <div class="peek__title"><i></i><i></i><i></i><span>OpenExtract · Sample backup</span></div>
+            <img id="peek-image" width="1440" height="900" src="/img/home/messages-1200.webp"
+              srcset="/img/home/messages-1200.webp 1200w, /img/home/messages-2000.webp 2000w"
+              sizes="(max-width: 900px) 94vw, 650px" fetchpriority="high"
+              alt="A conversation with Mom, including a photo of Diablo Lake." />
+          </div>
+          <figcaption hidden id="peek-switch" role="group" aria-label="Preview a screen">
+            <button type="button" data-shot="messages" aria-pressed="true">Messages</button>
+            <button type="button" data-shot="people-list" aria-pressed="false">People</button>
+            <button type="button" data-shot="photos" aria-pressed="false">Photos</button>
+            <button type="button" data-shot="voicemail" aria-pressed="false">Voicemail</button>
+          </figcaption>
+        </figure>
+      </div>
+      <div class="wrap">
+        <div class="intro__proof">
+          <span>22,500+ downloads</span><a href="https://github.com/charleswest775/openextract">Open source on GitHub ↗</a>
+          <span>No account needed</span><span>Unlimited exports</span>
+        </div>
+      </div>
+    </section>
 
-        <div class="dl3" role="group" aria-label="Download OpenExtract">
-          <a class="dl3__btn" href="/download/mac" data-dl="mac">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
-            <span><b>Download for Mac</b><small>Apple Silicon · 155 MB</small></span>
+    <section class="paths" aria-labelledby="paths-title">
+      <div class="wrap">
+        <h2 id="paths-title" class="eyebrow">What would you like to do?</h2>
+        <div class="paths__grid">
+          <a href="/samples/text-messages-for-court-sample.pdf">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H5v20h14V7l-5-5v5h5M9 12h6M9 16h4"/></svg>
+            <strong>Save a conversation</strong>
+            <span>See a sample PDF ↗</span>
           </a>
-          <a class="dl3__btn" href="/download/windows" data-dl="windows">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
-            <span><b>Download for Windows</b><small>Windows 10 and 11 · 134 MB</small></span>
+          <a href="/use-cases/save-voicemails-from-iphone-backup">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11v2m4-6v10m4-14v18m4-14v10m4-8v6m4-4v2"/></svg>
+            <strong>Keep a familiar voice</strong>
+            <span>Save voicemail as audio →</span>
           </a>
-          <a class="dl3__btn" href="/download/linux" data-dl="linux">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
-            <span><b>Download for Linux</b><small>Ubuntu, Debian · 147 MB</small></span>
+          <a href="/use-cases/extract-photos-from-iphone-backup">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m4 20 6-6 3 3 5-6 4 5"/></svg>
+            <strong>Copy photos and videos</strong>
+            <span>Keep the original files →</span>
           </a>
         </div>
-
-        <ul class="nostrings" aria-label="What free means here">
-          <li>No trial</li><li>No limits</li><li>No account</li><li>No ads</li><li>No paywall</li>
-        </ul>
-        <p class="hero__pay">Free to use. Free to decide what it&rsquo;s worth. <a href="#price">How that works</a></p>
       </div>
     </section>
 
     <!-- The real app: screenshots on their own stage, a picker above, nothing clickable inside -->
     <section class="product" id="inside" aria-label="Look inside the app">
       <div class="wrap product__head">
-        <p class="eyebrow">See it before you download it</p>
-        <h2 class="h2">This is what the app looks like. <em>Look around.</em></h2>
-        <p class="product__sub">Real screenshots of OpenExtract, opened on a sample backup of a made-up person. Pick a screen to see it.</p>
+        <p class="eyebrow">Interactive tour</p>
+        <h2 class="h2">Explore a sample backup</h2>
+        <p class="product__sub">Choose People to see messages, calls and voicemails with one person in date order. Pick a screen to see the available save options.</p>
       </div>
       <div class="wrap wrap--wide">
         <div class="stage" data-demo-stage>
-          <p class="stage__tag"><span>Screenshots</span> Sample backup · made-up person</p>
+          <p class="stage__tag"><span>Screenshots</span> Fictional contacts and messages</p>
           <div class="pills" role="toolbar" aria-label="Pick a screen to see" data-demo-pills></div>
           <figure class="demo" data-demo>
             <div class="demo__bar">
@@ -162,7 +199,7 @@
               <span class="demo__title" data-demo-title>OpenExtract · Maren's iPhone (sample)</span>
             </div>
             <div class="demo__screen">
-              <img data-demo-img src="/img/home/home-1200.webp" srcset="/img/home/home-1200.webp 1200w, /img/home/home-2000.webp 2000w" sizes="(max-width: 1000px) calc(100vw - 32px), 960px" width="1440" height="900" alt="OpenExtract's home screen for a sample backup: tiles for 1,410 messages, 88 WhatsApp messages, 170 photos, 53 people, 45 contacts, 166 calls, 25 notes and 9 voicemails, plus web history, a timeline and a year view." />
+              <img loading="lazy" data-demo-img src="/img/home/home-1200.webp" srcset="/img/home/home-1200.webp 1200w, /img/home/home-2000.webp 2000w" sizes="(max-width: 1000px) calc(100vw - 32px), 960px" width="1440" height="900" alt="OpenExtract's home screen for a sample backup: tiles for 1,410 messages, 88 WhatsApp messages, 170 photos, 53 people, 45 contacts, 166 calls, 25 notes and 9 voicemails, plus web history, a timeline and a year view." />
             </div>
           </figure>
           <div class="tour">
@@ -173,7 +210,7 @@
             <div class="flow" data-demo-flow hidden>
               <p class="flow__head">How saving works <span>Click a step to see it</span></p>
               <ol class="flow__steps" data-demo-flow-steps></ol>
-              <p class="flow__note">Notice what's missing: no paywall, no &ldquo;upgrade to save&rdquo;, no trial limit. At any step.</p>
+              <p class="flow__note">Save as many times as you like, free.</p>
             </div>
           </div>
         </div>
@@ -186,7 +223,7 @@
       <div class="wrap voices__head">
         <div>
           <p class="eyebrow">Sent from the app</p>
-          <h2 class="h2">What people <em>wrote back.</em></h2>
+          <h2 class="h2">What people wrote back</h2>
           <p class="voices__note">Word for word, from people who ticked "OK to quote". No names. <a href="/what-people-say">Read them all</a></p>
         </div>
         <button type="button" class="voices__pause" data-voices-pause>Pause</button>
@@ -202,7 +239,7 @@
     <!-- Everything it gets back, as big words -->
     <section class="statement">
       <div class="wrap">
-        <p class="eyebrow">What it gets back</p>
+        <p class="eyebrow">Choose a screen to explore</p>
         <ul class="words" aria-label="What OpenExtract saves">
           <li><button type="button" data-open="messages">Messages</button></li>
           <li><button type="button" data-open="photos">Photos</button></li>
@@ -220,12 +257,12 @@
     <!-- Privacy, on dark -->
     <section class="band band--dark privacy" id="privacy">
       <div class="wrap">
-        <h2 class="privacy__h">Private by design. <span class="dim">It can't share what it never&nbsp;sends.</span></h2>
+        <h2 class="privacy__h">Your backup stays on your computer.</h2>
         <div class="privacy__grid">
           <div class="privacy__col">
-            <h3>It stays on your computer</h3>
-            <p>OpenExtract reads the backup right where it is. There's no cloud, no sign-in and no analytics, and it doesn't know who you are.</p>
-            <p>The password for an encrypted backup stays on your computer too. It never talks to Apple or iCloud.</p>
+            <h3>Works offline</h3>
+            <p>The free desktop app reads your backup locally. It works without an account and has no in-app analytics.</p>
+            <p>Your backup password stays on your computer. The <a href="/ai">AI add-on in testing</a> can share selected records with your AI provider.</p>
           </div>
           <div class="privacy__col">
             <h3>Open source, so you can check</h3>
@@ -233,76 +270,30 @@
             <p>Each download is built from that code on GitHub's servers, in the open. The Mac and Windows versions are signed, so your computer can tell nothing was changed along the way.</p>
             <a class="more more--hi" href="https://github.com/charleswest775/openextract">Read the code on GitHub <span aria-hidden="true">&rarr;</span></a>
           </div>
-          <div class="log" role="table" aria-label="Everything OpenExtract sends over the internet">
-            <p class="log__head" role="caption">Everything OpenExtract sends over the internet</p>
+          <div class="log" role="table" aria-label="Free desktop app and network access">
+            <p class="log__head" role="caption">Free desktop app and network access</p>
             <div class="log__row" role="row"><span role="cell">Your messages and photos</span><b role="cell" class="no">Never</b></div>
             <div class="log__row" role="row"><span role="cell">Your backup password</span><b role="cell" class="no">Never</b></div>
-            <div class="log__row" role="row"><span role="cell">Who you are</span><b role="cell" class="no">Never</b></div>
+            <div class="log__row" role="row"><span role="cell">Email in feedback</span><b role="cell">Only if you include it</b></div>
             <div class="log__row" role="row"><span role="cell">Update check</span><b role="cell">Only if you allow it</b></div>
-            <div class="log__row" role="row"><span role="cell">Feedback</span><b role="cell">Only what you write and send</b></div>
+            <div class="log__row" role="row"><span role="cell">Feedback</span><b role="cell">Only if you send a report</b></div>
           </div>
         </div>
       </div>
     </section>
 
 
-    <!-- How it's paid for -->
-    <section class="band price" id="price">
+    <section class="band options" id="price">
       <div class="wrap">
-        <p class="eyebrow">How it's paid for</p>
-        <h2 class="price__h">Free, in two ways. <span class="dim">Free to use, and free to decide what it was&nbsp;worth.</span></h2>
-        <p class="price__lead">Most iPhone backup tools let you look, then limit what you can save until you pay. OpenExtract has no limits. You put in the time to download it and back up your phone, and you get the results, not a paywall.</p>
-
-        <div class="pay">
-          <div class="creed">
-            <h3 class="creed__h">The Open Value Exchange</h3>
-            <p>OpenExtract is free, in two ways. It&rsquo;s free to download and use: no trial, no limits, no account. And you&rsquo;re free: the code is open, nothing is locked, and nobody will hold you to paying.</p>
-            <p>I&rsquo;ve put thousands of hours into giving you the most value I can. Most software puts one price on that for everyone. But it isn&rsquo;t worth the same to everyone. Someone backing up before a new phone, someone saving a parent&rsquo;s last voicemails and someone getting ready for a court date are getting very different things.</p>
-            <p>So instead of a price, there&rsquo;s an expectation:</p>
-            <p><b>If it gave you value, pay what it was worth to you.</b></p>
-            <p><b>If it didn&rsquo;t, <a href="/fixes#not-here">tell me why</a>, so I can make it better.</b></p>
-            <p>You&rsquo;re free either way.</p>
-            <p class="creed__sign">&mdash; Charles West</p>
-          </div>
-          <div class="pay__how">
-            <h3 class="pay__h">How paying works</h3>
-            <ol class="pay__steps">
-              <li><b>Use all of it first.</b> Every feature works from the start. Nothing is locked, and there&rsquo;s no license key.</li>
-              <li><b>The app asks after it works.</b> When you save something, it asks what that was worth to you. Your save goes ahead either way, and it asks once each time you open the app.</li>
-              <li><b>You decide what it was worth.</b> Apps like this charge $30 to $50; $25 is suggested.</li>
-              <li><b>Didn&rsquo;t get what you came for? You owe nothing.</b> <a href="/fixes#not-here">Tell me why</a>, so I can make it better.</li>
-              <li><b>It&rsquo;s on trust.</b> The app can&rsquo;t see payments. Tell it you&rsquo;ve paid and it stops asking. That&rsquo;s all.</li>
-            </ol>
-            <dl class="amounts">
-              <div><dt>$5</dt><dd>It saved you a hassle.</dd></div>
-              <div><dt>$25</dt><dd><span class="amounts__flag">Suggested</span> It got back something that mattered.</dd></div>
-              <div><dt>$100</dt><dd>It saved you hours, or a lot of worry.</dd></div>
-            </dl>
-          </div>
-          <!-- The app's own pay cards (img/home/pay-ask-680.webp, pay-thanks-680.webp, styled by .pay__shots)
-               used to sit beside the steps. They show the old pay wording, so they stay out
-               until the new cards are screenshotted. -->
+        <p class="eyebrow">Pricing</p>
+        <h2 class="h2">Back up, search and save for free.</h2>
+        <p>OpenExtract has no export limits. <a href="/support">Contributions are optional.</a> Explore these product previews with sample data.</p>
+        <div class="paths__grid">
+          <a href="/case-studio"><strong>Case Studio →</strong><span>Arrange messages and calls into numbered exhibits.</span></a>
+          <a href="/memories"><strong>Memories →</strong><span>Turn the pages of a sample conversation book.</span></a>
+          <a href="/ai"><strong>OpenExtract AI →</strong><span>See a sample answer. The AI add-on is still in testing.</span></a>
         </div>
-
-        <div class="work">
-          <div class="work__text">
-            <p class="eyebrow">Using it for work</p>
-            <h3 class="work__h">For clients, cases and receipts.</h3>
-            <p>If OpenExtract is part of paid work, like a legal case or recovering a client's phone, the fair price is $50 a case or $200 a year. You get a receipt you can bill to your client.</p>
-            <p>It's on trust here too. The app works the same either way, with nothing to unlock and no license to check.</p>
-          </div>
-          <dl class="work__prices">
-            <div><dt>$50</dt><dd>One case</dd></div>
-            <div><dt>$200</dt><dd>A year of cases</dd></div>
-          </dl>
-        </div>
-
-        <p class="price__where">Pay from the heart button in the app, or any time on <a href="/support">the Open Value Exchange page</a>.</p>
-
-        <blockquote class="note">
-          <p>&ldquo;One price would charge the person backing up the same as the person with a court date. Pricing by need would charge the grieving the most. So I don&rsquo;t set the price. You do.&rdquo;</p>
-          <footer><img src="/img/home/icon-64.png" width="32" height="32" alt="" /><span><b>Charles West</b> makes OpenExtract. <a href="/support">Why it works this way</a></span></footer>
-        </blockquote>
+        <a class="options__more" href="/pricing">Compare products and pricing →</a>
       </div>
     </section>
 
@@ -311,17 +302,17 @@
       <div class="wrap faq__grid">
         <div>
           <p class="eyebrow">Questions</p>
-          <h2 class="h2">Asked <em>all the time.</em></h2>
+          <h2 class="h2">Common questions</h2>
           <p class="faq__more">Something else? Ask on <a href="https://github.com/charleswest775/openextract/discussions">GitHub</a> or from the Help button in the app. Stuck? See <a href="/fixes">fixes for common problems</a>.</p>
         </div>
         <div class="faq__list">
-          <details open><summary>My phone is broken. Can I still get my things back?</summary><p>Yes. OpenExtract doesn't need the phone, only a backup on a computer. Any backup from Finder, iTunes or Apple Devices will do, even one that's years old. No backup yet? Plug in the iPhone and OpenExtract makes one.</p></details>
-          <details><summary>I only back up to iCloud. Does it work?</summary><p>Yes, if you have the phone. Plug it into your computer once and OpenExtract makes a backup there, then opens it. It can't open backups stored in iCloud.</p></details>
+          <details open><summary>My phone is broken. Can I still get my things back?</summary><p>If you have a local backup, you can open it without the phone. You can save whatever it contains. If you have no backup, the phone must still be able to connect, unlock and make one.</p></details>
+          <details><summary>I only back up to iCloud. Does it work?</summary><p>OpenExtract cannot read an iCloud backup. If you have your iPhone, connect it and choose <strong>Back up my iPhone</strong> to create a local copy. Items stored only in iCloud may be missing.</p></details>
           <details><summary>Does it work with encrypted backups?</summary><p>Yes, if you know the password. Encrypted backups are usually the better kind: they also hold Safari history and other things a plain backup leaves out.</p></details>
-          <details><summary>Is it really free? What's the catch?</summary><p>Yes. Every feature is free: no trial, no limit on what you can save, and nothing to upgrade to. There&rsquo;s no catch, only an expectation, and nobody will hold you to it: if it gets you what you came for, pay what it was worth to you. If it doesn&rsquo;t, tell me why, so I can make it better. <a href="/support">How the open value exchange works</a></p></details>
+          <details><summary>Is it really free? What's the catch?</summary><p>Yes. All backup, browsing and export features in the desktop app are free. <a href="/support">Contributions are optional.</a> <a href="/pricing">See separate products and pricing</a>.</p></details>
           <details><summary>What can I save, and as what?</summary><p>Texts and WhatsApp chats as PDF, web page, spreadsheet or plain text (here's <a href="/use-cases/export-whatsapp-chats-from-iphone-backup">how to export WhatsApp chats</a>). Photos and videos as the originals. Contacts as vCard or CSV. Voicemails as audio. Notes as text or PDF. Calls as a spreadsheet. Podcast subscriptions as OPML, which most podcast apps import (<a href="/use-cases/export-podcasts-from-iphone-backup">how to move your podcasts</a>). Voice memos as audio files named by date, with their transcripts (<a href="/use-cases/export-voice-memos-from-iphone-backup">how to export voice memos</a>). Calendars as .ics files for Google, Outlook or a Mac, or a spreadsheet (<a href="/use-cases/export-calendar-from-iphone-backup">how to export your calendar</a>).</p></details>
           <details><summary>Coming from iMazing?</summary><p>Here's what the <a href="/use-cases/free-imazing-alternative">free iMazing alternative</a> covers, and <a href="/vs-imazing">where iMazing still wins</a>.</p></details>
-          <details><summary>Will Apple know I'm using it?</summary><p>No. OpenExtract only works with your computer and the iPhone you plug into it. It never talks to Apple or iCloud.</p></details>
+          <details><summary>Do I need an Apple ID?</summary><p>You can open a local backup without an Apple ID. Encrypted backups require the password you set for the backup.</p></details>
         </div>
       </div>
     </section>
@@ -330,13 +321,13 @@
     <section class="band band--dark final" id="download">
       <div class="wrap final__in">
         <p class="eyebrow eyebrow--hi">Download</p>
-        <h2 class="final__h"><span class="dim">OpenExtract has been downloaded more than 22,500 times.</span> <span class="final__turn">Today, it's your&nbsp;turn.</span></h2>
+        <h2 class="final__h"><span class="dim">Get OpenExtract free.</span> <span class="final__turn">Choose your computer.</span></h2>
         <div class="os">
           <a class="os__card" href="/download/mac" data-dl="mac"><span class="os__name">Mac</span><span class="os__meta">Apple Silicon · 155 MB</span><span class="os__go">Download</span></a>
           <a class="os__card" href="/download/windows" data-dl="windows"><span class="os__name">Windows</span><span class="os__meta">Windows 10 and 11 · 134 MB</span><span class="os__go">Download</span></a>
           <a class="os__card" href="/download/linux" data-dl="linux"><span class="os__name">Linux</span><span class="os__meta">Ubuntu, Debian · 147 MB</span><span class="os__go">Download</span></a>
         </div>
-        <p class="final__alt"><span class="latest-version">v0.25.0</span> · Free to use. You decide what it was worth · Other Linux: <a href="/download/linux-appimage">AppImage</a> (<a href="/use-cases/iphone-backup-extractor-linux">Linux guide</a>) · <a href="https://github.com/charleswest775/openextract/releases/latest">All files and release notes</a></p>
+        <p class="final__alt"><span class="latest-version">v0.25.0</span> · Free desktop app · Other Linux: <a href="/download/linux-appimage">AppImage</a> (<a href="/use-cases/iphone-backup-extractor-linux">Linux guide</a>) · <a href="https://github.com/charleswest775/openextract/releases/latest">All files and release notes</a></p>
       </div>
     </section>
   </main>
@@ -346,7 +337,7 @@
       <div class="foot__cols">
         <div class="foot__about">
           <a class="brand brand--light" href="/"><img src="/img/home/icon-64.png" width="24" height="24" alt="" />OpenExtract</a>
-          <p>OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux. Free to use, and free to decide what it was worth.</p>
+          <p>OpenExtract is a free, open-source iPhone backup extractor for Windows, Mac and Linux.</p>
         </div>
         <nav aria-label="Product">
           <p class="foot__head">Product</p>
@@ -396,7 +387,7 @@
         <nav aria-label="Project">
           <p class="foot__head">Project</p>
           <a href="/about">About</a>
-          <a href="/support">Pay what it's worth</a>
+          <a href="/support">Support OpenExtract</a>
           <a href="/what-people-say">What people say</a>
           <a href="/privacy">Privacy</a>
           <a href="https://github.com/charleswest775/openextract">GitHub</a>
@@ -441,5 +432,6 @@
     })();
   </script>
   <script src="/js/home.js" defer></script>
+  <script src="/js/home-refresh.js" defer></script>
 </body>
 </html>

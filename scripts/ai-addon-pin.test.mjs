@@ -134,6 +134,17 @@ describe('the builds that carry it', () => {
     assert.doesNotMatch(stepsOf(yml, 'build-linux'), /ai-addon-pin/);
   });
 
+  test('signed builds check the actual add-on after staging and before packaging', () => {
+    for (const workflow of ['test-build', 'release']) {
+      for (const job of ['build-macos', 'build-windows']) {
+        const steps = stepsOf(read(`.github/workflows/${workflow}.yml`), job);
+        const staged = steps.indexOf('node scripts/ai-addon-pin.mjs fetch');
+        const gate = steps.indexOf('run: python scripts/ai-addon-preflight.py');
+        assert.ok(staged > 0 && gate > staged && gate < steps.indexOf('npx electron-builder'), `${workflow} ${job}`);
+      }
+    }
+  });
+
   test('test builds carry it the same way, and installer tests run when the pin moves', () => {
     const testBuild = read('.github/workflows/test-build.yml');
     assert.equal(testBuild.match(/node scripts\/ai-addon-pin\.mjs fetch/g).length, 2);
