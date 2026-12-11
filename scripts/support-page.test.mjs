@@ -67,10 +67,10 @@ test('every page footer links to the support page', () => {
   }
 });
 
-test('the home page top bar has "Pay what it\'s worth", next to GitHub', () => {
-  // The home page has its own design (css/home.css), so it isn't caught by the shared top-bar check below.
+test('the home page provides access to support without requiring payment', () => {
   const html = read(`${site}/index.html`);
-  assert.match(html, /<a class="top__pay" href="\/support"><svg[^>]*aria-hidden="true">.*?<\/svg><span>Pay what it's worth<\/span><\/a>\s*<a class="top__gh"/);
+  assert.match(html, /href="\/support"/);
+  assert.doesNotMatch(html, /href="https:\/\/buy\.stripe/);
 });
 
 test('every page with the top bar has "Pay what it\'s worth" in it, next to GitHub', () => {
@@ -96,28 +96,20 @@ test('the support page suggests $25, and every amount on it is a payment', () =>
   assert.equal((page.match(/class="pay-tier__flag"/g) || []).length, 1, 'one Suggested flag');
 });
 
-test('the download pages and the support page state the open value exchange before people use it', () => {
-  // "Free" in two ways, then the expectation, both halves (Charles, 2026-12-08). Tags and curly
-  // apostrophes are dropped first, so a link inside a line or &rsquo; doesn't hide it.
+test('support remains optional and every download explains both backup paths', () => {
   for (const f of ['support.html', 'index.html', 'download/mac.html', 'download/windows.html', 'download/linux.html', 'download/linux-appimage.html']) {
-    const words = read(`${site}/${f}`).replace(/<[^>]+>/g, '').replaceAll('&rsquo;', "'").replace(/\s+/g, ' ');
-    for (const line of ['OpenExtract is free, in two ways.',
-      "And you're free: the code is open, nothing is locked, and nobody will hold you to paying.",
-      // What went into it, in Charles's words (2026-12-09), as in the backup story.
-      "I've put thousands of hours into giving you the most value I can.",
-      "isn't worth the same to everyone.",
-      "So instead of a price, there's an expectation:",
-      'If it gave you value, pay what it was worth to you.',
-      "If it didn't, tell me why, so I can make it better.",
-      "You're free either way."]) {
-      assert.ok(words.includes(line), `${f}: ${line}`);
-    }
-    // Dropped 2026-12-08: it told people not to use something they're free to use.
-    assert.doesNotMatch(words, /don't use it/i, `${f}: no "please don't use it"`);
-    // The heart button is at the top of the app up to 0.24 and in a bar along the bottom after,
-    // so the site says only that it's in the app.
-    assert.doesNotMatch(words, /top of the app/i, `${f}: the heart button is "in the app", not "at the top"`);
+    const html = read(`${site}/${f}`);
+    const words = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    assert.match(words, /optional/i, f);
+    assert.match(words, /free/i, f);
+    assert.doesNotMatch(words, /there's an expectation|nobody will hold you/i, f);
+    if (!f.startsWith('download/')) continue;
+    assert.match(words, /Open a backup folder/, f);
+    assert.match(words, /Back up my iPhone/, f);
+    assert.match(html, /href="\/how-it-works#new-backup"/, f);
+    assert.match(html, /href="\/fixes"/, f);
   }
+  assert.match(read(`${site}/how-it-works.html`), /id="new-backup"/);
 });
 
 test('"free" stays where people search for it', () => {

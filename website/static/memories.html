@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Memories digital book preview | OpenExtract</title>
+  <meta name="description" content="Turn the pages of a fictional conversation book. Explore the proposed Memories digital keepsake and free ways to save a conversation.">
+  <meta name="robots" content="noindex">
+  <link rel="canonical" href="https://www.openextract.app/memories">
+  <link rel="icon" href="/img/logo.svg">
+  <link rel="stylesheet" href="/css/products.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="/"><img src="/img/home/icon-64.png" width="28" height="28" alt="">OpenExtract</a>
+    <nav aria-label="Main">
+      <a href="/features">Features</a>
+      <a href="/#inside">Demo</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/guides">Guides</a>
+    </nav>
+    <a class="button" href="/#download">Download free</a>
+  </header>
+  <main id="main">
+    <section class="split">
+      <div>
+        <p class="eyebrow">OpenExtract Memories · Concept preview</p>
+        <h1>One friendship, <em>chapter by chapter.</em></h1>
+        <p class="intro">Imagine choosing your favorite messages and arranging them into a digital book. Turn the pages of this fictional collection, or print a copy to keep.</p>
+        <p>Proposed price <strong>$39 per digital book.</strong> This sample uses made-up messages. The book creator isn’t available yet.</p>
+        <button class="button" id="print" hidden>Print sample book</button>
+      </div>
+      <figure class="sample">
+        <figcaption>Weekend letters · Fictional sample</figcaption>
+        <div id="chapters" aria-live="polite" aria-atomic="true">
+          <article class="page">
+            <p class="eyebrow">I &nbsp; / &nbsp; June 2017</p>
+            <h2>The long way home</h2>
+            <blockquote><b>Rae · 3:42 pm</b>There’s a little road before the bridge. Want to see where it goes?</blockquote>
+            <blockquote><b>Lou · 3:44 pm</b>We’ve got all afternoon. I brought the good coffee.</blockquote>
+            <small>Weekend letters &nbsp; / &nbsp; 01</small>
+          </article>
+          <article class="page">
+            <p class="eyebrow">II &nbsp; / &nbsp; August 2019</p>
+            <h2>At the lake</h2>
+            <blockquote><b>Lou · 6:15 am</b>Same spot as last time? Right under the pine tree?</blockquote>
+            <blockquote><b>Rae · 6:17 am</b>Already here. There’s a family of ducks waiting for you.</blockquote>
+            <small>Weekend letters &nbsp; / &nbsp; 02</small>
+          </article>
+          <article class="page">
+            <p class="eyebrow">III &nbsp; / &nbsp; July 2025</p>
+            <h2>One more summer</h2>
+            <blockquote><b>Rae · 5:00 pm</b>Found that old map. We drew a little star by the lake.</blockquote>
+            <blockquote><b>Lou · 5:08 pm</b>Saturday? I’ll bring the good coffee.</blockquote>
+            <small>Weekend letters &nbsp; / &nbsp; 03</small>
+          </article>
+        </div>
+        <div class="turn" hidden>
+          <button type="button" aria-controls="chapters" id="previous">← Back</button>
+          <span id="position"></span>
+          <button type="button" aria-controls="chapters" id="next">Next →</button>
+        </div>
+      </figure>
+    </section>
+    <section class="band">
+      <h2>Save a conversation today, free.</h2>
+      <p>Choose someone in People to see your history together. Save the full record or pick a date range. OpenExtract already makes printable PDFs and web pages you can read offline.</p>
+      <a href="/features">See what’s included →</a>
+    </section>
+    <script src="/js/memories.js"></script>
+  </main>
+  <footer>
+    <a class="brand" href="/">OpenExtract</a>
+    <nav aria-label="Products">
+      <a href="/case-studio">Case Studio</a>
+      <a href="/memories">Memories</a>
+      <a href="/ai">OpenExtract AI</a>
+      <a href="/support">Support the project</a>
+    </nav>
+  </footer>
+</body>
+</html>
