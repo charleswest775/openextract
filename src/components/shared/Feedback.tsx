@@ -106,7 +106,7 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   const [log, setLog] = useState<ActivityState | null>(null);
   const [includeActivity, setIncludeActivity] = useState(request.kind !== 'thanks');
   const [leftOut, setLeftOut] = useState<ReadonlySet<number>>(new Set());
-  // Whether they've said they paid (on this computer), so the thank-you note doesn't ask again.
+  // Whether they've said they paid since OpenExtract was opened, so the thank-you note doesn't ask.
   const [paid, setPaid] = useState(false);
   const thanks = kind === 'thanks';
   // Opened straight to "Say thanks" (from a card after an export): skip the list of problem kinds.
@@ -503,7 +503,7 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
  * The note after a thank-you is sent. With `askToPay` it states the open value exchange in the
  * creed's words, as the pay bar does, and offers the site's amounts (Charles, 2026-12-09: it used
  * to say "if you can afford it… your thank-you is plenty" with a fixed $5). Not after "Can't pay?
- * Say thanks", and not once they've said they paid.
+ * Say thanks", and not once they've said they paid in this run.
  */
 export function ThanksNote({ askToPay, copied, onCopyLink, onClose }: {
   askToPay: boolean;

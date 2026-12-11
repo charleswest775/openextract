@@ -5,8 +5,8 @@ import type { FeedbackArea } from '../../lib/feedback';
 
 /**
  * The price step, in its own window after a save (PriceStepHost; the main process decides when:
- * after the first save of each run, never after "I've paid", not in a run where the pay bar was
- * used). Charles moved it from before the save to after it on 2026-12-09, so it asks once they
+ * after the first save of each run, not in a run where they said they paid or used the pay
+ * bar). Charles moved it from before the save to after it on 2026-12-09, so it asks once they
  * have what they came for. It's where the open value exchange is settled: OpenExtract is free,
  * and the person who used it is free to decide what it was worth, because it's worth different
  * things to different people (Charles, 2026-12-03; "Free" kept as a double meaning, 2026-12-08).
@@ -20,7 +20,9 @@ import type { FeedbackArea } from '../../lib/feedback';
  * The save is already done, so nothing here is in its way: "Not now" is a full button, not a
  * hidden link, and every path closes the window. Paying opens the payment page in the browser
  * (and the pay bar asks to hear back once they've paid). "Can't pay? Say thanks" opens the
- * thank-you note. "Already paid?" ends the asks for good, on trust.
+ * thank-you note. "Already paid?" quiets the asks for the rest of this run, on trust; the next
+ * time OpenExtract is opened they're back, since there's no "don't ask again": someone who keeps
+ * getting value is reminded that it's a value exchange (Charles, 2026-12-09).
  *
  * "Apps like this cost $30 to $50" is from the site's iMazing alternatives page (iBackup
  * Viewer Pro $29.95 once, iMazing $49.99 a year). It never says how few people pay (that makes
@@ -62,7 +64,7 @@ export default function PriceStep({ onClose, thanksSent = false, area = 'export'
     : stage === 'amount' ? 'What was it worth to you?'
     : 'Then you owe nothing.';
   const link = 'hover:text-text-primary hover:underline';
-  const alreadyPaidLink = <button type="button" onClick={alreadyPaid} className={link}>Already paid? Don't ask again</button>;
+  const alreadyPaidLink = <button type="button" onClick={alreadyPaid} className={link}>Already paid?</button>;
 
   return (
     <div className="flex flex-col gap-4" data-price-step={stage}>

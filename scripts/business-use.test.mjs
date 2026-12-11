@@ -1,5 +1,5 @@
 // electron/businessUse.ts: counting different iPhones saved from in the past year, and when
-// "Using it for paid work?" shows (once, from the 6th iPhone, never after "I've paid").
+// "Using it for paid work?" shows (once, from the 6th iPhone, not in a run where they said they paid).
 // Run with: node --test scripts/business-use.test.mjs
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';

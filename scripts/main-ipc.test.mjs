@@ -29,7 +29,7 @@ const EXPECTED_CHANNELS = [
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
   'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
-  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
+  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:not-yet', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
   'updates:download', 'updates:get-state', 'updates:install', 'updates:set-auto-check',
   // Media in the window (electron/localMedia.ts)
   'media:thumbnail',
@@ -967,10 +967,12 @@ describe('after an export: the price step once a run, and no other card', () => 
     assert.deepEqual(run2.env.senderSent, [['price-step:show', undefined]]);
   });
 
-  test('using the pay bar first (paying, Say thanks, tell me why) means no price step this run', async () => {
+  test('using the pay bar first (Say thanks, tell me why) means no price step this run', async () => {
     const userData = freshDir('main-userdata');
     const run1 = await loadMain({ userData });
     await run1.invoke('support:snooze');
+    await run1.invoke('support:not-yet');
+    assert.equal((await run1.invoke('support:status')).snoozed, true, '"Not yet" is only about the payment page');
     assert.equal((await run1.invoke('support:status')).snoozed, true);
     await run1.invoke('increment-export-count', 'messages');
     assert.deepEqual(run1.env.senderSent, []);
@@ -981,19 +983,64 @@ describe('after an export: the price step once a run, and no other card', () => 
     assert.deepEqual(run2.env.senderSent, [['price-step:show', 'notes']]);
   });
 
-  test('"I\'ve paid" ends it for good', async () => {
+  test('opening the payment page holds the price step until "Not yet", since opening it isn\'t paying', async () => {
+    const userData = freshDir('main-userdata');
+    const run1 = await loadMain({ userData });
+    await run1.invoke('support:snooze', 'pay');
+    assert.equal((await run1.invoke('support:status')).snoozed, true);
+    await run1.invoke('increment-export-count', 'whatsapp');
+    assert.deepEqual(run1.env.senderSent, [], 'the bar is waiting to hear back: no price step meanwhile');
+    await run1.invoke('support:not-yet');
+    assert.equal((await run1.invoke('support:status')).snoozed, false);
+    await run1.invoke('increment-export-count', 'whatsapp');
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'whatsapp']], 'after "Not yet", the next save asks');
+    await run1.invoke('increment-export-count', 'notes');
+    assert.equal(run1.env.senderSent.length, 1, 'and only once');
+  });
+
+  test('"Not yet" never brings the price step back once it came in this run', async () => {
+    const run1 = await loadMain({ userData: freshDir('main-userdata') });
+    await run1.invoke('increment-export-count', 'messages');
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'messages']]);
+    // Paying from the price step or the bar, then "Not yet" on the bar.
+    await run1.invoke('support:snooze', 'pay');
+    await run1.invoke('support:not-yet');
+    assert.equal((await run1.invoke('support:status')).snoozed, true);
+    await run1.invoke('increment-export-count', 'photos');
+    assert.equal(run1.env.senderSent.length, 1);
+  });
+
+  test('Say thanks, then the payment page, then "Not yet": still no price step this run', async () => {
+    const run1 = await loadMain({ userData: freshDir('main-userdata') });
+    await run1.invoke('support:snooze');
+    await run1.invoke('support:snooze', 'pay');
+    await run1.invoke('support:not-yet');
+    await run1.invoke('increment-export-count', 'calls');
+    assert.deepEqual(run1.env.senderSent, []);
+  });
+
+  test('"I\'ve paid" quiets it for the rest of the run; the next run asks again (no "don\'t ask again")', async () => {
     const userData = freshDir('main-userdata');
     const run1 = await loadMain({ userData });
     assert.deepEqual(await run1.invoke('support:status'), { paid: false, thanksSent: false, snoozed: false });
     await run1.invoke('support:paid');
     assert.deepEqual(await run1.invoke('support:status'), { paid: true, thanksSent: false, snoozed: false });
-    await run1.invoke('increment-export-count', 'messages');
+    for (let i = 0; i < 3; i++) await run1.invoke('increment-export-count', 'messages');
     assert.deepEqual(run1.env.senderSent, []);
-    assert.equal(run1.readState().paidItForward, true);
+    assert.equal(run1.readState().paidItForward, undefined, 'nothing kept that would stop it for good');
 
+    // Someone who keeps getting value is reminded it's a value exchange (Charles, 2026-12-09).
     const run2 = await loadMain({ userData });
-    for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'photos');
-    assert.deepEqual(run2.env.senderSent, []);
+    assert.equal((await run2.invoke('support:status')).paid, false, 'the pay bar is back');
+    await run2.invoke('increment-export-count', 'photos');
+    assert.deepEqual(run2.env.senderSent, [['price-step:show', 'photos']]);
+  });
+
+  test('"paid for good" from 0.25 and before no longer counts', async () => {
+    const run1 = await loadMain({ state: { paidItForward: true } });
+    assert.equal((await run1.invoke('support:status')).paid, false);
+    await run1.invoke('increment-export-count', 'voicemail');
+    assert.deepEqual(run1.env.senderSent, [['price-step:show', 'voicemail']]);
   });
 
   test('a thank-you already sent from this computer is known, from older versions too', async () => {
@@ -1063,8 +1110,9 @@ describe('"Using it for paid work?" after saves from many iPhones', () => {
     assert.equal(Object.keys(m.readState().devicesSaved).length, 1);
   });
 
-  test('not after "I\'ve paid"; the answer is kept, and only work or personal', async () => {
-    const m = await loadMain({ state: { paidItForward: true } });
+  test('not in a run where they said they paid; the answer is kept, and only work or personal', async () => {
+    const m = await loadMain();
+    await m.invoke('support:paid');
     engineAnswersWith(m);
     for (const id of ['A', 'B', 'C', 'D', 'E', 'F', 'G']) await saveFrom(m, id);
     assert.ok(!m.env.senderSent.some(s => s[0] === 'business-card:show'));
