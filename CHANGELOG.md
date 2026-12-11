@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Fixes for common problems: saved HEIC photos that won't open in another app (the file is fine; that app needs HEIC support, with what to install on Windows and Linux), and the newest voicemails not being in a backup
 
 ### Fixed
+- Save to computer: a data bundle now says what it leaves out. It doesn't hold WhatsApp or notes, and copies photo and video files only when you tick them, but nothing said so, and a bundle could pass for an "everything" save. The bundle card, its dialog and the note after saving now name what the backup has that isn't in it ("Not in it: WhatsApp, notes, and photo and video files") and say to save those with their own Save buttons
 - Notes: a note locked in the Notes app no longer shows as blank. It's tagged Locked, and it says its text is encrypted with the Notes password or the iPhone's passcode, so OpenExtract can't read it, and how to save it: unlock it on the iPhone, remove the lock, then make a new backup. A saved locked note says the same
 - Notes: a long note is no longer cut short. Every note's text stopped at 20,000 characters, on the Notes screen, in searches and in every save, without a word
 - Telling Charles about a problem: when OpenExtract's window crashed or was closed from outside, the report now says so and why. The line saying what happened was in the log, but the report left it out, and at the next start OpenExtract said its engine had stopped instead of its window. The line also says when a file picker was open at the time
