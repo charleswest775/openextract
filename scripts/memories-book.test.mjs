@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
-const html = fs.readFileSync(new URL('../website/static/memories-book.html',import.meta.url),'utf8');
+// HTML parsing normalizes CRLF and CR before the browser hashes inline content.
+const html = fs.readFileSync(new URL('../website/static/memories-book.html',import.meta.url),'utf8').replace(/\r\n?/g, '\n');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 assert.ok(!/innerHTML|fetch\(|XMLHttpRequest/.test(script));
 class Element {

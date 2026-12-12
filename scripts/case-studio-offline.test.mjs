@@ -4,7 +4,8 @@ import {readFileSync} from 'node:fs';
 import {createHash,webcrypto} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
 const read = name => readFileSync(new URL('../website/static/'+name,import.meta.url),'utf8');
-const html = read('downloads/Case-Studio.html');
+// HTML parsing normalizes CRLF and CR before the browser hashes inline content.
+const html = read('downloads/Case-Studio.html').replace(/\r\n?/g, '\n');
 const source = tag => html.split('<'+tag+'>')[1].split('</'+tag+'>')[0];
 function fixture(protocol='file:') {
   const elements = {};
