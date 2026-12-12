@@ -25,7 +25,7 @@
     "url": "https://www.openextract.app/how-it-works",
     "image": "https://www.openextract.app/img/screens/home-2000.png",
     "estimatedCost": { "@type": "MonetaryAmount", "currency": "USD", "value": "0" },
-    "supply": [{ "@type": "HowToSupply", "name": "A local iPhone backup" }],
+    "supply": [{ "@type": "HowToSupply", "name": "An iPhone backup made by iTunes, Finder or Apple Devices" }],
     "tool": [{ "@type": "HowToTool", "name": "OpenExtract (free, open source)" }],
     "step": [
       { "@type": "HowToStep", "position": 1, "name": "Find your backup", "text": "OpenExtract scans the usual backup folders on Mac and Windows automatically. On Linux, or for a backup on an external drive, point it at any folder that holds a Manifest.db file.", "url": "https://www.openextract.app/how-it-works#find" },
@@ -64,8 +64,8 @@
   <header class="page-head">
     <div class="page-head__eyebrow">Guide · 5 minute read</div>
     <h1>How to extract data<br /><span class="it">from an iPhone backup.</span></h1>
-    <p class="page-head__voice">Four steps to open an existing backup.</p>
-    <p class="page-head__lede">You can open an existing backup offline without your iPhone or Apple ID. <a href="#new-backup">Need to make a backup first?</a></p>
+    <p class="page-head__voice">Four steps, no phone needed.</p>
+    <p class="page-head__lede">You don't need the phone. You don't need your Apple ID. You don't need an internet connection. You just need a backup that's already on a computer you own.</p>
   </header>
 
   <section class="steps-wrap">
@@ -73,7 +73,7 @@
       <div class="step-num" style="color: var(--coral);">01</div>
       <div class="step-body">
         <h2>Find your backup</h2>
-        <p>Select a backup from the list or choose <strong>Open a backup folder</strong>. OpenExtract checks common locations, including these folders:</p>
+        <p>If you've ever plugged an iPhone into this computer and hit sync, a backup is already here. OpenExtract scans the usual spots automatically:</p>
         <div class="step-files">
           <div>~/Library/Application Support/MobileSync/Backup/  (macOS)</div>
           <div>%APPDATA%\Apple Computer\MobileSync\Backup\  (Windows)</div>
@@ -137,9 +137,9 @@
   <section class="inline-download">
     <div class="inline-download__inner">
       <div>
-        <div class="privacy__eyebrow">Get started</div>
-        <h3>Download <span class="it">OpenExtract.</span></h3>
-        <p>Open an existing backup or make a new one from your iPhone.</p>
+        <div class="privacy__eyebrow">You're at step 0</div>
+        <h3>Grab it and try.<br /><span class="it">About two minutes.</span></h3>
+        <p>If you don't have a backup yet, plug your iPhone in, open Finder (or iTunes on Windows), and click "Back up now." Then come back here.</p>
       </div>
       <div class="inline-download__list">
         <a class="dl-row dl-row--primary" href="/download/mac">
@@ -162,24 +162,28 @@
     </div>
   </section>
 
-  <section class="backup-card-grid" id="new-backup">
+  <section class="backup-card-grid">
     <h2>What if I don't have a backup?</h2>
-    <p class="backup-card-grid__lede">If you have your iPhone, you can make a backup directly in OpenExtract.</p>
+    <p class="backup-card-grid__lede">Make one now. It's what the official Apple tools are actually decent at.</p>
     <div class="backup-card-grid__cards">
       <div class="backup-card">
-        <div class="backup-card__title">Connect your iPhone</div>
+        <div class="backup-card__title">On a Mac (macOS 10.15+)</div>
         <ol>
-          <li>Plug your iPhone into the computer with a data cable and unlock it.</li>
-          <li>In OpenExtract, choose <strong>Back up my iPhone</strong>. On Windows, install Apple Devices if prompted. Linux needs <code>usbmuxd</code>.</li>
-          <li>If your iPhone asks whether to trust this computer, tap <strong>Trust</strong> and enter your passcode on the phone.</li>
+          <li>Plug your iPhone in.</li>
+          <li>Open Finder. Click your iPhone in the sidebar.</li>
+          <li>Tick "Encrypt local backup" and set a password you'll remember. This is worth doing — encrypted backups get you saved passwords and Safari history.</li>
+          <li>Click "Back up now." Wait.</li>
+          <li>Come back here.</li>
         </ol>
       </div>
       <div class="backup-card">
-        <div class="backup-card__title">Make your backup</div>
+        <div class="backup-card__title">On a PC (Windows)</div>
         <ol>
-          <li>Select your iPhone and choose where to save the backup.</li>
-          <li>Review the encryption settings. If you set a backup password, keep it somewhere safe. You'll need it to open the backup.</li>
-          <li>Choose <strong>Start Backup</strong> and leave the phone connected until the backup finishes.</li>
+          <li>Install iTunes if you don't have it. Or Apple Devices from the Microsoft Store.</li>
+          <li>Plug your iPhone in, open iTunes.</li>
+          <li>Click the iPhone icon near the top.</li>
+          <li>Pick "This computer," tick "Encrypt local backup," set a password.</li>
+          <li>"Back up now." Wait.</li>
         </ol>
       </div>
     </div>
