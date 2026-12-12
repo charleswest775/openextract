@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Telling Charles about a problem: when OpenExtract's window crashed or was closed from outside, the report now says so and why. The line saying what happened was in the log, but the report left it out, and at the next start OpenExtract said its engine had stopped instead of its window. The line also says when a file picker was open at the time
 
 ### Changed
-- The note after you send a thank-you now says how OpenExtract is paid for in the same words as the pay bar, "If it gives you value, pay what it's worth to you", and its button opens the amounts to choose from instead of a fixed $5. It no longer asks after "Can't pay? Say thanks", or once you've said you paid
+- Paying is back to how it was in 0.24.0. The bar along the bottom of the window is gone, and the Pay it forward button is back in the title bar. After a save, the "Your … are saved" card asks for $5 again, and "Did that come out right?" comes back. On the first save each time you open OpenExtract, the Save window asks "What's this worth to you?" before saving, as it did before. The thank-you note offers Pay $5 again
+- The story during Back up my iPhone is the 0.24.0 one again, ending on "Pay what it was worth to you, and help me prove there's a better way to make software"
 
 ## [0.25.0] - 2026-12-09
 
