@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-zl5+VcO1NpMacLaLFvYHMbbEYD/Yv8EBxBit/9DX2S0='; style-src 'sha256-BMKo3xkY10e6LU/ZAxvCOpa7j11JrDDMUJH2oQntAdY='">
+<meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenExtract • Case Studio offline preview</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:25px 4%;max-width:1400px;color:#30251d;background:#fbf6ef;font:15px/1.5 system-ui,sans-serif}
+h1,h2{font:normal 35px/1.15 Georgia,serif;margin:10px 0}
+h1{font-size:48px}h2{font-size:28px}
+small,footer{font-size:13px;color:#63594f}
+.eyebrow,.number{color:#92411c;font:bold 12px/1.5 monospace;text-transform:uppercase;letter-spacing:.08em}
+button,input{font:inherit;color:inherit;background:white;padding:8px;border:1px solid #cebfb3;border-radius:8px;max-width:100%}
+input[type=checkbox]{width:19px;height:19px;accent-color:#974220;flex:none}
+button{cursor:pointer;padding:8px 13px;font-size:14px}button:disabled{opacity:.55;cursor:default}
+button.primary{color:white;background:#92411c;border-color:#92411c}
+button:enabled:hover{text-decoration:underline}
+:focus-visible{outline:3px solid #24605f;outline-offset:2px}
+.row{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:15px 0}
+label{font-weight:600;font-size:14px}
+label input{display:block;font-weight:400}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:25px;margin:20px 0}
+aside{padding:24px;background:#efe5db;border-radius:14px}
+article{margin-top:16px;padding:26px;background:white;border:1px solid #dacfc1}
+.record{border-top:1px solid #d8cabd;padding:13px 0;font-weight:400;overflow-wrap:anywhere}
+label.record{display:flex;gap:7px;cursor:pointer}
+label.record:hover{background:#f8e9dc}
+.record b,.record small{display:block}
+.message{white-space:pre-wrap;unicode-bidi:plaintext;margin:5px 0}
+#list{max-height:70vh;overflow:auto}
+#error{font-weight:600;color:#913011}
+@media(max-width:850px){main{display:block}aside{padding:12px}article{padding:15px}}
+@page{margin:18mm}
+@media print{
+  .screen{display:none}
+  body,main,aside,article{display:block;margin:0;padding:0;max-width:none;background:white;border:none}
+  .record{break-inside:avoid}
+}
+body{overflow-wrap:anywhere}
+header{padding-bottom:18px;border-bottom:1px solid #d8cabd}
+h1{font-size:clamp(42px,6vw,74px);letter-spacing:-.04em;color:#35241b}
+h1 em{color:#92411c}
+header p{max-width:850px}
+label, input, main>*{min-width:0}
+input[type=file]{max-width:100%;width:360px}
+.row>*{max-width:100%}
+.record:has(:checked){background:#fff2e2}
+.record span{min-width:0}
+#source{display:block;white-space:pre-wrap;font:11px/1.6 monospace}
+#exhibits .record{padding:18px 0}
+#exhibits .message{font:17px/1.5 Georgia,serif}
+#list{padding:4px}
+[hidden]{display:none!important}
+@media print{.record{break-inside:avoid}#source{font-size:9pt}h2{break-after:avoid}}
+</style>
+</head>
+<body>
+<header class="screen">
+<div class="eyebrow">OpenExtract / Offline preview</div>
+<h1>Case <em>Studio</em></h1>
+<p>Build a printable timeline from messages and calls. This file works offline. It reads only the exports you choose.</p>
+<p>Choose up to ten OpenExtract Messages or Calls CSV files. For a data bundle instead, choose <strong>Save to computer → For other tools → Export a data bundle</strong>. Export messages or calls. Open this HTML file locally in a browser and select one or both JSONL files from the same bundle. Include <strong>manifest.json</strong> to check the declared format version.</p>
+<small>UTF-8 CSV or bundle 0.1 · 32 MiB combined · 100,000 records · 200 selected exhibits. No uploads or saved projects. Loading another set replaces your selection. Keep the original files and any printed copies private.</small>
+<div class="row"><label>OpenExtract exports<input id="files" type="file" multiple accept=".csv,.jsonl,.json" autocomplete="off"></label><button id="load" class="primary">Load files</button><button id="clear">Clear session</button></div>
+<div id="error" role="alert"></div>
+<div id="stats" role="status">Choose files to get started.</div>
+</header>
+<main>
+<section class="screen">
+<h2>Review records</h2>
+<div class="row">
+<label>Keyword, name or ID<input type="search" id="term" autocomplete="off" spellcheck="false"></label>
+<label>From (UTC)<input type="date" id="start"></label>
+<label>Through (UTC)<input type="date" id="end"></label>
+<button id="reset">Reset filters</button>
+</div>
+<small>Dates are inclusive. Undated entries appear last and are excluded by date filters. Selected records stay in the report when filters change.</small>
+<div class="row"><button id="prev">Previous</button><span id="range" role="status"></span><button id="next">Next</button></div>
+<div id="list"></div>
+</section>
+<aside>
+<div class="screen">
+<h2>Print preview</h2>
+<label>Report title<input id="title" maxlength="100" placeholder="Selected chronology" spellcheck="false" autocomplete="off"></label>
+<div class="row"><button id="print" class="primary">Print / Save PDF</button><button id="deselect">Clear selection</button></div>
+<small>The report includes filenames and SHA-256 for all imported files. Review every entry before printing. Disable browser headers and footers to omit the local file path.</small>
+</div>
+<article>
+<div class="eyebrow">OpenExtract Case Studio · Offline preview</div>
+<h2 id="heading">Selected chronology</h2>
+<p id="count" role="status"></p>
+<small id="source"></small>
+<div id="exhibits"></div>
+<footer>Selected excerpts only. Times are UTC. Phone owner indicates the source device’s outgoing messages. Chat IDs identify threads, not recipients. Calls may derive from voicemail or message events and may overlap other entries. Attachments and recordings are excluded. CSV rows count the header as row 1 and multiline fields as one record. SHA-256 identifies the original file bytes at import. A digest does not prove authenticity or verify anyone’s identity. No automatic redaction.</footer>
+</article>
+</aside>
+</main>
+<script>
+'use strict';
+(() => {
+const el = id => document.getElementById(id);
+if (location.protocol !== 'file:' || !globalThis.crypto?.subtle) {
+  el('error').textContent = 'Save the HTML file and open it locally in a modern desktop browser to use Case Studio.';
+  document.querySelector('main').hidden = true;
+  for (const id of ['files','load','clear']) el(id).disabled = true;
+  return;
+}
+function setTitle() {
+  el('heading').textContent = el('title').value.trim() || 'Selected chronology';
+}
+el('title').oninput = setTitle;
+// OpenExtract writes quoted UTF-8 CSV. Keep embedded line breaks and literal quotes.
+function* csvRows(text) {
+  let fields = [], field = '', quoted = false, closed = false;
+  for (let i = 0; i <= text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (!ch) throw Error('Unclosed CSV field.');
+      if (ch !== '"') field += ch;
+      else if (text[i+1] === '"') { field += '"'; i++; }
+      else { quoted = false; closed = true; }
+    } else if (!ch || ch === ',' || ch === '\n' || ch === '\r') {
+      fields.push(field);
+      if (fields.length > 7) throw Error('Unexpected CSV columns.');
+      field = '';
+      closed = false;
+      if (ch === ',') continue;
+      if (ch === '\r' && text[i+1] === '\n') i++;
+      if (fields.length > 1 || fields[0]) yield fields;
+      fields = [];
+    } else if (closed) throw Error('Text after a closing CSV quote.');
+    else if (ch === '"' && !field) quoted = true;
+    else if (ch === '"') throw Error('Unexpected CSV quote.');
+    else field += ch;
+  }
+}
+const csvFormats = [
+  ['Date','Sender','Text','Is From Me','Has Attachments'],
+  ['Date','Conversation','Direction','Sender','Text','Is From Me','Has Attachments'],
+  ['Date','Contact Name','Phone/Email','Direction','Status','Duration (s)','App/Service']
+];
+function utcDate(value) {
+  if (!value) return null;
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  if (!m || new Date(m[1]+'Z').toISOString().slice(0,19) !== m[1]) throw Error();
+  return new Date(m[1]+m[3]).toISOString().slice(0,19)+(m[2]||'')+'Z';
+}
+function parseCsv(text,file) {
+  const iterator = csvRows(text);
+  const header = iterator.next().value;
+  const format = csvFormats.findIndex(h => JSON.stringify(header) === JSON.stringify(h));
+  if (format < 0) throw Error('Choose an unmodified OpenExtract Messages or Calls CSV.');
+  const results = [];
+  for (const fields of iterator) {
+    const row = results.length + 2;
+    if (row > 100001) throw Error('Select at most 100,000 records.');
+    try {
+      if (fields.length !== header.length) throw Error();
+      const d = utcDate(fields[0]);
+      const key = d ? d.slice(0,19)+d.slice(20,-1).padEnd(6,'0') : '~';
+      let title, body;
+      if (format === 2) {
+        const [,name,number,direction,status,seconds,app] = fields;
+        if (!/^\d+(\.\d+)?$/.test(seconds)) throw Error();
+        title = ['Call',app,direction,name,number].filter(Boolean).join(' · ');
+        body = (status || 'Unknown status') + ' · ' + seconds + ' seconds';
+      } else {
+        const [sender,message,mine,attached] = fields.slice(-4);
+        const flag = value => {
+          if (/^(1|true)$/i.test(value)) return true;
+          if (/^(0|false)$/i.test(value)) return false;
+          throw Error();
+        };
+        const me = flag(mine);
+        if (format === 1 && fields[2] !== (me ? 'Sent' : 'Received')) throw Error();
+        title = ['Message', me ? 'Sent by phone owner' : 'From '+(sender || 'unknown sender'),
+          format === 1 && fields[1] ? 'Conversation: '+fields[1] : ''].filter(Boolean).join(' · ');
+        body = (message || '[No text]') + (flag(attached) ? '\n[Attachments excluded]' : '');
+      }
+      results.push({date:d,key,title,body,ref:file+' · CSV row '+row});
+    } catch { throw Error('Invalid '+file+' record in CSV row '+row+'.'); }
+  }
+  return results;
+}
+async function fingerprint(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+let records = [], page = 0, revision = 0;
+const selected = new Set();
+const size = 40;
+const textOrNull = x => x === null || typeof x === 'string';
+const integer = n => Number.isSafeInteger(n) && n >= 0;
+function normalize(r, file, line) {
+  const d = r.date_utc;
+  let key = '~';
+  if (d !== null) {
+    if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(d) ||
+        new Date(d.slice(0,19)+'Z').toISOString().slice(0,19) !== d.slice(0,19)) throw Error();
+    key = d.slice(0,19) + d.slice(20,-1).padEnd(6,'0');
+  }
+  let title, body;
+  if (file === 'messages.jsonl') {
+    if (!integer(r.id) || !integer(r.chat_id) || typeof r.is_from_me !== 'boolean' ||
+        ![r.sender_name,r.sender_handle,r.service,r.text,r.event_text].every(textOrNull) ||
+        typeof r.type !== 'string' || typeof r.is_reaction !== 'boolean' || !Array.isArray(r.attachments)) throw Error();
+    const who = r.is_from_me ? 'Phone owner' : [r.sender_name,r.sender_handle].filter(Boolean).join(' · ') || 'Unknown sender';
+    title = [r.service || 'Message', who, 'Chat '+r.chat_id, r.type, r.is_reaction ? 'reaction' : ''].filter(Boolean).join(' · ');
+    body = [r.text, r.event_text, r.attachments.length ? 'Attachments excluded: '+r.attachments.length : ''].filter(Boolean).join('\n') || '[No text]';
+  } else {
+    if (typeof r.id !== 'string' || ![r.app,r.contact_name,r.address,r.status,r.direction].every(textOrNull) ||
+        !Number.isFinite(r.duration) || r.duration < 0 || !['call_history','messages','voicemail'].includes(r.source)) throw Error();
+    title = ['Call',r.app,r.direction,r.contact_name,r.address].filter(Boolean).join(' · ');
+    body = [r.status || 'Unknown status',r.duration+' seconds','Source '+r.source].join(' · ');
+  }
+  return {date:d,key,title,body,ref:file+' · line '+line+' · ID '+r.id};
+}
+function parseFile(text,file) {
+  const rows = [];
+  for (const [i,str] of text.split('\n').entries()) {
+    if (!str.trim()) continue;
+    try { rows.push(normalize(JSON.parse(str),file,i+1)); }
+    catch { throw Error('Invalid 0.1 record in '+file+' at line '+(i+1)+'.'); }
+    if (rows.length > 100000) throw Error('Too many records.');
+  }
+  return rows;
+}
+function append(parent,tag,text,cls) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (cls) node.className = cls;
+  parent.append(node);
+  return node;
+}
+function show(parent,r) {
+  append(parent,'small', r.date ? r.date.replace('T',' ').replace('Z',' UTC') : 'Date unknown');
+  append(parent,'b',r.title);
+  append(parent,'div',r.body,'message');
+  append(parent,'small',r.ref);
+}
+function preview() {
+  const box = el('exhibits');
+  box.replaceChildren();
+  let i = 0;
+  for (const r of records) if (selected.has(r)) {
+    const entry = append(box,'section','','record');
+    append(entry,'div','Exhibit '+String(++i).padStart(3,'0'),'number');
+    show(entry,r);
+  }
+  el('count').textContent = i+' selected out of '+records.length+' imported records';
+  el('print').disabled = el('deselect').disabled = !i;
+}
+function render() {
+  const term = el('term').value.trim().toLowerCase(), a = el('start').value, b = el('end').value;
+  const matches = records.filter(r => {
+    const day = r.date?.slice(0,10);
+    return (!a || day >= a) && (!b || day <= b) && (!term || [r.title,r.body,r.ref].some(s=>s.toLowerCase().includes(term)));
+  });
+  const first = page*size;
+  el('prev').disabled = !page;
+  el('next').disabled = first+size >= matches.length;
+  el('range').textContent = a && b && a>b ? 'Check date order' : matches.length ? (first+1)+'–'+Math.min(first+size,matches.length)+' of '+matches.length : '0 matches';
+  const list = el('list');
+  list.replaceChildren();
+  list.scrollTop = 0;
+  for (const r of matches.slice(first,first+size)) {
+    const row = append(list,'label','','record');
+    const check = append(row,'input','');
+    check.type = 'checkbox';
+    check.checked = selected.has(r);
+    check.onchange = () => {
+      el('error').textContent = '';
+      if (check.checked && selected.size >= 200) {
+        check.checked = false;
+        el('error').textContent = 'Select up to 200 exhibits.';
+        return;
+      }
+      if (check.checked) selected.add(r);
+      else selected.delete(r);
+      preview();
+    };
+    show(append(row,'span',''),r);
+  }
+}
+function reset() {
+  for (const id of ['term','start','end']) el(id).value = '';
+  page = 0;
+  render();
+}
+function clear() {
+  revision++;
+  records = [];
+  selected.clear();
+  el('files').value = el('title').value = '';
+  setTitle();
+  el('error').textContent = el('source').textContent = '';
+  el('stats').textContent = 'Choose files to get started.';
+  reset();
+  preview();
+}
+el('load').onclick = async () => {
+  const files = Array.from(el('files').files);
+  const token = ++revision;
+  el('error').textContent = 'Reading files…';
+  try {
+    const names = files.map(f=>f.name);
+    const csv = names.length && names.every(n=>/\.csv$/i.test(n));
+    if (csv && (names.length > 10 || new Set(names).size !== names.length))
+      throw Error('Select up to ten CSV files with distinct names.');
+    if (!csv && (!names.some(n=>n.endsWith('.jsonl')) || new Set(names).size !== names.length ||
+        names.some(n=>!['messages.jsonl','calls.jsonl','manifest.json'].includes(n))))
+      throw Error('Select only CSV files, or select messages.jsonl or calls.jsonl, or both, and optionally manifest.json. Select each file once.');
+    if (files.reduce((total,f)=>total+f.size,0)>32*1024*1024) throw Error('Choose files totaling at most 32 MiB.');
+    const next = [], counts = [], hashes = [];
+    let version = 'No manifest provided. Format version unconfirmed.';
+    for (const file of files) {
+      let text, bytes;
+      try {
+        bytes = await file.arrayBuffer();
+        text = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      }
+      catch { throw Error('Could not read '+file.name+' as UTF-8.'); }
+      if (token !== revision) return;
+      hashes.push(file.name+' · SHA-256 '+await fingerprint(bytes));
+      if (token !== revision) return;
+      if (file.name === 'manifest.json') {
+        let manifest;
+        try { manifest = JSON.parse(text); } catch { throw Error('Invalid manifest.'); }
+        if (manifest?.format !== 'openextract-bundle' || manifest.schema_version !== '0.1') throw Error('Expected OpenExtract bundle version 0.1.');
+        version = 'Manifest declares OpenExtract bundle 0.1. File membership unverified.';
+      } else {
+        const batch = csv ? parseCsv(text,file.name) : parseFile(text,file.name);
+        if (next.length + batch.length > 100000) throw Error('Select at most 100,000 records.');
+        for (const r of batch) next.push(r);
+        counts.push(file.name+' ('+batch.length+')');
+      }
+    }
+    if (!next.length) throw Error('No records found.');
+    el('title').value = '';
+    setTitle();
+    records = next.sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
+    selected.clear();
+    el('stats').textContent = counts.join(' · ')+'. '+(csv ? 'CSV export. Dates converted to UTC.' : version);
+    el('source').textContent = el('stats').textContent+'\n'+hashes.join('\n');
+    el('error').textContent = '';
+    reset();
+    preview();
+  } catch (err) {
+    if (token === revision) el('error').textContent = err.message+' Import canceled. Existing records unchanged.';
+  }
+};
+for (const id of ['term','start','end']) el(id).oninput = () => { page = 0; render(); };
+el('prev').onclick = () => { page--; render(); };
+el('next').onclick = () => { page++; render(); };
+el('reset').onclick = reset;
+el('clear').onclick = clear;
+el('deselect').onclick = () => { selected.clear(); render(); preview(); };
+el('print').onclick = () => window.print();
+window.addEventListener('pagehide',clear);
+clear();
+})();
+</script>
+</body>
+</html>

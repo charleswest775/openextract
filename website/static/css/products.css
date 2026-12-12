@@ -1,0 +1,84 @@
+:root {
+  --ink: #30251e;
+  --body: #5d5047;
+  --copper: #a54926;
+  --paper: #fcf9f4;
+  --line: #e2d9cf;
+  --serif: Georgia, 'Times New Roman', serif;
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--paper); font: 17px/1.6 Inter, system-ui, sans-serif; color: var(--body) }
+header, footer, main { width: min(1160px, 92%); margin: auto }
+header, footer, nav, .turn, .brand { display: flex; align-items: center; flex-wrap: wrap; gap: 1.45rem }
+header, footer, .turn { justify-content: space-between; padding: 18px 0; font-size: 15px }
+header { border-bottom: 1px solid var(--line) }
+footer { border-top: 1px solid var(--line); padding-block: 28px }
+.brand { font: bold 24px var(--serif); gap: 8px; letter-spacing: -.045em }
+a, button { color: var(--copper); font-weight: 600; text-underline-offset: 4px }
+header a, footer a { color: var(--ink); text-decoration: none }
+a:hover, a[aria-current] { color: var(--copper); text-decoration: underline }
+:focus-visible { outline: 3px solid #00625c; outline-offset: 4px }
+.skip { position: absolute; left: -100vw; background: white }
+.skip:focus { left: 1rem; top: 1rem }
+button, .button { display: inline-block; border: 0; background: transparent; cursor: pointer; font: 650 15px/1.4 Inter, system-ui, sans-serif; padding: .8rem .2rem }
+.button { border-radius: 40px; padding-inline: 1.3rem; background: var(--copper); color: white; text-decoration: none }
+.button:hover { background: #783719; color: white; text-decoration: none }
+button:disabled { color: #857972; cursor: default }
+[hidden] { display: none }
+h1, h2, h3, figure, blockquote, p { margin: 0 }
+h1, h2, h3 { font: 400 clamp(2.4rem, 6vw, 5.2rem)/1.04 var(--serif); color: var(--ink); letter-spacing: -.05em; text-wrap: balance }
+h2 { font-size: clamp(2rem, 4vw, 3.3rem) }
+h3 { font-size: 1.7rem; letter-spacing: -.03em }
+h3 a { font-weight: 400 }
+em, .eyebrow { color: var(--copper) }
+p { max-width: 66ch; margin: 1.1rem 0 }
+.eyebrow, figcaption, .caption, small, blockquote b { font: 600 .82rem/1.5 Inter, system-ui, sans-serif }
+.eyebrow { text-transform: uppercase; letter-spacing: .13em; margin: 0 0 1rem }
+.intro { font-size: clamp(1.1rem, 2vw, 1.32rem); margin: 1.45rem 0 }
+.caption, figcaption { margin: .9rem 0 }
+.split, .columns, .rates article { display: grid; align-items: center; gap: clamp(2rem, 5vw, 4rem) }
+.split { grid-template-columns: 5fr 6fr; padding: clamp(3rem, 7vw, 6rem) 0 }
+.shot { width: 100%; display: block; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 15px 35px #4c2d1414 }
+.band { padding: clamp(2.7rem, 6vw, 5.2rem) 0; border-top: 1px solid var(--line) }
+.columns { grid-template-columns: repeat(3, 1fr); align-items: start; margin-top: 2.5rem }
+.lead { padding: clamp(2rem, 5vw, 4rem) 0 1rem }
+.offer { background: #382c24; border-radius: 20px; display: flex; align-items: center; gap: 3rem; padding: clamp(1.5rem, 4vw, 3rem); margin-bottom: 4rem; color: #f8eee3 }
+.offer h2 { color: white }
+.offer p { margin-bottom: 0 }
+.offer strong { font: 4rem var(--serif); margin-left: auto }
+.offer .button { background: #ffe2ce; color: #542b1b; white-space: nowrap }
+.offer .button:hover { background: white }
+.rates article { grid-template-columns: 1fr 1.65fr 1.1fr; border-top: 1px solid var(--line); padding: 1.8rem 0; gap: 2rem }
+.rates p { margin: 0 }
+.rates b { font-size: 1.3rem; color: var(--ink) }
+.conversation, .sample { background: #f2e9dd; border-radius: 20px; padding: 1rem clamp(1rem, 3vw, 2.25rem) }
+.question { background: var(--copper); color: white; width: fit-content; max-width: 85%; padding: 14px 20px; border-radius: 18px 18px 2px 18px; margin-left: auto }
+details { border-top: 1px solid #d5c5b6; padding: 1rem 0 }
+summary { cursor: pointer; color: var(--copper); font-weight: 650 }
+blockquote { margin-top: 1.35rem; color: var(--ink) }
+blockquote b { display: block; color: var(--copper); margin-bottom: .25rem }
+.page { background: #fffcf6; padding: clamp(1.45rem, 4vw, 3rem); font: 1.32rem/1.5 var(--serif); border-left: 5px double #d9bc99; box-shadow: 0 5px 16px #46230014 }
+.page h2 { font-style: italic; font-size: clamp(2rem, 3vw, 2.8rem); border-bottom: 1px solid var(--line); padding-bottom: 1rem }
+.page small { display: block; margin-top: 2rem; text-align: right }
+.turn { padding: .75rem 0 0; font-variant-numeric: tabular-nums }
+@media (max-width: 900px) {
+  .split, .columns, .rates article { grid-template-columns: 1fr }
+  .rates article { gap: .6rem }
+  .offer { flex-wrap: wrap; gap: 1rem }
+  .offer strong { margin: 0 auto 0 0 }
+  header nav { order: 3; width: 100%; justify-content: space-between }
+  nav, header, footer { gap: .85rem; font-size: .88rem }
+}
+@media (max-width: 480px) {
+  header nav { gap: .45rem; font-size: .78rem }
+  header .button { padding: .75rem .8rem; font-size: .8rem }
+  .brand { font-size: 1.2rem }
+  .turn { gap: .3rem }
+}
+@media print {
+  header, footer, .skip, .sample .turn, main:has(.sample) .band, .split:has(.sample) > div, .sample figcaption { display: none }
+  body, .sample, .page { background: white }
+  main, .split, .sample, #chapters .page { display: block; width: 100%; padding: 0; box-shadow: none; border: 0 }
+  .page + .page { break-before: page }
+  .page::before { content: 'OpenExtract Memories · Fictional sample'; display: block; font-size: 11pt; margin-bottom: 2cm }
+}

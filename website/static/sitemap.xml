@@ -2,8 +2,8 @@
 <!-- One <url> per page, using the page's <link rel="canonical"> href. Add new pages here,
      and set <lastmod> to the date a page's content last changed. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://www.openextract.app/</loc><lastmod>2026-11-23</lastmod></url>
-  <url><loc>https://www.openextract.app/how-it-works</loc><lastmod>2026-11-23</lastmod></url>
+  <url><loc>https://www.openextract.app/</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://www.openextract.app/how-it-works</loc><lastmod>2026-12-11</lastmod></url>
   <url><loc>https://www.openextract.app/bundle</loc><lastmod>2026-11-17</lastmod></url>
   <url><loc>https://www.openextract.app/screenshots</loc><lastmod>2026-11-23</lastmod></url>
   <url><loc>https://www.openextract.app/vs-imazing</loc><lastmod>2026-11-11</lastmod></url>
@@ -22,8 +22,8 @@
   <url><loc>https://www.openextract.app/de/whatsapp-chats-exportieren</loc><lastmod>2026-11-11</lastmod></url>
   <url><loc>https://www.openextract.app/about</loc><lastmod>2026-11-11</lastmod></url>
   <url><loc>https://www.openextract.app/what-people-say</loc><lastmod>2026-11-11</lastmod></url>
-  <url><loc>https://www.openextract.app/support</loc><lastmod>2026-11-15</lastmod></url>
-  <url><loc>https://www.openextract.app/privacy</loc><lastmod>2026-11-15</lastmod></url>
+  <url><loc>https://www.openextract.app/support</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://www.openextract.app/privacy</loc><lastmod>2026-12-11</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/free-imazing-alternative</loc><lastmod>2026-11-22</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/export-iphone-messages</loc><lastmod>2026-11-11</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/export-iphone-data</loc><lastmod>2026-11-23</lastmod></url>
@@ -77,4 +77,5 @@
   <url><loc>https://www.openextract.app/blog/switching-to-android-with-your-data</loc><lastmod>2026-11-07</lastmod></url>
   <url><loc>https://www.openextract.app/blog/open-source-trust-model</loc><lastmod>2026-11-11</lastmod></url>
   <url><loc>https://www.openextract.app/blog/the-journal-you-never-meant-to-keep</loc><lastmod>2026-11-11</lastmod></url>
+  <url><loc>https://www.openextract.app/features</loc><lastmod>2026-12-11</lastmod></url>
 </urlset>

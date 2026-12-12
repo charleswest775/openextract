@@ -73,6 +73,8 @@ jobs:
           set -euo pipefail
           MCPB="$(node scripts/ai-addon-pin.mjs fetch)"
           echo "OPENEXTRACT_AI_BUNDLED_MCPB=$MCPB" >> "$GITHUB_ENV"
+      - name: Verify the bundled AI program and clean trial
+        run: python scripts/ai-addon-preflight.py
       - name: Build Electron app
         run: npm run build
       - name: Import signing certificate
@@ -150,6 +152,8 @@ jobs:
           set -euo pipefail
           MCPB="$(node scripts/ai-addon-pin.mjs fetch)"
           echo "OPENEXTRACT_AI_BUNDLED_MCPB=$MCPB" >> "$GITHUB_ENV"
+      - name: Verify the bundled AI program and clean trial
+        run: python scripts/ai-addon-preflight.py
       - name: Build Electron app
         run: npm run build
       - name: Package (signed, not published)

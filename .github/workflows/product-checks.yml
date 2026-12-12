@@ -1,0 +1,45 @@
+name: Product checks
+on:
+  pull_request:
+    paths:
+      - 'ai-addon.json'
+      - 'scripts/ai-addon-*'
+      - 'scripts/offline-products-browser.mjs'
+      - 'website/static/downloads/Case-Studio.html'
+      - 'website/static/memories-book.html'
+      - '.github/workflows/product-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-editors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '20'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.59.1
+      - run: node scripts/offline-products-browser.mjs
+  bundled-ai:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: node scripts/ai-addon-pin.mjs fetch
+      - run: python scripts/ai-addon-preflight.py
