@@ -16,6 +16,8 @@ export interface BundleCounts {
   total_contacts?: number;
   photos_in_backup?: number;
   hidden_photos_in_backup?: number;
+  total_whatsapp_messages?: number;
+  total_notes?: number;
 }
 
 export const BUNDLE_KINDS: { id: BundleKind; label: string; count?: (c: BundleCounts) => number }[] = [
@@ -48,6 +50,31 @@ export function defaultBundleChoice(counts: BundleCounts | null): BundleChoice {
     BUNDLE_KINDS.filter(k => !counts || !k.count || k.count(counts) > 0).map(k => k.id),
   );
   return { kinds, files: new Set<BundleFiles>(['attachments', 'voicemail_audio']) };
+}
+
+/** What a bundle can't hold yet (docs/BUNDLE.md) that people most often expect in it. */
+const NOT_IN_BUNDLES: { label: string; count: (c: BundleCounts) => number }[] = [
+  { label: 'WhatsApp', count: c => c.total_whatsapp_messages ?? 0 },
+  { label: 'notes', count: c => c.total_notes ?? 0 },
+];
+
+/**
+ * What a bundle with this choice leaves out that the backup has, and where to save it
+ * instead: "Not in it: WhatsApp, notes, and photo and video files (only their details).
+ * Save those with their own Save buttons on this screen." Null when nothing is left out.
+ * A bundle isn't an "everything" save, and people took it for one (autopilot item 57).
+ */
+export function bundleLeftOut(choice: BundleChoice, counts: BundleCounts | null): string | null {
+  const has = (n: number) => !counts || n > 0;
+  const out = NOT_IN_BUNDLES.filter(k => has(k.count(counts ?? {}))).map(k => k.label);
+  const photos = (counts?.photos_in_backup ?? 0) + (counts?.hidden_photos_in_backup ?? 0);
+  if (has(photos)) {
+    if (!choice.kinds.has('photos')) out.push('photo and video files');
+    else if (!choice.files.has('photos')) out.push('photo and video files (only their details)');
+  }
+  if (!out.length) return null;
+  const list = out.length === 1 ? out[0] : `${out.slice(0, -1).join(', ')}${out.length > 2 ? ',' : ''} and ${out[out.length - 1]}`;
+  return `Not in it: ${list}. Save ${out.length === 1 ? 'that' : 'those'} with ${out.length === 1 ? 'its' : 'their'} own Save buttons on this screen.`;
 }
 
 /** The engine's export_bundle params for a choice (the folder and time zone are added by the caller). */
