@@ -1,33 +1,52 @@
 # Contributing to OpenExtract
 
-Thank you for your interest in contributing! This document provides guidelines
-for contributing to OpenExtract.
+Use synthetic examples in issues, tests and screenshots. Report security problems through [private disclosure](SECURITY.md).
 
-## Getting Started
+## Getting started
 
-1. Fork the repository
-2. Clone your fork **and** [ios-backup-core](https://github.com/charleswest775/ios-backup-core) side by side
-   (`python/requirements.txt` installs it from `../ios-backup-core`):
+1. Fork OpenExtract on GitHub.
+2. Clone your fork alongside [ios-backup-core](https://github.com/charleswest775/ios-backup-core). Replace `YOUR_USERNAME` with your GitHub username.
+
    ```bash
    git clone https://github.com/charleswest775/ios-backup-core.git
    git clone https://github.com/YOUR_USERNAME/openextract.git
+   cd openextract
+   git switch -c feature/your-feature-name
    ```
-3. Create a branch: `git checkout -b feature/your-feature-name`
-4. Set up your dev environment (see README.md)
-5. Make your changes
-6. Test thoroughly
-7. Commit with a descriptive message (see Commit Convention below)
-8. Push and open a Pull Request
 
-## Development Setup
+3. Set up your environment below, make the change and run the checks before opening a pull request.
+
+## Development setup
+
+Use Node.js 20, npm and Python 3.11. Start in the OpenExtract repository root. The checkout commands below assume a fresh sibling clone. If you already have work in `ios-backup-core`, keep that checkout intact and set up a separate pair of clones to match CI.
+
+**macOS and Linux**
 
 ```bash
-npm install
-python -m venv .venv && source .venv/bin/activate   # macOS/Linux
-# Windows: python -m venv .venv && .venv\Scripts\activate
-cd python && pip install -r requirements.txt && cd ..
+git -C ../ios-backup-core checkout --detach "$(cat ios-backup-core.ref)"
+npm ci
+python3.11 -m venv .venv
+source .venv/bin/activate
+cd python
+python -m pip install -r requirements.txt -r requirements-dev.txt
+cd ..
 npm run dev
 ```
+
+**Windows PowerShell**
+
+```powershell
+git -C ../ios-backup-core checkout --detach (Get-Content ios-backup-core.ref)
+npm ci
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+Set-Location python
+python -m pip install -r requirements.txt -r requirements-dev.txt
+Set-Location ..
+npm run dev
+```
+
+Run pip from `python/` because the local dependency in `requirements.txt` resolves relative to that directory. If you see `ModuleNotFoundError: No module named 'ios_backup_core'`, confirm that the two repositories are siblings and repeat the pip step with the environment active.
 
 ## Before You Open a Pull Request
 
@@ -36,7 +55,6 @@ These are the checks CI runs on every pull request. Running them first saves a r
 ```bash
 npx tsc --noEmit                          # renderer types
 npx tsc --noEmit -p tsconfig.electron.json  # Electron main-process types
-pip install -r python/requirements-dev.txt  # ruff and pytest, once
 ruff check python/ corpus/                # Python lint
 pytest python/tests/ -v                   # Python tests
 npm test                                  # JavaScript tests
