@@ -353,6 +353,10 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
           />
         }
         onLogo={goHome}
+        onGuide={() => {
+          goHome();
+          requestAnimationFrame(() => window.dispatchEvent(new Event('openextract:focus-guide')));
+        }}
         onHelp={() => openFeedback({ area: area as FeedbackArea })}
         onSettings={() => setSettingsOpen(true)}
       />

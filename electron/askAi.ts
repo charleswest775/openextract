@@ -1,3 +1,4 @@
+import { localAnswer } from './backupGuide';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -220,6 +221,16 @@ export function registerAskAi(o: AskAiOptions): AskAiHooks {
     };
   }
 
+  let answering = false;
+  ipcMain.handle('ask-ai:guide', async (_event, request: unknown) => {
+    if (!on || !openedDir || answering || o.platform !== 'darwin' || o.store.get('askAiHidden',false)) return null;
+    const source = openedDir;
+    answering = true;
+    try {
+      const reply = await localAnswer(request);
+      return source === openedDir ? reply : null;
+    } catch { return null; } finally { answering = false; }
+  });
   ipcMain.handle('ask-ai:state', (): AskAiState => (on ? state() : { enabled: false }));
 
   // The add-on's own count: free questions left, or whose key it has. Run with a time limit.

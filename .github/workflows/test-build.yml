@@ -75,6 +75,11 @@ jobs:
           echo "OPENEXTRACT_AI_BUNDLED_MCPB=$MCPB" >> "$GITHUB_ENV"
       - name: Verify the bundled AI program and clean trial
         run: python scripts/ai-addon-preflight.py
+      - name: Build the on-device guide for Apple silicon
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p build/native
+          swiftc -parse-as-library -target arm64-apple-macos13.0 -O native/BackupGuide.swift -o build/native/backup-guide
       - name: Build Electron app
         run: npm run build
       - name: Import signing certificate

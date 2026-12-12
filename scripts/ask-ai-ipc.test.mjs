@@ -21,7 +21,7 @@ const { registerAskAi, ASK_AI_OFF } = loadElectronModule('askAi').module;
 const A = loadElectronModule('aiAddon').module;
 const OFF = { ok: false, error: ASK_AI_OFF };
 const { FULL_DISK_ACCESS_URL } = loadElectronModule('askAi').module;
-const CHANNELS = ['ask-ai:state', 'ask-ai:status', 'ask-ai:install', 'ask-ai:connect-claude', 'ask-ai:connect-chatgpt', 'ask-ai:set-hidden', 'ask-ai:note-seen',
+const CHANNELS = ['ask-ai:guide', 'ask-ai:state', 'ask-ai:status', 'ask-ai:install', 'ask-ai:connect-claude', 'ask-ai:connect-chatgpt', 'ask-ai:set-hidden', 'ask-ai:note-seen',
   'ask-ai:open-full-disk-access'];
 const sha = buf => crypto.createHash('sha256').update(buf).digest('hex');
 const mkdir = dir => {
@@ -146,6 +146,7 @@ describe('Ask AI off (a build without OPENEXTRACT_AI_INDEX_URL)', () => {
     // The bridge is the same in every build: the channels exist.
     assert.deepEqual([...a.handlers.keys()].sort(), [...CHANNELS].sort());
 
+    assert.equal(await a.invoke('ask-ai:guide', {question:'Test', evidence:['sample']}), null);
     assert.deepEqual(await a.invoke('ask-ai:state'), { enabled: false });
     assert.deepEqual(await a.invoke('ask-ai:status'), OFF);
     assert.deepEqual(await a.invoke('ask-ai:install'), OFF);

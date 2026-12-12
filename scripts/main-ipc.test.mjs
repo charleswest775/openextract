@@ -38,7 +38,7 @@ const EXPECTED_CHANNELS = [
   // Whether a chosen backup folder is in OneDrive or the like (electron/syncedFolder.ts)
   'folder:syncedService',
   // Ask AI (electron/askAi.ts): registered in every build, answering "off" in most
-  'ask-ai:state', 'ask-ai:status', 'ask-ai:install', 'ask-ai:connect-claude', 'ask-ai:connect-chatgpt',
+  'ask-ai:guide', 'ask-ai:state', 'ask-ai:status', 'ask-ai:install', 'ask-ai:connect-claude', 'ask-ai:connect-chatgpt',
   'ask-ai:set-hidden', 'ask-ai:note-seen', 'ask-ai:open-full-disk-access',
 ];
 

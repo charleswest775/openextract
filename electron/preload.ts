@@ -148,6 +148,7 @@ contextBridge.exposeInMainWorld('openextract', {
   // Ask AI (electron/askAi.ts). Only builds made with OPENEXTRACT_AI_INDEX_URL have it; in every
   // other build state() is { enabled: false } and the rest answer that it's off, doing nothing.
   askAi: {
+    guide: (request: {question:string; evidence:string[]}) => ipcRenderer.invoke('ask-ai:guide',request),
     state: () => ipcRenderer.invoke('ask-ai:state'),
     status: () => ipcRenderer.invoke('ask-ai:status'),
     install: () => ipcRenderer.invoke('ask-ai:install'),

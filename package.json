@@ -80,6 +80,7 @@
     "afterPack": "build/sign-windows.js",
     "afterSign": "build/notarize.js",
     "mac": {
+      "extraResources": [{"from":"build/native","to":".","filter":["backup-guide"]}],
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",

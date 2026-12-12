@@ -128,6 +128,7 @@ declare global {
        * other build state() is { enabled: false } and the rest answer that it's off.
        */
       askAi: {
+        guide: (request: {question:string; evidence:string[]}) => Promise<string|null>;
         state: () => Promise<import('./lib/askAi').AskAiState>;
         /** The add-on's `--status`: free questions left, or whose key it has. */
         status: () => Promise<{ ok: true; status: import('./lib/askAi').AddonStatus } | { ok: false; error: string }>;

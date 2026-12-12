@@ -6,13 +6,14 @@ interface Props {
   left?: ReactNode;
   center?: ReactNode;
   /** Makes the logo a way home. */
+  onGuide?: () => void;
   onLogo?: () => void;
   onHelp: () => void;
   onSettings: () => void;
 }
 
 /** The top row inside a backup; on macOS it is also the window's title bar. */
-export default function TitleBar({ left, center, onLogo, onHelp, onSettings }: Props) {
+export default function TitleBar({ left, center, onGuide, onLogo, onHelp, onSettings }: Props) {
   const logo = (
     <>
       <span
@@ -35,7 +36,7 @@ export default function TitleBar({ left, center, onLogo, onHelp, onSettings }: P
       )}
       {left}
       <div className="flex-1 min-w-0 flex justify-center">{center}</div>
-      <AskAiButton />
+      <AskAiButton onGuide={onGuide} />
       <button
         onClick={onHelp}
         title="Help and feedback"

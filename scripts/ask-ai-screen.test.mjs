@@ -16,6 +16,7 @@ import { fakeBridge, loadTs, root } from './test-helpers/load-ts.mjs';
 function hooksRuntime() {
   let current = null;
   const R = {
+    useRef(value) { return R.useState({current:value})[0]; },
     useState(init) {
       const c = current, k = c.i++;
       if (!(k in c.slots)) c.slots[k] = { value: typeof init === 'function' ? init() : init };
@@ -550,8 +551,8 @@ describe('wiring', () => {
 
   test('the entry is in an open backup\'s title bar and its note on the backup\'s page, never on the list of backups; the switch in Settings', () => {
     // You ask about a backup once it's open: nothing about Ask AI on the list of backups.
-    assert.match(read('src/components/explore/TitleBar.tsx'), /<AskAiButton \/>/);
-    assert.match(read('src/components/explore/BackupHome.tsx'), /<AskAiNote \/>/);
+    assert.match(read('src/components/explore/TitleBar.tsx'), /<AskAiButton onGuide=\{onGuide\} \/>/);
+    assert.match(read('src/components/explore/BackupHome.tsx'), /<BackupGuide key=\{ctx.udid\} ctx=\{ctx\} \/>/);
     for (const file of ['src/components/shared/AppHeader.tsx', 'src/components/home/WorkspaceView.tsx',
       'src/components/home/ReturnedView.tsx', 'src/components/home/FirstVisitView.tsx']) {
       assert.doesNotMatch(read(file), /AskAi/, file);
@@ -581,4 +582,18 @@ describe('wiring', () => {
       assert.doesNotMatch(src, /\bfetch\(|XMLHttpRequest|require\(|from 'fs'|from 'node:/, file);
     }
   });
+});
+
+test('the inline guide works before connecting another AI app and routes to the actual export screen', async t => {
+  const actions=[];
+  const ctx={data:[{id:'messages',label:'Messages'}],index:{entries:[],errors:{}},openTab:tab=>actions.push(tab)};
+  const r=await render(t,'src/components/ai/BackupGuide.tsx',{...ON,apps:[]},{props:{ctx}});
+  assert.match(r.html(),/Ask about this backup/);
+  assert.doesNotMatch(r.html(),/Manage connections/);
+  await button(r.out(),'What should I do next?').props.onClick();
+  assert.match(r.html(),/Save to computer/);
+  button(r.out(),'Save to computer').props.onClick();
+  assert.deepEqual(actions,['export']);
+  button(r.out(),'Clear chat').props.onClick();
+  assert.doesNotMatch(r.html(),/Local guide/);
 });

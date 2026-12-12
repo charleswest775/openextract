@@ -8,8 +8,13 @@ import { AskAiIcon } from '../shared/Icons';
  * builds that have Ask AI, with an AI app found on this computer, and until "Don't show this
  * again".
  */
-export default function AskAiButton() {
+export default function AskAiButton({onGuide}:{onGuide?:()=>void} = {}) {
   const state = useAskAi();
+  if(onGuide && state?.enabled && state.available && !state.hidden) return (
+    <button onClick={onGuide} title="Ask about this backup" aria-label="Ask about this backup" className="flex items-center gap-2 px-2.5 py-1.5 rounded-full text-sm text-text-secondary hover:bg-surface">
+      <AskAiIcon size={20} /><span className="hidden lg:inline">Ask</span>
+    </button>
+  );
   if (!askAiShown(state)) return null;
   return (
     <button

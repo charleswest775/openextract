@@ -28,7 +28,7 @@ export const BRIDGE = [
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
   // Ask AI (electron/askAi.ts): on only in a package that carries the add-on
-  'askAi.state', 'askAi.status', 'askAi.install', 'askAi.connectClaude', 'askAi.connectChatGpt',
+  'askAi.guide', 'askAi.state', 'askAi.status', 'askAi.install', 'askAi.connectClaude', 'askAi.connectChatGpt',
   'askAi.setHidden', 'askAi.noteSeen', 'askAi.onProgress', 'askAi.openFullDiskAccess',
 ];
 
@@ -158,6 +158,7 @@ export default {
       // Ask AI: on only in a package that carries the add-on (resources/ai-addon: Mac and Windows
       // releases and test builds). A development build has it off (the harness leaves out the
       // variables that would turn it on), and so does any package without the add-on.
+      check('guide refuses malformed requests', (await app.api('askAi.guide', null)).value === null);
       const aiState = await app.api('askAi.state');
       if (carriesAddon(target)) {
         // The calls that install the add-on (install, connectClaude, connectChatGpt with the
