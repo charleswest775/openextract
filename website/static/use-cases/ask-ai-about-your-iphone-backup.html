@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up Ask AI in a test build | OpenExtract</title>
+  <meta name="description" content="Connect a test build of OpenExtract to Claude, ChatGPT or Claude Code and verify an answer against your backup.">
+  <meta name="robots" content="noindex">
+  <link rel="canonical" href="https://www.openextract.app/use-cases/ask-ai-about-your-iphone-backup">
+  <link rel="icon" href="/img/logo.svg">
+  <link rel="stylesheet" href="/css/products.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="/"><img src="/img/home/icon-64.png" width="28" height="28" alt="">OpenExtract</a>
+    <nav aria-label="Main">
+      <a href="/features">Features</a>
+      <a href="/#inside">Demo</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/guides">Guides</a>
+    </nav>
+    <a class="button" href="/#download">Free desktop app</a>
+  </header>
+  <main id="main">
+    <section class="lead">
+      <p class="eyebrow">OpenExtract AI · Test builds only</p>
+      <h1>Set up <em>Ask AI.</em></h1>
+      <p class="intro">You need a test build that includes OpenExtract AI on an Apple silicon Mac or a Windows x64 PC. The standard download and Linux builds do not include it.</p>
+      <p><strong>Before connecting</strong> · A cloud AI provider receives the records its app reads, which may include private messages, photos and other people’s information. The add-on can find other backups on this computer. Review your provider’s settings and start with a sample backup. For local-only search, use <a href="/features">OpenExtract’s built-in search</a>.</p>
+    </section>
+    <section class="band">
+      <h2>1. Open a backup</h2>
+      <p>Open a backup in the test build. Choose <strong>Ask AI</strong> beside Help. If it’s missing, check Settings, make sure a compatible AI app is installed and restart OpenExtract. The button appears inside a backup.</p>
+      <p>Read the access and pricing details before installing. The trial includes three questions per computer, shared across connected apps.</p>
+    </section>
+    <section class="band">
+      <h2>2. Choose your AI app</h2>
+      <div class="columns">
+        <article><h3>Claude Desktop</h3><p>Choose <strong>Install</strong>. On Mac, confirm in Claude. On Windows, use Claude’s Extensions settings to install the file OpenExtract selects. Claude on Windows cannot open encrypted backups in this build.</p></article>
+        <article><h3>ChatGPT</h3><p>Choose <strong>Connect</strong>. Review the settings file change and choose <strong>Add it</strong> if you agree. Quit ChatGPT completely, reopen it and start a new chat.</p></article>
+        <article><h3>Claude Code</h3><p>Choose <strong>Install</strong>. Review the command OpenExtract supplies, run it in your terminal and start a new Claude Code session.</p></article>
+      </div>
+      <p id="encrypted"><strong>Encrypted backup?</strong> Never paste a backup password into a chat. On Mac, use the local password window. If your app cannot open an encrypted backup, use the free desktop app to search it locally.</p>
+    </section>
+    <section class="band">
+      <h2>3. Check your first answer</h2>
+      <p>Open a new chat and try a specific question about a conversation you recognize.</p>
+      <figure class="conversation"><figcaption>Example question</figcaption><p class="question">What did Sam and I agree to bring to the lake? Show the messages and dates you used.</p></figure>
+      <p>Compare the dates and wording with the conversation in OpenExtract. If the answer looks wrong, check which backup the AI used and when it was made. <a href="/ai">See the sample answer</a>.</p>
+    </section>
+  </main>
+  <footer>
+    <a class="brand" href="/">OpenExtract</a>
+    <nav aria-label="Products">
+      <a href="/case-studio">Case Studio</a>
+      <a href="/memories">Memories</a>
+      <a href="/ai">OpenExtract AI</a>
+      <a href="/support">Support the project</a>
+    </nav>
+  </footer>
+</body>
+</html>

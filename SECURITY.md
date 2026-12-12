@@ -11,10 +11,11 @@ We aim to acknowledge reports within **72 hours** and to provide an initial asse
 
 ## Scope
 
-OpenExtract is a desktop application that reads iPhone backup files created by Apple's own tools (iTunes, Finder, Apple Devices). The attack surface we care about:
+OpenExtract can make a backup from a connected iPhone and read local backups created by OpenExtract, Finder, iTunes or Apple Devices. Include the affected app version and platform in your report. Use synthetic data and keep personal backups, passwords and private records out of reports.
 
 ### In scope
 
+- Unintended disclosure, deletion or modification of data through OpenExtract's backup creation, reading, export or feedback workflows.
 - **Code execution** from a malicious iPhone backup file that bypasses the application's sandbox or sidecar isolation.
 - **Path-traversal or write-anywhere** issues via crafted filenames or attachment paths.
 - **Parser bugs** that cause OOB reads, crashes, or memory corruption on malformed inputs.
@@ -25,7 +26,7 @@ OpenExtract is a desktop application that reads iPhone backup files created by A
 ### Out of scope
 
 - Vulnerabilities in Apple's backup format itself. If Apple's backup format leaks data in some way, that's an Apple issue — we report the data as the format contains it.
-- Vulnerabilities in the iOS operating system or iTunes/Finder's backup creation. We are a reader, not the backup producer.
+- Vulnerabilities confined to iOS or Apple's own backup tools.
 - Social-engineering or phishing attacks against the project's infrastructure that don't require a code change on our side.
 - Reports generated from automated scanners without a real-world exploit scenario.
 - Denial-of-service via deliberately malformed backup files (the tool can choose not to parse them).
@@ -37,18 +38,13 @@ OpenExtract is a tool that runs on a user's own machine and reads backup data th
 - **The user trusts the machine** they install OpenExtract on.
 - **The backup is on the user's own storage** — we don't need to defend against a backup being served from an untrusted network source.
 - **The user's OS enforces code-signing** — on macOS we rely on Gatekeeper + notarization; on Windows on SmartScreen + Authenticode.
-- **No network trust is required** — OpenExtract does not phone home, does not auto-update silently, does not load remote code.
+- **Local backup access works offline.** See the [privacy policy](https://www.openextract.app/privacy) for optional online functions and feedback status checks.
 
 Where this matters: a crafted backup file on a user's disk that causes OpenExtract to execute arbitrary code **is in scope** — even though the user put the file there — because "I was given a backup to review" is a real scenario (investigators, legal use).
 
 ## Supported versions
 
-We support the latest minor release. If you're on an older release and hit a security issue, upgrade first; if the issue reproduces on the latest release, report it.
-
-| Version | Supported |
-| --- | --- |
-| 0.3.x (latest) | ✓ |
-| Older versions | — |
+We support the latest minor release. Check [GitHub Releases](https://github.com/charleswest775/openextract/releases/latest) for the current version. If you encounter a problem on an earlier release, include that version in your private report and indicate whether you could safely confirm it on the latest release.
 
 ## Disclosure policy
 

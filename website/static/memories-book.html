@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YK87lWqX7mxvCLeFDS74GwEJJknGSeJBrNug+jXyC8U='; style-src 'sha256-2HMAA/OAMonGwbkPUpr9Q+I2N1bo8C6i+3aWFegyowg='; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memories · OpenExtract</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<style>
+*{box-sizing:border-box}
+body{background:#f2ede4;color:#352a22;font:16px/1.5 system-ui,sans-serif;margin:auto;max-width:1200px;padding:2rem 4%}
+header,.actions,.dates{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+header{border-bottom:1px solid #cfbfa9;margin-bottom:2rem;padding-bottom:1rem}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font:normal 2rem/1.08 Georgia,serif;letter-spacing:-.03em}
+h1 i,h3,.kicker{color:#98421e}
+main{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,1.9fr);gap:4vw}
+label,summary{font-weight:650;font-size:.9rem;display:block;margin:1rem 0 .3rem}
+summary{cursor:pointer;display:list-item}
+input,select,textarea,button{display:block;width:100%;min-width:0;border:1px solid #cebaa7;background:#fffdf8;color:inherit;padding:.68rem;border-radius:8px;font:inherit}
+textarea{resize:vertical}
+.dates>div{flex:1;min-width:130px}
+button{cursor:pointer;width:auto;font-weight:600;font-size:.92rem}
+button:hover{background:#ead5c5}
+button:disabled{opacity:.52;cursor:default}
+.primary{background:#974221;border-color:#974221;color:white}
+.primary:hover{background:#763118}
+:focus-visible{outline:3px solid #175955;outline-offset:3px}
+aside a{color:#98421e}
+aside p,small{font-size:.87rem;color:#64564b;margin-top:.8rem}
+#status{font-weight:600}
+#source{background:#e6dccd;display:inline-block;padding:.28rem .6rem;border-radius:6px}
+#book{overflow-wrap:anywhere;font:1.22rem/1.5 Georgia,serif;min-width:0}
+section{background:#fffdf8;border-left:6px double #d8b595;padding:clamp(1.4rem,5vw,4rem);box-shadow:0 8px 24px #47301913;margin-bottom:1.2rem}
+.cover{text-align:center;padding-block:clamp(3rem,7vw,6rem)}
+.cover h2{font-size:clamp(2.3rem,5vw,4.1rem);margin:2rem auto 1rem;text-wrap:balance}
+.dedication{font-style:italic;white-space:pre-wrap}
+.kicker,.meta,.day{font:600 .8rem/1.5 system-ui,sans-serif;letter-spacing:.06em}
+.kicker{text-transform:uppercase;letter-spacing:.15em}
+.ornament{font-size:2.2rem;color:#a04a24;line-height:1.2;margin:1.8rem 0}
+h3{font-size:2.4rem;margin-top:.55rem}
+.day{border-bottom:1px solid #dfcab8;padding:.6rem 0;margin:1.6rem 0 .7rem}
+article{margin:1rem 0}
+article p{white-space:pre-wrap;unicode-bidi:plaintext}
+.meta{color:#6b5341;letter-spacing:.025em}
+.mine{border-left:2px solid #a65a36;padding-left:1rem;margin-left:8%}
+.mine .meta{color:#994320}
+@media(max-width:820px){main{display:block}aside{margin-bottom:2rem}}
+[hidden]{display:none!important}
+.tick{display:flex;align-items:center;gap:.6rem}
+.tick input{width:1rem;height:1rem;accent-color:#974221}
+article{position:relative;border-bottom:1px solid #e9dece;padding:.5rem 0 1.2rem}
+article .meta:first-child{padding-right:5rem}
+article button{position:absolute;top:0;right:0;padding:.3rem .6rem;font-size:.8rem}
+.omitted p,.omitted .meta{opacity:.55;text-decoration:line-through}
+#status{color:#974221}
+#restore{margin-top:1rem}
+#book:empty:after{display:block;text-align:center;padding:4rem 1rem;content:"Choose a conversation and dates to preview the book."}
+input,textarea,select{font-size:1rem}
+@page{margin:20mm 18mm}
+@media print{
+  header,aside,article button,.omitted,#book:empty:after{display:none!important}
+  article .meta:first-child{padding-right:0}
+  body,main,section{display:block;padding:0;margin:0;background:white;border:none;box-shadow:none}
+  #book{font-size:12pt}
+  section+section{break-before:page}
+  .cover{padding:20% 0 0}
+  article{break-inside:avoid}
+  h3,.meta,.day,.kicker{break-after:avoid}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenExtract <i>Memories</i></h1>
+  <div class="actions"><button id="sample">Clear and use sample</button><button id="print" class="primary" disabled>Print or save PDF</button></div>
+</header>
+<main>
+<aside>
+  <h2>Make a book</h2>
+  <p>Choose a <b>Messages CSV</b> saved by OpenExtract. Everything stays in this tab. No uploads or autosave. Close the tab to finish.</p>
+  <details><summary>Where do I find the file?</summary><p>In OpenExtract, open Messages, choose one conversation and save it as a Spreadsheet (CSV). If you have a data bundle, you can also choose messages.jsonl. Limit 32 MiB and 100,000 records. Pick one conversation and up to 3,000 messages at a time.</p></details>
+  <label for="file">Messages file</label>
+  <input id="file" type="file" accept=".csv,.jsonl" autocomplete="off">
+  <p id="source">Fictional sample</p>
+  <label for="thread">Conversation</label>
+  <select id="thread" autocomplete="off"></select>
+  <div class="dates">
+    <div><label for="from">From · UTC</label><input type="date" id="from" autocomplete="off"></div>
+    <div><label for="to">Through · UTC</label><input type="date" id="to" autocomplete="off"></div>
+  </div>
+  <label for="title">Book title</label>
+  <input id="title" maxlength="120" autocomplete="off" spellcheck="false">
+  <label for="dedication">Dedication</label>
+  <textarea id="dedication" rows="2" maxlength="500" autocomplete="off" spellcheck="false"></textarea>
+  <label class="tick"><input type="checkbox" id="aliases" autocomplete="off"> Hide sender names</label>
+  <p>This replaces sender labels with numbers. Review the message text for personal details.</p>
+  <p id="status" role="status"></p>
+  <button type="button" id="restore" hidden>Restore omitted messages</button>
+  <p>Times and date filters use UTC. Use Omit beside a message to leave it out of the book. The book keeps attachment labels or counts without opening any media. Undated records appear at the end only when both dates are blank.</p>
+  <p>Review names and phone numbers before sharing. To keep your copy local, choose Save as PDF and a private folder. Turn off browser headers and footers in the print dialog.</p>
+</aside>
+<div id="book" aria-label="Book preview"></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const number = id => Number.isSafeInteger(id) && id >= 0;
+const nullable = value => value === null || typeof value === 'string';
+
+function validDate(value) {
+  if (value === null) return true;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(value)) return false;
+  const instant = new Date(value);
+  return Number.isFinite(+instant) && instant.toISOString().slice(0,19) === value.slice(0,19);
+}
+
+// OpenExtract writes quoted UTF-8 CSV. Keep embedded line breaks and literal quotes.
+function* csvRows(text) {
+  let fields = [], field = '', quoted = false, closed = false;
+  for (let i = 0; i <= text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (!ch) throw Error('Unclosed CSV field.');
+      if (ch !== '"') field += ch;
+      else if (text[i+1] === '"') { field += '"'; i++; }
+      else { quoted = false; closed = true; }
+    } else if (!ch || ch === ',' || ch === '\n' || ch === '\r') {
+      fields.push(field);
+      if (fields.length > 7) throw Error('Unexpected CSV columns.');
+      field = '';
+      closed = false;
+      if (ch === ',') continue;
+      if (ch === '\r' && text[i+1] === '\n') i++;
+      if (fields.length > 1 || fields[0]) yield fields;
+      fields = [];
+    } else if (closed) throw Error('Text after a closing CSV quote.');
+    else if (ch === '"' && !field) quoted = true;
+    else if (ch === '"') throw Error('Unexpected CSV quote.');
+    else field += ch;
+  }
+}
+const csvFormats = [
+  ['Date','Sender','Text','Is From Me','Has Attachments'],
+  ['Date','Conversation','Direction','Sender','Text','Is From Me','Has Attachments'],
+];
+function utcDate(value) {
+  if (!value) return null;
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  if (!m || new Date(m[1]+'Z').toISOString().slice(0,19) !== m[1]) throw Error();
+  return new Date(m[1]+m[3]).toISOString().slice(0,19)+(m[2]||'')+'Z';
+}
+
+function parseCsv(raw) {
+  const iterator = csvRows(raw.replace(/^\uFEFF/,''));
+  const header = iterator.next().value;
+  const format = csvFormats.findIndex(h => JSON.stringify(header) === JSON.stringify(h));
+  if (format < 0) throw Error('Choose a Messages spreadsheet exported by OpenExtract.');
+  const flag = value => {
+    if (/^(1|true)$/i.test(value)) return true;
+    if (/^(0|false)$/i.test(value)) return false;
+    throw Error();
+  };
+  let row = 1;
+  const ids = new Map(), threads = new Map();
+  for (const fields of iterator) {
+    if (++row > 100001) throw Error('Select at most 100,000 records.');
+    try {
+      if (fields.length !== header.length) throw Error();
+      const [sender_name,text,mine,attached] = fields.slice(-4);
+      const is_from_me = flag(mine);
+      flag(attached); // CSV already includes attachment labels in the message body.
+      if (format && fields[2] !== (is_from_me ? 'Sent' : 'Received')) throw Error();
+      const conversation = format ? fields[1] : '';
+      if (!ids.has(conversation)) ids.set(conversation, ids.size+1);
+      const chat_id = ids.get(conversation);
+      if (!threads.has(chat_id)) threads.set(chat_id, []);
+      threads.get(chat_id).push({id:row,chat_id,date_utc:utcDate(fields[0]),sender_name,
+        text,is_from_me,attachments:[],conversation,type:'No text'});
+    } catch { throw Error('Check row '+row+' in your Messages CSV.'); }
+  }
+  if (!threads.size) throw Error('No messages in this file.');
+  return threads;
+}
+
+function parse(raw) {
+  const threads = new Map();
+  let count = 0;
+  let line = 0;
+  for (const [text] of raw.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+    line++;
+    if (!text.trim()) continue;
+    if (++count > 100000) throw new Error('This file has over 100,000 records. Export a smaller selection.');
+    let m;
+    try { m = JSON.parse(text); } catch {}
+    if (!m || !number(m.chat_id) || !number(m.id) || !validDate(m.date_utc)
+        || typeof m.is_from_me !== 'boolean' || !Array.isArray(m.attachments)
+        || ![m.sender_name,m.sender_handle,m.text,m.event_text].every(nullable)
+        || typeof m.type !== 'string') {
+      throw new Error('Check line ' + line + '. Choose messages.jsonl from a 0.1 bundle.');
+    }
+    if (!threads.has(m.chat_id)) threads.set(m.chat_id, []);
+    threads.get(m.chat_id).push(m);
+  }
+  if (!threads.size) throw new Error('No messages in this file.');
+  return threads;
+}
+
+function order(m) {
+  return m.date_utc ? m.date_utc.slice(0,19) + m.date_utc.slice(20,-1).padEnd(6,'0') : '~';
+}
+function select(rows,from,to) {
+  if (from && to && from > to) throw new Error('Choose an end date on or after the start date.');
+  const matched = rows.filter(m => {
+    if (!m.date_utc) return !from && !to;
+    const date = m.date_utc.slice(0,10);
+    return (!from || date >= from) && (!to || date <= to);
+  });
+  if (!matched.length) throw new Error('No records in this range. Try different dates.');
+  if (matched.length > 3000) throw new Error(matched.length + ' records. Narrow the dates to 3,000 or fewer per book.');
+  return matched.sort((a,b) => order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : a.id-b.id);
+}
+function sender(m) {
+  return m.is_from_me ? 'You' : m.sender_name || m.sender_handle || 'Unknown sender';
+}
+function node(parent,tag,text='',style='') {
+  const item = document.createElement(tag);
+  item.className = style;
+  item.textContent = text;
+  parent.append(item);
+  return item;
+}
+const format = new Intl.DateTimeFormat('en-US',{dateStyle:'long',timeZone:'UTC'});
+let threads = new Map();
+let generation = 0;
+const excluded = new Set();
+
+function updateSelection(records, rows, cover) {
+  const selected = records.filter(m => !excluded.has(m));
+  const dated = selected.filter(m => m.date_utc);
+  const chapters = new Set(selected.map(m => m.date_utc?.slice(0,4) || 'Undated')).size;
+  let range = '';
+  if (dated.length) {
+    const first = dated[0].date_utc;
+    const last = dated[dated.length-1].date_utc;
+    range = format.format(new Date(first)) + (first.slice(0,10) === last.slice(0,10) ? '' : ' – ' + format.format(new Date(last)));
+  }
+  cover.range.textContent = range;
+  cover.meta.textContent = selected.length + (selected.length === 1 ? ' record' : ' records') + ' · UTC';
+  $('status').textContent = selected.length + ' of ' + rows.length + ' records · ' + chapters + (chapters === 1 ? ' chapter' : ' chapters');
+  $('print').disabled = !selected.length;
+  $('restore').hidden = !excluded.size;
+  for (const section of cover.sections) {
+    const visible = section.rows.some(m => !excluded.has(m));
+    section.heading.className = section.type + (visible ? '' : ' omitted');
+    if (section.type === 'kicker' && !visible) section.title.className = 'omitted';
+    if (section.type === 'kicker' && visible) section.title.className = '';
+  }
+  let index = 0;
+  for (const section of cover.sections) {
+    if (section.type === 'kicker') {
+      const hidden = section.heading.className.includes('omitted');
+      section.container.className = hidden ? 'omitted' : '';
+      section.heading.textContent = hidden ? 'Omitted chapter' : 'Chapter ' + (++index);
+    }
+  }
+}
+
+
+function render() {
+  const book = $('book');
+  $('restore').hidden = !excluded.size;
+  book.replaceChildren();
+  $('print').disabled = true;
+  if (!threads.size) return;
+  const rows = threads.get(Number($('thread').value));
+  let records;
+  try { records = select(rows,$('from').value,$('to').value); }
+  catch (err) { $('status').textContent = err.message; return; }
+  const cover = node(book,'section','','cover');
+  node(cover,'p','A conversation in letters','kicker');
+  node(cover,'h2',$('title').value.trim() || 'Our conversations');
+  node(cover,'p',$('dedication').value,'dedication');
+  node(cover,'p','❦','ornament');
+  const layout = {range:node(cover,'p'),meta:node(cover,'p','','meta'),sections:[]};
+  const labels = new Map();
+  let chapter,year,day,chapterGroup,dayGroup;
+  for (const m of records) {
+    const date = m.date_utc;
+    const nextYear = date ? date.slice(0,4) : 'Undated';
+    if (year !== nextYear) {
+      year = nextYear;
+      chapter = node(book,'section');
+      chapterGroup = {type:'kicker',heading:node(chapter,'p','','kicker'),title:node(chapter,'h3',year),rows:[],container:chapter};
+      layout.sections.push(chapterGroup);
+      dayGroup = null;
+    }
+    if (date && day !== date.slice(0,10)) {
+      day = date.slice(0,10);
+      dayGroup = {type:'day',heading:node(chapter,'p',format.format(new Date(date)),'day'),rows:[]};
+      layout.sections.push(dayGroup);
+    }
+    const entry = node(chapter,'article','',m.is_from_me ? 'mine' : '');
+    chapterGroup.rows.push(m);
+    if (dayGroup) dayGroup.rows.push(m);
+    const key = m.sender_handle || sender(m);
+    if (!m.is_from_me && !labels.has(key)) labels.set(key,labels.size + 1);
+    const name = $('aliases').checked && !m.is_from_me ? 'Sender ' + labels.get(key) : sender(m);
+    node(entry,'div',name + (date ? ' · ' + date.slice(11,19) + ' UTC' : ''),'meta');
+    const content = [m.text,m.event_text].filter(Boolean);
+    for (const text of new Set(content)) node(entry,'p',text);
+    if (m.attachments.length) node(entry,'p','[Attachments: ' + m.attachments.length + ']','meta');
+    else if (!content.length) node(entry,'p','[' + m.type + ']','meta');
+    const toggle = node(entry,'button');
+    function mark() {
+      const hidden = excluded.has(m);
+      entry.className = (m.is_from_me ? 'mine' : '') + (hidden ? ' omitted' : '');
+      toggle.textContent = hidden ? 'Restore' : 'Omit';
+    }
+    toggle.onclick = () => {
+      if (excluded.has(m)) excluded.delete(m);
+      else excluded.add(m);
+      mark();
+      updateSelection(records,rows,layout);
+    };
+    mark();
+  }
+  updateSelection(records,rows,layout);
+}
+
+function load(data,sample) {
+  threads = data;
+  excluded.clear();
+  $('aliases').checked = false;
+  $('thread').replaceChildren();
+  for (const [id,rows] of threads) {
+    const names = new Set();
+    for (const m of rows) if (!m.is_from_me) names.add(sender(m));
+    const label = rows[0].conversation || [...names].slice(0,3).join(', ') || 'Sent only';
+    node($('thread'),'option',label + (names.size>3?'…':'') + ' · #' + id + ' (' + rows.length + ')').value = id;
+  }
+  if (threads.size) $('thread').value = String(threads.keys().next().value);
+  $('source').textContent = sample ? 'Fictional sample' : 'Local messages file';
+  $('from').value = $('to').value = '';
+  $('title').value = sample ? 'Weekend letters' : 'Our conversations';
+  $('dedication').value = sample ? 'For Rae, who always took the long way home.' : '';
+  render();
+}
+function example() {
+  generation++;
+  $('file').value = '';
+  const rows = [
+    [1,'2017-06-11T15:42:00Z',false,'There’s a little road before the bridge. Want to see where it goes?'],
+    [1,'2017-06-11T15:44:00Z',true,'We’ve got all afternoon. I brought the good coffee.'],
+    [1,'2025-07-14T17:00:00Z',false,'Found that old map. We drew a little star by the lake.'],
+    [1,'2025-07-14T17:08:00Z',true,'Saturday? I’ll bring the good coffee.'],
+    [2,'2024-08-03T10:00:00Z',false,'The tomatoes have finally turned red!']
+  ].map(([chat_id,date_utc,is_from_me,text],id)=>JSON.stringify({chat_id,date_utc,is_from_me,text,id,
+    sender_name:is_from_me?null:chat_id===1?'Rae':'Lou',sender_handle:null,service:'iMessage',type:'text',event_text:null,attachments:[],is_reaction:false}));
+  load(parse(rows.join('\n')),true);
+}
+$('file').onchange = async () => {
+  if (location.protocol !== 'file:') return;
+  const file = $('file').files[0];
+  if (!file) return;
+  const request = ++generation;
+  load(new Map(),false);
+  $('status').textContent = 'Reading file…';
+  try {
+    if (file.size > 32*1024*1024) throw new Error('Choose a CSV or JSONL file up to 32 MiB.');
+    const raw = await file.text();
+    if (raw.includes('\u0000')) throw new Error('Choose a UTF-8 CSV or JSONL file.');
+    if (request !== generation) return;
+    const csv = /\.csv$/i.test(file.name);
+    load(csv ? parseCsv(raw) : parse(raw),false);
+    if (csv) $('source').textContent = 'Messages CSV · Check the conversation before printing. Merged CSV groups rows by conversation name, including identical names.';
+  } catch(err) {
+    if (request !== generation) return;
+    $('source').textContent = 'No file loaded';
+    $('file').value = '';
+    $('status').textContent = err.message;
+  }
+};
+$('restore').onclick = () => { excluded.clear(); render(); };
+$('aliases').onchange = render;
+$('thread').onchange = () => { excluded.clear(); $('title').value = 'Our conversations'; $('dedication').value = ''; $('from').value = $('to').value = ''; render(); };
+for (const field of ['from','to']) $(field).onchange = render;
+$('title').oninput = () => {
+  const title = document.querySelector('.cover h2');
+  if (title) title.textContent = $('title').value.trim() || 'Our conversations';
+};
+$('dedication').oninput = () => {
+  const note = document.querySelector('.dedication');
+  if (note) note.textContent = $('dedication').value;
+};
+$('print').onclick = () => window.print();
+$('sample').onclick = example;
+example();
+if (location.protocol !== 'file:') {
+  $('file').disabled = true;
+  const link = document.createElement('a');
+  link.textContent = 'Download this page and open it offline to use your own messages.';
+  link.href = '/memories-book';
+  link.download = 'OpenExtract-Memories.html';
+  $('file').after(link);
+}
+</script>
+</body>
+</html>
