@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-12
+
 ### Added
 - Notes: Save and Save all, like the other screens. Save saves the notes the list shows (every note, or those a search finds), and Save all, there while a search hides some, saves every note. Several notes go in one file or one file per note, as you choose. Save note, above the open note, still saves just that one. Before, Notes could only save one note at a time
 - Voicemail now says which backup you're looking at: "From the backup made Dec 8, 2026. Voicemails that came in after that aren't in it." A backup has only what was on the iPhone the day it was made, and nothing on the screen said when that was
