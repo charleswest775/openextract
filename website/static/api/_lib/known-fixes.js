@@ -400,6 +400,20 @@ const KNOWN_FIXES = [
     text: "OpenExtract saves photos exactly as the iPhone stored them, and recent iPhones take photos as HEIC. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. Macs open them. On Windows, install Microsoft's HEIF Image Extensions from the Microsoft Store. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP.",
   },
   {
+    id: 'hidden-photos',
+    title: 'Hidden photos and videos',
+    area: 'data',
+    seen: ['Hidden', 'Save hidden'],
+    // From 0.16.0 Photos lists hidden photos under Hidden in its sidebar, and All Photos and Favorites
+    // leave them out, as the iPhone's Library does (#215; ios-backup-core extractors/photos.py). Save
+    // all on Photos saves them too. Hidden photos are in a backup like any other, so iCloud-only
+    // originals can be the reason too, which the text says, so that fix isn't shown beside this one.
+    // "fotos" as some people write it. Only on a line without WhatsApp.
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bhidden\b[^\n]{0,30}?\b(?:${MEDIA}|fotos?|album)\b|\b(?:${MEDIA}|fotos?)\b[^\n]{0,40}?\b(?:i |that i |which i )?hid(?:den)?\b)`, 'im'),
+    hides: ['pictures-only-in-icloud'],
+    text: "OpenExtract keeps hidden photos and videos where the iPhone does: out of All Photos and Favorites, in their own album. On Photos, click Hidden in the list of albums beside the photos to see them; Save hidden saves them, and Save all saves every photo and video, hidden ones included. If Hidden isn't there, install the latest version. Like any photo, a hidden one is in a backup only if its full-size file was on the iPhone when the backup was made: with iCloud Photos and Optimize iPhone Storage turned on, older ones can be only in iCloud. To get them into a backup, set the iPhone to Download and Keep Originals (Settings > your name > iCloud > Photos), wait for them to download, then back up again.",
+  },
+  {
     id: 'messages-start-later',
     title: 'Messages start later than expected',
     area: 'data',

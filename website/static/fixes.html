@@ -260,6 +260,15 @@
       },
       {
         "@type": "Question",
+        "name": "Hidden photos and videos",
+        "url": "https://www.openextract.app/fixes#hidden-photos",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenExtract keeps hidden photos and videos where the iPhone does: out of All Photos and Favorites, in their own album. On Photos, click Hidden in the list of albums beside the photos to see them; Save hidden saves them, and Save all saves every photo and video, hidden ones included. If Hidden isn't there, install the latest version. Like any photo, a hidden one is in a backup only if its full-size file was on the iPhone when the backup was made: with iCloud Photos and Optimize iPhone Storage turned on, older ones can be only in iCloud. To get them into a backup, set the iPhone to Download and Keep Originals (Settings > your name > iCloud > Photos), wait for them to download, then back up again."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "Messages start later than expected",
         "url": "https://www.openextract.app/fixes#messages-start-later",
         "acceptedAnswer": {
@@ -460,6 +469,11 @@
       <div class="fix" id="heic-photos-wont-open">
         <h3>Saved HEIC photos won't open</h3>
         <p>OpenExtract saves photos exactly as the iPhone stored them, and recent iPhones take photos as HEIC. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. Macs open them. On Windows, install Microsoft's HEIF Image Extensions from the Microsoft Store. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP.</p>
+      </div>
+      <div class="fix" id="hidden-photos">
+        <h3>Hidden photos and videos</h3>
+        <p class="fix__seen">What you see: <code>Hidden</code> or <code>Save hidden</code></p>
+        <p>OpenExtract keeps hidden photos and videos where the iPhone does: out of All Photos and Favorites, in their own album. On Photos, click Hidden in the list of albums beside the photos to see them; Save hidden saves them, and Save all saves every photo and video, hidden ones included. If Hidden isn't there, install the latest version. Like any photo, a hidden one is in a backup only if its full-size file was on the iPhone when the backup was made: with iCloud Photos and Optimize iPhone Storage turned on, older ones can be only in iCloud. To get them into a backup, set the iPhone to Download and Keep Originals (Settings &gt; your name &gt; iCloud &gt; Photos), wait for them to download, then back up again.</p>
       </div>
       <div class="fix" id="messages-start-later">
         <h3>Messages start later than expected</h3>
