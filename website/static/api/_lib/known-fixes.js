@@ -95,6 +95,35 @@ const KNOWN_FIXES = [
     text: 'OpenExtract 0.10.2 and earlier stop waiting for a save after 5 minutes. That isn\'t long enough for a big photo library, especially from an encrypted backup. Install the latest version from openextract.app, which waits much longer and shows how far a save has got. If you can\'t update yet, the files usually go on saving anyway: open the folder you chose and wait until new files stop appearing, then quit and reopen OpenExtract before you browse again. A save that times out in 0.11.0 or later has a different cause: quit and reopen OpenExtract, save less at a time (one chat, say), and if it happens again tell us with Report this problem.',
   },
   {
+    id: 'windows-folder-window-stops-responding',
+    title: 'The window for choosing a folder freezes on Windows',
+    area: 'app',
+    seen: ["OpenExtract's window stopped working."],
+    // electron/main.ts: a window ended from Task Manager is "killed (code 1)", and the log says
+    // when a file picker was open (from 0.26.0), and later versions for how long. The two in-app
+    // reports of it so far (OE-287, OE-311) were both ended while Windows' folder picker was open,
+    // on a Windows build where many others save through the same picker. The picker is Windows'
+    // own, run by Windows' file windows with their add-ons, and while it's open OpenExtract's
+    // window can't be used, so a picker that hangs looks like OpenExtract frozen.
+    match: /\b(?:window-gone|not-responding): [^\n]*while a file picker was open/,
+    when: /on Windows/,
+    text: "The window for choosing a folder, or where to save, is Windows' own, the one every app uses, and OpenExtract's window can't be used until it closes. So when that window stops responding, all of OpenExtract seems frozen. Give it a minute: a network drive that's switched off or out of reach can hold it up. Then press Esc to close it, or press Alt+Tab to find it if it's hidden behind another window. If it happens again, restart your PC and try Save As in Notepad: if that freezes too, something in Windows is holding these windows up. Often it's an app that adds itself to them, such as OneDrive, Dropbox, Google Drive or iCloud, or a tool for Windows' file windows. Update or pause it, or disconnect network drives you no longer use, then try again.",
+  },
+  {
+    id: 'linux-file-chooser-does-not-open',
+    title: "The window for choosing a folder doesn't open on Linux",
+    area: 'app',
+    seen: ["The window for choosing a folder didn't open.", "The window for choosing where to save didn't open."],
+    // electron/main.ts runPicker: on Linux the desktop's file chooser service (xdg-desktop-portal)
+    // shows the folder and save windows. One that can't show it answers "cancelled" with nothing on
+    // screen, and up to 0.26.0 the button seemed to do nothing (in-app report OE-308); later versions
+    // log "[APP ERROR] picker: …" and say so. GNOME's chooser needs GNOME's own compositor: with
+    // Fedora 45's packages under another one, it fails every time, and GTK's chooser works.
+    match: /\bpicker: The window for choosing [^\n]* didn't open|\b(?:folder|file|directory) (?:picker|chooser|selector|dialog|window|browser)\b[^\n]{0,60}?\b(?:doesn['’]?t|does not|won['’]?t|will not|didn['’]?t|did not|never|not) (?:open|appear|show|come up|pop up)/i,
+    when: /on Linux/,
+    text: "On Linux, your desktop shows the windows for choosing a folder or where to save, through its file chooser service (xdg-desktop-portal). When that service is set up for another desktop, it closes the window before it appears. GNOME's chooser, for one, works only inside GNOME, so on Hyprland, Sway, niri and other desktops nothing opens. To use GTK's chooser instead: install xdg-desktop-portal-gtk with your package manager, then create the file ~/.config/xdg-desktop-portal/portals.conf with these two lines: [preferred] on the first, and org.freedesktop.impl.portal.FileChooser=gtk on the second. Log out and back in, then try again.",
+  },
+  {
     id: 'backup-password',
     title: 'The password for an encrypted backup',
     area: 'open',

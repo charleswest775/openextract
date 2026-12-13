@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Fixes for common problems: the window for choosing a folder freezing on Windows, and not opening on Linux, with what to do about each
+
 ### Fixed
 - Save to computer: a data bundle now says what it leaves out. It doesn't hold WhatsApp or notes, and copies photo and video files only when you tick them, but nothing said so, and a bundle could pass for an "everything" save. The bundle card, its dialog and the note after saving now name what the backup has that isn't in it ("Not in it: WhatsApp, notes, and photo and video files") and say to save those with their own Save buttons
 - Back up my iPhone: on a Mac, a backup to an external drive formatted for Windows (exFAT or FAT) no longer fails at the very end as "an unfinished backup" and asks for a new, empty folder. macOS keeps a hidden "._" file beside each folder on those drives and removes it with the folder, and the last tidy-up then failed on the hidden file it had just lost. Every file had already been copied
+- Linux: when the desktop can't show the window for choosing a folder, or where to save, OpenExtract now says so and offers the fix, instead of seeming to do nothing. On Linux the desktop shows that window for OpenExtract, through its file chooser service, and a service set up for another desktop (GNOME's on Hyprland, Sway or niri, say) closes it before it appears without a word, so Open a backup folder did nothing at all. A problem report now says it happened
+- Telling Charles about a problem: when OpenExtract's window was closed from outside or stopped responding while a folder or save window was open, the report now also says how long that window had been open. Open a backup's folder window counts too; before, only the ones for saving did
 
 ## [0.26.0] - 2026-12-12
 

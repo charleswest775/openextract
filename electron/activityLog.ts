@@ -90,7 +90,7 @@ export const EVENTS = [
 ] as const;
 export type EventName = typeof EVENTS[number];
 
-export const ERROR_PLACES = ['main', 'promise', 'window', 'window-gone', 'child-gone', 'not-responding'] as const;
+export const ERROR_PLACES = ['main', 'promise', 'window', 'window-gone', 'child-gone', 'not-responding', 'picker'] as const;
 export type ErrorPlace = typeof ERROR_PLACES[number];
 
 export interface ActivityEvent {
@@ -364,6 +364,7 @@ const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {
   main: 'OpenExtract ran into a problem',
   'window-gone': "OpenExtract's window stopped working",
   'not-responding': 'OpenExtract stopped responding for a while',
+  picker: "The window for choosing a folder or file didn't open",
 };
 
 /** One entry as a sentence, e.g. "Saved 2 of 3 conversations as a PDF (took 4 seconds)". */
