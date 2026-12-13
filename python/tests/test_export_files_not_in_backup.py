@@ -88,7 +88,7 @@ class TestFilesNotInBackup(unittest.TestCase):
     def test_csv(self):
         with open(self._save("csv")["file"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))[1:]
-        self.assertEqual([row[2] for row in rows], [LABEL, f"{LABEL} {LABEL}", f"Look {LABEL}"])
+        self.assertEqual([row[3] for row in rows], [LABEL, f"{LABEL} {LABEL}", f"Look {LABEL}"])
 
     def test_html_says_so_and_copies_nothing(self):
         result = self._save("html")

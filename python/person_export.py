@@ -62,6 +62,7 @@ from messages import (
     _HtmlAttachmentWriter,
     _PrintAttachmentWriter,
     _nothing_known,
+    _sender_address,
     _set_file_date,
     _visible,
     _without_lone_surrogates,
@@ -76,13 +77,14 @@ from whatsapp import (
     _media_label,
     _quote_text,
     _reactions_text,
+    _sender_phone,
 )
 
 __all__ = ["PersonExporter", "FORMATS", "CSV_HEADER"]
 
 FORMATS = ("html", "pdf_source", "csv", "txt")
 
-CSV_HEADER = ["Date", "Kind", "Conversation", "Direction", "Sender", "Text", "Attachments",
+CSV_HEADER = ["Date", "Kind", "Conversation", "Direction", "Sender", "Sender Phone/Email", "Text", "Attachments",
               "Attachment files", "Duration", "Transcript"]
 
 # What the app is told, in words for people.
@@ -932,30 +934,35 @@ class PersonExporter:
         media = self._media(it, writers)
         labels = [label for label, _ in media]
         paths = [path for _, path in media if path]
-        duration, transcript = "", ""
+        duration, transcript, address = "", "", ""
         if it.kind == "message":
             direction = "Sent" if data.get("is_from_me") else "Received"
             sender, text = data.get("sender") or "", self._messages_text(data)
+            address = _sender_address(data)
         elif it.kind == "whatsapp":
             if _is_system(data):
                 direction, sender = "Notice", ""
             else:
                 direction = "Sent" if data.get("is_from_me") else "Received"
                 sender = data.get("sender") or "Unknown member"
+                address = _sender_phone(data)
             text = self._whatsapp_text(data)
         elif it.kind == "call":
             outgoing = data.get("direction") == "outgoing"
             direction = "Outgoing" if outgoing else "Incoming"
+            # The call history doesn't keep this phone's own number
             sender = "me" if outgoing else _who(data.get("contact_name"), data.get("address"))
+            address = "" if outgoing else (data.get("address") or "")
             text, duration = _call_title(data), _duration_seconds(data.get("duration"))
         elif it.kind == "note":
             direction, sender, text = "", "", _note_text(data)
         else:
             direction = "Received"
             sender = _who(data.get("contact_name"), data.get("phone_number"))
+            address = data.get("phone_number") or ""
             text, duration = _voicemail_title(data), _duration_seconds(data.get("duration"))
             transcript = data.get("transcript") or ""
-        row = [csv_date(it.date, tz), self._source(it), it.conversation, direction, sender, text,
+        row = [csv_date(it.date, tz), self._source(it), it.conversation, direction, sender, address, text,
                "; ".join(labels), "; ".join(paths), duration, transcript]
         return [_csv_cell(cell) for cell in row]
 
