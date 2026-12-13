@@ -730,6 +730,7 @@ test('a known fix can hide a vaguer one whose advice would be wrong', () => {
 const { KNOWN_FIXES } = require(path.join(root, 'website/static/api/_lib/known-fixes.js'));
 const MAC = 'macOS 15.1 (arm64)';
 const WINDOWS = 'Windows 10.0.26300 (x64)';
+const LINUX = 'Linux 7.2.0 (x64)';
 let fixReports = 0;
 // Every report counts against the site's rate limit (60 per instance in 10 minutes), which the
 // rate-limit tests further down rely on having to themselves. So each known-fix report is sent
@@ -738,13 +739,18 @@ const RATE_WINDOW = 10 * 60 * 1000;
 const LONG_AGO = Date.now() - 100_000 * RATE_WINDOW;
 
 /** Known fixes the site answers with, for a report built the way the app builds one. */
-async function knownFixesFor({ kind = 'broken', area = 'open_backup', details = "Something isn't working", os = MAC, errors = [], log = '', reportedError, version = '0.9.1' } = {}) {
+async function knownFixesFor({ kind = 'broken', area = 'open_backup', details = "Something isn't working", os = MAC, errors = [], appErrors = [], log = '', reportedError, version = '0.9.1' } = {}) {
   const logPath = path.join(tmp, `engine-log-${++fixReports}.txt`);
   const rec = new main.FeedbackRecorder(logPath, version);
   // As in the app: the log starts over when the app opens, then the engine writes to it.
   rec.beginSession();
   fs.appendFileSync(logPath, log);
   for (const [method, error] of errors) rec.recordCall(method, {}, { ok: false, error });
+  // Errors in OpenExtract itself, as electron/main.ts logAppError records them (it also writes them to the log).
+  for (const [where, message] of appErrors) {
+    fs.appendFileSync(logPath, `[12:00:00] ${main.appErrorLine(where, message)}\n`);
+    rec.recordAppError(where, message);
+  }
   const diagnostics = lib.formatDiagnostics({ ...rec.diagnostics(reportedError), os });
   const report = goodReport({ kind, area, details, diagnostics, token: fixReports.toString(16).padStart(48, '7') });
   const out = await site.receiveReport(jsonReq(report), env, fakeGitHub().fetch, LONG_AGO + fixReports * RATE_WINDOW);
@@ -857,6 +863,21 @@ const REAL_ERRORS = [
   { fix: 'engine-did-not-start', os: WINDOWS, errors: [['list_backups', 'Python sidecar is not running']] },
   // electron/sidecar.ts start(): the launch failed, written to the engine log.
   { fix: 'engine-did-not-start', log: '[ERROR STARTING] spawn /Applications/OpenExtract.app/Contents/Resources/engine/openextract-engine ENOENT' },
+  // electron/main.ts: the window ended from Task Manager while Windows' folder picker was open
+  // (OE-287, OE-311), as the time before's log says it, and a window that stopped responding then.
+  {
+    fix: 'windows-folder-window-stops-responding',
+    os: WINDOWS,
+    log: '[21:11:03] [APP ERROR] window-gone: killed (code 1), while a file picker was open (for 95 s)\n[EXIT] code 1\n',
+  },
+  { fix: 'windows-folder-window-stops-responding', os: WINDOWS, appErrors: [['not-responding', 'The window stopped responding, while a file picker was open (for 40 s).']] },
+  // 0.26.0 said only that a picker was open.
+  { fix: 'windows-folder-window-stops-responding', os: WINDOWS, log: '[21:11:03] [APP ERROR] window-gone: killed (code 1), while a file picker was open\n' },
+  // electron/main.ts chooserDidNotOpen: a Linux desktop's file chooser answered without showing (OE-308).
+  { fix: 'linux-file-chooser-does-not-open', os: LINUX, appErrors: [['picker', "The window for choosing a folder didn't open: the desktop's file chooser answered without showing it."]] },
+  { fix: 'linux-file-chooser-does-not-open', os: LINUX, area: 'export', appErrors: [['picker', "The window for choosing where to save didn't open: the desktop's file chooser answered without showing it."]] },
+  // 0.26.0 and earlier logged nothing: what someone might write.
+  { fix: 'linux-file-chooser-does-not-open', os: LINUX, details: 'Clicking Open a backup folder does nothing, the folder picker never appears.' },
   // python/backup.py _permission_error() on macOS.
   {
     fix: 'mac-full-disk-access',
@@ -1210,6 +1231,13 @@ test('reports about something else get no known fix', async () => {
   for (const version of ['0.9.1', '0.10.2', '0.11.0', '0.12.0']) {
     assert.deepEqual(await knownFixesFor({ ...twoHours, version }), ['backup-stopped-after-2-hours'], version);
   }
+  // A window that went with no picker open is something else, and each picker fix is for its own system.
+  assert.deepEqual(await knownFixesFor({ os: WINDOWS, log: '[21:11:03] [APP ERROR] window-gone: killed (code 1)\n[EXIT] code 1\n' }), []);
+  const winPicker = REAL_ERRORS.find(c => c.fix === 'windows-folder-window-stops-responding');
+  const linuxPicker = REAL_ERRORS.find(c => c.fix === 'linux-file-chooser-does-not-open');
+  for (const os of [MAC, LINUX]) assert.deepEqual(await knownFixesFor({ ...winPicker, os }), [], os);
+  for (const os of [MAC, WINDOWS]) assert.deepEqual(await knownFixesFor({ ...linuxPicker, os }), [], os);
+  assert.deepEqual(await knownFixesFor({ os: LINUX, details: 'The folder I chose does not open in my file manager' }), []);
   // Up to 0.17.0 one silent iPhone held the search for 5 minutes. Later versions stop waiting
   // sooner and say why, so the 5-minute answer doesn't fit them (OE-37).
   const search = REAL_ERRORS.find(c => c.fix === 'iphone-search-timed-out');

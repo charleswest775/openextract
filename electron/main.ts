@@ -165,8 +165,8 @@ const store = new JsonStore({
 // a crash (feedback.ts), in the report's list of recent errors, and in the activity log as
 // a bare "OpenExtract hit an error". Set once the log is ready (app.whenReady below).
 let appErrorSink: ((where: string, message: string) => void) | null = null;
-// True while a folder or save picker is open (pickOutsideInstallFolder), so a crash then says so.
-let openPicker = false;
+// When the folder or file picker now open was opened (runPicker), so a crash then says so.
+let pickerOpenedAt: number | null = null;
 function logAppError(where: string, message: string) {
   try {
     appErrorSink?.(where, message);
@@ -261,7 +261,7 @@ function createWindow() {
   });
 
   mainWindow.on('page-title-updated', (e: any) => e.preventDefault());
-  mainWindow.on('unresponsive', () => logAppError('not-responding', 'The window stopped responding.'));
+  mainWindow.on('unresponsive', () => logAppError('not-responding', `The window stopped responding${duringPicker()}.`));
 
   mainWindow.webContents.on('did-finish-load', applyTextSize);
 
@@ -341,6 +341,64 @@ function documentsFolder(): string | undefined {
   }
 }
 
+// ── Folder and file pickers ─────────────────────────────────────────────
+// The pickers are the system's own. On Linux the desktop shows them for the app, through its
+// file chooser service (xdg-desktop-portal), or GTK's own where there's no service. A service
+// that can't show one answers "cancelled" without anything appearing, and Electron passes that
+// on, so the button seemed to do nothing and nothing was logged (in-app report OE-308). GNOME's
+// chooser outside GNOME does that: it needs GNOME's own compositor, so it fails under others,
+// such as Hyprland, Sway or niri. A chooser that opens takes the focus from the window within
+// a second or two (tested with GNOME's, KDE's and GTK's), and closing one needs a click or a
+// key in it, so on Linux a cancel from a window that had the focus and never lost it means the
+// chooser never opened.
+
+/** ", while a file picker was open (for 95 s)" while one is, for an error logged then. */
+function duringPicker(): string {
+  if (pickerOpenedAt === null) return '';
+  return `, while a file picker was open (for ${Math.round((Date.now() - pickerOpenedAt) / 1000)} s)`;
+}
+
+/**
+ * Opens a picker with `open`, noting that one is open. On Linux, a cancel from a chooser that
+ * never appeared is logged and explained (see above), and still returned as a cancel.
+ * `what` is what was being chosen: "a folder" or "where to save".
+ */
+async function runPicker(what: string, open: () => Promise<any>): Promise<any> {
+  const win = mainWindow;
+  const watch = process.platform === 'linux' && !!win && !win.isDestroyed() && win.isFocused();
+  let leftWindow = false;
+  const onBlur = () => { leftWindow = true; };
+  if (watch) win.on('blur', onBlur);
+  pickerOpenedAt = Date.now();
+  let result: any;
+  try {
+    result = await open();
+  } finally {
+    pickerOpenedAt = null;
+    if (watch) win.removeListener('blur', onBlur);
+  }
+  if (watch && result.canceled && !leftWindow) await chooserDidNotOpen(what);
+  return result;
+}
+
+// The fix for it on the fixes page: its entry in website/static/api/_lib/known-fixes.js.
+const LINUX_CHOOSER_FIX = 'https://www.openextract.app/fixes#linux-file-chooser-does-not-open';
+
+async function chooserDidNotOpen(what: string) {
+  logAppError('picker', `The window for choosing ${what} didn't open: the desktop's file chooser answered without showing it.`);
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    message: `The window for choosing ${what} didn't open.`,
+    detail: 'On Linux, your desktop shows this window for OpenExtract, and this time it stopped before showing it. '
+      + "That usually means the desktop's file chooser service isn't set up to work there. The fixes page says how to set it up.",
+    buttons: ['Show how to fix it', 'Close'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response === 0) shell.openExternal(LINUX_CHOOSER_FIX).catch(() => {});
+}
+
 /**
  * Runs a folder or file picker until the choice is outside the program folder.
  * A choice inside it gets a short explanation, then the picker again, opened at
@@ -353,13 +411,7 @@ async function pickOutsideInstallFolder(
 ): Promise<string | null> {
   let startIn: string | undefined;
   for (;;) {
-    let chosen: string | null | undefined;
-    openPicker = true;
-    try {
-      chosen = await pick(startIn);
-    } finally {
-      openPicker = false;
-    }
+    const chosen = await pick(startIn);
     if (!chosen) return null;
     if (!insideInstallFolder(chosen)) return chosen;
     const { message, detail } = installFolderWarning();
@@ -481,13 +533,13 @@ app.whenReady().then(async () => {
     activity.record({ t: Date.now(), e: 'app.error', where: where as any });
   };
   // A window's page crashed or was killed. The main window's is "window-gone" (it went
-  // blank); a hidden one printing a PDF, "child-gone". It says when a file picker was open:
-  // in-app report OE-287's window went while choosing a folder, and nothing said more.
+  // blank); a hidden one printing a PDF, "child-gone". It says when a file picker was open,
+  // and for how long: in-app reports OE-287 and OE-311 were "killed (code 1)" (ended from
+  // Task Manager) while Windows' folder picker was open, and nothing said more.
   app.on('render-process-gone', (_e: any, contents: any, details: any) => {
     if (details?.reason === 'clean-exit') return;
     const main = mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents;
-    const during = openPicker ? ', while a file picker was open' : '';
-    logAppError(main ? 'window-gone' : 'child-gone', `${details?.reason} (code ${details?.exitCode})${during}`);
+    logAppError(main ? 'window-gone' : 'child-gone', `${details?.reason} (code ${details?.exitCode})${duringPicker()}`);
   });
   app.on('child-process-gone', (_e: any, details: any) => {
     if (details?.reason === 'clean-exit' || details?.reason === 'killed') return;
@@ -705,10 +757,10 @@ app.whenReady().then(async () => {
   // Open a backup folder only reads, so it isn't checked against the program folder:
   // a backup that's already in there must stay openable, so its data can be saved elsewhere.
   ipcMain.handle('dialog:selectFolder', async () => {
-    const result = await dialog.showOpenDialog(mainWindow, {
+    const result = await runPicker('a folder', () => dialog.showOpenDialog(mainWindow, {
       properties: ['openDirectory'],
       title: 'Select iPhone Backup Folder',
-    });
+    }));
     return result.canceled ? null : result.filePaths[0];
   });
 
@@ -780,11 +832,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('dialog:saveFolder', async () => {
     return pickOutsideInstallFolder(
       async (retryIn) => {
-        const result = await dialog.showOpenDialog(mainWindow, {
+        const result = await runPicker('a folder', () => dialog.showOpenDialog(mainWindow, {
           properties: ['openDirectory', 'createDirectory'],
           title: 'Choose Export Location',
           ...(retryIn ? { defaultPath: retryIn } : {}),
-        });
+        }));
         return result.canceled ? null : result.filePaths[0];
       },
       () => documentsFolder(),
@@ -794,13 +846,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('dialog:saveFile', async (_event: any, options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) => {
     return pickOutsideInstallFolder(
       async (retryIn) => {
-        const result = await dialog.showSaveDialog(mainWindow, {
+        const result = await runPicker('where to save', () => dialog.showSaveDialog(mainWindow, {
           title: options.title || 'Save File',
           defaultPath: retryIn ?? options.defaultPath,
           filters: options.filters,
           // macOS and Windows always ask before replacing a file; Linux only with this
           properties: ['showOverwriteConfirmation'],
-        });
+        }));
         return result.canceled ? null : result.filePath;
       },
       // Keep the name they typed, in Documents.
