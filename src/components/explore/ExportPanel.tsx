@@ -4,7 +4,7 @@ import { photoExportSummary, photoSaveFailures, photoSaveProgress, PhotoExportRe
 import { percentDone } from '../../lib/exportProgress';
 import { voiceMemosAudioSaveable, voiceMemosListed } from '../../lib/voiceMemos';
 import {
-  BUNDLE_FILES, BUNDLE_KINDS, bundleParams, bundleProgress, bundleSummary, computerTimeZone, defaultBundleChoice,
+  BUNDLE_FILES, BUNDLE_KINDS, bundleLeftOut, bundleParams, bundleProgress, bundleSummary, computerTimeZone, defaultBundleChoice,
   type BundleChoice, type BundleResult,
 } from '../../lib/bundle';
 import {
@@ -234,7 +234,8 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
       const result = checkEngineResult(await sidecarCall<BundleResult>('export_bundle', {
         udid, output_dir: outputDir, time_zone: computerTimeZone(), ...bundleParams(choice),
       }));
-      return { title: 'Saved a data bundle', detail: bundleSummary(result), path: result.path };
+      const leftOut = bundleLeftOut(choice, overview);
+      return { title: 'Saved a data bundle', detail: [bundleSummary(result), leftOut].filter(Boolean).join('. '), path: result.path };
     });
     setBundleRunning(false);
   }
@@ -320,7 +321,8 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
             <div className="text-base font-medium text-text-primary">Export a data bundle</div>
             <div className="text-sm text-text-secondary">
               Messages, calls, voicemail, contacts, photo details and people in one folder, in a documented
-              format other tools can read, with a hash of every file to check nothing has changed
+              format other tools can read, with a hash of every file to check nothing has changed. Not WhatsApp or
+              notes: save those above
             </div>
             {bundleProgressNow ? (
               <SaveProgress
@@ -397,6 +399,9 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
               );
             })}
           </fieldset>
+          {bundleLeftOut(bundleChoice, overview) && (
+            <p className="text-sm text-text-primary">{bundleLeftOut(bundleChoice, overview)}</p>
+          )}
           <p className="text-xs text-text-secondary">
             Every date is in UTC. The hashes in SHA256SUMS are an integrity check: they show whether a file has
             changed since you saved it.

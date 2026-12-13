@@ -65,3 +65,37 @@ test('the time zone is an IANA name, or null', () => {
   const zone = computerTimeZone();
   assert.ok(zone === null || /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(zone), zone);
 });
+
+// Autopilot item 57: someone saved data bundles expecting everything, and their WhatsApp
+// chats and photo files weren't in them, with nothing on the screen saying so.
+const { bundleLeftOut } = loadTs('src/lib/bundle.ts');
+const fullBackup = {
+  total_messages: 10, total_calls: 3, total_voicemails: 1, total_contacts: 5,
+  photos_in_backup: 40, hidden_photos_in_backup: 0, total_whatsapp_messages: 900, total_notes: 7,
+};
+
+test('the default bundle says it leaves out WhatsApp, notes and photo files, and where to save them', () => {
+  assert.equal(
+    bundleLeftOut(defaultBundleChoice(fullBackup), fullBackup),
+    'Not in it: WhatsApp, notes, and photo and video files (only their details). Save those with their own Save buttons on this screen.',
+  );
+});
+
+test('it names only what the backup has, and nothing when nothing is left out', () => {
+  const noExtras = { ...fullBackup, total_whatsapp_messages: 0, total_notes: 0 };
+  const withFiles = defaultBundleChoice(noExtras);
+  withFiles.files.add('photos');
+  assert.equal(bundleLeftOut(withFiles, noExtras), null);
+  assert.equal(
+    bundleLeftOut(defaultBundleChoice({ ...noExtras, total_notes: 2 }), { ...noExtras, total_notes: 2, photos_in_backup: 0 }),
+    'Not in it: notes. Save that with its own Save buttons on this screen.',
+  );
+  const noPhotos = defaultBundleChoice(noExtras);
+  noPhotos.kinds.delete('photos');
+  assert.equal(bundleLeftOut(noPhotos, { ...noExtras, total_whatsapp_messages: 4 }),
+    'Not in it: WhatsApp and photo and video files. Save those with their own Save buttons on this screen.');
+});
+
+test('before the counts are known, it names everything a bundle leaves out', () => {
+  assert.match(bundleLeftOut(defaultBundleChoice(null), null), /^Not in it: WhatsApp, notes, and photo and video files/);
+});

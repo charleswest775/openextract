@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Save to computer: a data bundle now says what it leaves out. It doesn't hold WhatsApp or notes, and copies photo and video files only when you tick them, but nothing said so, and a bundle could pass for an "everything" save. The bundle card, its dialog and the note after saving now name what the backup has that isn't in it ("Not in it: WhatsApp, notes, and photo and video files") and say to save those with their own Save buttons
 - Back up my iPhone: on a Mac, a backup to an external drive formatted for Windows (exFAT or FAT) no longer fails at the very end as "an unfinished backup" and asks for a new, empty folder. macOS keeps a hidden "._" file beside each folder on those drives and removes it with the folder, and the last tidy-up then failed on the hidden file it had just lost. Every file had already been copied
 
 ## [0.26.0] - 2026-12-12
