@@ -1157,6 +1157,19 @@ const REAL_ERRORS = [
     details: "I can't open the HEIC files it saved",
   },
   {
+    fix: 'hidden-photos',
+    os: WINDOWS,
+    kind: 'missing',
+    area: 'photos',
+    details: "I can't find the pictures I hid on my phone",
+  },
+  {
+    fix: 'hidden-photos',
+    kind: 'missing',
+    area: 'photos',
+    details: 'My hidden fotos and videos dont show up',
+  },
+  {
     fix: 'other-chat-apps',
     kind: 'idea',
     area: 'messages',
