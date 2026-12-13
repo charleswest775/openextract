@@ -145,9 +145,10 @@ _PLAYABLE_AUDIO = (".mp3", ".m4a", ".aac", ".wav", ".opus", ".ogg", ".oga")
 # Longest quoted text repeated in an export before it is cut short.
 _QUOTE_MAX = 120
 
-_CSV_HEADER = ["Date", "Sender", "Text", "Is From Me", "Has Attachments", "Type", "Replying To", "Reactions"]
-_MERGED_CSV_HEADER = ["Date", "Conversation", "Direction", "Sender", "Text", "Is From Me", "Has Attachments",
-                      "Type", "Replying To", "Reactions"]
+_CSV_HEADER = ["Date", "Sender", "Sender Phone", "Text", "Is From Me", "Has Attachments", "Type", "Replying To",
+               "Reactions"]
+_MERGED_CSV_HEADER = ["Date", "Conversation", "Direction", "Sender", "Sender Phone", "Text", "Is From Me",
+                      "Has Attachments", "Type", "Replying To", "Reactions"]
 
 # A cell starting with one of these is a formula to Excel and LibreOffice. The
 # sender writes the text (and the names), so "=HYPERLINK(...)" would become a
@@ -512,6 +513,14 @@ def _id_part(value) -> str:
     return f"x{uuid.uuid4().hex[:12]}"
 
 
+def _sender_phone(msg) -> str:
+    """The number a WhatsApp message came from: the member's, or the owner's
+    for one I sent. "" for a notice, and for someone WhatsApp only knows by
+    a private ID (a "...@lid" handle, which is no phone number)."""
+    handle = msg.get("sender_handle") or ""
+    return handle if handle.startswith("+") else ""
+
+
 def _csv_cell(value):
     """A CSV cell a spreadsheet won't take for a formula (see _FORMULA_START)."""
     if isinstance(value, str) and value.startswith(_FORMULA_START):
@@ -839,6 +848,7 @@ class _WhatsAppExport(MessageExtractor):
                 row = [
                     self._csv_date(msg.get("date")),
                     msg.get("sender") or "",
+                    _sender_phone(msg),
                     self._body_text(msg),
                     bool(msg.get("is_from_me")),
                     bool(msg.get("has_attachments")),

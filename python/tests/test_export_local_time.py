@@ -112,7 +112,7 @@ class TestSingleConversationExport(_ExportTest):
     def test_csv_date_is_local_iso_with_offset(self):
         result = self.ext._export_csv(_messages(), 1, self.out, "Alice")
         rows = _csv_rows(result["file"])
-        self.assertEqual(rows[0], ["Date", "Sender", "Text", "Is From Me", "Has Attachments"])
+        self.assertEqual(rows[0], ["Date", "Sender", "Sender Phone/Email", "Text", "Is From Me", "Has Attachments"])
         self.assertEqual([row[0] for row in rows[1:]], CSV_PDT)
 
     def test_csv_date_is_the_same_moment_as_the_engines(self):

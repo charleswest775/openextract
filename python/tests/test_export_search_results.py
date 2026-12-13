@@ -2,7 +2,8 @@
 Exports filtered by a search (export_conversation / export_conversations with a
 query). search_messages results have no has_attachments, attachments or
 message_type, which the CSV export read directly (KeyError) and the other
-formats need for attachment labels.
+formats need for attachment labels. A match get_messages hides keeps its
+search result, which has the sender's number too (OE-305).
 """
 
 import csv
@@ -23,6 +24,7 @@ def _full(message_id: int, text: str, attachments: list) -> dict:
         "text": text,
         "message_type": "text",
         "sender": "me",
+        "sender_handle": "+15035550100",
         "is_from_me": True,
         "has_attachments": bool(attachments),
         "attachments": attachments,
@@ -36,6 +38,7 @@ def _found(message_id: int, text: str) -> dict:
         "date": f"2026-01-01T10:0{message_id}:00+00:00",
         "text": text,
         "sender": "me",
+        "sender_handle": "+15035550100",
         "is_from_me": True,
         "chat_id": 7,
     }
@@ -71,10 +74,10 @@ class TestExportSearchResults(unittest.TestCase):
             result = self.ext.export_conversation(object(), 7, {}, "csv", tmp, query="bread")
             rows = self._rows(result["file"])
         self.assertEqual(result["message_count"], 3)
-        self.assertEqual([(r[2], r[4]) for r in rows[1:]], [
-            ("fresh bread [Image: IMG_0001.HEIC]", "True"),
-            ("more bread?", "False"),
-            ("bread at the bakery", "False"),
+        self.assertEqual([(r[2], r[3], r[5]) for r in rows[1:]], [
+            ("'+15035550100", "fresh bread [Image: IMG_0001.HEIC]", "True"),
+            ("'+15035550100", "more bread?", "False"),
+            ("'+15035550100", "bread at the bakery", "False"),
         ])
 
     def test_csv_of_several_conversations_merged(self):
@@ -83,7 +86,8 @@ class TestExportSearchResults(unittest.TestCase):
                                                    mode="merged", query="bread")
             rows = self._rows(result["files"][0])
         self.assertEqual(result["message_count"], 3)
-        self.assertEqual([r[6] for r in rows[1:]], ["True", "False", "False"])
+        self.assertEqual([(r[4], r[7]) for r in rows[1:]], [
+            ("'+15035550100", "True"), ("'+15035550100", "False"), ("'+15035550100", "False")])
 
     def test_txt_labels_the_attachment(self):
         with tempfile.TemporaryDirectory() as tmp:

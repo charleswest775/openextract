@@ -133,8 +133,8 @@ class TestEventLabels(unittest.TestCase):
 
     def test_csv_text_column_labels_each_type(self):
         for result, column in (
-            (self.ext._export_csv(_messages(), 1, self.out, "Mom"), 2),
-            (self.ext._export_merged_csv(_messages("Mom"), self.out), 4),
+            (self.ext._export_csv(_messages(), 1, self.out, "Mom"), 3),
+            (self.ext._export_merged_csv(_messages("Mom"), self.out), 5),
         ):
             path = result["file"] if "file" in result else result["files"][0]
             with open(path, newline="", encoding="utf-8-sig") as f:
