@@ -147,11 +147,20 @@ export class App {
     }, [dir, path.sep]);
   }
 
-  /** The next pickers are cancelled. */
+  /**
+   * The next pickers are cancelled, as if with Cancel in a chooser that opened. A real chooser takes
+   * focus from the window, so the window hears 'blur' first: on Linux, a cancel without it is a
+   * chooser that never appeared, and electron/main.ts runPicker says so in a message box that
+   * nothing here would answer.
+   */
   cancelDialogs() {
-    return this.app.evaluate(({ dialog }) => {
-      dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
-      dialog.showSaveDialog = async () => ({ canceled: true, filePath: undefined });
+    return this.app.evaluate(({ dialog, BrowserWindow }) => {
+      const cancel = (result) => async () => {
+        for (const w of BrowserWindow.getAllWindows()) w.emit('blur');
+        return result;
+      };
+      dialog.showOpenDialog = cancel({ canceled: true, filePaths: [] });
+      dialog.showSaveDialog = cancel({ canceled: true, filePath: undefined });
     });
   }
 
