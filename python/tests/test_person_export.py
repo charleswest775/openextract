@@ -142,7 +142,8 @@ def sms(message_id, date, text="", *, from_me=False, sender="Riley Sample", atta
         service="iMessage", message_type="text"):
     return {"message_id": message_id, "date": date, "text": text, "message_type": message_type, "event_text": None,
             "link_preview": None, "is_from_me": from_me, "sender": "me" if from_me else sender,
-            "sender_handle": "+12025550101", "service": service, "has_attachments": bool(attachments),
+            # ios-backup-core gives the phone's own address for one I sent
+            "sender_handle": "+12025550100" if from_me else "+12025550101", "service": service, "has_attachments": bool(attachments),
             "attachments": attachments or [], "is_reaction": reaction}
 
 
@@ -152,10 +153,10 @@ def sms_att(att_id, name, mime, **extra):
 
 
 def wa(message_id, sort, date, text="", *, from_me=False, sender="Riley Sample", message_type="text",
-       event_text=None, attachments=None, quoted=None, reactions=None):
+       event_text=None, attachments=None, quoted=None, reactions=None, handle=""):
     return {"message_id": message_id, "sort": sort, "date": date, "text": text, "message_type": message_type,
             "event_text": event_text, "is_from_me": from_me, "sender": "me" if from_me else sender,
-            "sender_handle": "", "sender_jid": "", "has_attachments": bool(attachments),
+            "sender_handle": handle, "sender_jid": "", "has_attachments": bool(attachments),
             "attachments": attachments or [], "is_reaction": False, "quoted": quoted, "reactions": reactions or [],
             "call": None, "location": None, "received_date": None, "event_code": None, "starred": False,
             "vcard": None, "link_preview": None}
@@ -275,7 +276,7 @@ class PersonExportCase(unittest.TestCase):
             sms(4, D(9), "last sms", from_me=True),
         ]
         self.wa_chats[1] = [  # the same chat id as the Messages conversation: a different chat
-            wa(101, 1, D(1), "wa hello"),
+            wa(101, 1, D(1), "wa hello", handle="+12025550101"),
             wa(102, 2, D(7), "", attachments=[self.wa_photo_att], message_type="image"),
             wa(103, 3, D(8), "", from_me=True, attachments=[self.wa_voice_att], message_type="audio"),
         ]
@@ -369,30 +370,36 @@ class TestEveryFormat(PersonExportCase):
         self.assertEqual([r[1] for r in body],
                          ["Messages", "WhatsApp", "Call", "Messages", "Voicemail", "Call", "WhatsApp", "WhatsApp",
                           "Call", "Messages"])
-        by_text = {r[5]: r for r in body}
+        by_text = {r[6]: r for r in body}
         photo_row = by_text["look at this"]
-        self.assertEqual(photo_row[6], "Image: IMG_0005.jpg; Video: clip.mov")
+        self.assertEqual(photo_row[7], "Image: IMG_0005.jpg; Video: clip.mov")
         folder = "Riley Sample, Mar 1 2024_attachments"
-        self.assertEqual(photo_row[7], f"{folder}/5-IMG_0005.jpg; {folder}/6-clip.mov")
+        self.assertEqual(photo_row[8], f"{folder}/5-IMG_0005.jpg; {folder}/6-clip.mov")
         for row in body:
-            for rel in filter(None, row[7].split("; ")):
+            for rel in filter(None, row[8].split("; ")):
                 self.assertTrue(os.path.isfile(os.path.join(self.out, *rel.split("/"))), rel)
         outgoing = by_text["Outgoing call"]
-        self.assertEqual((outgoing[3], outgoing[4], outgoing[8]), ("Outgoing", "me", "65"))
+        self.assertEqual((outgoing[3], outgoing[4], outgoing[5], outgoing[9]), ("Outgoing", "me", "", "65"))
         vm = by_text["Voicemail"]
-        self.assertEqual((vm[3], vm[6], vm[9]), ("Received", "Recording", "Call me back"))
-        self.assertEqual(vm[7], f"{folder}/vm52-Riley Sample 2024-03-01.amr")
-        self.assertEqual(vm[4], "Riley Sample (+12025550101)")
+        self.assertEqual((vm[3], vm[7], vm[10]), ("Received", "Recording", "Call me back"))
+        self.assertEqual(vm[8], f"{folder}/vm52-Riley Sample 2024-03-01.amr")
+        self.assertEqual(vm[4:6], ["Riley Sample (+12025550101)", "'+12025550101"])
         self.assertEqual(body[0][0], "2024-03-01T12:00:00+00:00")
-        self.assertEqual(by_text["last sms"][3:5], ["Sent", "me"])
+        # Who sent each, and from which number: a number starts with +, so it gets a ' to stay text
+        self.assertEqual(by_text["first sms"][3:6], ["Received", "Riley Sample", "'+12025550101"])
+        self.assertEqual(by_text["last sms"][3:6], ["Sent", "me", "'+12025550100"])
+        self.assertEqual(by_text["wa hello"][3:6], ["Received", "Riley Sample", "'+12025550101"])
+        self.assertEqual(by_text["Missed call"][3:6], ["Incoming", "Riley Sample (+12025550101)", "'+12025550101"])
+        voice_note = next(r for r in body if r[8].endswith("wa6-voice.opus"))
+        self.assertEqual(voice_note[3:6], ["Sent", "me", ""])  # WhatsApp gave no number for the owner here
 
     def test_csv_cells_never_become_formulas(self):
         self.sms_chats[1].append(sms(9, D(11), '=HYPERLINK("https://example.com","x")', sender="+1 555 0100"))
         with open(self.ok("csv")["file"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
         last = rows[-1]
-        self.assertEqual(last[5], '\'=HYPERLINK("https://example.com","x")')
-        self.assertEqual(last[4], "'+1 555 0100")
+        self.assertEqual(last[6], '\'=HYPERLINK("https://example.com","x")')
+        self.assertEqual(last[4:6], ["'+1 555 0100", "'+12025550101"])
 
     def test_txt(self):
         self.wa_chats[2] = [wa(201, 1, D(10), "group hello", sender="Casey")]
@@ -653,7 +660,7 @@ class TestSharedNotes(PersonExportCase):
         self.assertIn("2 messages · 1 shared note", page)
         rows = list(csv.reader(open(self.ok("csv", note_ids=[41])["file"], encoding="utf-8-sig")))
         self.assertEqual(rows[2][1:3], ["Shared note", ""])
-        self.assertEqual(rows[2][5], "“Trip packing list”\ntent\nstove <and> fuel")
+        self.assertEqual(rows[2][4:7], ["", "", "“Trip packing list”\ntent\nstove <and> fuel"])
         text = self.read(self.ok("txt", note_ids=[41])["file"], encoding="utf-8-sig")
         self.assertIn("(Shared note) “Trip packing list”\n    tent\n    stove <and> fuel\n", text)
 
@@ -677,7 +684,7 @@ class TestSharedNotes(PersonExportCase):
         # A note that is only its title
         self.notes = [note(44, D(4), "Call the vet", "Call the vet")]
         rows = list(csv.reader(open(self.ok("csv", note_ids=[44])["file"], encoding="utf-8-sig")))
-        self.assertEqual(rows[2][5], "“Call the vet”")
+        self.assertEqual(rows[2][6], "“Call the vet”")
 
     def test_counts_name_notes_only_when_there_are_some(self):
         self.assertEqual(self.ok("csv", note_ids=[41, "42"])["counts"]["note"], 2)

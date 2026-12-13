@@ -257,19 +257,34 @@ class TestWhatTheyRead(WhatsAppExportCase):
         self.assertEqual(lines[8], "[Mar 1, 2024, 12:08 PM] Riley Sample: [Poll] Lunch where?")
 
     def test_csv(self):
-        self.source({1: self.chat()})
+        chat = self.chat()
+        chat[1]["sender_handle"] = "+12025550101"
+        chat[2]["sender_handle"] = "+12025550100"  # one I sent: the owner's number
+        chat[3]["sender_handle"] = "7012345678@lid"  # WhatsApp's private ID for someone: no number
+        self.source({1: chat})
         with open(self.export("csv")["file"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[0], ["Date", "Sender", "Text", "Is From Me", "Has Attachments",
+        self.assertEqual(rows[0], ["Date", "Sender", "Sender Phone", "Text", "Is From Me", "Has Attachments",
                                    "Type", "Replying To", "Reactions"])
-        self.assertEqual(rows[1], ["2024-03-01T12:00:00+00:00", "", "You created the group", "False", "False",
+        self.assertEqual(rows[1], ["2024-03-01T12:00:00+00:00", "", "", "You created the group", "False", "False",
                                    "WhatsApp notice", "", ""])
-        self.assertEqual(rows[2][2:], ["Hello from Riley", "False", "False", "Text", "", "❤️ You, 👍 Casey"])
-        self.assertEqual(rows[3][5:7], ["Text", "Riley Sample: Hello from Riley"])
-        self.assertEqual(rows[4][2], "[Missed voice call]")
-        self.assertEqual(rows[4][5], "Call")
-        self.assertEqual(rows[5][2], "[Location: Corner Cafe] 45.52, -122.68")
+        # A number starts with +, so it gets a ' to stay text, as every cell does
+        self.assertEqual(rows[2][1:], ["Riley Sample", "'+12025550101", "Hello from Riley", "False", "False",
+                                       "Text", "", "❤️ You, 👍 Casey"])
+        self.assertEqual(rows[3][1:3], ["me", "'+12025550100"])
+        self.assertEqual(rows[3][6:8], ["Text", "Riley Sample: Hello from Riley"])
+        self.assertEqual(rows[4][1:4], ["Riley Sample", "", "[Missed voice call]"])
+        self.assertEqual(rows[4][6], "Call")
+        self.assertEqual(rows[5][1:4], ["me", "", "[Location: Corner Cafe] 45.52, -122.68"])
         self.assertEqual(len(rows) - 1, 9)
+        # Merged: the number is beside the sender there too
+        result = self.wa.export_conversations(self.backup, [1], {1: "Weekend Plans"}, {}, "csv", self.out,
+                                              mode="merged")
+        with open(result["files"][0], newline="", encoding="utf-8-sig") as f:
+            merged = list(csv.reader(f))
+        self.assertEqual(merged[0][3:6], ["Sender", "Sender Phone", "Text"])
+        self.assertEqual(merged[2][1:6], ["Weekend Plans", "Received", "Riley Sample", "'+12025550101",
+                                          "Hello from Riley"])
 
     def test_csv_cells_never_become_formulas(self):
         """Text the sender wrote, starting with = + - @ or a tab, must stay text in Excel and LibreOffice."""
@@ -288,18 +303,18 @@ class TestWhatTheyRead(WhatsAppExportCase):
         self.source({1: chat})
         with open(self.export("csv")["file"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[1][2], "'" + formula)
-        self.assertEqual((rows[2][1], rows[2][2], rows[2][6]), ("'+1 555 0100", "fine by me", "'-Riley: @SUM(A1)"))
-        self.assertEqual((rows[3][2], rows[3][7]), ("'-5 degrees out", "'+ Casey"))
-        self.assertEqual(rows[4][2], "'\tindented")
-        self.assertEqual(rows[5][2], "'\rcarriage")
-        self.assertEqual(rows[6][2], "a = b, no formula")
+        self.assertEqual(rows[1][3], "'" + formula)
+        self.assertEqual((rows[2][1], rows[2][3], rows[2][7]), ("'+1 555 0100", "fine by me", "'-Riley: @SUM(A1)"))
+        self.assertEqual((rows[3][3], rows[3][8]), ("'-5 degrees out", "'+ Casey"))
+        self.assertEqual(rows[4][3], "'\tindented")
+        self.assertEqual(rows[5][3], "'\rcarriage")
+        self.assertEqual(rows[6][3], "a = b, no formula")
         self.assertEqual(rows[1][0], "2024-03-01T12:01:00+00:00")  # dates and the rest as they were
         # Merged: the chat's name too
         result = self.wa.export_conversations(self.backup, [1], {1: "=Team"}, {}, "csv", self.out, mode="merged")
         with open(result["files"][0], newline="", encoding="utf-8-sig") as f:
             merged = list(csv.reader(f))
-        self.assertEqual(merged[1][1:5], ["'=Team", "Received", "Riley Sample", "'" + formula])
+        self.assertEqual(merged[1][1:6], ["'=Team", "Received", "Riley Sample", "", "'" + formula])
         self.assertEqual(merged[2][3], "'+1 555 0100")
 
     def test_html(self):

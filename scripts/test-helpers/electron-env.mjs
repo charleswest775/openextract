@@ -200,6 +200,10 @@ export function createElectron({
     isDestroyed() {
       return this.destroyed;
     }
+    /** Whether the window has the focus: a test sets `focused`. */
+    isFocused() {
+      return !!this.focused;
+    }
     close() {
       this.closeCalled = true;
       setImmediate(() => {

@@ -95,6 +95,35 @@ const KNOWN_FIXES = [
     text: 'OpenExtract 0.10.2 and earlier stop waiting for a save after 5 minutes. That isn\'t long enough for a big photo library, especially from an encrypted backup. Install the latest version from openextract.app, which waits much longer and shows how far a save has got. If you can\'t update yet, the files usually go on saving anyway: open the folder you chose and wait until new files stop appearing, then quit and reopen OpenExtract before you browse again. A save that times out in 0.11.0 or later has a different cause: quit and reopen OpenExtract, save less at a time (one chat, say), and if it happens again tell us with Report this problem.',
   },
   {
+    id: 'windows-folder-window-stops-responding',
+    title: 'The window for choosing a folder freezes on Windows',
+    area: 'app',
+    seen: ["OpenExtract's window stopped working."],
+    // electron/main.ts: a window ended from Task Manager is "killed (code 1)", and the log says
+    // when a file picker was open (from 0.26.0), and later versions for how long. The two in-app
+    // reports of it so far (OE-287, OE-311) were both ended while Windows' folder picker was open,
+    // on a Windows build where many others save through the same picker. The picker is Windows'
+    // own, run by Windows' file windows with their add-ons, and while it's open OpenExtract's
+    // window can't be used, so a picker that hangs looks like OpenExtract frozen.
+    match: /\b(?:window-gone|not-responding): [^\n]*while a file picker was open/,
+    when: /on Windows/,
+    text: "The window for choosing a folder, or where to save, is Windows' own, the one every app uses, and OpenExtract's window can't be used until it closes. So when that window stops responding, all of OpenExtract seems frozen. Give it a minute: a network drive that's switched off or out of reach can hold it up. Then press Esc to close it, or press Alt+Tab to find it if it's hidden behind another window. If it happens again, restart your PC and try Save As in Notepad: if that freezes too, something in Windows is holding these windows up. Often it's an app that adds itself to them, such as OneDrive, Dropbox, Google Drive or iCloud, or a tool for Windows' file windows. Update or pause it, or disconnect network drives you no longer use, then try again.",
+  },
+  {
+    id: 'linux-file-chooser-does-not-open',
+    title: "The window for choosing a folder doesn't open on Linux",
+    area: 'app',
+    seen: ["The window for choosing a folder didn't open.", "The window for choosing where to save didn't open."],
+    // electron/main.ts runPicker: on Linux the desktop's file chooser service (xdg-desktop-portal)
+    // shows the folder and save windows. One that can't show it answers "cancelled" with nothing on
+    // screen, and up to 0.26.0 the button seemed to do nothing (in-app report OE-308); later versions
+    // log "[APP ERROR] picker: …" and say so. GNOME's chooser needs GNOME's own compositor: with
+    // Fedora 45's packages under another one, it fails every time, and GTK's chooser works.
+    match: /\bpicker: The window for choosing [^\n]* didn't open|\b(?:folder|file|directory) (?:picker|chooser|selector|dialog|window|browser)\b[^\n]{0,60}?\b(?:doesn['’]?t|does not|won['’]?t|will not|didn['’]?t|did not|never|not) (?:open|appear|show|come up|pop up)/i,
+    when: /on Linux/,
+    text: "On Linux, your desktop shows the windows for choosing a folder or where to save, through its file chooser service (xdg-desktop-portal). When that service is set up for another desktop, it closes the window before it appears. GNOME's chooser, for one, works only inside GNOME, so on Hyprland, Sway, niri and other desktops nothing opens. To use GTK's chooser instead: install xdg-desktop-portal-gtk with your package manager, then create the file ~/.config/xdg-desktop-portal/portals.conf with these two lines: [preferred] on the first, and org.freedesktop.impl.portal.FileChooser=gtk on the second. Log out and back in, then try again.",
+  },
+  {
     id: 'backup-password',
     title: 'The password for an encrypted backup',
     area: 'open',
@@ -205,9 +234,10 @@ const KNOWN_FIXES = [
     area: 'backup',
     seen: ['unfinished backup of this iPhone from an earlier try', 'Error reading backup manifest properties (MBErrorDomain/205)'],
     // MBErrorDomain/205 after an earlier try left an empty Manifest.plist (OE-6);
-    // python/device_backup.py _UNFINISHED_BACKUP after 0.10.1.
+    // python/device_backup.py _UNFINISHED_BACKUP after 0.10.1. On a Mac with an exFAT/FAT drive,
+    // 0.26.0 and earlier also say this at the very end of a finished backup ("._28", OE-301/303).
     match: /Error reading backup manifest properties|unfinished backup of this iPhone from an earlier try/,
-    text: 'An earlier backup into this folder stopped partway, and the iPhone can\'t continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one.',
+    text: 'An earlier backup into this folder stopped partway, and the iPhone can\'t continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, if the folder was empty, or this keeps happening on an external drive, the drive is probably formatted for Windows (exFAT or FAT): back up to a folder on your Mac\'s own drive, or to a drive formatted as APFS or Mac OS Extended, until a fix is out.',
   },
   {
     id: 'backup-folder-access-denied',
@@ -397,6 +427,20 @@ const KNOWN_FIXES = [
     // apps may have no HEIC support, or too old a libheif for newer iPhones' files (OE-289, Linux).
     match: /\bhei[cf]\b[^\n]{0,80}?(?:\b(?:won['’]?t|can['’]?t|cannot|can not|couldn['’]?t|doesn['’]?t|don['’]?t|aren['’]?t able to|not able to|unable to|fails? to)(?: be)? open|\bnot open(?:ing)?\b|\bopen(?:s|ing)? (?:as )?(?:black|blank|grey|gray)\b|\bcorrupt)|\b(?:can['’]?t|cannot|won['’]?t|unable to) open\b[^\n]{0,60}?\bhei[cf]\b/i,
     text: "OpenExtract saves photos exactly as the iPhone stored them, and recent iPhones take photos as HEIC. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. Macs open them. On Windows, install Microsoft's HEIF Image Extensions from the Microsoft Store. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP.",
+  },
+  {
+    id: 'hidden-photos',
+    title: 'Hidden photos and videos',
+    area: 'data',
+    seen: ['Hidden', 'Save hidden'],
+    // From 0.16.0 Photos lists hidden photos under Hidden in its sidebar, and All Photos and Favorites
+    // leave them out, as the iPhone's Library does (#215; ios-backup-core extractors/photos.py). Save
+    // all on Photos saves them too. Hidden photos are in a backup like any other, so iCloud-only
+    // originals can be the reason too, which the text says, so that fix isn't shown beside this one.
+    // "fotos" as some people write it. Only on a line without WhatsApp.
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bhidden\b[^\n]{0,30}?\b(?:${MEDIA}|fotos?|album)\b|\b(?:${MEDIA}|fotos?)\b[^\n]{0,40}?\b(?:i |that i |which i )?hid(?:den)?\b)`, 'im'),
+    hides: ['pictures-only-in-icloud'],
+    text: "OpenExtract keeps hidden photos and videos where the iPhone does: out of All Photos and Favorites, in their own album. On Photos, click Hidden in the list of albums beside the photos to see them; Save hidden saves them, and Save all saves every photo and video, hidden ones included. If Hidden isn't there, install the latest version. Like any photo, a hidden one is in a backup only if its full-size file was on the iPhone when the backup was made: with iCloud Photos and Optimize iPhone Storage turned on, older ones can be only in iCloud. To get them into a backup, set the iPhone to Download and Keep Originals (Settings > your name > iCloud > Photos), wait for them to download, then back up again.",
   },
   {
     id: 'messages-start-later',

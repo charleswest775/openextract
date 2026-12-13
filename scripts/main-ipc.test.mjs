@@ -1802,6 +1802,77 @@ describe('activity log', () => {
   });
 });
 
+// On Linux the desktop shows the pickers (xdg-desktop-portal), and one that can't answers
+// "cancelled" with nothing on screen (OE-308). One that opens takes the window's focus.
+describe('a Linux picker that never opened', () => {
+  const cancelled = { canceled: true, filePaths: [], filePath: '' };
+  const linux = fn => asPlatform('linux', fn);
+
+  /** Invokes `channel` with the picker answering `result`, after the window blurs if `blur`. */
+  async function pick(m, channel, arg, { blur = false, result = cancelled } = {}) {
+    let answer;
+    const pending = new Promise(resolve => { answer = resolve; });
+    m.env.dialogResults.open = pending;
+    m.env.dialogResults.save = pending;
+    const picking = m.invoke(channel, arg);
+    await new Promise(resolve => setImmediate(resolve));
+    if (blur) m.window.emit('blur');
+    answer(result);
+    return picking;
+  }
+
+  test('a cancel while the window kept the focus is logged and explained, and still a cancel', async () => {
+    const m = await loadMain();
+    m.window.focused = true;
+    const asked = [['dialog:selectFolder', undefined, 'a folder'], ['dialog:saveFolder', undefined, 'a folder'],
+      ['dialog:saveFile', { title: 'Save notes' }, 'where to save']];
+    for (const [channel, arg] of asked) assert.equal(await linux(() => pick(m, channel, arg)), null, channel);
+
+    assert.deepEqual(m.recorder.appErrors, asked.map(([, , what]) =>
+      ['picker', `The window for choosing ${what} didn't open: the desktop's file chooser answered without showing it.`]));
+    const boxes = m.env.callsTo('dialog.showMessageBox');
+    assert.deepEqual(boxes.map(([, box]) => box.message), asked.map(([, , what]) => `The window for choosing ${what} didn't open.`));
+    const [win, box] = boxes[0];
+    assert.equal(win, m.window, 'message not attached to the window');
+    assert.equal(box.type, 'warning');
+    assert.match(box.detail, /file chooser service isn't set up/);
+    assert.deepEqual(box.buttons, ['Show how to fix it', 'Close']);
+    assert.equal(box.defaultId, 0);
+    assert.equal(box.cancelId, 1);
+    // The stub's message box answers 0, "Show how to fix it": the fix on the fixes page.
+    assert.deepEqual(m.env.callsTo('shell.openExternal').map(([u]) => u),
+      asked.map(() => 'https://www.openextract.app/fixes#linux-file-chooser-does-not-open'));
+    const activity = fs.readFileSync(path.join(m.userData, 'activity-log.jsonl'), 'utf-8');
+    assert.match(activity, /"e":"app.error","where":"picker"/);
+  });
+
+  test('Close on the explanation opens nothing', async () => {
+    const m = await loadMain();
+    m.window.focused = true;
+    m.env.dialogResults.messageBox = { response: 1 };
+    assert.equal(await linux(() => pick(m, 'dialog:selectFolder')), null);
+    assert.equal(m.env.callsTo('dialog.showMessageBox').length, 1);
+    assert.deepEqual(m.env.callsTo('shell.openExternal'), []);
+  });
+
+  test('a chooser that took the focus, a choice, an unfocused window, and macOS and Windows say nothing', async () => {
+    const m = await loadMain();
+    m.window.focused = true;
+    assert.equal(await linux(() => pick(m, 'dialog:selectFolder', undefined, { blur: true })), null);
+    assert.equal(await linux(() => pick(m, 'dialog:saveFile', { title: 'Save notes' }, { blur: true })), null);
+    const folder = path.join(m.userData, 'Backup');
+    assert.equal(await linux(() => pick(m, 'dialog:selectFolder', undefined, { result: { canceled: false, filePaths: [folder] } })), folder);
+    for (const platform of ['darwin', 'win32']) {
+      assert.equal(await asPlatform(platform, () => pick(m, 'dialog:selectFolder')), null, platform);
+    }
+    m.window.focused = false;
+    assert.equal(await linux(() => pick(m, 'dialog:selectFolder')), null);
+    assert.deepEqual(m.recorder.appErrors ?? [], []);
+    assert.equal(m.env.callsTo('dialog.showMessageBox').length, 0);
+    assert.equal(m.window.listenerCount('blur'), 0, 'the picker\'s blur listener is left behind');
+  });
+});
+
 describe('errors in the app itself', () => {
   test('an error in the window goes to the log, the report\'s recorder and the activity log', async () => {
     const m = await loadMain();
@@ -1829,19 +1900,28 @@ describe('errors in the app itself', () => {
     ]);
   });
 
-  test('a window that goes while a file picker is open says so (OE-287)', async () => {
+  test('a window that goes while a file picker is open says so, and for how long (OE-287, OE-311)', async () => {
     const m = await loadMain();
-    let answer;
-    m.env.dialogResults.open = new Promise(resolve => { answer = resolve; });
-    const picking = m.invoke('dialog:saveFolder');
-    await new Promise(resolve => setImmediate(resolve));
-    m.env.electron.app.emit('render-process-gone', {}, m.window.webContents, { reason: 'killed', exitCode: 1 });
-    answer({ canceled: true, filePaths: [] });
-    assert.equal(await picking, null);
+    for (const [channel, arg] of [['dialog:saveFolder'], ['dialog:selectFolder'], ['dialog:saveFile', { title: 'Save notes' }]]) {
+      let answer;
+      const pending = new Promise(resolve => { answer = resolve; });
+      m.env.dialogResults.open = pending;
+      m.env.dialogResults.save = pending;
+      const picking = m.invoke(channel, arg);
+      await new Promise(resolve => setImmediate(resolve));
+      m.env.electron.app.emit('render-process-gone', {}, m.window.webContents, { reason: 'killed', exitCode: 1 });
+      m.window.emit('unresponsive');
+      answer({ canceled: true, filePaths: [], filePath: '' });
+      assert.equal(await picking, null, channel);
+    }
     m.env.electron.app.emit('render-process-gone', {}, m.window.webContents, { reason: 'crashed', exitCode: 5 });
+    m.window.emit('unresponsive');
+    const during = ['window-gone', 'killed (code 1), while a file picker was open (for 0 s)'];
+    const hung = ['not-responding', 'The window stopped responding, while a file picker was open (for 0 s).'];
     assert.deepEqual(m.recorder.appErrors, [
-      ['window-gone', 'killed (code 1), while a file picker was open'],
+      during, hung, during, hung, during, hung,
       ['window-gone', 'crashed (code 5)'],
+      ['not-responding', 'The window stopped responding.'],
     ]);
   });
 
