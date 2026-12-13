@@ -147,12 +147,21 @@ def is_plain_sqlite(path: str) -> bool:
         return False
 
 
+def _is_appledouble(entry: os.DirEntry) -> bool:
+    """A "._<name>" file macOS keeps beside each item on a drive that isn't formatted for Mac
+    (exFAT, FAT, NTFS): metadata, never a file of the backup."""
+    return entry.name.startswith("._") and entry.is_file(follow_symlinks=False)
+
+
 def holds_only_empty_folders(folder: str) -> bool:
-    """folder holds nothing but folders, however deep: no files, no links. What a backup's
-    Snapshot holds once every file in it has been moved into place. False if it can't be read."""
+    """folder holds nothing but folders, however deep: no files, no links (macOS's "._" files on an
+    exFAT drive aside). What a backup's Snapshot holds once every file in it has been moved into
+    place. False if it can't be read."""
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
+                if _is_appledouble(entry):
+                    continue
                 if not entry.is_dir(follow_symlinks=False) or not holds_only_empty_folders(entry.path):
                     return False
     except OSError:
