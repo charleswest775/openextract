@@ -7,19 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Save to computer: a data bundle now says what it leaves out. It doesn't hold WhatsApp or notes, and copies photo and video files only when you tick them, but nothing said so, and a bundle could pass for an "everything" save. The bundle card, its dialog and the note after saving now name what the backup has that isn't in it ("Not in it: WhatsApp, notes, and photo and video files") and say to save those with their own Save buttons
+- Back up my iPhone: on a Mac, a backup to an external drive formatted for Windows (exFAT or FAT) no longer fails at the very end as "an unfinished backup" and asks for a new, empty folder. macOS keeps a hidden "._" file beside each folder on those drives and removes it with the folder, and the last tidy-up then failed on the hidden file it had just lost. Every file had already been copied
+
+## [0.26.0] - 2026-12-12
+
 ### Added
 - Notes: Save and Save all, like the other screens. Save saves the notes the list shows (every note, or those a search finds), and Save all, there while a search hides some, saves every note. Several notes go in one file or one file per note, as you choose. Save note, above the open note, still saves just that one. Before, Notes could only save one note at a time
 - Voicemail now says which backup you're looking at: "From the backup made Dec 8, 2026. Voicemails that came in after that aren't in it." A backup has only what was on the iPhone the day it was made, and nothing on the screen said when that was
 - Fixes for common problems: saved HEIC photos that won't open in another app (the file is fine; that app needs HEIC support, with what to install on Windows and Linux), and the newest voicemails not being in a backup
 
 ### Fixed
-- Save to computer: a data bundle now says what it leaves out. It doesn't hold WhatsApp or notes, and copies photo and video files only when you tick them, but nothing said so, and a bundle could pass for an "everything" save. The bundle card, its dialog and the note after saving now name what the backup has that isn't in it ("Not in it: WhatsApp, notes, and photo and video files") and say to save those with their own Save buttons
 - Notes: a note locked in the Notes app no longer shows as blank. It's tagged Locked, and it says its text is encrypted with the Notes password or the iPhone's passcode, so OpenExtract can't read it, and how to save it: unlock it on the iPhone, remove the lock, then make a new backup. A saved locked note says the same
 - Notes: a long note is no longer cut short. Every note's text stopped at 20,000 characters, on the Notes screen, in searches and in every save, without a word
 - Telling Charles about a problem: when OpenExtract's window crashed or was closed from outside, the report now says so and why. The line saying what happened was in the log, but the report left it out, and at the next start OpenExtract said its engine had stopped instead of its window. The line also says when a file picker was open at the time
 
 ### Changed
-- The note after you send a thank-you now says how OpenExtract is paid for in the same words as the pay bar, "If it gives you value, pay what it's worth to you", and its button opens the amounts to choose from instead of a fixed $5. It no longer asks after "Can't pay? Say thanks", or once you've said you paid
+- Paying is back to how it was in 0.24.0. The bar along the bottom of the window is gone, and the Pay it forward button is back in the title bar. After a save, the "Your … are saved" card asks for $5 again, and "Did that come out right?" comes back. On the first save each time you open OpenExtract, the Save window asks "What's this worth to you?" before saving, as it did before. The thank-you note offers Pay $5 again
+- The story during Back up my iPhone is the 0.24.0 one again, ending on "Pay what it was worth to you, and help me prove there's a better way to make software"
 
 ## [0.25.0] - 2026-12-09
 

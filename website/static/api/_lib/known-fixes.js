@@ -205,9 +205,10 @@ const KNOWN_FIXES = [
     area: 'backup',
     seen: ['unfinished backup of this iPhone from an earlier try', 'Error reading backup manifest properties (MBErrorDomain/205)'],
     // MBErrorDomain/205 after an earlier try left an empty Manifest.plist (OE-6);
-    // python/device_backup.py _UNFINISHED_BACKUP after 0.10.1.
+    // python/device_backup.py _UNFINISHED_BACKUP after 0.10.1. On a Mac with an exFAT/FAT drive,
+    // 0.26.0 and earlier also say this at the very end of a finished backup ("._28", OE-301/303).
     match: /Error reading backup manifest properties|unfinished backup of this iPhone from an earlier try/,
-    text: 'An earlier backup into this folder stopped partway, and the iPhone can\'t continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one.',
+    text: 'An earlier backup into this folder stopped partway, and the iPhone can\'t continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, if the folder was empty, or this keeps happening on an external drive, the drive is probably formatted for Windows (exFAT or FAT): back up to a folder on your Mac\'s own drive, or to a drive formatted as APFS or Mac OS Extended, until a fix is out.',
   },
   {
     id: 'backup-folder-access-denied',

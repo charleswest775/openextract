@@ -67,6 +67,21 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.26.0" date="2026-12-12">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.26.0</url>
+      <description>
+        <ul>
+          <li>Notes: Save and Save all, like the other screens. Save saves the notes the list shows (every note, or those a search finds), and Save all, there while a search hides some, saves every note. Several notes go in one file or one file per note, as you choose. Save note, above the open note, still saves just that one. Before, Notes could only save one note at a time.</li>
+          <li>Voicemail now says which backup you're looking at: &quot;From the backup made Dec 8, 2026. Voicemails that came in after that aren't in it.&quot; A backup has only what was on the iPhone the day it was made, and nothing on the screen said when that was.</li>
+          <li>Fixes for common problems: saved HEIC photos that won't open in another app (the file is fine; that app needs HEIC support, with what to install on Windows and Linux), and the newest voicemails not being in a backup.</li>
+          <li>Notes: a note locked in the Notes app no longer shows as blank. It's tagged Locked, and it says its text is encrypted with the Notes password or the iPhone's passcode, so OpenExtract can't read it, and how to save it: unlock it on the iPhone, remove the lock, then make a new backup. A saved locked note says the same.</li>
+          <li>Notes: a long note is no longer cut short. Every note's text stopped at 20,000 characters, on the Notes screen, in searches and in every save, without a word.</li>
+          <li>Telling Charles about a problem: when OpenExtract's window crashed or was closed from outside, the report now says so and why. The line saying what happened was in the log, but the report left it out, and at the next start OpenExtract said its engine had stopped instead of its window. The line also says when a file picker was open at the time.</li>
+          <li>Paying is back to how it was in 0.24.0. The bar along the bottom of the window is gone, and the Pay it forward button is back in the title bar. After a save, the &quot;Your … are saved&quot; card asks for $5 again, and &quot;Did that come out right?&quot; comes back. On the first save each time you open OpenExtract, the Save window asks &quot;What's this worth to you?&quot; before saving, as it did before. The thank-you note offers Pay $5 again.</li>
+          <li>The story during Back up my iPhone is the 0.24.0 one again, ending on &quot;Pay what it was worth to you, and help me prove there's a better way to make software&quot;.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.25.0" date="2026-12-09">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.25.0</url>
       <description>
