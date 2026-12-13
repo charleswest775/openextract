@@ -508,6 +508,56 @@ def test_file_still_in_snapshot_in_use_while_removing_it(out):
     assert not status.finished and "snapshot" in status.signs
 
 
+def _mac_on_a_windows_formatted_drive(monkeypatch, folder: Path) -> None:
+    """On a drive formatted exFAT, FAT or NTFS, macOS keeps a "._<name>" (AppleDouble) file beside
+    each item in `folder`, and deletes it along with the item. Removing "<name>" here does the
+    same, so a later try to remove "._<name>" finds it gone."""
+    real_rmdir, real_unlink = os.rmdir, os.unlink
+    for entry in os.scandir(folder):
+        if entry.is_dir():
+            (folder / f"._{entry.name}").write_bytes(b"\x00\x05\x16\x07")
+
+    def rmdir(path, *, dir_fd=None):
+        real_rmdir(path, dir_fd=dir_fd)
+        head, name = os.path.split(os.fsdecode(path))
+        if not name.startswith("._"):
+            try:
+                real_unlink(os.path.join(head, f"._{name}"), dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
+
+    monkeypatch.setattr(os, "rmdir", rmdir)
+
+
+def test_mac_removing_snapshot_on_an_exfat_drive(out, monkeypatch):
+    # OE-301/303: at the end the iPhone removes Snapshot, where macOS on an exFAT drive keeps
+    # "._28" beside "28". Removing "28" took "._28" with it, rmtree then failed with
+    # "[Errno 2] No such file or directory: '._28'", and a backup whose files were all in place
+    # failed as "an unfinished backup", whichever folder was chosen on that drive. (The engine
+    # ships Python 3.11, whose rmtree removes items in folder order; 3.12+ unlinks files first.)
+    phone = FakeIPhone()
+    phone.before("RemoveItems",
+                 lambda op: _mac_on_a_windows_formatted_drive(monkeypatch, run_dir(phone, out) / "Snapshot"))
+    run = run_backup(phone, out)
+
+    assert run.error is None
+    assert run.result == {"success": True, "backup_path": str(run.backup_dir), "existing_password": False}
+    assert not (run.backup_dir / "Snapshot").exists()
+    assert set(_expected_files(phone.plan)) <= run.files()
+    assert backup_status.check(str(run.backup_dir)).confirmed
+
+
+def test_appledouble_files_left_in_snapshot_dont_count_as_files(tmp_path):
+    # What macOS leaves behind on such a drive is metadata, not a file of the backup.
+    snapshot = tmp_path / "Snapshot"
+    (snapshot / "28").mkdir(parents=True)
+    (snapshot / "._28").write_bytes(b"\x00\x05\x16\x07")
+    (snapshot / "28" / "._.").write_bytes(b"\x00\x05\x16\x07")
+    assert backup_status.holds_only_empty_folders(str(snapshot))
+    (snapshot / "28" / "28stray").write_bytes(b"left behind")
+    assert not backup_status.holds_only_empty_folders(str(snapshot))
+
+
 def run_dir(phone, out):
     return out / phone.udid
 

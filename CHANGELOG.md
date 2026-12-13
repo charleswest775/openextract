@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Back up my iPhone: on a Mac, a backup to an external drive formatted for Windows (exFAT or FAT) no longer fails at the very end as "an unfinished backup" and asks for a new, empty folder. macOS keeps a hidden "._" file beside each folder on those drives and removes it with the folder, and the last tidy-up then failed on the hidden file it had just lost. Every file had already been copied
+
 ## [0.26.0] - 2026-12-12
 
 ### Added

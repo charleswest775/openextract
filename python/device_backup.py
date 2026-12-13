@@ -475,6 +475,23 @@ _SNAPSHOT_REMOVE_WAIT_S = 5.0
 _SNAPSHOT_REMOVE_RETRY_S = 0.5
 
 
+def _skip_gone(func, path, exc) -> None:
+    exc = exc[1] if isinstance(exc, tuple) else exc  # onerror passes sys.exc_info(), onexc the error
+    if not isinstance(exc, FileNotFoundError):
+        raise exc
+
+
+def _remove_snapshot_folder(folder: str) -> None:
+    """shutil.rmtree, but an item that's gone by the time it's reached is fine. On a drive that
+    isn't formatted for Mac (exFAT, FAT, NTFS), macOS keeps a "._<name>" file beside each folder and
+    deletes it along with the folder, so rmtree then failed with "[Errno 2] No such file or
+    directory: '._28'" (OE-301/303)."""
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=_skip_gone)
+    else:
+        shutil.rmtree(folder, onerror=_skip_gone)
+
+
 async def _retry_removing_snapshot(folder: str, error: OSError) -> Optional[OSError]:
     """After pymobiledevice3's try failed with `error`, tries again to remove the backup's
     Snapshot folder for _SNAPSHOT_REMOVE_WAIT_S. Returns None once it's gone, or the last error."""
@@ -484,7 +501,7 @@ async def _retry_removing_snapshot(folder: str, error: OSError) -> Optional[OSEr
         await asyncio.sleep(_SNAPSHOT_REMOVE_RETRY_S)
         tries += 1
         try:
-            shutil.rmtree(folder)
+            _remove_snapshot_folder(folder)
         except OSError as e:
             error = e
     if os.path.lexists(folder):
@@ -535,7 +552,7 @@ def _remove_leftover_snapshot(backup_dir: str) -> None:
     if not os.path.isdir(folder) or not backup_status.holds_only_empty_folders(folder):
         return
     try:
-        shutil.rmtree(folder)
+        _remove_snapshot_folder(folder)
         _dev_log("removed the empty Snapshot folder the backup had to leave")
     except OSError as e:
         _dev_log(f"the backup left an empty Snapshot folder: {e!r}")
