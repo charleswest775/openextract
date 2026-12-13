@@ -337,6 +337,22 @@ def _without_lone_surrogates(text):
 
 
 
+def _sender_address(msg) -> str:
+    """The number or email a message came from, for a CSV: the other
+    person's, or this phone's own for one I sent ("" when the backup
+    doesn't say which of my addresses sent it)."""
+    return msg.get("sender_handle") or ""
+
+
+def _csv_row_writer(f):
+    """Writes CSV rows whose cells a spreadsheet won't run as formulas: anyone
+    can text "=HYPERLINK(...)", and a number like "+15035550107" would become
+    15035550107 (record_document.csv_cell, as the other saves write them)."""
+    from record_document import csv_cell  # record_document imports this module
+    writer = csv.writer(f)
+    return lambda row: writer.writerow([csv_cell(cell) for cell in row])
+
+
 def _visible(text: str) -> str:
     """A sent file's name without invisible format characters, for saving and showing it.
 
@@ -832,11 +848,11 @@ class MessageExtractor:
         filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".csv")
         filepath = os.path.join(output_dir, filename)
         with open(filepath, "x", newline="", encoding="utf-8-sig") as f:
-            writer = csv.writer(f)
-            writer.writerow(["Date", "Sender", "Text", "Is From Me", "Has Attachments"])
+            write = _csv_row_writer(f)
+            write(["Date", "Sender", "Sender Phone/Email", "Text", "Is From Me", "Has Attachments"])
             for msg in messages:
-                writer.writerow([
-                    self._csv_date(msg["date"]), msg["sender"], self._message_text(msg),
+                write([
+                    self._csv_date(msg["date"]), msg["sender"], _sender_address(msg), self._message_text(msg),
                     msg["is_from_me"], msg["has_attachments"]
                 ])
         return {"file": filepath, "message_count": len(messages)}
@@ -1093,13 +1109,14 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
     def _export_merged_csv(self, messages, output_dir):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, "all_conversations", ".csv"))
         with open(filepath, "x", newline="", encoding="utf-8-sig") as f:
-            writer = csv.writer(f)
-            writer.writerow(["Date", "Conversation", "Direction", "Sender", "Text", "Is From Me", "Has Attachments"])
+            write = _csv_row_writer(f)
+            write(["Date", "Conversation", "Direction", "Sender", "Sender Phone/Email", "Text",
+                   "Is From Me", "Has Attachments"])
             for msg in messages:
                 direction = "Sent" if msg["is_from_me"] else "Received"
-                writer.writerow([
+                write([
                     self._csv_date(msg["date"]), msg["_conversation"], direction,
-                    msg["sender"], self._message_text(msg),
+                    msg["sender"], _sender_address(msg), self._message_text(msg),
                     msg["is_from_me"], msg["has_attachments"]
                 ])
         return {"files": [filepath], "message_count": len(messages)}

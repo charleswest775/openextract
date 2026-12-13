@@ -780,9 +780,13 @@ def case_export_conversation(ctx):
             assert sample["text"] in path.read_text(encoding="utf-8-sig")
         elif fmt == "csv":
             rows = read_csv(path)
-            assert rows[0] == ["Date", "Sender", "Text", "Is From Me", "Has Attachments"]
+            assert rows[0] == ["Date", "Sender", "Sender Phone/Email", "Text", "Is From Me", "Has Attachments"]
             assert len(rows) - 1 == conv["message_count"]
-            assert sample["text"] in {row[2] for row in rows[1:]}
+            assert sample["text"] in {row[3] for row in rows[1:]}
+            # Each message's number or email beside its sender (OE-305); a ' keeps a +number text
+            assert any(msg["sender_handle"] for msg in messages if not msg["is_from_me"])
+            assert Counter(row[2].removeprefix("'") for row in rows[1:]) == \
+                Counter(msg["sender_handle"] for msg in messages)
         else:
             page = path.read_text(encoding="utf-8")
             assert page.startswith("<!DOCTYPE html>") and html.escape(sample["text"]) in page
@@ -1305,9 +1309,11 @@ def case_export_whatsapp_chat(ctx):
             assert text.index(wb.DOCUMENT_TITLE) < text.index(wb.LAST_TEXT)  # arrival order, not dates
         elif fmt == "csv":
             rows = read_csv(path)
-            assert rows[0] == ["Date", "Sender", "Text", "Is From Me", "Has Attachments", "Type", "Replying To", "Reactions"]
+            assert rows[0] == ["Date", "Sender", "Sender Phone", "Text", "Is From Me", "Has Attachments", "Type",
+                               "Replying To", "Reactions"]
             assert len(rows) - 1 == count
-            assert [row[5] for row in rows[1:]].count("Call") == 3
+            assert [row[6] for row in rows[1:]].count("Call") == 3
+            assert {row[2] for row in rows[1:] if row[1] == wb.RILEY_NAME} == {"'+" + wb.RILEY}
         else:
             page = path.read_text(encoding="utf-8")
             assert page.startswith("<!DOCTYPE html>") and f"<title>WhatsApp chat: {wb.RILEY_NAME}</title>" in page
@@ -1369,8 +1375,8 @@ def case_export_whatsapp_chats(ctx):
 
 # ── Everything with one person (People's Save) ───────────────────────────────
 
-PERSON_CSV_HEADER = ["Date", "Kind", "Conversation", "Direction", "Sender", "Text", "Attachments",
-                     "Attachment files", "Duration", "Transcript"]
+PERSON_CSV_HEADER = ["Date", "Kind", "Conversation", "Direction", "Sender", "Sender Phone/Email", "Text",
+                     "Attachments", "Attachment files", "Duration", "Transcript"]
 
 
 @contract("export_person")
@@ -1451,7 +1457,7 @@ def case_export_person(ctx):
                 (counts["whatsapp"], counts["call"], counts["voicemail"])
             assert kinds["SMS"] + kinds["Messages"] + kinds["RCS"] == counts["message"]
             for row in rows[1:]:
-                for rel in filter(None, row[7].split("; ")):
+                for rel in filter(None, row[8].split("; ")):
                     assert (out / rel).is_file(), rel
         else:
             text = path.read_text(encoding="utf-8-sig")
