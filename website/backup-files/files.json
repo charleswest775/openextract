@@ -181,6 +181,7 @@
     },
     {
       "slug": "notestore-sqlite",
+      "updated": "2026-12-14",
       "name": "NoteStore.sqlite",
       "domain": "AppDomainGroup-group.com.apple.notes",
       "relativePath": "NoteStore.sqlite",
@@ -199,7 +200,7 @@
         "screens": ["Notes", "Timeline"],
         "guide": "/use-cases/export-notes-from-iphone-backup",
         "guideTitle": "Export notes from an iPhone backup",
-        "note": "OpenExtract unpacks the note text and saves notes as PDF or plain text."
+        "note": "OpenExtract unpacks the note text and saves notes as PDF, a web page or plain text, one file per note or all in one."
       },
       "keyColumns": {
         "ZICCLOUDSYNCINGOBJECT": ["ZTITLE1", "ZSNIPPET"],

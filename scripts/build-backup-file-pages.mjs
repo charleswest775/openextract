@@ -126,7 +126,8 @@ function head(file) {
     description: file.description,
     url,
     datePublished: DATA.published,
-    dateModified: DATA.updated,
+    // A file's own "updated" date when only its page changed since the reference's
+    dateModified: file.updated ?? DATA.updated,
     image: OG_IMAGE,
     keywords: [file.fileID, file.name, `${file.domain}-${file.relativePath}`, 'iPhone backup'],
     isPartOf: { '@type': 'WebSite', name: 'OpenExtract', url: `${SITE}/` },
