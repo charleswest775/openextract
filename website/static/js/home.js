@@ -34,7 +34,7 @@
       cap: 'Every contact card: names, numbers, email addresses and notes.', saves: 'vCard · CSV',
       alt: 'The Address book screen with contact cards.' },
     { id: 'calls', name: 'Calls', rect: [449, 375, 260, 146],
-      cap: 'Who called, when, and for how long.', saves: 'CSV',
+      cap: 'Who called, when, and for how long.', saves: 'PDF · web page · CSV · text',
       alt: 'The Calls screen listing calls with dates, durations and direction.' },
     { id: 'notes', name: 'Notes', rect: [725, 375, 260, 146],
       cap: 'Everything in Apple Notes, from grocery lists to recipes.', saves: 'text · PDF',
@@ -43,7 +43,7 @@
       cap: 'Saved voicemails you can play, and keep as audio files.', saves: 'audio files',
       alt: 'The Voicemail screen with a list of saved voicemails.' },
     { id: 'web-history', name: 'Web history', rect: [173, 538, 260, 124],
-      cap: 'The pages visited in Safari and Firefox, and the sites visited most.', saves: 'CSV',
+      cap: 'The pages visited in Safari and Firefox, and the sites visited most.', saves: 'PDF · web page · CSV · text',
       alt: 'The Web history screen with total visits and the most visited sites.' },
     { id: 'timeline', name: 'Timeline', rect: [449, 538, 260, 124],
       cap: 'Everything in the backup in date order, filtered by person or kind.', saves: 'CSV',
@@ -70,9 +70,9 @@
     return { label: 'Pick a format', kind: 'dialog', screen: screen, thumb: H_ + 'save-' + screen + '-600.webp', img: H_ + 'save-' + screen + '-900.webp',
       title: 'Click ' + button + ', then pick a format', cap: formats.cap, alt: formats.alt };
   }
-  function press(screen, button, cap) {
+  function press(screen, button, cap, title) {
     return { label: 'Click ' + button, kind: 'button', screen: screen, thumb: H_ + 'btn-' + screen + '-480.webp',
-      title: 'Click ' + button + ', then choose a folder', cap: cap,
+      title: title || 'Click ' + button + ', then choose a folder', cap: cap,
       alt: 'The ' + button + ' button at the top right of the screen.' };
   }
   function file(label, key, title, cap, alt) {
@@ -129,7 +129,8 @@
         'Contacts.csv: rows of contacts with name, organization, phone numbers, email addresses and notes.')
     ],
     calls: [
-      press('calls', 'Save', 'You choose the folder. All 166 calls go into one spreadsheet.'),
+      press('calls', 'Save', 'A spreadsheet, a PDF, a web page or plain text. All 166 calls go into one file.',
+        'Click Save, pick a format, then choose a folder'),
       file('Get a spreadsheet', 'calls', 'The spreadsheet it saves',
         'call_history.csv: when, who, which way, answered or missed, and for how long.',
         'call_history.csv: rows of calls with date, contact name, number, direction, status and duration.')
@@ -145,7 +146,8 @@
         'The saved Voicemail folder: nine audio files named by caller and date, with lengths and sizes, and voicemails.csv.')
     ],
     'web-history': [
-      press('web-history', 'Save all', 'You choose the folder. Every visit goes into one spreadsheet.'),
+      press('web-history', 'Save', 'Pick a spreadsheet, a PDF, a web page or plain text. Every visit goes into one file.',
+        'Click Save, pick a format, then choose a folder'),
       file('Get a spreadsheet', 'web-history', 'The spreadsheet it saves',
         'browser_history_export.csv: when, which browser, the page title, its address and how often it was visited.',
         'browser_history_export.csv: rows of visits with date, browser, address, page title, site and visit count.')

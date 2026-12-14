@@ -24,7 +24,7 @@
     "description": "Save your iPhone call history to a Windows PC as a spreadsheet: who, when, how long, missed or answered. Needs an encrypted backup. Free and open source.",
     "url": "https://www.openextract.app/use-cases/export-iphone-call-history-to-windows-pc",
     "datePublished": "2026-11-05",
-    "dateModified": "2026-11-11",
+    "dateModified": "2026-12-14",
     "image": "https://www.openextract.app/img/og-image.png",
     "isPartOf": {
       "@type": "WebSite",
@@ -93,7 +93,7 @@
         "name": "Can I save the calls with one person?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Open People, pick the person, and you'll see your calls, messages and voicemails with them on one page, with a button to save everything. The Calls screen's Save button always saves the whole call log."
+          "text": "Open People, pick the person, and you'll see your calls, messages and voicemails with them on one page, with a button to save everything. Or, on Calls, type their name or number in the search box: Save then writes only the calls it finds."
         }
       },
       {
@@ -189,7 +189,8 @@
       <div class="uc-step__num" style="color: var(--coral);">05</div>
       <div>
         <h2>Save it as a spreadsheet</h2>
-        <p>Click <strong>Save</strong> at the top right and pick a folder. OpenExtract writes <code>call_history.csv</code>, one row per call, with the date, contact name, phone number or email, direction, status (answered or missed), duration in seconds and app. It opens in Excel or Google Sheets, where you can sort, filter and print it. Save always writes every call in the backup, even when the search box narrows the list.</p>
+        <p>Click <strong>Save</strong> at the top right, pick <strong>Spreadsheet</strong>, then pick a folder. OpenExtract writes <code>call_history.csv</code>, one row per call, with the date and time in your PC's time zone, contact name, phone number or email, direction, status (answered or missed), duration in seconds and app. It opens in Excel or Google Sheets, where you can sort and filter it.</p>
+        <p>To print the calls or keep a copy that's easy to read, pick <strong>Readable document</strong> for a PDF instead; <strong>Web page</strong> and <strong>Plain text</strong> are there too. With a search in the box, Save writes only the calls it found, and <strong>Save all</strong> beside it writes every call in the backup.</p>
       </div>
     </div>
   </section>
@@ -207,14 +208,13 @@
         <li><strong>It only gets what the iPhone kept.</strong> The iPhone doesn't keep calls forever, so a backup made today may not reach back very far. An older encrypted backup has the calls from when it was made, so open old backups too if you have them.</li>
         <li><strong>No unencrypted backups.</strong> Apple leaves calls out of those, so there's nothing to read.</li>
         <li><strong>No iCloud.</strong> It works from a backup on the PC, not from iCloud.</li>
-        <li><strong>Spreadsheet only.</strong> Calls save as CSV. To print them, open the file in Excel and print from there.</li>
         <li><strong>It can't put calls back</strong> on an iPhone or onto another phone. The file is a record for your PC.</li>
       </ul>
       <h2>Common questions</h2>
       <p><strong>Why does OpenExtract show no calls?</strong> Most likely the backup isn&#x27;t encrypted. Since iOS 13, Apple leaves call history out of unencrypted backups, so there&#x27;s nothing for any app to read. Make a new backup with encryption turned on, then open that one.</p>
       <p><strong>I&#x27;ve forgotten my backup password. What now?</strong> Backups made with that password can&#x27;t be opened by OpenExtract or anyone else. Apple&#x27;s support pages explain how to set a new one: on the iPhone, Reset All Settings clears the backup password without erasing your data, though it does reset things like screen brightness, the Home Screen layout and the wallpaper. Then make a new encrypted backup.</p>
       <p><strong>Does it get FaceTime calls?</strong> Yes. FaceTime calls are listed along with ordinary phone calls, and calls from other apps that show in the iPhone&#x27;s Recents list appear too. The App column says which one each call came from.</p>
-      <p><strong>Can I save the calls with one person?</strong> Open People, pick the person, and you&#x27;ll see your calls, messages and voicemails with them on one page, with a button to save everything. The Calls screen&#x27;s Save button always saves the whole call log.</p>
+      <p><strong>Can I save the calls with one person?</strong> Open People, pick the person, and you&#x27;ll see your calls, messages and voicemails with them on one page, with a button to save everything. Or, on Calls, type their name or number in the search box: Save then writes only the calls it finds.</p>
       <p><strong>Does anything get uploaded?</strong> No. OpenExtract reads the backup on your own computer and doesn&#x27;t send it anywhere. It goes online only when you let it: to check for a new version, if you allow it (you can turn that off in Settings); to send a problem report or a thank-you, when you click Send; and on Windows, to install Apple's free Apple Devices app from Microsoft, if you ask it to, for backing up an iPhone. Nothing from inside your backup goes with any of them.</p>
       <p><strong>Is it really free?</strong> Yes. OpenExtract is free to use, with no paid tier and no account, and it&#x27;s open source under the MIT license. It runs on an <a href="/support">open value exchange</a>: if it gets you what you came for, the expectation is that you&#x27;ll pay what it was worth to you, and nobody will hold you to it. <a href="https://github.com/charleswest775/openextract">The code is on GitHub</a>.</p>
     </div>
