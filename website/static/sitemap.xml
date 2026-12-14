@@ -2,8 +2,8 @@
 <!-- One <url> per page, using the page's <link rel="canonical"> href. Add new pages here,
      and set <lastmod> to the date a page's content last changed. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://www.openextract.app/</loc><lastmod>2026-11-23</lastmod></url>
-  <url><loc>https://www.openextract.app/how-it-works</loc><lastmod>2026-11-23</lastmod></url>
+  <url><loc>https://www.openextract.app/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://www.openextract.app/how-it-works</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://www.openextract.app/bundle</loc><lastmod>2026-11-17</lastmod></url>
   <url><loc>https://www.openextract.app/screenshots</loc><lastmod>2026-11-23</lastmod></url>
   <url><loc>https://www.openextract.app/vs-imazing</loc><lastmod>2026-11-11</lastmod></url>
@@ -11,7 +11,7 @@
   <url><loc>https://www.openextract.app/vs-ibackup-viewer</loc><lastmod>2026-11-11</lastmod></url>
   <url><loc>https://www.openextract.app/vs-reincubate</loc><lastmod>2026-11-11</lastmod></url>
   <url><loc>https://www.openextract.app/imazing-alternatives</loc><lastmod>2026-11-23</lastmod></url>
-  <url><loc>https://www.openextract.app/imazing-trial-limits</loc><lastmod>2026-12-03</lastmod></url>
+  <url><loc>https://www.openextract.app/imazing-trial-limits</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://www.openextract.app/imazing-crack</loc><lastmod>2026-11-20</lastmod></url>
   <url><loc>https://www.openextract.app/de/imazing-alternative</loc><lastmod>2026-11-22</lastmod></url>
   <url><loc>https://www.openextract.app/es/alternativa-a-imazing</loc><lastmod>2026-11-22</lastmod></url>
@@ -26,8 +26,8 @@
   <url><loc>https://www.openextract.app/privacy</loc><lastmod>2026-11-15</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/free-imazing-alternative</loc><lastmod>2026-11-22</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/export-iphone-messages</loc><lastmod>2026-11-11</lastmod></url>
-  <url><loc>https://www.openextract.app/use-cases/export-iphone-data</loc><lastmod>2026-11-23</lastmod></url>
-  <url><loc>https://www.openextract.app/use-cases/free-iphone-backup-viewer</loc><lastmod>2026-11-23</lastmod></url>
+  <url><loc>https://www.openextract.app/use-cases/export-iphone-data</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://www.openextract.app/use-cases/free-iphone-backup-viewer</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/iphone-backup-extractor-linux</loc><lastmod>2026-11-23</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/print-text-messages-for-court</loc><lastmod>2026-11-17</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/export-imessage-to-pdf</loc><lastmod>2026-11-17</lastmod></url>
@@ -44,7 +44,7 @@
   <url><loc>https://www.openextract.app/use-cases/export-podcasts-from-iphone-backup</loc><lastmod>2026-11-12</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/export-voice-memos-from-iphone-backup</loc><lastmod>2026-11-23</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/export-calendar-from-iphone-backup</loc><lastmod>2026-11-23</lastmod></url>
-  <url><loc>https://www.openextract.app/use-cases/export-notes-from-iphone-backup</loc><lastmod>2026-11-13</lastmod></url>
+  <url><loc>https://www.openextract.app/use-cases/export-notes-from-iphone-backup</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/export-safari-history-from-iphone-backup</loc><lastmod>2026-11-16</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/check-iphone-for-spyware</loc><lastmod>2026-11-23</lastmod></url>
   <url><loc>https://www.openextract.app/use-cases/stop-paying-for-icloud</loc><lastmod>2026-12-14</lastmod></url>
@@ -56,7 +56,7 @@
   <url><loc>https://www.openextract.app/backup-files/addressbookimages-sqlitedb</loc><lastmod>2026-11-19</lastmod></url>
   <url><loc>https://www.openextract.app/backup-files/callhistory-storedata</loc><lastmod>2026-11-19</lastmod></url>
   <url><loc>https://www.openextract.app/backup-files/voicemail-db</loc><lastmod>2026-11-19</lastmod></url>
-  <url><loc>https://www.openextract.app/backup-files/notestore-sqlite</loc><lastmod>2026-11-19</lastmod></url>
+  <url><loc>https://www.openextract.app/backup-files/notestore-sqlite</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://www.openextract.app/backup-files/notes-sqlite</loc><lastmod>2026-11-19</lastmod></url>
   <url><loc>https://www.openextract.app/backup-files/photos-sqlite</loc><lastmod>2026-11-19</lastmod></url>
   <url><loc>https://www.openextract.app/backup-files/safari-history-db</loc><lastmod>2026-11-19</lastmod></url>
@@ -75,7 +75,7 @@
   <url><loc>https://www.openextract.app/blog/what-is-in-an-iphone-backup</loc><lastmod>2026-11-22</lastmod></url>
   <url><loc>https://www.openextract.app/blog/encrypted-backups-are-better</loc><lastmod>2026-12-03</lastmod></url>
   <url><loc>https://www.openextract.app/blog/recovering-voicemails-from-loved-ones</loc><lastmod>2026-11-02</lastmod></url>
-  <url><loc>https://www.openextract.app/blog/switching-to-android-with-your-data</loc><lastmod>2026-11-07</lastmod></url>
+  <url><loc>https://www.openextract.app/blog/switching-to-android-with-your-data</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://www.openextract.app/blog/open-source-trust-model</loc><lastmod>2026-11-11</lastmod></url>
   <url><loc>https://www.openextract.app/blog/the-journal-you-never-meant-to-keep</loc><lastmod>2026-11-11</lastmod></url>
 </urlset>
