@@ -85,7 +85,7 @@
         "name": "Can I keep my iCloud email address?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. iCloud Mail comes with the free plan, but only while everything you keep in iCloud fits in 5 GB: over that, Apple says you can't send or receive email at your iCloud address. A custom email domain is an iCloud+ feature, so it ends with the plan."
+          "text": "Yes. iCloud Mail comes with the free plan, but only while everything you keep in iCloud fits in 5 GB: over that, Apple says you can't send or receive email at your iCloud address. A custom email domain needs iCloud+, and Apple doesn't say what happens to one when the plan ends, so move yours first."
         }
       },
       {
@@ -117,7 +117,7 @@
         "name": "Is OpenExtract free?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes, with no paid tier, no account and no subscription, and it's open source under the MIT license. It works on an open value exchange: the expectation is that you'll pay what it turned out to be worth to you, if you can, and nothing checks that you did."
+          "text": "Yes, with no paid tier, no account and no subscription, and it's open source under the MIT license. It works on an open value exchange: the expectation is that you'll pay what it turned out to be worth to you, if you can, and nothing checks that you did. The code is on GitHub."
         }
       }
     ]
@@ -170,7 +170,7 @@
       <p>The easy way to keep a copy is a backup of the iPhone on your computer. But a backup holds only what's on the iPhone, and iCloud keeps some things off it to save space:</p>
       <ul>
         <li><strong>Photos.</strong> With Optimize iPhone Storage on, the iPhone keeps smaller versions of older photos and videos, and the full-size ones stay in iCloud.</li>
-        <li><strong>Messages.</strong> With Messages in iCloud on, Apple says only the most recently opened messages are kept on the device.</li>
+        <li><strong>Messages.</strong> With Messages in iCloud on, Apple says only the most recently accessed messages are stored on the device.</li>
         <li><strong>Voice memos.</strong> A recording can be listed on the iPhone while its audio is still only in iCloud.</li>
         <li><strong>Calendar.</strong> The Calendar app can be set to sync only recent events, such as one month back.</li>
         <li><strong>iCloud Drive, iCloud Mail and Shared Albums</strong> aren't in an iPhone backup at all.</li>
@@ -188,9 +188,9 @@
       <div class="uc-step__num" style="color: var(--coral);">01</div>
       <div>
         <h2>Bring your full-size photos down to the iPhone</h2>
-        <p>On the iPhone, open <strong>Settings</strong>, tap your name, then <strong>iCloud</strong>, then <strong>Photos</strong>, then <strong>iPhone Storage</strong>, and choose <strong>Download and Keep Originals</strong>. The iPhone needs room for the whole library, so look at <strong>Settings &gt; General &gt; iPhone Storage</strong> first. Leave it charging on Wi-Fi while the originals download; a big library takes a long time.</p>
-        <p>Photos in <strong>Shared Albums</strong> are never in a backup. Save the ones you want into your own library now, so they download with the rest; Apple says copies from a Shared Album may not be full resolution.</p>
-        <p>Library bigger than the iPhone? Download it to a computer instead, with the Photos app on a Mac or from iCloud.com, as in <a href="https://support.apple.com/en-us/108306">Apple's steps for copying what's in iCloud</a>, or with <a href="https://support.apple.com/guide/icloud-windows/keep-photos-and-videos-downloaded-icw524278130/icloud">iCloud for Windows</a> on a PC.</p>
+        <p>On the iPhone, open <strong>Settings</strong>, tap your name, then <strong>iCloud</strong>, then <strong>Photos</strong>, then <strong>iPhone Storage</strong>, and choose <strong>Download and Keep Originals</strong> (on iOS 26 and earlier it's right under Photos, without iPhone Storage). The iPhone needs room for the whole library, so look at <strong>Settings &gt; General &gt; iPhone Storage</strong> first. Leave it charging on Wi-Fi while the originals download; a big library takes a long time.</p>
+        <p>A backup leaves out <strong>Shared Albums</strong>, so save the pictures you want from them into your own library now and they'll download with the rest. Apple says Shared Album photos were kept at a reduced size before iOS 27, so ones shared then may not be full size.</p>
+        <p>Library bigger than the iPhone? Download it to a computer instead, with the Photos app on a Mac or from iCloud.com, as in <a href="https://support.apple.com/en-us/108306">Apple's steps for copying what's in iCloud</a>, or with <a href="https://support.apple.com/guide/icloud-windows/keep-photos-and-videos-downloaded-icw524278130/icloud">iCloud for Windows</a> on a PC. With iCloud for Windows, copy the files out of its iCloud Photos folder to another folder or drive: Apple says a photo deleted on another device is deleted from the PC too, even one you pinned.</p>
       </div>
     </div>
     <div class="uc-step">
@@ -198,9 +198,9 @@
       <div>
         <h2>Bring down older messages, memos and events</h2>
         <ul>
-          <li><strong>Messages.</strong> Open each conversation you want to keep and scroll up to the oldest messages you need, so the iPhone fetches them from iCloud. Tap any picture you want that hasn't downloaded. Leave the iPhone charging on Wi-Fi for a while afterwards.</li>
+          <li><strong>Messages.</strong> Open each conversation you want to keep and scroll up to the oldest messages you need, so the iPhone fetches them from iCloud. Tap any picture you want that hasn't downloaded. Then keep the iPhone on its charger and on Wi-Fi so it can finish.</li>
           <li><strong>Voice Memos.</strong> Play each recording you want to keep once, so its audio is on the iPhone.</li>
-          <li><strong>Calendar.</strong> Open <strong>Settings &gt; Apps &gt; Calendar &gt; Sync</strong> and choose <strong>All Events</strong>, then give it a few minutes.</li>
+          <li><strong>Calendar.</strong> Open <strong>Settings &gt; Apps &gt; Calendar &gt; Sync</strong> (<strong>Settings &gt; Calendar &gt; Sync</strong> on iOS 17 and earlier) and choose <strong>All Events</strong>, then give it a few minutes. Apple says iCloud Calendar keeps events from the last six months, so older ones may be only on a device that already had them.</li>
         </ul>
       </div>
     </div>
@@ -208,7 +208,7 @@
       <div class="uc-step__num" style="color: var(--sage);">03</div>
       <div>
         <h2>Back up the iPhone to your computer</h2>
-        <p>Install OpenExtract for <a href="/download/windows">Windows</a> or <a href="/download/mac">Mac</a> (Apple Silicon); there's a Linux version too. On its start screen, click <strong>Back up my iPhone</strong>, connect the phone with a cable, tap <strong>Trust</strong> on it and enter its passcode if it asks. Choose a folder on a drive with about as much free space as the iPhone has in use. An external drive or SSD is fine.</p>
+        <p>Install OpenExtract for <a href="/download/windows">Windows</a> or <a href="/download/mac">Mac</a> (Apple Silicon); there's a Linux version too. Plug the iPhone into the computer with a cable, then click <strong>Back up my iPhone</strong> on OpenExtract's start screen. When the iPhone asks, tap <strong>Trust</strong> and type its passcode. Pick a folder on a drive with about as much free space as the iPhone has in use. An external drive works, but on a Mac, use one formatted APFS or Mac OS Extended, not exFAT or FAT, until <a href="/fixes#unfinished-backup-folder">a fix for those drives</a> is out.</p>
         <p>Tick <strong>Encrypt backup</strong> and keep the password somewhere safe. An encrypted backup also holds saved passwords, Wi-Fi settings, website history, Health data and call history (<a href="/blog/encrypted-backups-are-better">why encrypted is better</a>). Already back up with Finder on a Mac, or the Apple Devices app or iTunes on Windows? Those backups work just as well; make a fresh one after steps 1 and 2.</p>
       </div>
     </div>
@@ -216,7 +216,8 @@
       <div class="uc-step__num" style="color: var(--plum);">04</div>
       <div>
         <h2>Check that nothing is missing</h2>
-        <p>Open the backup in OpenExtract and type its password. Click <strong>Photos</strong>: under the title it says how many more photos and videos are only in iCloud, so the backup doesn't have them. If that's more than you expect, the originals haven't all downloaded yet. Photos in Shared Albums are never in a backup, so they can stay in that count.</p>
+        <p>Apple's page on computer backups lists data already stored in iCloud, such as iCloud Photos and messages, among what a backup leaves out. What's kept on the iPhone itself does go in, and this step is where you see that for yourself.</p>
+        <p>Open the backup in OpenExtract and type its password. Click <strong>Photos</strong>: under the title it says how many more photos and videos are only in iCloud, so the backup doesn't have them. If that's more than you expect, the originals haven't all downloaded yet. Shared Album pictures are counted there too, and that part of the number won't go down.</p>
         <p>Open <strong>Messages</strong> and look at your oldest conversations, then <strong>Voice Memos</strong>, where a recording without its audio says <strong>Kept in iCloud only</strong>. If anything's short, go back to step 1 or 2 and back up again.</p>
       </div>
     </div>
@@ -242,8 +243,8 @@
         <h2>Copy what was never on the iPhone</h2>
         <ul>
           <li><strong>iCloud Drive.</strong> Copy your files from the Files app on the iPhone, Finder on a Mac, or iCloud.com, as in <a href="https://support.apple.com/en-us/108306">Apple's copying steps</a>.</li>
-          <li><strong>iCloud Mail.</strong> It keeps working on the free plan while you're under 5 GB. Apple's copying steps cover keeping a copy of it on a Mac.</li>
-          <li><strong>Anything else Apple holds.</strong> Apple's <a href="https://support.apple.com/en-us/102283">Data and Privacy page</a> can send you a copy of the data you store with Apple.</li>
+          <li><strong>iCloud Mail.</strong> It keeps working on the free plan while you're under 5 GB. To keep a copy, Apple's copying page links to its steps for copying iCloud email on a Mac.</li>
+          <li><strong>Anything else Apple holds.</strong> Apple's <a href="https://privacy.apple.com">Data and Privacy page</a> can send you a copy of the data you store with Apple (<a href="https://support.apple.com/en-us/102283">Apple explains it here</a>).</li>
         </ul>
       </div>
     </div>
@@ -254,7 +255,7 @@
         <p>To keep iCloud Mail and syncing working after the plan ends, get under 5 GB. <strong>Settings</strong>, your name, <strong>iCloud</strong> shows what's using the space. Backups and photos often take the most:</p>
         <ul>
           <li><strong>iCloud backups.</strong> In <strong>Storage</strong> (or <strong>Manage Account Storage</strong>), tap <strong>Backups</strong>, tap the iPhone, then <strong>Turn Off and Delete from iCloud</strong>. This also turns off iCloud Backup, so do it only once the backup on your computer is done.</li>
-          <li><strong>iCloud Photos.</strong> In <strong>Storage</strong>, tap <strong>iCloud Photos</strong>, then <strong>Turn Off and Delete Photos</strong>. Apple deletes them from iCloud 30 days later, and until then <strong>Undo Delete</strong> brings them back. <a href="https://support.apple.com/en-us/102179">Apple's steps</a> start by downloading the originals, which you did in step 1, and by deleting a Shared Library if you own one.</li>
+          <li><strong>iCloud Photos.</strong> In <strong>Storage</strong>, tap <strong>iCloud Photos</strong>, then <strong>Turn Off and Delete Photos</strong>. Apple deletes them from iCloud 30 days later, and until then <strong>Undo Delete</strong> brings them back. On iOS 17 and earlier it's <strong>Manage Account Storage</strong>, then <strong>Turn Off &amp; Delete from iCloud</strong>. <a href="https://support.apple.com/en-us/102179">Apple's steps</a> start by downloading the originals, which you did in step 1 (or copied to a computer and out of iCloud's own folders), and by deleting a Shared Library if you own one.</li>
         </ul>
         <p><strong>Don't make room by deleting photos in the Photos app</strong> while iCloud Photos is on. Apple says that deletes them from every device as well as iCloud, and once you're over the limit, deleted photos skip Recently Deleted and can't be recovered.</p>
       </div>
@@ -276,13 +277,13 @@
         <li><strong>Read iCloud.</strong> It never signs in to iCloud and can't open iCloud.com, iCloud Drive or an iCloud backup. It reads a backup of the iPhone on your computer, which is why steps 1 and 2 matter.</li>
         <li><strong>Cancel anything for you.</strong> Plans, settings and deletions in iCloud are made on the iPhone, a Mac or Windows, by you.</li>
         <li><strong>Save pictures inside notes.</strong> Notes are saved as text; photos, drawings and scans in a note aren't. A locked note stays locked until you remove its lock on the iPhone and back up again.</li>
-        <li><strong>Photos in Shared Albums.</strong> They're never in an iPhone backup.</li>
+        <li><strong>Shared Album pictures</strong> you haven't saved to your own library, since an iPhone backup doesn't hold them (step 1 covers it).</li>
         <li><strong>Put things back into iCloud or another phone's apps.</strong> It saves files on your computer. Here's <a href="/fixes#put-back-on-iphone">what works for getting saved things back on an iPhone</a>.</li>
       </ul>
       <h2>Common questions</h2>
       <p><strong>Will I lose my photos if I stop paying for iCloud?</strong> Apple&#x27;s page on cancelling says that once you&#x27;re over your storage, iCloud stops syncing and iCloud backups stop completing. It doesn&#x27;t say your photos are deleted when the plan ends. The real risk is the iPhone: with Optimize iPhone Storage on, it keeps smaller versions of older photos and leaves the full-size ones in iCloud. Choose Download and Keep Originals, let them finish downloading, and save a copy on your own computer before you cancel.</p>
       <p><strong>What happens to my iCloud backup when I cancel?</strong> Over the free 5 GB, new iCloud backups won&#x27;t complete. Apple keeps iCloud backups for 180 days after you turn off or stop using iCloud Backup. A backup on your computer, made by cable, costs nothing and is limited only by the space on your drive.</p>
-      <p><strong>Can I keep my iCloud email address?</strong> Yes. iCloud Mail comes with the free plan, but only while everything you keep in iCloud fits in 5 GB: over that, Apple says you can&#x27;t send or receive email at your iCloud address. A custom email domain is an iCloud+ feature, so it ends with the plan.</p>
+      <p><strong>Can I keep my iCloud email address?</strong> Yes. iCloud Mail comes with the free plan, but only while everything you keep in iCloud fits in 5 GB: over that, Apple says you can&#x27;t send or receive email at your iCloud address. A custom email domain needs iCloud+, and Apple doesn't say what happens to one when the plan ends, so move yours first.</p>
       <p><strong>How do I back up my iPhone without iCloud?</strong> Connect it to a computer with a cable. Finder on a Mac and the Apple Devices app or iTunes on Windows make a backup, and so does OpenExtract&#x27;s Back up my iPhone, on Windows and Mac. Tick the option to encrypt it, so it also keeps saved passwords, Health data and call history.</p>
       <p><strong>How do I get my notes off iCloud and onto a PC?</strong> Apple&#x27;s own way is the Notes app on a Mac, which exports one note at a time. OpenExtract saves every note in an iPhone backup into one PDF, web page or text file, on Windows or Mac. Notes kept in iCloud are on the iPhone too, so they&#x27;re in its backup. Pictures and drawings inside notes aren&#x27;t saved.</p>
       <p><strong>Does OpenExtract read iCloud?</strong> No. It never signs in to iCloud. It reads a backup of your iPhone on your own computer, so it has whatever was on the iPhone when the backup was made. That&#x27;s why the first steps here bring your photos and older messages down to the iPhone.</p>
@@ -295,7 +296,7 @@
       <div>
         <div class="privacy__eyebrow">Windows · Mac · Linux</div>
         <h3>Off iCloud,<br /><span class="it">onto your own drive.</span></h3>
-        <p>Free and open source. Your backup stays on your computer.</p>
+        <p>Free and open source, and nothing you save is sent anywhere.</p>
       </div>
       <div class="inline-download__list">
         <a class="dl-row dl-row--primary" href="/download/windows">
