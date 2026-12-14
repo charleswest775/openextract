@@ -1011,6 +1011,14 @@ details.qa p a:hover, .uc-reason__v a:hover, .step-note p a:hover, .step-body p 
 /* A step's text column may shrink below its longest command, so a code block scrolls instead of widening the page. */
 .uc-step > div { min-width: 0; }
 .uc-step pre.code-block { margin: 16px 0; }
+/* A list inside a step, a checklist of settings or of what to save */
+.uc-step ul { font-size: 16px; color: var(--ink-soft); line-height: 1.65; padding-left: 20px; margin-top: 12px; }
+.uc-step li { margin-bottom: 6px; list-style: disc; }
+.uc-step ul + p { margin-top: 16px; }
+/* One reader's words, set inside a guide's prose */
+.prose__inner .uc-quote { margin: 28px 0 8px; padding: 2px 0 2px 22px; border-left: 3px solid var(--coral); }
+.prose__inner .uc-quote p { font-family: var(--serif); font-size: 24px; line-height: 1.3; color: var(--ink); margin-bottom: 10px; }
+.prose__inner .uc-quote footer { font-size: 13px; color: var(--ink-soft); }
 
 .uc-related { padding: 32px 56px 16px; }
 .uc-related__inner {
