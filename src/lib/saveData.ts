@@ -6,7 +6,8 @@
  * print-ready page through exportMessagesPdf, a page built here goes through exportHtmlPdf.
  */
 import { exportHtmlPdf, exportMessagesPdf, exportFolder, sidecarCall, type PdfExportMethod, type PdfSplit } from './ipc';
-import { chatName } from './whatsapp';
+import { chatName, type MediaSource } from './whatsapp';
+import { mediaSaveSummary, type ChatMediaSaveResult } from './chatMedia';
 import { voiceMemoSaveDetail } from './voiceMemos';
 import { calendarSaveDetail } from './calendar';
 import { CSV_BOM, formatTimeline, FORMAT_FILTERS, type ExportFormat } from './timelineExport';
@@ -543,6 +544,41 @@ export async function saveWhatsAppChats(
     detail: `${plural(chats.length, 'chat')} in ${plural(result.files.length, 'file')}`,
     path: result.files.length === 1 ? result.files[0] : outputDir,
     ...noted(failedFilesNote(result.failed_files) ?? pdfSplitNote(result.splits, 'chat')),
+  };
+}
+
+// ── A chat's files (the Media view) ────────────────────────────────────────────
+
+/**
+ * Save files from one Messages conversation or WhatsApp chat into a
+ * "<chat> media" folder inside the one the person picks, under the names they
+ * were sent with, each dated when it was sent. `attachmentIds`: the files the
+ * Media view shows; without them, every file the chat has (Save all). The
+ * engine never writes over a file: saving again into the same folder copies
+ * only what isn't there yet. A save that couldn't go on (no room, a folder it
+ * can't write to) throws, saying how far it got.
+ */
+export async function saveChatMedia(
+  udid: string,
+  source: MediaSource,
+  chat: { chat_id: number; name: string },
+  opts: { attachmentIds?: number[]; since?: string | null } = {},
+): Promise<SaveResult | null> {
+  const outputDir = await exportFolder();
+  if (!outputDir) return null;
+  const params: Record<string, unknown> = {
+    udid, source, chat_id: chat.chat_id, output_dir: outputDir, chat_name: chat.name,
+  };
+  if (opts.attachmentIds) Object.assign(params, { attachment_ids: opts.attachmentIds }, sinceParam(opts.since));
+  const result = await sidecarCall<ChatMediaSaveResult>('save_chat_media', params);
+  if (!result || result.error) throw new Error(result?.error || 'The save did not finish.');
+  const saved = result.exported - result.already_there;
+  return {
+    title: result.folder == null ? `Nothing saved from ${chat.name}`
+      : saved === 0 && result.already_there > 0 ? `These files from ${chat.name} were already saved`
+      : `Saved ${plural(saved, 'file')} from ${chat.name}`,
+    detail: mediaSaveSummary(result),
+    path: result.folder ?? outputDir,
   };
 }
 

@@ -13,12 +13,19 @@ import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import { ReportProblemButton } from '../shared/Feedback';
-import SaveDialog, { ConversationModeChoice, RECORD_FORMATS, SaveButton, SaveProgress } from '../shared/SaveDialog';
-import { useChatSaveProgress } from '../../hooks/useExportProgress';
+import SaveDialog, {
+  ConversationModeChoice, RECORD_FORMATS, SaveButton, SaveButtons, SaveProgress, type SaveScope,
+} from '../shared/SaveDialog';
+import ChatMediaView, { useChatMedia } from './ChatMediaView';
+import { useChatSaveProgress, useExportProgress } from '../../hooks/useExportProgress';
 import { useSaveAction } from '../../hooks/useSaveAction';
+import { firstKind, mediaSaveProgress, saveShownLabel, sortByKind, type MediaKind } from '../../lib/chatMedia';
+import { percentDone } from '../../lib/exportProgress';
 import type { BackupIndex } from '../../hooks/useTimeline';
 import type { TimelineEntry, TimelineEntryType } from '../../types/timeline';
-import { plural, saveConversation, saveConversations, type ConversationFormat, type SaveResult } from '../../lib/saveData';
+import {
+  plural, saveChatMedia, saveConversation, saveConversations, type ConversationFormat, type SaveResult,
+} from '../../lib/saveData';
 import { matches, matchesTerms, parseQuery, haystack, type Term } from '../../lib/search';
 import type { Icon } from './sections';
 import type { WhatsAppSearchHit } from '../../types/whatsapp';
@@ -309,6 +316,15 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   const [others, setOthers] = useState<{ chatId: number; since: string | null; list: OtherConversation<ChatListItem>[] } | null>(null);
   const { busy: exporting, run } = useSaveAction(source.area);
   const saving = useChatSaveProgress(source.area === 'whatsapp' ? 'whatsapp' : 'messages', exporting);
+  // The open chat's messages, or every photo, video and file sent in it (ChatMediaView)
+  const [view, setView] = useState<'messages' | 'media'>('messages');
+  // Which kind of file the Media view shows; until one is picked, the first kind the chat has
+  const [pickedKind, setPickedKind] = useState<MediaKind | null>(null);
+  const mediaSave = useSaveAction(source.area);
+  const [mediaSaveScope, setMediaSaveScope] = useState<SaveScope>('shown');
+  const mediaProgress = useExportProgress('chat_media', mediaSave.busy);
+  // A message to show once the Media view has given way to the messages ("Show in chat")
+  const showAfterMedia = useRef<number | null>(null);
 
   // Offsets count from the newest message: [newest, oldest) is what's loaded
   const offsetRef = useRef(0);
@@ -388,10 +404,11 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
     }
   }
 
-  // After messages change: scroll to the message asked for, or to the bottom when switching conversations
+  // After messages change: scroll to the message asked for, or to the bottom when switching conversations.
+  // Not while the Media view hides them: the scroll waits until they're shown again.
   useEffect(() => {
     const box = messageContainerRef.current;
-    if (!box) return;
+    if (!box || view === 'media') return;
     if (scrollToMessageRef.current !== null) {
       const el = box.querySelector(`[data-message-id="${scrollToMessageRef.current}"]`);
       if (el) {
@@ -404,7 +421,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
       scrollToBottomRef.current = false;
       box.scrollTop = box.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, view]);
 
   function startLoading() {
     setLoading(true);
@@ -631,6 +648,36 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   // "from 3 Nov 2026 on": what the header, the rows and the Save dialog say while a date is set
   const sinceLabel = convDateFilter ? `from ${formatDate(convDateFilter)} on` : '';
 
+  // ── The Media view ───────────────────────────────────────────────────────
+  const media = useChatMedia(udid, source.area, activeChat, since, view === 'media');
+  const mediaByKind = useMemo(() => sortByKind(media.items, source.area), [media.items, source]);
+  const mediaKind = pickedKind ?? firstKind(mediaByKind);
+  const mediaShown = mediaByKind[mediaKind];
+
+  /** Back to the messages, at the one a file came with. */
+  function showInChat(messageId: number) {
+    showAfterMedia.current = messageId;
+    setView('messages');
+  }
+  useEffect(() => {
+    if (view !== 'messages' || showAfterMedia.current == null) return;
+    const messageId = showAfterMedia.current;
+    showAfterMedia.current = null;
+    showMessage(messageId);
+  }, [view]);
+
+  // Save saves the files the Media view shows; Save all, every file the chat has, whatever the dates
+  function saveMedia(scope: SaveScope) {
+    const convo = activeConvo;
+    if (!convo) return;
+    setMediaSaveScope(scope);
+    const chat = { chat_id: convo.chat_id, name: source.name(convo) };
+    const ids = mediaShown.map(i => i.attachment.attachment_id);
+    mediaSave.run(() => saveChatMedia(udid, source.area, chat,
+      scope === 'all' ? {} : { attachmentIds: ids, since }));
+  }
+  const mediaNarrowed = !!since || mediaShown.length < media.items.length;
+
   // Group messages by day (memoized to avoid recalculating on every render)
   const groupedMessages = useMemo(() => groupByDay(messages), [messages]);
   const noun = source.noun;
@@ -667,6 +714,15 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
               disabled={toSave.length === 0}
               label={toSave.length > 0 ? `Save ${plural(toSave.length, noun)}` : 'Save selected'}
             />
+          ) : view === 'media' && activeConvo ? (
+            <SaveButtons
+              onSave={saveMedia}
+              narrowed={mediaNarrowed}
+              busy={mediaSave.busy}
+              busyScope={mediaSaveScope}
+              disabled={media.loading || mediaShown.length === 0}
+              label={saveShownLabel(mediaKind, mediaShown.length)}
+            />
           ) : (
             <SaveButton onClick={() => setChoosing('one')} busy={exporting} disabled={!activeConvo} label={source.saveOneLabel} />
           )
@@ -674,6 +730,14 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
       />
       {saving && (
         <SaveProgress className="px-6 py-2.5 border-b border-rule" text={saving.text} percent={saving.percent} />
+      )}
+      {mediaSave.busy && mediaProgress && (
+        <SaveProgress
+          className="px-6 py-2.5 border-b border-rule"
+          text={mediaSaveProgress(mediaProgress.done, mediaProgress.total)}
+          failures={mediaProgress.failed > 0 ? `${mediaProgress.failed.toLocaleString()} couldn't be copied` : undefined}
+          percent={percentDone(mediaProgress)}
+        />
       )}
       <div className="flex-1 flex min-h-0">
       {/* Conversation list */}
@@ -867,7 +931,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 </div>
               </div>
               {/* Step through this conversation's matches */}
-              {query && hits.length > 0 && (
+              {view === 'messages' && query && hits.length > 0 && (
                 <div className="flex items-center gap-1 flex-shrink-0" role="group" aria-label="Matches in this conversation">
                   <span className="text-sm text-text-secondary tabular-nums mr-1">
                     {hitAt >= 0 ? `${hitAt + 1} of ${hits.length}` : plural(hits.length, 'match', 'matches')}
@@ -890,8 +954,36 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                   </button>
                 </div>
               )}
+              {/* The chat's messages, or every photo, video and file sent in it */}
+              <div role="group" aria-label="Show" className="flex items-center rounded-full border border-rule p-0.5 flex-shrink-0">
+                {(['messages', 'media'] as const).map(v => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setView(v)}
+                    aria-pressed={view === v}
+                    className={`px-3 py-1 rounded-full text-sm ${view === v ? 'bg-accent text-white font-medium' : 'text-text-secondary hover:text-text-primary'}`}
+                  >
+                    {v === 'messages' ? 'Messages' : 'Media'}
+                  </button>
+                ))}
+              </div>
             </div>
-            {others && others.chatId === activeConvo.chat_id && others.since === since && (
+            {view === 'media' && (
+              <ChatMediaView
+                udid={udid}
+                source={source.area}
+                icon={source.icon}
+                chatName={source.name(activeConvo)}
+                isGroup={activeConvo.is_group}
+                sinceLabel={sinceLabel}
+                media={media}
+                kind={mediaKind}
+                onKind={setPickedKind}
+                onShowInChat={showInChat}
+              />
+            )}
+            {view === 'messages' && others && others.chatId === activeConvo.chat_id && others.since === since && (
               <SplitConversationNote
                 name={formatPhone(source.name(activeConvo))}
                 others={others.list}
@@ -901,11 +993,12 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
               />
             )}
 
-            {/* Messages */}
+            {/* Messages: kept while the Media view is up, so going back finds the chat as it was */}
             <div
               ref={messageContainerRef}
               data-thread-scroll=""
               data-scroll-root=""
+              hidden={view === 'media'}
               className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-4"
               onScroll={handleScroll}
             >

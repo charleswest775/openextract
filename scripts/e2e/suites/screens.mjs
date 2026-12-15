@@ -48,6 +48,34 @@ export default {
       const thread = await app.waitFor(() => document.querySelectorAll('[class*=bubble], [data-message-id], .chat-bubble').length || /Karin/.test(document.body.innerText) && document.body.innerText.length, null, 15_000);
       check('the conversation shows its messages', !!thread);
       await shot('messages-thread');
+      // The Media view: the conversation's photos as a grid, the engine's whole list; the viewer
+      // steps through them and goes back to the message a photo came with
+      {
+        const convs = (await app.api('call', 'list_conversations', { udid: key.udid })).value?.data?.conversations ?? [];
+        const karin = convs.find(c => c.display_name === 'Karin Lindqvist');
+        const listed = (await app.api('call', 'list_chat_media', { udid: key.udid, source: 'messages', chat_id: karin?.chat_id })).value?.data;
+        const photos = (listed?.items ?? []).filter(i => /^image\//.test(i.attachment.mime_type ?? ''));
+        check('Media switch shows the conversation\'s files', await app.click('Media', { within: '[aria-label=Show]' }));
+        const tiles = await app.waitFor(n => {
+          const shown = document.querySelectorAll('section button[aria-label$="show full size"]').length;
+          return shown === n ? shown : null;
+        }, photos.length, 15_000);
+        check(`it shows the engine's ${photos.length} photos as tiles`, photos.length > 1 && tiles === photos.length, { tiles, photos: photos.length });
+        const loaded = await app.waitFor(() => [...document.querySelectorAll('section button img')].some(i => i.complete && i.naturalWidth > 0) || null, null, 20_000);
+        check('the tiles load their pictures', !!loaded);
+        await shot('messages-media');
+        await app.eval(() => document.querySelector('section button[aria-label$="show full size"]')?.click());
+        const first = await app.waitFor(n => document.querySelector('[role=dialog]')?.innerText.match(new RegExp(`1 of ${n}`))?.[0] ?? null, photos.length, 10_000);
+        await app.page.keyboard.press('ArrowRight');
+        const second = await app.waitFor(n => document.querySelector('[role=dialog]')?.innerText.match(new RegExp(`2 of ${n}`))?.[0] ?? null, photos.length, 10_000);
+        check('a tile opens the viewer, and the arrow key steps to the next', !!first && !!second, { first, second });
+        await shot('messages-media-viewer');
+        await app.click('Show in chat', { within: '[role=dialog]' });
+        const back = await app.waitFor(id => !document.querySelector('[role=dialog]')
+          && document.querySelector('[aria-label=Show] button[aria-pressed=true]')?.textContent === 'Messages'
+          && !!document.querySelector(`[data-message-id="${id}"]`) || null, photos[1]?.message_id, 15_000);
+        check('Show in chat goes back to the messages, at that photo\'s message', !!back);
+      }
       const filterBox = await app.page.$('input[aria-label="Search messages"], input[placeholder="Search messages"]');
       if (check('Messages has its own search box', !!filterBox)) {
         await filterBox.fill('Theo');
@@ -146,6 +174,17 @@ export default {
           const starred = await app.eval(() => document.querySelectorAll('[data-message-id] [aria-label=Starred]').length);
           check('starred messages are marked', starred === waOf(placeChat).filter(m => m.starred).length, starred);
           await shot('whatsapp-location');
+          // Its Media view: the document is listed under Documents, by its name
+          if (doc) {
+            await app.click('Media', { within: '[aria-label=Show]' });
+            await app.waitFor(() => document.querySelector('[aria-label^="What to show"]') ? true : null, null, 15_000);
+            await app.click('Documents', { within: '[aria-label^="What to show"]' });
+            const listed = await app.waitFor(name => [...document.querySelectorAll('section li')].some(li => li.textContent.includes(name)) || null,
+              doc.attachment.name.replace(/\.pdf$/, ''), 10_000);
+            check('its Media view lists the document under Documents', !!listed);
+            await shot('whatsapp-media-documents');
+            await app.click('Messages', { within: '[aria-label=Show]' });
+          }
         }
       } else if (wa?.conversations?.length) {
         check('WhatsApp opens', await timed('screen WhatsApp', () => app.open('WhatsApp', /\d+ chats?/)));

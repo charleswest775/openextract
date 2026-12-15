@@ -9,7 +9,9 @@
 const AREAS: [RegExp, string][] = [
   [/^app:/, 'OpenExtract itself'],
   [/^backup\./, 'Back up my iPhone'],
-  [/^(?:export_|pdf:|plan_pdf_parts$|write_file$)/, 'Saving'],
+  [/^(?:export_|save_|pdf:|plan_pdf_parts$|write_file$)/, 'Saving'],
+  // A Messages conversation's or a WhatsApp chat's Media view
+  [/chat_media/, 'Chat media'],
   [/whatsapp/, 'WhatsApp'],
   [/photo|album|face/, 'Photos'],
   [/voice_memo/, 'Voice Memos'],

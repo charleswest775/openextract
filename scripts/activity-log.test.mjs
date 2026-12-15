@@ -125,6 +125,20 @@ test('describeCall: photos, PDF handler, a failed save', () => {
   assert.equal(log.describeCall('export_podcasts', { format: 'csv' }, { ok: true, result: { count: 3 } }).format, 'csv');
   assert.equal(log.describeCall('export_podcasts', { format: 'opml' }, { ok: true, result: { count: 3 } }).format, 'files');
 
+  // A chat's Media view: how many files were picked and saved, never the chat's name or the folder
+  const media = log.describeCall('save_chat_media', {
+    udid: 'u', source: 'whatsapp', chat_id: 7, chat_name: 'Karin Lindqvist', output_dir: '/Users/jane', attachment_ids: [1, 2, 3, 4],
+  }, { ok: true, result: { exported: 3, already_there: 1, not_in_backup: 1, errors: 0, folder: '/Users/jane/Karin Lindqvist media' } });
+  assertNoPrivate(media);
+  assert.ok(!JSON.stringify(media).includes('Karin'));
+  assert.equal(media.kind, 'chat_media');
+  assert.equal(media.format, 'files');
+  assert.deepEqual(media.n, { selected: 4, saved: 3, already_there: 1, not_in_backup: 1, failed: 0 });
+  const stopped = log.describeCall('save_chat_media', { attachment_ids: [1] },
+    { ok: true, result: { error: "There isn't enough space to save here.", folder: '/Users/jane/Karin media' } });
+  assert.equal(stopped.ok, false);
+  assert.ok(!JSON.stringify(stopped).includes('Karin'));
+
   const pdf = log.describeCall('pdf:export_notes', { note_ids: [1, 2] }, { ok: true, result: { files: ['/x/y.pdf'] } });
   assert.equal(pdf.kind, 'notes');
   assert.equal(pdf.format, 'pdf');
@@ -243,6 +257,7 @@ test('every part of the app an engine call belongs to has a plain name', () => {
     list_notes: 'Notes', get_messages: 'Messages', list_conversations: 'Messages', open_backup: 'Opening the backup',
     get_backup_stats: 'Backup details', 'backup.start': 'Back up my iPhone', recover_messages: 'Recover deleted',
     list_browser_history: 'Web history', get_year_counts: 'Year and Timeline', 'app:window': 'OpenExtract itself',
+    list_chat_media: 'Chat media', save_chat_media: 'Saving',
   };
   for (const [method, area] of Object.entries(cases)) assert.equal(areas.engineArea(method), area, method);
   // Every method the engine answers has one.
