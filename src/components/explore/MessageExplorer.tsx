@@ -14,7 +14,7 @@ import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import { ReportProblemButton } from '../shared/Feedback';
 import SaveDialog, {
-  ConversationModeChoice, RECORD_FORMATS, SaveButton, SaveButtons, SaveProgress, type SaveScope,
+  CHAT_FORMAT_NOTES, ConversationModeChoice, RECORD_FORMATS, SaveButton, SaveButtons, SaveProgress, type SaveScope,
 } from '../shared/SaveDialog';
 import ChatMediaView, { useChatMedia } from './ChatMediaView';
 import { useChatSaveProgress, useExportProgress } from '../../hooks/useExportProgress';
@@ -1058,6 +1058,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
         <SaveDialog
           title={source.saveOneTitle(source.name(activeConvo))}
           formats={RECORD_FORMATS}
+          notes={CHAT_FORMAT_NOTES}
           onSave={saveOne}
           onCancel={() => setChoosing(null)}
         >
@@ -1068,6 +1069,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
         <SaveDialog
           title={`Save ${plural(toSave.length, noun)}`}
           formats={RECORD_FORMATS}
+          notes={CHAT_FORMAT_NOTES}
           onSave={saveSelected}
           onCancel={() => setChoosing(null)}
         >

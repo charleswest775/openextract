@@ -202,6 +202,24 @@ test('the Save to this computer panel: Notes in one file as PDF, web page or tex
   assert.match(src, /formats=\{\[FORMATS\.bundle\]\}/);
 });
 
+test("a chat's Save says what a PDF leaves out, wherever Messages and WhatsApp are saved", () => {
+  // A chat's PDF draws its photos, but a video, voice message or document is only a picture or a
+  // label there; someone who saved a PDF found their videos missing (OE-322)
+  const dialog = read(SAVE_DIALOG);
+  const notes = dialog.match(/export const CHAT_FORMAT_NOTES\b[^=]*= \{([\s\S]*?)\n\};/)?.[1];
+  assert.ok(notes, 'CHAT_FORMAT_NOTES not found');
+  assert.match(notes, /^\s*pdf: '[^']*videos[^']*web page[^']*',?$/m);
+  assert.match(dialog, /\{notes\?\.\[format\] && /, 'the dialog shows the picked format\'s note');
+  // Messages and WhatsApp share MessageExplorer: one chat, and several
+  const explorer = read('src/components/explore/MessageExplorer.tsx');
+  const tags = [...explorer.matchAll(/<SaveDialog\b/g)].map(m => openingTag(explorer, m.index));
+  assert.equal(tags.length, 2);
+  for (const tag of tags) assert.match(tag, /\snotes=\{CHAT_FORMAT_NOTES\}/);
+  // Save to this computer, for those two only
+  assert.match(read('src/components/explore/ExportPanel.tsx'),
+    /\snotes=\{choosing\.id === 'messages' \|\| choosing\.id === 'whatsapp' \? CHAT_FORMAT_NOTES : undefined\}/);
+});
+
 test('the rule itself: what it lets through and what it stops', () => {
   const lists = src => formatLists(src).map(l => l.ids ?? l.error);
   assert.deepEqual(lists('<SaveDialog formats={RECORD_FORMATS} />'), [CORE]);

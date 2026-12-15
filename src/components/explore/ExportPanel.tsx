@@ -20,7 +20,7 @@ import type { BackupStatsOverview } from '../../hooks/useBackupStats';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { useChatSaveProgress, useExportProgress } from '../../hooks/useExportProgress';
 import PageHeader from '../shared/PageHeader';
-import SaveDialog, { ConversationModeChoice, FORMATS, SaveButton, SaveProgress, type SaveFormat } from '../shared/SaveDialog';
+import SaveDialog, { CHAT_FORMAT_NOTES, ConversationModeChoice, FORMATS, SaveButton, SaveProgress, type SaveFormat } from '../shared/SaveDialog';
 import {
   LinesIcon, CameraIcon, CallIcon, VoicemailIcon, NoteIcon, GlobeIcon, ContactIcon, WhatsAppIcon, PodcastIcon, BundleIcon,
   VoiceMemoIcon, CalendarIcon,
@@ -346,6 +346,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
         <SaveDialog
           title={`Save ${choosing.title ?? choosing.label.toLowerCase()}`}
           formats={choosing.formats}
+          notes={choosing.id === 'messages' || choosing.id === 'whatsapp' ? CHAT_FORMAT_NOTES : undefined}
           onSave={format => save(choosing.id, format)}
           onCancel={() => setChoosing(null)}
         >

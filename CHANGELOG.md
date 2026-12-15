@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Telling Charles about a problem: when OpenExtract's window was closed from outside or stopped responding while a folder or save window was open, the report now also says how long that window had been open. Open a backup's folder window counts too; before, only the ones for saving did
 - Messages: a conversation saved as a spreadsheet (CSV) now says which phone number or email each message came from, in a Sender Phone/Email column beside Sender. The Sender column has the contact's name when there is one, so the number was lost. For a message you sent, it's your own number or email when the backup says which one you sent it from, and blank when it doesn't. WhatsApp's spreadsheet now has a Sender Phone column, and People's Save everything spreadsheet a Sender Phone/Email column, the same way
 - Messages: a spreadsheet of messages no longer lets a message that starts with =, +, - or @ act as a formula in Excel or LibreOffice, where a text like =HYPERLINK(…) became a live link. Such a cell now gets a ' in front, as WhatsApp's and People's spreadsheets already did, and a number like +15035550107 isn't turned into 15035550107
+- Address book: an address book with tens of thousands of cards no longer crashes OpenExtract's window when you open it. Every card was drawn at once; now the first ones are, and more as you scroll down, as on the Timeline. The count, the search and Save still cover every card
+- Address book, Calls and Notes: while you search, the count now reads "6,639 of 80,045 cards" rather than "6639 of 80,045 cards"
+- Messages and WhatsApp: when you save as a PDF, the Save window now says that a PDF shows photos but not videos, voice messages or other files, and that a web page keeps them. A PDF has a picture or a label in their place, and nothing said so before you saved
 
 ## [0.26.0] - 2026-12-12
 

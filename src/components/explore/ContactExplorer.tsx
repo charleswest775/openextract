@@ -6,6 +6,7 @@ import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
+import { useGrowingList } from '../../hooks/useGrowingList';
 import { contactsToCsv, contactsToVcard, plural, saveTextFile } from '../../lib/saveData';
 import { matches } from '../../lib/search';
 import { gatherPeople, linkCards } from '../people/gather';
@@ -37,6 +38,10 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
     .sort((a, b) => (a.id === openContactId ? -1 : b.id === openContactId ? 1 : a.display_name.localeCompare(b.display_name))),
   [contacts, query, openContactId]);
 
+  // Cards are drawn a part at a time as you scroll: an address book can hold tens of
+  // thousands, and drawing them all at once crashed the window (OE-319)
+  const { shown, more, scrollRef, sentinelRef } = useGrowingList(filtered.length, `${query}\n${openContactId ?? ''}`);
+
   // Save saves the cards the search shows; Save all every card (SaveButtons)
   const narrowed = filtered.length < contacts.length;
   function save(format: 'vcf' | 'csv') {
@@ -61,11 +66,11 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
       <PageHeader
         title="Address book"
         count={contacts.length > 0
-          ? (query ? `${filtered.length} of ${plural(contacts.length, 'card')}` : plural(contacts.length, 'card'))
+          ? (query ? `${filtered.length.toLocaleString()} of ${plural(contacts.length, 'card')}` : plural(contacts.length, 'card'))
           : undefined}
         actions={<SaveButtons onSave={setChoosing} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={filtered.length === 0} label="Save contacts" />}
       />
-      <div className="flex-1 overflow-y-auto p-5">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto p-5">
         {loading && (
           <div className="flex justify-center py-12 text-accent">
             <OrganicLoader size={72} />
@@ -79,7 +84,7 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
           />
         )}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {filtered.map((c) => {
+          {filtered.slice(0, shown).map((c) => {
             const person = personOf.get(c.id);
             const opened = c.id === openContactId;
             return (
@@ -123,6 +128,9 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
               </div>
             );
           })}
+        </div>
+        <div ref={sentinelRef} className="py-6 text-center text-sm text-text-tertiary" aria-live="polite">
+          {more ? 'Loading more…' : null}
         </div>
       </div>
       {choosing && (
