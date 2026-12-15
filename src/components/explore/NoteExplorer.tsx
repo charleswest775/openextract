@@ -111,7 +111,7 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
     <div className="h-full flex flex-col">
       <PageHeader
         title="Notes"
-        count={notes.length > 0 ? (query ? `${filtered.length} of ${plural(notes.length, 'note')}` : plural(notes.length, 'note')) : undefined}
+        count={notes.length > 0 ? (query ? `${filtered.length.toLocaleString()} of ${plural(notes.length, 'note')}` : plural(notes.length, 'note')) : undefined}
         actions={(
           <SaveButtons
             onSave={setChoosing}

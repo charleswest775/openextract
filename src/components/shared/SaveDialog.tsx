@@ -39,6 +39,16 @@ export const FORMATS = {
  */
 export const RECORD_FORMATS: SaveFormat<'pdf' | 'html' | 'csv' | 'txt'>[] = [FORMATS.pdf, FORMATS.html, FORMATS.csv, FORMATS.txt];
 
+/**
+ * What a Messages or WhatsApp save leaves out in a format, shown while it's picked. A chat's
+ * PDF draws its photos, but a video, voice message or document is only a picture or a label
+ * there, and someone who saved a PDF found their videos missing (OE-322). A web page copies
+ * every file beside it.
+ */
+export const CHAT_FORMAT_NOTES: Partial<Record<'pdf' | 'html' | 'csv' | 'txt', string>> = {
+  pdf: 'A PDF shows photos, but not videos, voice messages or other files: each gets a picture or a label in its place. To keep them, save as a web page. Every file goes in a folder beside it, and videos play in it.',
+};
+
 /** The Save button every screen uses. */
 export function SaveButton({ onClick, disabled, busy, label = 'Save', primary = false }: {
   onClick: () => void;
@@ -125,6 +135,8 @@ interface Props<T extends string> {
   title: string;
   formats: SaveFormat<T>[];
   initial?: T;
+  /** A line under the formats while that format is picked, e.g. what it leaves out. */
+  notes?: Partial<Record<string, string>>;
   /** Shown under the formats, e.g. a "merged or separate files" choice. */
   children?: React.ReactNode;
   /** False while what's chosen can't be saved (nothing ticked). */
@@ -138,7 +150,7 @@ interface Props<T extends string> {
  * a run it asks "What's this worth to you?" in between (PriceStep). The caller does the saving
  * and reports the result with a notice.
  */
-export default function SaveDialog<T extends string>({ title, formats, initial, children, canSave = true, onSave, onCancel }: Props<T>) {
+export default function SaveDialog<T extends string>({ title, formats, initial, notes, children, canSave = true, onSave, onCancel }: Props<T>) {
   const [format, setFormat] = useState<T>(initial ?? formats[0].id);
   // "What's this worth to you?" (PriceStep) comes between picking a format and saving, on the
   // first save of a run (priceStepDue). Save waits for the status if it isn't in yet, and goes
@@ -205,6 +217,7 @@ export default function SaveDialog<T extends string>({ title, formats, initial, 
                 );
               })}
             </div>
+            {notes?.[format] && <p className="text-xs text-text-secondary">{notes[format]}</p>}
             {children}
             <div className="flex items-center gap-3 pt-1">
               <span className="text-xs text-text-tertiary mr-auto">You'll choose where to save it next.</span>

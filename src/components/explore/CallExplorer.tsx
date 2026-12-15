@@ -106,7 +106,7 @@ export default function CallExplorer({ udid, query, selectId }: Props) {
     <div className="h-full flex flex-col">
       <PageHeader
         title="Calls"
-        count={total > 0 ? (query ? `${filtered.length} of ${plural(total, 'call')}` : plural(total, 'call')) : undefined}
+        count={total > 0 ? (query ? `${filtered.length.toLocaleString()} of ${plural(total, 'call')}` : plural(total, 'call')) : undefined}
         actions={<SaveButtons onSave={setChoosing} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={filtered.length === 0} />}
       />
       <div className="flex-1 overflow-y-auto">

@@ -229,6 +229,9 @@ export default {
       check('Address book opens', await timed('screen Address book', () => app.open('Address book', /\d+ cards?/)));
       const cards = num((await app.text()).match(/([\d,]+) cards?/)?.[1]);
       check(`Address book has ${key.contacts.length} cards`, cards === key.contacts.length, cards);
+      // Drawn a part at a time as you scroll, so tens of thousands of cards can't crash the window (OE-319)
+      const drawn = await app.eval(() => document.querySelectorAll('.grid > .hearth-card').length);
+      check('the address book draws its first cards only, more as you scroll', drawn === Math.min(key.contacts.length, 150), { drawn, cards: key.contacts.length });
       const firstWithHistory = await app.eval(() => {
         const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim().startsWith('See history'));
         let el = b; for (let i = 0; i < 6 && el && !/\+\d/.test(el.innerText); i++) el = el.parentElement;
