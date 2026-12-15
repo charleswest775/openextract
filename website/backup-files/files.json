@@ -5,6 +5,7 @@
   "files": [
     {
       "slug": "sms-db",
+      "updated": "2026-12-14",
       "name": "sms.db",
       "domain": "HomeDomain",
       "relativePath": "Library/SMS/sms.db",
@@ -16,7 +17,7 @@
       "about": [
         "`sms.db` is where the Messages app keeps conversations: the text of each message, who it was with, when it was sent or received, whether it was read, and which attachments go with it. Group chats are in it too.",
         "The attachments themselves aren't inside it. Photos, videos and voice messages sent in Messages are separate files in the backup, under `Library/SMS/Attachments/` in `MediaDomain`, and the `attachment` table names each one.",
-        "FaceTime calls started from a Messages conversation also leave a row in `sms.db`, and OpenExtract's Calls screen adds those to the call history.",
+        "FaceTime calls started from a Messages conversation also leave a row in `sms.db`, with no length and no sign of whether anyone answered. OpenExtract shows those in the conversation; its Calls screen reads [CallHistory.storedata](/backup-files/callhistory-storedata) instead.",
         "iOS 16 gave Messages a Recently Deleted folder, and `sms.db` gained tables for it: the iOS 16.1.2 and 17.3 backups have `recoverable_message_part` and `chat_recoverable_message_join`, which the older ones don't."
       ],
       "encryptedOnly": false,
@@ -108,6 +109,7 @@
     },
     {
       "slug": "callhistory-storedata",
+      "updated": "2026-12-14",
       "name": "CallHistory.storedata",
       "domain": "HomeDomain",
       "relativePath": "Library/CallHistoryDB/CallHistory.storedata",
@@ -126,7 +128,7 @@
         "screens": ["Calls", "People", "Timeline"],
         "guide": "/use-cases/export-iphone-call-history-to-windows-pc",
         "guideTitle": "Export iPhone call history",
-        "note": "OpenExtract lists every call with names from the address book, adds FaceTime calls from sms.db, and saves the list as CSV."
+        "note": "OpenExtract lists every call, FaceTime calls included, with names from the address book and voicemails added in, and saves the list as a PDF, a web page, a spreadsheet (CSV) or plain text."
       },
       "keyColumns": {
         "ZCALLRECORD": ["ZADDRESS", "ZDATE", "ZDURATION", "ZORIGINATED", "ZANSWERED", "ZSERVICE_PROVIDER"]
@@ -181,6 +183,7 @@
     },
     {
       "slug": "notestore-sqlite",
+      "updated": "2026-12-14",
       "name": "NoteStore.sqlite",
       "domain": "AppDomainGroup-group.com.apple.notes",
       "relativePath": "NoteStore.sqlite",
@@ -199,7 +202,7 @@
         "screens": ["Notes", "Timeline"],
         "guide": "/use-cases/export-notes-from-iphone-backup",
         "guideTitle": "Export notes from an iPhone backup",
-        "note": "OpenExtract unpacks the note text and saves notes as PDF or plain text."
+        "note": "OpenExtract unpacks the note text and saves notes as PDF, a web page or plain text, one file per note or all in one."
       },
       "keyColumns": {
         "ZICCLOUDSYNCINGOBJECT": ["ZTITLE1", "ZSNIPPET"],
@@ -286,6 +289,7 @@
     },
     {
       "slug": "safari-history-db",
+      "updated": "2026-12-14",
       "name": "History.db",
       "domain": "HomeDomain",
       "relativePath": "Library/Safari/History.db",
@@ -303,7 +307,7 @@
         "screens": ["Web history", "Timeline"],
         "guide": "/use-cases/export-safari-history-from-iphone-backup",
         "guideTitle": "Export Safari history from an iPhone backup",
-        "note": "OpenExtract lists every visit, newest first, with Firefox history alongside, and saves the list as CSV."
+        "note": "OpenExtract lists every visit, newest first, with Firefox history alongside, and saves it as a PDF, a web page, a spreadsheet (CSV) or plain text."
       },
       "keyColumns": {
         "history_items": ["url", "visit_count"],

@@ -968,3 +968,45 @@ test('saveCalendar: cancelled does nothing; nothing to save, an unknown calendar
   data = null;
   await assert.rejects(save.saveCalendar('u', 'csv'), { message: 'The engine stopped.' });
 });
+
+test('saveChatMedia: the files shown, from the date on, into "<chat> media"; Save all sends neither', async t => {
+  let answer = { exported: 12, already_there: 2, not_in_backup: 3, errors: 1, folder: '/Users/jane/Desktop/Karin media' };
+  const { lib: save, calls } = loadWith(t, {
+    saveFolder: async () => '/Users/jane/Desktop',
+    call: async () => ({ success: true, data: answer }),
+  });
+  const chat = { chat_id: 7, name: 'Karin' };
+  let result = await save.saveChatMedia('u', 'whatsapp', chat, { attachmentIds: [4, 9], since: '2026-03-01T00:00:00+01:00' });
+  assert.deepEqual(calls[1], ['call', 'save_chat_media', {
+    udid: 'u', source: 'whatsapp', chat_id: 7, output_dir: '/Users/jane/Desktop', chat_name: 'Karin',
+    attachment_ids: [4, 9], date_from: '2026-03-01T00:00:00+01:00',
+  }]);
+  assert.deepEqual(result, {
+    title: 'Saved 10 files from Karin',
+    detail: "10 saved · 2 were already in that folder · 3 not in this backup · 1 couldn't be copied",
+    path: '/Users/jane/Desktop/Karin media',
+  });
+  answer = { exported: 5, already_there: 5, not_in_backup: 0, errors: 0, folder: '/Users/jane/Desktop/Karin media' };
+  result = await save.saveChatMedia('u', 'messages', chat);
+  assert.deepEqual(calls[3], ['call', 'save_chat_media', {
+    udid: 'u', source: 'messages', chat_id: 7, output_dir: '/Users/jane/Desktop', chat_name: 'Karin',
+  }]);
+  assert.equal(result.title, 'These files from Karin were already saved');
+  assert.equal(result.detail, '0 saved · 5 were already in that folder');
+  // None of them in the backup: no folder was made, and the notice says so
+  answer = { exported: 0, already_there: 0, not_in_backup: 2, errors: 0, folder: null };
+  result = await save.saveChatMedia('u', 'messages', chat, { attachmentIds: [1, 2] });
+  assert.deepEqual(result, { title: 'Nothing saved from Karin', detail: '0 saved · 2 not in this backup', path: '/Users/jane/Desktop' });
+});
+
+test('saveChatMedia: cancelled does nothing; a save that stopped is reported', async t => {
+  let folder = null;
+  const { lib: save, calls } = loadWith(t, {
+    saveFolder: async () => folder,
+    call: async () => ({ success: true, data: { error: "There isn't enough space to save here.", folder: '/tmp/out/Karin media' } }),
+  });
+  assert.equal(await save.saveChatMedia('u', 'messages', { chat_id: 1, name: 'Karin' }), null);
+  assert.deepEqual(calls.map(c => c[0]), ['saveFolder']);
+  folder = '/tmp/out';
+  await assert.rejects(save.saveChatMedia('u', 'messages', { chat_id: 1, name: 'Karin' }), { message: /enough space/ });
+});

@@ -25,7 +25,7 @@
   "description": "3d0d7e5fb2ce288813306e4d4636395e047a3d28 is sms.db, the Messages database in an iPhone backup. Its tables by iOS version, and how to open it.",
   "url": "https://www.openextract.app/backup-files/sms-db",
   "datePublished": "2026-11-19",
-  "dateModified": "2026-11-19",
+  "dateModified": "2026-12-14",
   "image": "https://www.openextract.app/img/og-image.png",
   "keywords": [
     "3d0d7e5fb2ce288813306e4d4636395e047a3d28",
@@ -144,7 +144,7 @@
       <h2 id="what">What it holds</h2>
       <p><code>sms.db</code> is where the Messages app keeps conversations: the text of each message, who it was with, when it was sent or received, whether it was read, and which attachments go with it. Group chats are in it too.</p>
       <p>The attachments themselves aren't inside it. Photos, videos and voice messages sent in Messages are separate files in the backup, under <code>Library/SMS/Attachments/</code> in <code>MediaDomain</code>, and the <code>attachment</code> table names each one.</p>
-      <p>FaceTime calls started from a Messages conversation also leave a row in <code>sms.db</code>, and OpenExtract's Calls screen adds those to the call history.</p>
+      <p>FaceTime calls started from a Messages conversation also leave a row in <code>sms.db</code>, with no length and no sign of whether anyone answered. OpenExtract shows those in the conversation; its Calls screen reads <a href="/backup-files/callhistory-storedata">CallHistory.storedata</a> instead.</p>
       <p>iOS 16 gave Messages a Recently Deleted folder, and <code>sms.db</code> gained tables for it: the iOS 16.1.2 and 17.3 backups have <code>recoverable_message_part</code> and <code>chat_recoverable_message_join</code>, which the older ones don't.</p>
 
       <h2 id="columns">Key columns</h2>
