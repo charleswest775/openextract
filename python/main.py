@@ -156,6 +156,7 @@ from year_counts import YearCounter  # noqa: E402
 from bundle import BundleExporter  # noqa: E402
 from export_progress import ChatSaveProgress  # noqa: E402
 from person_export import PersonExporter  # noqa: E402
+from chat_media import ChatMedia  # noqa: E402
 import backup_files  # noqa: E402
 import older_backups  # noqa: E402
 import trash_backup  # noqa: E402
@@ -198,6 +199,9 @@ class SidecarServer:
             self.message_extractor, self.whatsapp_extractor, self.call_extractor, self.voicemail_extractor,
             self.note_extractor,
         )
+
+        # A chat's files together (a chat's Media view), for Messages and WhatsApp
+        self.chat_media = ChatMedia(self.message_extractor, self.whatsapp_extractor)
 
         # Method dispatch table
         self.methods = {
@@ -247,6 +251,9 @@ class SidecarServer:
             "get_whatsapp_attachment": self.get_whatsapp_attachment,
             "export_whatsapp_chat": self.export_whatsapp_chat,
             "export_whatsapp_chats": self.export_whatsapp_chats,
+            # Every file in one chat, Messages or WhatsApp ("source"), and saving them
+            "list_chat_media": self.list_chat_media,
+            "save_chat_media": self.save_chat_media,
             # How a PDF save of conversations or WhatsApp chats splits by year (pdf_parts.py)
             "plan_pdf_parts": self.plan_pdf_parts,
             # Podcasts
@@ -781,6 +788,35 @@ class SidecarServer:
         as_file = bool(params.get("as_file", False))
         backup = self.backup_manager.get_open_backup(udid)
         return self.whatsapp_extractor.get_attachment(backup, attachment_id, thumbnail=thumbnail, as_file=as_file)
+
+    # ── A chat's files (Messages or WhatsApp) ────────────────────────────────
+
+    def list_chat_media(self, params):
+        """Every file sent in one chat, newest first (chat_media.py).
+
+        params: udid, source ("messages" or "whatsapp": the ids overlap), chat_id,
+        date_from/date_to (ISO, optional). Returns {items, total}, each item the
+        message's id, date and sender with its attachment as a page of messages has it.
+        """
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        contacts = self.contact_resolver.load_contacts(backup)
+        return self.chat_media.list_media(
+            backup, contacts, params["source"], params["chat_id"],
+            date_from=params.get("date_from"), date_to=params.get("date_to"),
+        )
+
+    def save_chat_media(self, params):
+        """Copy the chat's files the screen shows (attachment_ids; all of them when left out)
+        into "<chat_name> media" in output_dir. Progress goes out as export.progress
+        with kind "chat_media". Returns {exported, already_there, not_in_backup, errors, folder}."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        contacts = self.contact_resolver.load_contacts(backup)
+        return self.chat_media.save_media(
+            backup, contacts, params["source"], params["chat_id"], params["output_dir"],
+            chat_name=params.get("chat_name"), attachment_ids=params.get("attachment_ids"),
+            date_from=params.get("date_from"), date_to=params.get("date_to"),
+            on_progress=self._export_progress("chat_media"),
+        )
 
     def export_whatsapp_chat(self, params):
         udid = params["udid"]

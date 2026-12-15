@@ -1286,6 +1286,114 @@ def case_get_whatsapp_attachment(ctx):
     assert sms.get("data") != wa.rpc("get_whatsapp_attachment", attachment_id=wb.ATT_IMAGE)["data"]
 
 
+def _media_chat(engine) -> int:
+    """The Messages conversation with the most files in it."""
+    return Counter(chat_id for chat_id, _, _ in engine.attachments).most_common(1)[0][0]
+
+
+def _moment(iso: str) -> float:
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+@contract("list_chat_media")
+def case_list_chat_media(ctx):
+    # Messages: every file the conversation shows, newest first, each as get_messages gives it
+    for engine in (ctx.maren, ctx.maren_enc):
+        chat_id = _media_chat(engine)
+        result = engine.rpc("list_chat_media", source="messages", chat_id=chat_id)
+        assert "error" not in result and result["total"] == len(result["items"]) > 1, result
+        newest_first = [m for m in reversed(engine.messages_of(chat_id)) if not m["is_reaction"]]
+        assert [(i["message_id"], i["attachment"]) for i in result["items"]] == [
+            (m["message_id"], a) for m in newest_first for a in m["attachments"]]
+        by_id = {m["message_id"]: m for m in newest_first}
+        for item in result["items"]:
+            message = by_id[item["message_id"]]
+            assert {k: item[k] for k in ("date", "is_from_me", "sender", "sender_handle")} == {
+                k: message[k] for k in ("date", "is_from_me", "sender", "sender_handle")}
+            assert item["attachment"]["available"] is True and item["message_type"] == "attachment"
+        # The date filter keeps the files sent from then on
+        since = result["items"][len(result["items"]) // 2]["date"]
+        later = engine.rpc("list_chat_media", source="messages", chat_id=chat_id, date_from=since)["items"]
+        assert later == [i for i in result["items"] if _moment(i["date"]) >= _moment(since)] and later
+        assert engine.rpc("list_chat_media", source="messages", chat_id=10 ** 6) == {"items": [], "total": 0}
+
+    # WhatsApp: the photo with its caption, the one not in the backup, a document and a voice message
+    for engine in (ctx.whatsapp, ctx.whatsapp_enc):
+        items = engine.rpc("list_chat_media", source="whatsapp", chat_id=wb.CHAT_RILEY)["items"]
+        assert [(i["message_id"], i["attachment"]["attachment_id"], i["attachment"]["available"]) for i in items] == [
+            (wb.MSG_VOICE_NOTE, wb.ATT_VOICE_NOTE, True), (wb.MSG_DOCUMENT, wb.ATT_DOCUMENT, True),
+            (wb.MSG_MISSING_IMAGE, wb.ATT_MISSING_IMAGE, False), (wb.MSG_IMAGE, wb.ATT_IMAGE, True)]
+        assert [i["message_type"] for i in items] == ["audio", "document", "image", "image"]
+        assert (items[-1]["text"], items[-1]["sender"]) == (wb.CAPTION, wb.RILEY_NAME)
+        assert items[1]["attachment"]["transfer_name"] == wb.DOCUMENT_TITLE
+        assert engine.rpc("list_chat_media", source="whatsapp", chat_id=wb.CHAT_GROUP) == {"items": [], "total": 0}
+
+    # The same chat id through the other store: that store's chat, never this one's files
+    wa = ctx.whatsapp
+    sms = wa.rpc("list_chat_media", source="messages", chat_id=wb.CHAT_RILEY)
+    assert "error" not in sms and all("domain" not in i["attachment"] for i in sms["items"])  # WhatsApp's say theirs
+    # A source that isn't one is refused (on Maren's engine: the WhatsApp one's log must stay clean)
+    err = ctx.maren.error("list_chat_media", {"udid": ctx.maren.udid, "source": "sms", "chat_id": 1})
+    assert "source" in err.message
+
+
+@contract("save_chat_media")
+def case_save_chat_media(ctx):
+    wa = ctx.whatsapp
+    out = ctx.folder("chat-media")
+    seen = len(wa.notifications)
+    result = wa.rpc("save_chat_media", source="whatsapp", chat_id=wb.CHAT_RILEY, output_dir=str(out),
+                    chat_name=wb.RILEY_NAME)
+    # Everything in the chat: the photo it hasn't got is counted, not tried
+    assert (result["exported"], result["already_there"], result["not_in_backup"], result["errors"]) == (3, 0, 1, 0)
+    folder = out / f"{wb.RILEY_NAME} media"
+    assert same_path(result["folder"], folder)
+    written = files_under(out)
+    assert sorted(p.name for p in written) == sorted(["abcd-image.jpg", wb.DOCUMENT_TITLE, "voice.opus"])
+    assert all(p.parent == folder for p in written)
+    assert (folder / wb.DOCUMENT_TITLE).read_bytes() == wb.PDF_BYTES
+    assert (folder / "voice.opus").read_bytes() == wb.VOICE_BYTES
+    # Each file is dated when its message was sent
+    items = {i["attachment"]["transfer_name"]: i for i in
+             wa.rpc("list_chat_media", source="whatsapp", chat_id=wb.CHAT_RILEY)["items"]}
+    for p in written:
+        assert abs(p.stat().st_mtime - _moment(items[p.name]["date"])) < 2, p.name
+    progress = [n["params"] for n in wa.notifications[seen:] if n["method"] == "export.progress"]
+    assert progress and {p["kind"] for p in progress} == {"chat_media"} and {p["total"] for p in progress} == {3}
+    assert (progress[0]["done"], progress[-1]["done"], progress[-1]["failed"]) == (0, 3, 0)
+    # Saving again into the same folder finds them there and copies nothing twice
+    again = wa.rpc("save_chat_media", source="whatsapp", chat_id=wb.CHAT_RILEY, output_dir=str(out),
+                   chat_name=wb.RILEY_NAME)
+    assert (again["exported"], again["already_there"]) == (3, 3) and len(files_under(out)) == 3
+    # Only the files the screen shows
+    out = ctx.folder("chat-media-shown")
+    shown = wa.rpc("save_chat_media", source="whatsapp", chat_id=wb.CHAT_RILEY, output_dir=str(out),
+                   chat_name=wb.RILEY_NAME, attachment_ids=[wb.ATT_DOCUMENT])
+    assert (shown["exported"], shown["not_in_backup"]) == (1, 0)
+    assert [p.name for p in files_under(out)] == [wb.DOCUMENT_TITLE]
+    # Nothing to save: no folder made
+    out = ctx.folder("chat-media-none")
+    none = wa.rpc("save_chat_media", source="whatsapp", chat_id=wb.CHAT_RILEY, output_dir=str(out),
+                  chat_name=wb.RILEY_NAME, attachment_ids=[wb.ATT_MISSING_IMAGE])
+    assert none == {"exported": 0, "already_there": 0, "not_in_backup": 1, "errors": 0, "folder": None}
+    assert files_under(out) == [] and list(out.iterdir()) == []
+
+    # Messages, from the plain backup and the encrypted one: the files picked, under the names they were sent
+    # with, and a chat name no folder may have made safe
+    for engine, name in ((ctx.maren, "chat-media-messages"), (ctx.maren_enc, "chat-media-messages-enc")):
+        chat_id = _media_chat(engine)
+        picked = engine.rpc("list_chat_media", source="messages", chat_id=chat_id)["items"][:3]
+        out = ctx.folder(name)
+        result = engine.rpc("save_chat_media", source="messages", chat_id=chat_id, output_dir=str(out),
+                            chat_name="Mom/Dad: <3", attachment_ids=[i["attachment"]["attachment_id"] for i in picked])
+        assert (result["exported"], result["errors"], result["not_in_backup"]) == (3, 0, 0), result
+        written = files_under(out)
+        assert {p.parent.name for p in written} == {"Mom_Dad_ _3 media"} and len(written) == 3
+        sent = sorted(decoded(engine.rpc("get_attachment", attachment_id=i["attachment"]["attachment_id"]), "file")
+                      for i in picked)
+        assert sorted(p.read_bytes() for p in written) == sent
+
+
 @contract("export_whatsapp_chat")
 def case_export_whatsapp_chat(ctx):
     wa = ctx.whatsapp
@@ -2426,6 +2534,20 @@ def empty_export_recovered_messages(e, out):
 @empty_state("list_whatsapp_chats")
 def empty_list_whatsapp_chats(e, out):
     assert e.rpc("list_whatsapp_chats") == {"conversations": [], "empty_reason": "not_in_backup"}
+
+
+@empty_state("list_chat_media")
+def empty_list_chat_media(e, out):
+    # chat 1 is a Messages conversation in this backup: never read as a WhatsApp chat
+    assert e.rpc("list_chat_media", source="whatsapp", chat_id=1) == {
+        "items": [], "total": 0, "empty_reason": "not_in_backup"}
+
+
+@empty_state("save_chat_media")
+def empty_save_chat_media(e, out):
+    result = e.rpc("save_chat_media", source="whatsapp", chat_id=1, output_dir=str(out), chat_name="Anyone")
+    assert result == {"exported": 0, "already_there": 0, "not_in_backup": 0, "errors": 0, "folder": None}
+    assert not out.exists()
 
 
 @empty_state("get_whatsapp_messages")
