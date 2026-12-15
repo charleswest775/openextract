@@ -1,0 +1,278 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { sidecarCall } from '../../lib/ipc';
+import { formatDate, formatDateTime } from '../../lib/dates';
+import {
+  groupByMonth, inBackup, itemKind, MEDIA_KINDS, mediaKindName, notInBackupLine, positionText, sortByKind, steppable,
+  type ChatMediaItem, type ChatMediaResult, type MediaKind,
+} from '../../lib/chatMedia';
+import { kindLabel, type MediaSource } from '../../lib/whatsapp';
+import { useNearScreen } from '../../hooks/useNearScreen';
+import EmptyState from '../shared/EmptyState';
+import { ReportProblemButton } from '../shared/Feedback';
+import MediaAttachment, { VideoViewer, Viewer } from './MediaAttachment';
+import type { BubbleAttachment } from './ChatBubble';
+import type { Icon } from './sections';
+
+/*
+ * A chat's Media view: every photo, video, document and voice message sent in
+ * one Messages conversation or WhatsApp chat, one kind at a time, by month,
+ * newest first (src/lib/chatMedia.ts). Photos and videos are a grid of tiles
+ * that load as they come near the screen; clicking one opens the viewer, which
+ * steps through the rest and goes to the message it came with. Documents and
+ * voice messages are lists, opened or played in place.
+ *
+ * The files come from the engine's list_chat_media (one call per chat, not the
+ * shared index, which stops short in very big backups), and the screen's date
+ * filter applies to them as it does to the messages.
+ */
+
+interface MediaState {
+  key: string;
+  items: ChatMediaItem[];
+  error: string | null;
+  /** The engine's calm reason for none (not_in_backup), or why it can't read them (unsupported_format). */
+  note: string | null;
+}
+
+// The last few chats' lists, so going back to one (or between Messages and Media) is instant
+const lists = new Map<string, MediaState>();
+const LISTS_KEPT = 12;
+const NONE: ChatMediaItem[] = [];
+
+/** The files sent in a chat (from the date filter's start, when set), once `enabled`. */
+export function useChatMedia(udid: string, source: MediaSource, chatId: number | null, since: string | null, enabled: boolean) {
+  const key = `${source}:${udid}:${chatId}:${since ?? ''}`;
+  const [state, setState] = useState<MediaState | null>(() => lists.get(key) ?? null);
+
+  useEffect(() => {
+    if (!enabled || chatId == null) return;
+    const kept = lists.get(key);
+    if (kept) {
+      setState(kept);
+      return;
+    }
+    let live = true;
+    sidecarCall<ChatMediaResult>('list_chat_media', {
+      udid, source, chat_id: chatId, ...(since ? { date_from: since } : {}),
+    }).then(r => {
+      const read: MediaState = {
+        key,
+        items: Array.isArray(r?.items) ? r.items : [],
+        error: r?.error && !r.empty_reason ? r.error : null,
+        note: r?.empty_reason === 'unsupported_format' ? r.error ?? null : null,
+      };
+      if (!read.error) {
+        lists.set(key, read);
+        while (lists.size > LISTS_KEPT) lists.delete(lists.keys().next().value as string);
+      }
+      if (live) setState(read);
+    }, (e: unknown) => {
+      if (live) setState({ key, items: [], error: String((e as Error)?.message ?? e), note: null });
+    });
+    return () => { live = false; };
+  }, [key, enabled]);
+
+  const current = state?.key === key ? state : null;
+  return {
+    loading: enabled && chatId != null && !current,
+    items: current?.items ?? NONE,
+    error: current?.error ?? null,
+    note: current?.note ?? null,
+  };
+}
+
+// Tiles drawn at first, and how many more each time the end of the grid comes near
+const STEP = 240;
+
+/** Asks for more once it comes near the screen; drawn again (a new key) for each step. */
+function MoreWhenNear({ onNear }: { onNear: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const near = useNearScreen(ref, 600);
+  useEffect(() => { if (near) onNear(); }, [near]);
+  return <div ref={ref} className="h-px" />;
+}
+
+// A Messages file whose record iOS removed has no id: those are told apart by their place
+function itemKey(item: ChatMediaItem, at: number): string {
+  return `${item.message_id}:${item.attachment.attachment_id ?? `#${at}`}`;
+}
+
+function who(item: ChatMediaItem): string {
+  return item.is_from_me ? 'You' : item.sender || 'Unknown';
+}
+
+export default function ChatMediaView({ udid, source, icon, chatName, isGroup, sinceLabel, media, kind, onKind, onShowInChat }: {
+  udid: string;
+  source: MediaSource;
+  icon: Icon;
+  chatName: string;
+  isGroup: boolean;
+  /** "from 3 Nov 2026 on" while the date filter is set. */
+  sinceLabel: string;
+  media: ReturnType<typeof useChatMedia>;
+  kind: MediaKind;
+  onKind: (kind: MediaKind) => void;
+  onShowInChat: (messageId: number) => void;
+}) {
+  const byKind = useMemo(() => sortByKind(media.items, source), [media.items, source]);
+  const shown = byKind[kind];
+  const [limit, setLimit] = useState(STEP);
+  // The photo or video open in the viewer, as its place among the ones it steps through
+  const [open, setOpen] = useState<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Another chat, kind or date: from the top again
+  useEffect(() => {
+    setLimit(STEP);
+    setOpen(null);
+    scrollRef.current?.scrollTo?.({ top: 0 });
+  }, [media.items, kind]);
+
+  const steps = useMemo(() => steppable(byKind.photos, source), [byKind, source]);
+  const groups = useMemo(() => groupByMonth(shown.slice(0, limit)), [shown, limit]);
+  const missingLine = notInBackupLine(shown);
+
+  if (media.loading) {
+    return <div className="flex-1 flex items-center justify-center text-sm text-text-secondary" role="status">Finding the files in this chat…</div>;
+  }
+  if (media.error) {
+    return (
+      <EmptyState
+        icon={icon}
+        title="Couldn't list this chat's files"
+        detail={<>{media.error}<div><ReportProblemButton error={media.error} area={source} className="mt-2" /></div></>}
+      />
+    );
+  }
+  if (media.items.length === 0 || MEDIA_KINDS.every(k => byKind[k].length === 0)) {
+    return (
+      <EmptyState
+        icon={icon}
+        title={sinceLabel ? `No photos, videos or files ${sinceLabel}` : 'No photos, videos or files in this chat'}
+        detail={media.note ?? undefined}
+      />
+    );
+  }
+
+  const viewing = open != null ? steps[open] : null;
+  const stepsFor = (at: number) => ({
+    position: positionText(at, steps.length),
+    caption: [isGroup || steps[at].is_from_me ? who(steps[at]) : '', formatDateTime(steps[at].date)].filter(Boolean).join(' · '),
+    onPrev: at > 0 ? () => setOpen(at - 1) : undefined,
+    onNext: at < steps.length - 1 ? () => setOpen(at + 1) : undefined,
+    onShowInChat: () => {
+      setOpen(null);
+      onShowInChat(steps[at].message_id);
+    },
+  });
+  const openTile = (item: ChatMediaItem) => {
+    const at = steps.findIndex(s => s.message_id === item.message_id && s.attachment.attachment_id === item.attachment.attachment_id);
+    if (at >= 0) setOpen(at);
+  };
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0">
+      <div className="px-5 py-2.5 border-b border-rule flex flex-wrap items-center gap-2">
+        <div role="group" aria-label={`What to show from ${chatName}`} className="flex flex-wrap items-center gap-2">
+          {MEDIA_KINDS.map(k => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => onKind(k)}
+              aria-pressed={k === kind}
+              className={`px-3 py-1.5 rounded-full text-sm border ${
+                k === kind ? 'bg-accent-wash border-accent text-accent font-medium' : 'border-rule text-text-secondary hover:bg-surface'
+              }`}
+            >
+              {mediaKindName(k)}
+              <span className="ml-1.5 tabular-nums opacity-80">{byKind[k].length.toLocaleString()}</span>
+            </button>
+          ))}
+        </div>
+        {missingLine && <span className="text-xs text-text-tertiary ml-1">{missingLine}</span>}
+      </div>
+
+      <div ref={scrollRef} data-scroll-root="" className="flex-1 overflow-y-auto px-5 py-3">
+        {shown.length === 0 ? (
+          <div className="py-10 text-center text-sm text-text-secondary">
+            No {mediaKindName(kind).toLowerCase()} in this chat{sinceLabel ? ` ${sinceLabel}` : ''}
+          </div>
+        ) : groups.map(group => (
+          <section key={group.key} aria-label={group.label} className="mb-5">
+            <h3 className="text-sm font-semibold text-text-primary mb-2">{group.label}</h3>
+            {kind === 'photos' ? (
+              <div className="grid gap-1.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(116px, 1fr))' }}>
+                {group.items.map((item, i) => (
+                  <div
+                    key={itemKey(item, i)}
+                    title={inBackup(item) ? `${kindLabel(itemKind(item, source))} · ${who(item)} · ${formatDate(item.date)}` : undefined}
+                  >
+                    <MediaAttachment
+                      udid={udid}
+                      source={source}
+                      attachment={item.attachment as BubbleAttachment}
+                      isMine={item.is_from_me}
+                      messageType={item.message_type}
+                      size="grid"
+                      onOpen={() => openTile(item)}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <ul className="flex flex-col divide-y divide-rule">
+                {group.items.map((item, i) => (
+                  <li key={itemKey(item, i)} className="py-1.5 flex items-center gap-4">
+                    <div className="w-80 max-w-[60%] flex-shrink-0">
+                      <MediaAttachment
+                        udid={udid}
+                        source={source}
+                        attachment={item.attachment as BubbleAttachment}
+                        isMine={false}
+                        messageType={item.message_type}
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0 text-xs text-text-secondary">
+                      <div className="truncate">{who(item)} · {formatDateTime(item.date)}</div>
+                      <button type="button" onClick={() => onShowInChat(item.message_id)} className="text-accent hover:underline mt-0.5">
+                        Show in chat
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
+        {shown.length > limit && <MoreWhenNear key={limit} onNear={() => setLimit(l => l + STEP)} />}
+      </div>
+
+      {viewing && open != null && createPortal(
+        itemKind(viewing, source) === 'image' ? (
+          <Viewer
+            key={`${viewing.message_id}:${viewing.attachment.attachment_id}`}
+            source={source}
+            udid={udid}
+            attachment={viewing.attachment as BubbleAttachment}
+            label={kindLabel('image')}
+            onClose={() => setOpen(null)}
+            steps={stepsFor(open)}
+          />
+        ) : (
+          <VideoViewer
+            key={`${viewing.message_id}:${viewing.attachment.attachment_id}`}
+            source={source}
+            udid={udid}
+            attachment={viewing.attachment as BubbleAttachment}
+            label={kindLabel(itemKind(viewing, source))}
+            loop={itemKind(viewing, source) === 'gif'}
+            onClose={() => setOpen(null)}
+            steps={stepsFor(open)}
+          />
+        ),
+        document.body,
+      )}
+    </div>
+  );
+}

@@ -332,6 +332,28 @@ export default {
         await prompts();
       }
 
+      // ── A conversation's Media view: Save writes its photos into "<name> media", and again copies nothing ──
+      {
+        await app.open('Messages', /\d+ conversations/);
+        await app.click('Karin Lindqvist');
+        await app.click('Media', { within: '[aria-label=Show]' });
+        const save = () => app.eval(() => {
+          const el = [...document.querySelectorAll('button')].find(b => /^Save \d+ photos/.test(b.textContent.trim()) && !b.disabled);
+          el?.click();
+          return !!el;
+        });
+        await app.waitFor(() => [...document.querySelectorAll('button')].some(b => /^Save \d+ photos/.test(b.textContent.trim()) && !b.disabled) || null, null, 15_000);
+        const dir = path.join(root, 'conversation-media');
+        const res = await run(dir, save);
+        const inFolder = res.files.filter(f => f.startsWith('Karin Lindqvist media/'));
+        ok('a conversation\'s photos, from its Media view', res, { pass: inFolder.length === 7 && inFolder.length === res.files.length, detail: { files: res.files.slice(0, 8) } });
+        const again = await run(dir, save, undefined, { keep: true });
+        check('saving them again into the same folder copies nothing twice', again.notice?.kind === 'status'
+          && /already saved/.test(again.notice.text) && again.files.length === res.files.length, { notice: again.notice?.text, files: again.files.length });
+        await app.click('Messages', { within: '[aria-label=Show]' });
+        await prompts();
+      }
+
       // ── Several conversations: one file each, and all in one ──
       for (const mode of ['separate', 'merged']) {
         await app.open('Messages', /\d+ conversations/);

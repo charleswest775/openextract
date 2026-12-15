@@ -3,7 +3,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode, type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ExternalLink, FileText, ImageOff, Mic, Music, Paperclip, Play, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, ImageOff, MessageSquare, Mic, Music, Paperclip, Play, X } from 'lucide-react';
 import { sidecarCall } from '../../lib/ipc';
 import { appleSoundKind, decodeAppleAudio, isAmrFile } from '../../lib/appleAudio';
 import { localMediaUrl } from '../../lib/openFile';
@@ -41,11 +41,13 @@ import type { AttachmentProps, MapPreviewProps } from './ChatBubble';
  *
  * size 'bubble' draws a file as a chat shows it; 'tile' as a small square for
  * the cards on the Timeline and People screens, where a click on the file
- * mustn't also open the card.
+ * mustn't also open the card; 'grid' as a square filling its cell in a chat's
+ * Media view (ChatMediaView), which opens photos and videos in its own viewer
+ * (onOpen) so it can step through them.
  */
 
 export type { MediaSource };
-export type MediaSize = 'bubble' | 'tile';
+export type MediaSize = 'bubble' | 'tile' | 'grid';
 
 const METHOD: Record<MediaSource, string> = { messages: 'get_attachment', whatsapp: 'get_whatsapp_attachment' };
 
@@ -69,6 +71,9 @@ const POSTER_CACHE = 200;
 const POSTER_MAX_BYTES = 50 * 1024 * 1024;
 const POSTER_PX = 480;
 const TILE = 72;
+const TILE_BOX = { width: TILE, height: TILE };
+// A Media view tile fills its grid cell, square
+const GRID_BOX = { width: '100%', aspectRatio: '1 / 1' } as const;
 // A picture whose shape isn't known yet is drawn in a box this size, cropped to fit
 const UNKNOWN_SHAPE = { width: 220, height: 220 };
 
@@ -387,8 +392,8 @@ function glyphFor(kind: AttachmentKind) {
   return kind === 'image' || kind === 'sticker' ? ImageOff : kind === 'voice' ? Mic : kind === 'audio' ? Music : kind === 'document' ? FileText : Play;
 }
 
-function Missing({ kind, attachment, onColour, tile = false }: {
-  kind: AttachmentKind; attachment: AttachmentProps['attachment']; onColour: boolean; tile?: boolean;
+function Missing({ kind, attachment, onColour, tile = false, grid = false }: {
+  kind: AttachmentKind; attachment: AttachmentProps['attachment']; onColour: boolean; tile?: boolean; grid?: boolean;
 }) {
   const name = kind === 'document' ? documentName(attachment) : '';
   // Nothing known about it (a photo or file whose record iOS removed): a paperclip, not a document
@@ -400,10 +405,10 @@ function Missing({ kind, attachment, onColour, tile = false }: {
         role="img"
         aria-label={name ? `${name}: ${text}` : text}
         title={name ? `${name}: ${text}` : text}
-        className="flex flex-col items-center justify-center gap-1 rounded-lg bg-black/5 text-text-tertiary text-[11px] leading-tight text-center px-1"
-        style={{ width: TILE, height: TILE }}
+        className={`flex flex-col items-center justify-center gap-1 rounded-lg bg-black/5 text-text-tertiary leading-tight text-center px-1 ${grid ? 'text-xs' : 'text-[11px]'}`}
+        style={grid ? GRID_BOX : TILE_BOX}
       >
-        <Glyph size={18} />
+        <Glyph size={grid ? 22 : 18} />
         Not in backup
       </span>
     );
@@ -424,35 +429,55 @@ function Missing({ kind, attachment, onColour, tile = false }: {
 type Opener = ReturnType<typeof useOpener>;
 
 /**
+ * Stepping through a chat's photos and videos in the viewer (the Media view):
+ * Previous and Next (and the arrow keys), where it is ("3 of 120"), who sent
+ * it and when, and a way to the message it came with.
+ */
+export interface ViewerSteps {
+  position: string;
+  caption?: string;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onShowInChat?: () => void;
+}
+
+/**
  * Escape closes the viewer, and only the viewer: it's heard first (capture) and
  * goes no further, so a message view it was opened from stays open, as Back from
  * a photo does on a phone. Focus goes to Close while it's open and back afterwards.
+ * Stepping through a chat's files, the left and right arrow keys go back and on.
  */
-function useViewerKeys(onClose: () => void, closeRef: RefObject<HTMLButtonElement>) {
+function useViewerKeys(onClose: () => void, closeRef: RefObject<HTMLButtonElement>, steps?: ViewerSteps) {
   useDialogFocus(closeRef);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      const step = e.key === 'ArrowLeft' ? steps?.onPrev : e.key === 'ArrowRight' ? steps?.onNext : undefined;
+      if (e.key !== 'Escape' && !step) return;
+      // Arrow keys belong to a playing video's own controls while they have focus
+      if (step && (e.target as HTMLElement | null)?.tagName === 'VIDEO') return;
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      (step ?? onClose)();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [onClose, steps]);
 }
+
+const stepButton = 'w-11 h-11 rounded-full bg-white text-text-primary flex items-center justify-center disabled:opacity-40';
 
 /**
  * The viewer's frame: what's shown, then "Open in another app" and Close. A
  * plain function rather than a component, so the dialog is the viewer's own
  * element.
  */
-function viewerFrame({ dialogRef, closeRef, label, onClose, opener, children }: {
+function viewerFrame({ dialogRef, closeRef, label, onClose, opener, steps, children }: {
   dialogRef: RefObject<HTMLDivElement>;
   closeRef: RefObject<HTMLButtonElement>;
   label: string;
   onClose: () => void;
   opener: Opener;
+  steps?: ViewerSteps;
   children: ReactNode;
 }) {
   return (
@@ -466,10 +491,33 @@ function viewerFrame({ dialogRef, closeRef, label, onClose, opener, children }: 
       onClick={onClose}
       onKeyDown={e => keepTabInside(e, dialogRef.current, document.activeElement)}
     >
-      <div className="flex-1 min-h-0 w-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
-        {children}
+      <div className="flex-1 min-h-0 w-full flex items-center justify-center gap-4" onClick={e => e.stopPropagation()}>
+        {steps && (
+          <button type="button" onClick={steps.onPrev} disabled={!steps.onPrev} className={`${stepButton} flex-shrink-0`}
+            title="Newer" aria-label="Newer">
+            <ChevronLeft size={22} />
+          </button>
+        )}
+        <div className="flex-1 min-w-0 h-full flex items-center justify-center">{children}</div>
+        {steps && (
+          <button type="button" onClick={steps.onNext} disabled={!steps.onNext} className={`${stepButton} flex-shrink-0`}
+            title="Older" aria-label="Older">
+            <ChevronRight size={22} />
+          </button>
+        )}
       </div>
+      {steps && (steps.position || steps.caption) && (
+        <div className="text-white/85 text-sm text-center flex-shrink-0" onClick={e => e.stopPropagation()}>
+          {[steps.caption, steps.position].filter(Boolean).join(' · ')}
+        </div>
+      )}
       <div className="flex items-center gap-3 flex-shrink-0" onClick={e => e.stopPropagation()}>
+        {steps?.onShowInChat && (
+          <button type="button" onClick={steps.onShowInChat} className="hearth-ghost-btn !bg-white !text-text-primary">
+            <MessageSquare size={16} />
+            Show in chat
+          </button>
+        )}
         <button type="button" onClick={opener.open} className="hearth-ghost-btn !bg-white !text-text-primary">
           <ExternalLink size={16} />
           Open in another app
@@ -487,12 +535,13 @@ function viewerFrame({ dialogRef, closeRef, label, onClose, opener, children }: 
 const viewerNote = (text: string) => <div className="text-white/90 text-sm text-center max-w-md">{text}</div>;
 
 /** A photo full size, over the window. Too big to show here: it opens in another app. */
-export function Viewer({ source = 'whatsapp', udid, attachment, label, onClose }: {
+export function Viewer({ source = 'whatsapp', udid, attachment, label, onClose, steps }: {
   source?: MediaSource;
   udid: string;
   attachment: AttachmentProps['attachment'];
   label: string;
   onClose: () => void;
+  steps?: ViewerSteps;
 }) {
   // The thumbnail already on screen stands in while the full photo loads
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -503,7 +552,7 @@ export function Viewer({ source = 'whatsapp', udid, attachment, label, onClose }
   const opener = useOpener(udid, attachment.attachment_id, source);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useViewerKeys(onClose, closeRef);
+  useViewerKeys(onClose, closeRef, steps);
 
   useEffect(() => {
     let live = true;
@@ -518,7 +567,7 @@ export function Viewer({ source = 'whatsapp', udid, attachment, label, onClose }
 
   const shown = loaded && 'url' in loaded ? loaded.url : !loaded ? placeholder : null;
   return viewerFrame({
-    dialogRef, closeRef, label, onClose, opener,
+    dialogRef, closeRef, label, onClose, opener, steps,
     children: (
       <>
         {shown && <img src={shown} alt={label} className="max-w-full max-h-full object-contain rounded-lg" />}
@@ -539,7 +588,7 @@ type Playing = { src: string } | { missing: true } | { error: string } | { cantP
  * When this computer can't play it (a kind of video it has no decoder for), it
  * says so and the video opens in another app from the button below.
  */
-export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop = false, onClose }: {
+export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop = false, onClose, steps }: {
   source?: MediaSource;
   udid: string;
   attachment: AttachmentProps['attachment'];
@@ -547,12 +596,13 @@ export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop
   /** A GIF plays round and round. */
   loop?: boolean;
   onClose: () => void;
+  steps?: ViewerSteps;
 }) {
   const [playing, setPlaying] = useState<Playing | null>(null);
   const opener = useOpener(udid, attachment.attachment_id, source);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useViewerKeys(onClose, closeRef);
+  useViewerKeys(onClose, closeRef, steps);
 
   useEffect(() => {
     let live = true;
@@ -568,7 +618,7 @@ export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop
 
   const what = label.toLowerCase();
   return viewerFrame({
-    dialogRef, closeRef, label, onClose, opener,
+    dialogRef, closeRef, label, onClose, opener, steps,
     children: (
       <>
         {!playing && <div className="text-white/80 text-sm">Getting the {what} ready…</div>}
@@ -594,8 +644,11 @@ export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop
 
 // ── Photos and stickers ────────────────────────────────────────────────────
 
-function Picture({ source, udid, attachment, kind, onColour, tile }: {
+function Picture({ source, udid, attachment, kind, onColour, tile, grid = false, onOpen }: {
   source: MediaSource; udid: string; attachment: AttachmentProps['attachment']; kind: 'image' | 'sticker'; onColour: boolean; tile: boolean;
+  grid?: boolean;
+  /** Opens the photo in a viewer of the caller's own (the Media view's, which steps through them). */
+  onOpen?: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const inView = useInView(ref);
@@ -606,7 +659,8 @@ function Picture({ source, udid, attachment, kind, onColour, tile }: {
   const sticker = kind === 'sticker';
   // The picture's space is set once, before it loads (its own shape when known, else a fixed
   // box it's cropped into), so the chat doesn't move as pictures arrive above what's on screen
-  const [box] = useState(() => tile ? { width: TILE, height: TILE }
+  const [box] = useState<{ width: number | string; height?: number; aspectRatio?: string }>(() => grid ? GRID_BOX
+    : tile ? TILE_BOX
     : sticker ? { width: 128, height: 128 }
     : fitBox(attachment.width, attachment.height, 240, 256)
       ?? fitShape(shapes.get(fileKey(source, udid, attachment.attachment_id)))
@@ -635,7 +689,7 @@ function Picture({ source, udid, attachment, kind, onColour, tile }: {
     };
   }, [inView, settled, source, udid, attachment.attachment_id, small]);
 
-  if (loaded && 'missing' in loaded) return <Missing kind={kind} attachment={attachment} onColour={onColour} tile={tile} />;
+  if (loaded && 'missing' in loaded) return <Missing kind={kind} attachment={attachment} onColour={onColour} tile={tile} grid={grid} />;
 
   const failed = !!loaded && !('url' in loaded);
   const tooLarge = !!loaded && 'tooLarge' in loaded;
@@ -644,11 +698,11 @@ function Picture({ source, udid, attachment, kind, onColour, tile }: {
       <button
         ref={ref}
         type="button"
-        onClick={() => (tooLarge ? opener.open() : setViewing(true))}
+        onClick={() => (tooLarge ? opener.open() : onOpen ? onOpen() : setViewing(true))}
         title={sticker ? label : `Show the ${label === 'Photo' ? 'photo' : label} full size`}
         aria-label={sticker ? label : `${label}, show full size`}
         className={`block ${tile ? '' : 'mt-1'} rounded-lg overflow-hidden ${loaded && 'url' in loaded ? '' : onColour ? 'bg-white/15' : 'bg-black/5'}`}
-        style={{ width: box.width, height: box.height }}
+        style={box}
       >
         {loaded && 'url' in loaded ? (
           <img
@@ -680,8 +734,11 @@ function fitShape(shape: { width: number; height: number } | undefined) {
 
 // ── Videos and GIFs ────────────────────────────────────────────────────────
 
-function VideoTile({ source, udid, attachment, kind, onColour, tile }: {
+function VideoTile({ source, udid, attachment, kind, onColour, tile, grid = false, onOpen }: {
   source: MediaSource; udid: string; attachment: AttachmentProps['attachment']; kind: 'video' | 'gif'; onColour: boolean; tile: boolean;
+  grid?: boolean;
+  /** Plays it in a viewer of the caller's own (the Media view's). */
+  onOpen?: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const inView = useInView(ref);
@@ -728,15 +785,15 @@ function VideoTile({ source, udid, attachment, kind, onColour, tile }: {
       <button
         ref={ref}
         type="button"
-        onClick={() => setViewing(true)}
+        onClick={() => (onOpen ? onOpen() : setViewing(true))}
         title={`Play the ${label.toLowerCase()}`}
         aria-label={`Play ${label.toLowerCase()}${length ? `, ${length}` : ''}`}
         className={`relative block ${tile ? '' : 'mt-1'} rounded-lg overflow-hidden ${poster ? 'bg-black' : onColour ? 'bg-white/15' : 'bg-black/5'}`}
-        style={tile ? { width: TILE, height: TILE } : { width: 200, height: 150 }}
+        style={grid ? GRID_BOX : tile ? TILE_BOX : { width: 200, height: 150 }}
       >
         {poster && <img src={poster} alt="" className="w-full h-full object-cover block" />}
         <span className="absolute inset-0 flex items-center justify-center">
-          <span className={`${tile ? 'w-8 h-8' : 'w-11 h-11'} rounded-full bg-black/55 flex items-center justify-center`}>
+          <span className={`${tile && !grid ? 'w-8 h-8' : 'w-11 h-11'} rounded-full bg-black/55 flex items-center justify-center`}>
             <Play size={tile ? 14 : 20} className="text-white ml-0.5" />
           </span>
         </span>
@@ -945,25 +1002,28 @@ export function Document({ source = 'whatsapp', udid, attachment, isMine, tile =
  * One attachment, from Messages or WhatsApp, as a chat bubble shows it
  * ('bubble') or as a small square on a Timeline or People card ('tile').
  */
-export default function MediaAttachment({ udid, attachment, isMine, messageType, source, size = 'bubble' }: AttachmentProps & {
+export default function MediaAttachment({ udid, attachment, isMine, messageType, source, size = 'bubble', onOpen }: AttachmentProps & {
   source: MediaSource;
   size?: MediaSize;
+  /** A photo or video opens in the caller's viewer instead of its own (the Media view's, which steps). */
+  onOpen?: () => void;
 }) {
   const kind = attachmentKind(attachment, messageType, source);
-  const tile = size === 'tile';
+  const grid = size === 'grid';
+  const tile = size !== 'bubble';
   const onColour = isMine && !tile;
   let body: ReactElement;
   // Not in the backup (never downloaded, or left out): say so, and don't ask the engine for it
-  if (attachment.available === false) body = <Missing kind={kind} attachment={attachment} onColour={onColour} tile={tile} />;
+  if (attachment.available === false) body = <Missing kind={kind} attachment={attachment} onColour={onColour} tile={tile} grid={grid} />;
   else {
     switch (kind) {
       case 'image':
       case 'sticker':
-        body = <Picture source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} />;
+        body = <Picture source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} grid={grid} onOpen={onOpen} />;
         break;
       case 'video':
       case 'gif':
-        body = <VideoTile source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} />;
+        body = <VideoTile source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} grid={grid} onOpen={onOpen} />;
         break;
       case 'voice':
       case 'audio':
@@ -978,7 +1038,7 @@ export default function MediaAttachment({ udid, attachment, isMine, messageType,
   // Other keys go on, so Escape still reaches an open viewer.
   return (
     <span
-      className="inline-flex flex-col align-top"
+      className={grid ? 'flex flex-col w-full' : 'inline-flex flex-col align-top'}
       onClick={e => e.stopPropagation()}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
     >
