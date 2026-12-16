@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Each Messages and WhatsApp chat now has a Media view: every photo, video, document and voice message sent in it, in one place to look through or save. Message spreadsheets say which number or email each message came from. A Mac backup to an exFAT drive no longer fails at the very end, a very large address book no longer crashes the window, and on Linux OpenExtract says when the folder window can't open.
+
 ### Added
 - Messages and WhatsApp: a Media view for each chat. The Messages | Media switch above an open conversation shows every photo, video, document and voice message sent in it, by month, newest first, instead of scrolling the whole chat to find them. Photos and videos are a grid; click one to see it full size, step through the rest with the arrows, or go to the message it came with (Show in chat). Documents and voice messages are lists you can open or play. The date filter applies, and files that aren't in the backup are shown and counted. Save saves the files shown, into a "<chat> media" folder, under the names they were sent with and dated when they were sent; Save all saves every file in the chat. Saving again into the same folder copies only what isn't there yet
 - Fixes for common problems: the window for choosing a folder freezing on Windows, and not opening on Linux, with what to do about each
