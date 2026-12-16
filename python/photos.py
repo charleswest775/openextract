@@ -37,7 +37,7 @@ import backup_files
 from app_copies import AppCopies, NotEnoughSpace, is_openable, join_name, split_name
 from app_copies import ProgressCallback as CopyProgress
 from export_progress import ExportProgress, ProgressCallback
-from save_files import SaveStopped
+from save_files import NO_ROOM, SaveStopped, out_of_space
 from save_names import SaveNames, copy_new, holds, same_file, write_new
 from ios_backup_core.db import connect_readonly
 from ios_backup_core.extractors.photos import (
@@ -1498,6 +1498,10 @@ class PhotoExtractor:
 
             except SaveStopped as e:  # no room to decrypt: every photo after would fail the same way
                 return {"error": str(e.after(exported, "photo"))}
+            except OSError as e:
+                if out_of_space(e):  # the save's drive is full: so would it be for every photo after (OE-329)
+                    return {"error": str(SaveStopped(NO_ROOM).after(exported, "photo"))}
+                errors += 1
             except Exception:
                 errors += 1
             finally:

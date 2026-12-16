@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Photos: when the drive you're saving to fills up partway through, the save now stops and says so ("There isn't enough space to save here. Free up some space or choose another folder."), and that the photos saved before then are complete. Before, it went on through every remaining photo and counted each one as "couldn't be saved", with nothing about space
+
 ## [0.27.0] - 2026-12-15
 
 Each Messages and WhatsApp chat now has a Media view: every photo, video, document and voice message sent in it, in one place to look through or save. Message spreadsheets say which number or email each message came from. A Mac backup to an exFAT drive no longer fails at the very end, a very large address book no longer crashes the window, and on Linux OpenExtract says when the folder window can't open.
