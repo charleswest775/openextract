@@ -8,6 +8,7 @@ last one written replaced the others, and all of them were counted as saved.
 
 import hashlib
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import photos  # noqa: E402
+from save_files import NO_ROOM  # noqa: E402
 
 FIRST = "Media/DCIM/100APPLE/IMG_0001.JPG"
 SECOND = "Media/DCIM/110APPLE/IMG_0001.JPG"
@@ -153,7 +155,46 @@ class _SaveNameTests:
 
         with mock.patch("shutil.copyfile", side_effect=drive_full):
             result = self.save({FIRST: b"first"})
-        self.assertEqual((result["exported"], result["errors"], _saved(self.out)), (0, 1, []))
+        self.assertEqual((result.get("exported"), _saved(self.out)), (None, []))
+        self.assertEqual(result["error"], NO_ROOM)
+
+    def test_a_photo_that_will_not_copy_is_counted_and_the_save_goes_on(self):
+        def one_bad(src, dst, real=shutil.copyfile):
+            with open(src, "rb") as f:
+                if f.read() == b"bad":
+                    raise OSError(5, "Input/output error")
+            return real(src, dst)
+
+        with mock.patch("shutil.copyfile", side_effect=one_bad):
+            result = self.save({FIRST: b"bad", SECOND: b"second"})
+        self.assertEqual((result["exported"], result["errors"], _saved(self.out)), (1, 1, [b"second"]))
+
+    def _fill_drive_after(self, saved: int, error: OSError) -> dict:
+        """Save five photos to a drive that fills up after ``saved`` of them (OE-329)."""
+        copies = []
+
+        def copy(src, dst, real=shutil.copyfile):
+            if len(copies) >= saved:
+                raise error
+            copies.append(dst)
+            return real(src, dst)
+
+        files = {f"Media/DCIM/100APPLE/IMG_000{n}.JPG": f"photo {n}".encode() for n in range(5)}
+        with mock.patch("shutil.copyfile", side_effect=copy):
+            return self.save(files)
+
+    def test_a_drive_that_fills_up_stops_the_save_and_says_so(self):
+        result = self._fill_drive_after(2, OSError(28, "No space left on device"))
+        self.assertNotIn("errors", result)  # not three photos that "couldn't be saved"
+        self.assertEqual(result["error"], f"{NO_ROOM} The 2 photos saved before that are complete.")
+        self.assertEqual(len(_saved(self.out)), 2)
+
+    def test_a_full_windows_drive_stops_the_save_too(self):
+        full = OSError(22, "There is not enough space on the disk")
+        full.winerror = 112  # ERROR_DISK_FULL, as Windows reports it
+        result = self._fill_drive_after(1, full)
+        self.assertEqual(result["error"], f"{NO_ROOM} The photo saved before that is complete.")
+        self.assertEqual(len(_saved(self.out)), 1)
 
     def test_a_drive_that_will_not_take_file_details_still_gets_the_photo(self):
         with mock.patch("shutil.copystat", side_effect=PermissionError(1, "no")):
