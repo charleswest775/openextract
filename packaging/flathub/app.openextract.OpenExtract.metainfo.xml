@@ -67,6 +67,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.27.0" date="2026-12-15">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.0</url>
+      <description>
+        <p>Each Messages and WhatsApp chat now has a Media view: every photo, video, document and voice message sent in it, in one place to look through or save. Message spreadsheets say which number or email each message came from. A Mac backup to an exFAT drive no longer fails at the very end, a very large address book no longer crashes the window, and on Linux OpenExtract says when the folder window can't open.</p>
+      </description>
+    </release>
     <release version="0.26.0" date="2026-12-12">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.26.0</url>
       <description>
