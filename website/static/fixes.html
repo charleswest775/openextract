@@ -165,7 +165,7 @@
         "url": "https://www.openextract.app/fixes#unfinished-backup-folder",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, if the folder was empty, or this keeps happening on an external drive, the drive is probably formatted for Windows (exFAT or FAT): back up to a folder on your Mac's own drive, or to a drive formatted as APFS or Mac OS Extended, until a fix is out."
+          "text": "An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, OpenExtract 0.26.0 and earlier could also say this at the very end of a backup that had finished, when the folder was on a drive formatted for Windows (exFAT or FAT). OpenExtract 0.27.0 fixes it: install the latest version from openextract.app, then back up again."
         }
       },
       {
@@ -405,7 +405,7 @@
       <div class="fix" id="unfinished-backup-folder">
         <h3>An unfinished backup in the folder</h3>
         <p class="fix__seen">What you see: <code>unfinished backup of this iPhone from an earlier try</code> or <code>Error reading backup manifest properties (MBErrorDomain/205)</code></p>
-        <p>An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, if the folder was empty, or this keeps happening on an external drive, the drive is probably formatted for Windows (exFAT or FAT): back up to a folder on your Mac's own drive, or to a drive formatted as APFS or Mac OS Extended, until a fix is out.</p>
+        <p>An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, OpenExtract 0.26.0 and earlier could also say this at the very end of a backup that had finished, when the folder was on a drive formatted for Windows (exFAT or FAT). OpenExtract 0.27.0 fixes it: install the latest version from openextract.app, then back up again.</p>
       </div>
       <div class="fix" id="backup-folder-access-denied">
         <h3>OpenExtract wasn't allowed to change the backup folder</h3>
