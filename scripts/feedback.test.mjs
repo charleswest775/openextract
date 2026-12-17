@@ -1072,6 +1072,22 @@ const REAL_ERRORS = [
   },
   // Photos the backup lists whose files aren't in its folder, as 0.17.0 reported them (OE-102),
   // and the line later diagnostics add (python/backup_files.py via check_backup_files).
+  // SQLite's words reading an open backup whose drive dropped out (OE-337), and what python/backup.py
+  // DRIVE_READ_ERROR says instead once the app has tried again.
+  {
+    fix: 'backup-drive-dropped-out',
+    os: WINDOWS,
+    area: 'messages',
+    version: '0.27.0',
+    details: 'All my messages say disk I/O error',
+    errors: [['get_messages', 'disk I/O error'], ['get_messages', 'disk I/O error'], ['export_conversation', 'disk I/O error']],
+  },
+  {
+    fix: 'backup-drive-dropped-out',
+    os: WINDOWS,
+    area: 'messages',
+    errors: [['get_messages', "Your computer had trouble reading this backup from its drive (an input/output error). This can happen when an external drive is unplugged for a moment or goes to sleep. Check the drive is plugged straight into the computer (not a hub), keep the computer awake, and try again. If it keeps happening, or the backup is on the computer's own drive, restart the computer."]],
+  },
   {
     fix: 'files-missing-from-backup-folder',
     os: WINDOWS,
@@ -1358,6 +1374,9 @@ test('fixes for what isn\'t in a backup show only for that, and stand aside for 
   assert.deepEqual(await knownFixesFor({ area: 'photos', details: 'Some photos are missing' }), ['pictures-only-in-icloud']);
   // Python's own I/O error while saving has other causes than a backup's drive.
   assert.deepEqual(await knownFixesFor({ area: 'photos', version: '0.24.0', errors: [['export_photos', '[Errno 5] Input/output error']] }), []);
+  // SQLite's "disk I/O error" while a backup is being made isn't an open backup's drive dropping out.
+  assert.deepEqual(await knownFixesFor({ area: 'create_backup', errors: [['backup.start', 'disk I/O error']] }), []);
+  assert.deepEqual(await knownFixesFor({ area: 'create_backup', errors: [['backup.start', 'disk I/O error'], ['backup.start', 'disk I/O error']] }), []);
 });
 
 test('a report\'s status comes from its labels, then open or closed', () => {

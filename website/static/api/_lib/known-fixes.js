@@ -335,6 +335,19 @@ const KNOWN_FIXES = [
     text: 'Choose the backup\'s own folder (the one with Manifest.db in it) or the folder it\'s in. If the backup came as a .zip file, extract it first. If a backup you were making with OpenExtract didn\'t finish, there\'s nothing to open yet: make the backup again first. On a Mac it\'s Library/Application Support/MobileSync/Backup in your user folder. On Windows it\'s usually Apple/MobileSync/Backup in your user folder, or AppData/Roaming/Apple Computer/MobileSync/Backup.',
   },
   {
+    id: 'backup-drive-dropped-out',
+    title: 'A backup on a drive that dropped out while it was open',
+    area: 'open',
+    seen: ['disk I/O error', 'Your computer had trouble reading this backup from its drive'],
+    // SQLite's "disk I/O error" reading an open backup (OE-337: Windows, 0.27.0, a backup on another
+    // drive that dropped out for a moment). 0.27.0 kept the dead sms.db connection, so every chat and
+    // every save of one failed until the backup was opened again (openextract#438 opens it again by
+    // itself, and says python/backup.py DRIVE_READ_ERROR when the drive still can't be read). Not for
+    // a backup being made: that drive's errors are backup-drive-stopped's.
+    match: /(?<!backup\.start(?: \(×\d+\))?: )disk I\/O error|had trouble reading this backup from its drive/,
+    text: "The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. Once the drive is back, go back to Your backups and open the backup again. OpenExtract 0.27.0 and earlier keep saying \"disk I/O error\" otherwise, until a fix is out. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy.",
+  },
+  {
     id: 'files-missing-from-backup-folder',
     title: "Files missing from the backup's folder",
     area: 'data',
