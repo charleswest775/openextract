@@ -147,6 +147,9 @@ class TestWhenItStillCantRead(Case):
 
     def test_the_drive_going_during_a_read_says_the_folder_is_gone(self):
         self.kill_connection(on_query=self.unplug)
+        # Windows won't rename a folder with a file open in it. A drive that really goes away goes
+        # whatever is open, so this is only for the rename standing in for it.
+        self.server.backup_manager.get_open_backup(UDID)._close_manifest_conn()
         try:
             error = self.call("get_messages", chat_id=1)["error"]
         finally:
