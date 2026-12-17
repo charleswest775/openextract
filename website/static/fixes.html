@@ -233,6 +233,15 @@
       },
       {
         "@type": "Question",
+        "name": "A backup on a drive that dropped out while it was open",
+        "url": "https://www.openextract.app/fixes#backup-drive-dropped-out",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. Once the drive is back, go back to Your backups and open the backup again. OpenExtract 0.27.0 and earlier keep saying \"disk I/O error\" otherwise, until a fix is out. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "Files missing from the backup's folder",
         "url": "https://www.openextract.app/fixes#files-missing-from-backup-folder",
         "acceptedAnswer": {
@@ -461,6 +470,11 @@
         <h3>Choosing the backups folder</h3>
         <p class="fix__seen">What you see: <code>No iPhone backups found in</code></p>
         <p>Choose the backup's own folder (the one with Manifest.db in it) or the folder it's in. If the backup came as a .zip file, extract it first. If a backup you were making with OpenExtract didn't finish, there's nothing to open yet: make the backup again first. On a Mac it's Library/Application Support/MobileSync/Backup in your user folder. On Windows it's usually Apple/MobileSync/Backup in your user folder, or AppData/Roaming/Apple Computer/MobileSync/Backup.</p>
+      </div>
+      <div class="fix" id="backup-drive-dropped-out">
+        <h3>A backup on a drive that dropped out while it was open</h3>
+        <p class="fix__seen">What you see: <code>disk I/O error</code> or <code>Your computer had trouble reading this backup from its drive</code></p>
+        <p>The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. Once the drive is back, go back to Your backups and open the backup again. OpenExtract 0.27.0 and earlier keep saying &quot;disk I/O error&quot; otherwise, until a fix is out. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy.</p>
       </div>
 
       <h2 id="data">Finding what's in a backup</h2>
