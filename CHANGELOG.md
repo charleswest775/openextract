@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- WhatsApp: group chats from a recent WhatsApp (version 25 or later) now name the people who wrote, instead of showing every member as "Unknown member", even people the one-to-one chats name. WhatsApp lists group members by a private ID rather than their phone number, and from version 25 it keeps the link from that ID to the number in a different place, which OpenExtract didn't read. Your address book name is used where you have one, as in one-to-one chats. Someone WhatsApp never had a number or name for still shows as "Unknown member"
+
 ## [0.27.0] - 2026-12-15
 
 Each Messages and WhatsApp chat now has a Media view: every photo, video, document and voice message sent in it, in one place to look through or save. Message spreadsheets say which number or email each message came from. A Mac backup to an exFAT drive no longer fails at the very end, a very large address book no longer crashes the window, and on Linux OpenExtract says when the folder window can't open.
