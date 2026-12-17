@@ -38,6 +38,7 @@ from datetime import datetime
 from typing import Optional
 from urllib.parse import quote
 
+from ios_backup_core.db import reopens_after_io_error
 from ios_backup_core.extractors.messages import MessageExtractor as _CoreMessageExtractor
 from ios_backup_core.text import parse_attributed_body  # noqa: F401  (re-export)
 from ios_backup_core.timestamps import (
@@ -394,6 +395,9 @@ class MessageExtractor:
         """
         self._inner.close()
 
+    # The name reopens_after_io_error calls.
+    close = close_databases
+
     # ── Delegated raw-extraction methods ─────────────────────────────────────
 
     def list_conversations(self, backup, contacts: dict) -> dict:
@@ -490,6 +494,7 @@ class MessageExtractor:
 
     # ── openextract-only: one attachment's file ──────────────────────────────
 
+    @reopens_after_io_error  # it reads sms.db on the library's connection (_attachment_row)
     def get_attachment(self, backup, attachment_id, thumbnail: bool = False, as_file: bool = False,
                        on_progress=None) -> dict:
         """One attachment for the app, the way WhatsApp's media comes (whatsapp.py).

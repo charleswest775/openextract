@@ -134,6 +134,7 @@ def encode_response(response: dict, method=None) -> str:
 
 from backup import BackupManager  # noqa: E402
 from app_copies import remove_stale_temp_dirs  # noqa: E402
+from ios_backup_core.db import is_io_error  # noqa: E402
 try:
     from ios_backup_core.backup import TEMP_DIR_PREFIX as _DECRYPTED_COPIES_PREFIX  # noqa: E402
 except ImportError:  # an ios-backup-core from before it put the process id in the name
@@ -1223,8 +1224,21 @@ class SidecarServer:
             traceback.print_exc(file=sys.stderr)
             return {
                 "id": req_id,
-                "error": {"code": -32000, "message": str(e)},
+                "error": {"code": -32000, "message": self._error_message(params, e)},
             }
+
+    def _error_message(self, params, error: Exception) -> str:
+        """What the app shows for a request that failed: the error's own words, except SQLite's "disk I/O error".
+
+        That one means the drive the backup is on failed a read, and says
+        nothing anyone could act on (in-app report OE-337). The sms.db
+        connections are let go of too: they may have lost their files, and the
+        next try opens them again.
+        """
+        if not is_io_error(error):
+            return str(error)
+        self.message_extractor.close_databases()
+        return self.backup_manager.read_error(params.get("udid") if isinstance(params, dict) else None)
 
     def run(self):
         """Main loop: read JSON-RPC requests from stdin, write responses to stdout."""
