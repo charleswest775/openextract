@@ -78,6 +78,17 @@ _LOG_PATH = os.environ.get('OPENEXTRACT_LOG_PATH') or os.path.join(tempfile.gett
 # found: <udid>", which reads as if the backup were gone (in-app report OE-40).
 BACKUP_MISSING = "BACKUP_MISSING:"
 
+# What the app says instead of SQLite's bare "disk I/O error", reading an open backup whose
+# folder is there (BackupManager.read_error). The drive it's on failed a read: in in-app
+# report OE-337 (Windows) a backup on another drive dropped out for a moment and came back,
+# and every conversation said just "disk I/O error" until the backup was opened again.
+DRIVE_READ_ERROR = (
+    "Your computer had trouble reading this backup from its drive (an input/output error). This "
+    "can happen when an external drive is unplugged for a moment or goes to sleep. Check the drive "
+    "is plugged straight into the computer (not a hub), keep the computer awake, and try again. If "
+    "it keeps happening, or the backup is on the computer's own drive, restart the computer."
+)
+
 
 def _tlog(msg: str) -> None:
     try:
@@ -792,6 +803,18 @@ class BackupManager:
             "and that folder isn't there any more. If it's on an external drive, plug the drive in "
             "and try again. If the folder was moved or renamed, go back to Your backups and open it again."
         )
+
+    def read_error(self, udid) -> str:
+        """What to say when reading an open backup's database failed with SQLite's "disk I/O error".
+
+        Its folder gone: what get_open_backup says. Otherwise the drive failed
+        a read, and ios-backup-core has already opened the database again and
+        tried once more (in-app report OE-337).
+        """
+        backup = self.open_backup_if_any(udid)
+        if backup is not None and not os.path.isdir(backup.backup_dir):
+            return str(self._gone_error(backup.backup_dir))
+        return DRIVE_READ_ERROR
 
     def close_backup(self, udid: str) -> None:
         """Close an opened backup, releasing its database handles and temp files."""
