@@ -1,9 +1,48 @@
 /**
  * Files the main process writes into a folder the person chose: PDFs, and what the
- * window builds (the Timeline). None replaces a file that's there.
+ * window builds (the Timeline, Contacts). Only a file chosen in the Save dialog, which
+ * asks first, is replaced (replaceFile).
+ *
+ * A file that can't be written whole is removed, never left cut short, and the save
+ * says why in the engine's words (python/save_files.py), whichever side wrote it: a
+ * full drive is "There isn't enough space to save here…", never "ENOSPC: no space left
+ * on device, write" (OE-329).
  */
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+
+// python/save_files.py's words, kept the same (scripts/new-file.test.mjs checks)
+export const NO_ROOM = "There isn't enough space to save here. Free up some space or choose another folder.";
+export const NO_ROOM_FOR_PDF = "There isn't enough space on this computer to make the PDF. Free up some space and try again.";
+export const NOT_ALLOWED = "OpenExtract can't save in that folder. Choose another folder.";
+export const UNFINISHED = "The save couldn't finish. Check that the drive is still connected, or choose another folder.";
+
+// Node gives Windows' ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL as ENOSPC too
+const NO_ROOM_CODES = new Set(['ENOSPC', 'EDQUOT']);
+const NOT_ALLOWED_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
+
+/**
+ * Why a file couldn't be written, in words for people (python/save_files.py write_error).
+ * Only the system's own errors are put in other words: one with words for people already
+ * ("Choose a folder to save the PDF in.") is passed on as it is.
+ */
+export function writeError(err: any, noRoom: string = NO_ROOM): any {
+  if (typeof err?.code !== 'string' || typeof err?.syscall !== 'string') return err;
+  console.warn(`[save] couldn't write a file: ${err.code} (${err.syscall})`);
+  if (NO_ROOM_CODES.has(err.code)) return new Error(noRoom);
+  if (NOT_ALLOWED_CODES.has(err.code)) return new Error(NOT_ALLOWED);
+  return new Error(UNFINISHED);
+}
+
+/** Remove a file this save made and couldn't finish. */
+function removeUnfinished(file: string): void {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    // Nothing more to do; the save's own error is what the person sees.
+  }
+}
 
 // What can't be in a file name: folders, characters Windows refuses, control characters
 // and the marks that reverse the direction of text (python/record_document.py's rule).
@@ -47,7 +86,7 @@ export function writeNewFile(target: string, data: string | Buffer): string {
     } catch (err: any) {
       // Windows doesn't always say EEXIST, for a folder of that name for one
       if (err?.code === 'EEXIST' || isThere(file)) continue;
-      throw err;
+      throw writeError(err);
     }
     try {
       try {
@@ -57,13 +96,26 @@ export function writeNewFile(target: string, data: string | Buffer): string {
       }
     } catch (err) {
       // No half-written file (a full disk): it's the one just created here, so it's ours
-      try {
-        fs.rmSync(file, { force: true });
-      } catch {
-        // Nothing more to do; the error below is what the user sees.
-      }
-      throw err;
+      removeUnfinished(file);
+      throw writeError(err);
     }
     return file;
+  }
+}
+
+/**
+ * Write `data` to `target`, replacing what's there: only for a file chosen in the Save
+ * dialog, which asked first. It's written beside it and renamed once whole, so a full
+ * drive leaves the file that was there as it was, and nothing cut short.
+ */
+export function replaceFile(target: string, data: string | Buffer): void {
+  // A short name, so it fits wherever the file's own name would (python/save_files.py)
+  const partial = path.join(path.dirname(target), `${crypto.randomBytes(4).toString('hex')}.partial`);
+  try {
+    fs.writeFileSync(partial, data, { flag: 'wx' });
+    fs.renameSync(partial, target);
+  } catch (err) {
+    removeUnfinished(partial);
+    throw writeError(err);
   }
 }

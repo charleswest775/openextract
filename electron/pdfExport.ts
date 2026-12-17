@@ -25,7 +25,7 @@ const { app, BrowserWindow, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
-import { safeBaseName, writeNewFile } from './newFile';
+import { NO_ROOM_FOR_PDF, safeBaseName, writeError, writeNewFile } from './newFile';
 
 type Sidecar = { call: (method: string, params: any, timeoutMs?: number) => Promise<any> };
 
@@ -89,6 +89,15 @@ function partErrors(e: any): Record<string, string> | undefined {
 }
 
 const STAGING_PREFIX = 'openextract-pdf-';
+
+/** A new folder in this computer's temp folder for the page a PDF is printed from. */
+function newStagingDir(): string {
+  try {
+    return fs.realpathSync(fs.mkdtempSync(path.join(app.getPath('temp'), STAGING_PREFIX)));
+  } catch (err) {
+    throw writeError(err, NO_ROOM_FOR_PDF);
+  }
+}
 
 const ALLOWED_METHODS = new Set<PdfExportMethod>([
   'export_conversation', 'export_conversations', 'export_whatsapp_chat', 'export_whatsapp_chats',
@@ -483,7 +492,7 @@ async function runJob(
 ): Promise<JobResult> {
   // What's in the chosen folder before a person's originals are copied into it
   const namesBefore = job.method === 'export_person' ? namesIn(outputDir) : null;
-  const staging = fs.realpathSync(fs.mkdtempSync(path.join(app.getPath('temp'), STAGING_PREFIX)));
+  const staging = newStagingDir();
   activeStagingDirs.add(staging);
   let result: any;
   try {
@@ -596,11 +605,15 @@ export async function exportHtmlToPdf(html: unknown, outputDir: unknown, baseNam
   if (printingBroken) throw new Error(PDFS_NEED_RESTART);
 
   const target = path.join(outputDir, `${safeBaseName(baseName)}.pdf`);
-  const staging = fs.realpathSync(fs.mkdtempSync(path.join(app.getPath('temp'), STAGING_PREFIX)));
+  const staging = newStagingDir();
   activeStagingDirs.add(staging);
   try {
     const page = path.join(staging, 'page.html');
-    fs.writeFileSync(page, html, 'utf-8');
+    try {
+      fs.writeFileSync(page, html, 'utf-8');
+    } catch (err) {
+      throw writeError(err, NO_ROOM_FOR_PDF);
+    }
     return { file: await htmlFileToPdf(page, target) };
   } finally {
     activeStagingDirs.delete(staging);

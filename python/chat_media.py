@@ -17,7 +17,6 @@ Messages and WhatsApp ids overlap (both are their store's row ids), so
 ``source`` says which store every id belongs to and nothing crosses over.
 """
 
-import errno
 import os
 import re
 import sys
@@ -25,7 +24,7 @@ from typing import Optional
 
 from export_progress import ExportProgress, ProgressCallback
 from messages import _set_file_date, _visible
-from save_files import CANT_READ, FileNotSaved, SaveStopped, out_of_space, write_error
+from save_files import CANT_READ, FileNotSaved, SaveStopped, saving_into, write_error
 from save_names import SaveNames, copy_new, same_file
 
 SOURCES = ("messages", "whatsapp")
@@ -138,22 +137,20 @@ class ChatMedia:
                 src = reader._file_to_save(backup, att.get("filename") or "", True)
                 if not src:
                     raise FileNotSaved(CANT_READ)
-                path, there = names.place(folder, file_name(att), lambda p, s=src: same_file(p, s))
-                if there:
-                    already_there += 1
-                else:
-                    copy_new(src, path)
-                    _set_file_date(path, item.get("date"))
+                # The folder's problem (no room, gone, not allowed) stops the save; one file's doesn't
+                with saving_into(folder):
+                    path, there = names.place(folder, file_name(att), lambda p, s=src: same_file(p, s))
+                    if there:
+                        already_there += 1
+                    else:
+                        copy_new(src, path)
+                        _set_file_date(path, item.get("date"))
                 exported += 1
             except SaveStopped as e:
-                return {"error": str(e.after(exported, "file", errors)), "folder": folder}
+                return {"error": str(e.after(exported - already_there, "file")), "folder": folder}
             except FileNotSaved:
                 errors += 1
             except OSError as e:
-                # The folder's problem (no room, gone, not allowed) stops the save; one file's name doesn't
-                if out_of_space(e) or e.errno in _FOLDERS_PROBLEM or not os.path.isdir(folder):
-                    return {"error": str(SaveStopped(write_error(e)).after(exported, "file", errors)),
-                            "folder": folder}
                 print(f"[chat_media] couldn't save attachment {att.get('attachment_id')}: {e}",
                       file=sys.stderr, flush=True)
                 errors += 1
@@ -166,5 +163,3 @@ class ChatMedia:
 
 
 _OLD_CORE = "This version of OpenExtract's engine can't list a chat's files. Update OpenExtract and try again."
-
-_FOLDERS_PROBLEM = (errno.EACCES, errno.EPERM, errno.EROFS)

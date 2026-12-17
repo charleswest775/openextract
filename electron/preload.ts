@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// What a handler threw reaches the window as "Error invoking remote method 'fs:writeFile':
+// Error: There isn't enough space…": keep only what the handler said, for the window to show.
+const handlerSaid = (err: any) => {
+  throw new Error(String(err?.message ?? err).replace(/^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/, ''));
+};
+
 contextBridge.exposeInMainWorld('openextract', {
   // Call Python sidecar methods
   call: (method: string, params?: any) =>
@@ -24,10 +30,10 @@ contextBridge.exposeInMainWorld('openextract', {
   saveFile: (options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) =>
     ipcRenderer.invoke('dialog:saveFile', options),
   writeFile: (filePath: string, content: string) =>
-    ipcRenderer.invoke('fs:writeFile', filePath, content),
+    ipcRenderer.invoke('fs:writeFile', filePath, content).catch(handlerSaid),
   // Save text as <folder>/<baseName>.<extension>, never overwriting; resolves to the path written
   writeNewFile: (folder: string, baseName: string, extension: string, content: string) =>
-    ipcRenderer.invoke('fs:writeNewFile', folder, baseName, extension, content),
+    ipcRenderer.invoke('fs:writeNewFile', folder, baseName, extension, content).catch(handlerSaid),
 
   // Open URL in system browser
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),

@@ -44,6 +44,7 @@ from app_copies import title_stem
 from local_dates import MONTHS, csv_date, readable_date
 from podcasts import _csv_cell, _device_name, _unused_name
 from record_document import wanted_ids
+from save_files import SaveStopped, make_folder, new_page
 
 try:
     from ios_backup_core.extractors.calendar_events import (
@@ -429,8 +430,10 @@ class CalendarExtractor:
             if one is not None:
                 return self._write_one_ics(one, events, output_dir, now)
             return self._write_ics_folder(backup, calendars, events, output_dir, now)
-        except OSError as e:
-            return {"error": f"The calendar couldn't be saved there: {e.strerror or e}"}
+        except SaveStopped as e:  # no room, the folder gone or not allowed: in plain words
+            return {"error": str(e)}
+        except OSError as e:  # anything else about the folder chosen
+            return {"error": str(SaveStopped.because(e))}
 
     @staticmethod
     def _ics(events, calendar, now) -> tuple:
@@ -440,13 +443,13 @@ class CalendarExtractor:
 
     @staticmethod
     def _write_text(path, text) -> None:
-        # newline="": the text already has the CRLF line ends RFC 5545 asks for.
-        with open(path, "x", encoding="utf-8", errors="replace", newline="") as f:
+        # newline="": the text already has the CRLF line ends RFC 5545 asks for. Named once whole.
+        with new_page(path, errors="replace", newline="") as f:
             f.write(text)
 
     def _write_one_ics(self, calendar, events, output_dir, now) -> dict:
         text, count = self._ics(events, calendar, now)
-        os.makedirs(output_dir, exist_ok=True)
+        make_folder(output_dir)
         stem = title_stem(calendar.get("title") or "", DEFAULT_NAME)
         path = os.path.join(output_dir, _unused_name(output_dir, stem, ".ics"))
         self._write_text(path, text)
@@ -469,14 +472,16 @@ class CalendarExtractor:
             return {"error": NOTHING_TO_SAVE, "empty_reason": "no_records"}
         device = _device_name(backup)
         folder_stem = title_stem(f"{device} {DEFAULT_NAME}" if device else DEFAULT_NAME, DEFAULT_NAME)
-        os.makedirs(output_dir, exist_ok=True)
         folder = os.path.join(output_dir, _unused_name(output_dir, folder_stem, ""))
-        os.mkdir(folder)
+        make_folder(folder)
         files, total = [], 0
         for calendar, text, count in texts:
             stem = title_stem(calendar.get("title") or "", DEFAULT_NAME)
             path = os.path.join(folder, _unused_name(folder, stem, ".ics"))
-            self._write_text(path, text)
+            try:
+                self._write_text(path, text)
+            except SaveStopped as e:
+                raise e.after(len(files), "calendar") from None  # the calendars saved before it are whole
             files.append(path)
             total += count
         return {"status": "success", "count": total, "calendars": len(files), "path": folder, "files": files}
@@ -484,11 +489,11 @@ class CalendarExtractor:
     def _write_csv(self, calendars, events, output_dir, one) -> dict:
         by_id = {c.get("id"): c for c in calendars}
         rows = [self._row(e, by_id.get(e.get("calendar_id")) or {}) for e in events]
-        os.makedirs(output_dir, exist_ok=True)
+        make_folder(output_dir)
         stem = title_stem(one.get("title") or "", DEFAULT_NAME) if one else DEFAULT_NAME
         path = os.path.join(output_dir, _unused_name(output_dir, stem, ".csv"))
-        # utf-8-sig: Excel reads the file as UTF-8 only with the BOM in front.
-        with open(path, "x", newline="", encoding="utf-8-sig", errors="replace") as f:
+        # utf-8-sig: Excel reads the file as UTF-8 only with the BOM in front. Named once whole.
+        with new_page(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             writer = csv.writer(f)
             writer.writerow(CSV_HEADER)
             for row in rows:

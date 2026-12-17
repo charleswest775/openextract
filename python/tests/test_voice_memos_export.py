@@ -40,6 +40,7 @@ import voice_memos_backup as vb  # noqa: E402
 import voice_memos  # noqa: E402
 from app_copies import title_stem  # noqa: E402
 from voice_memos import VoiceMemoExtractor  # noqa: E402
+from save_files import UNFINISHED  # noqa: E402
 
 PDT = timezone(timedelta(hours=-7), "PDT")
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
@@ -167,7 +168,8 @@ class TestRecordingsFolder(SaveCase):
         blocker = self.tmp / "a file"
         blocker.write_text("x")
         result = self.save(out=blocker)
-        self.assertTrue(result["error"].startswith("Voice memos couldn't be saved there: "), result)
+        # In plain words, as every save says it (save_files.py), never "[Errno 20] Not a directory"
+        self.assertEqual(result, {"error": UNFINISHED})
 
     def test_a_backup_whose_drive_went_away_says_so(self):
         # In-app report OE-245: saved once, then the backup's drive went away (unplugged,

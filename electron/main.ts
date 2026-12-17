@@ -5,7 +5,7 @@ const fs = require('fs');
 import { PythonSidecar } from './sidecar';
 import { initUpdater } from './updater';
 import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs } from './pdfExport';
-import { safeBaseName, writeNewFile } from './newFile';
+import { replaceFile, safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
 import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
 import { FeedbackReports } from './feedbackReports';
@@ -866,7 +866,7 @@ app.whenReady().then(async () => {
   // fs:writeFile replaces, so it's only for a file chosen in the Save dialog, which asks first.
   // A save into a chosen folder uses fs:writeNewFile, and shows the path that returns.
   ipcMain.handle('fs:writeFile', async (_event: any, filePath: string, content: string) => {
-    fs.writeFileSync(filePath, content, 'utf-8');
+    replaceFile(filePath, content);
     activity.record({ t: Date.now(), e: 'saved', kind: 'file', format: savedFormat(path.extname(String(filePath))), ok: true });
   });
   ipcMain.handle('fs:writeNewFile', async (_event: any, folder: string, baseName: string, extension: string, content: string) => {

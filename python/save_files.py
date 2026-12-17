@@ -10,8 +10,14 @@ What goes wrong is one of two things:
     that name or size where it's going): FileNotSaved, which the save counts
     and the page labels, and the save goes on.
 
+Every save, whatever it saves, tells the two apart with stops_save (OE-329: a
+Photos save to a full drive went on and called 3,912 photos "couldn't be
+saved"). A save of many files puts each in saving_into, and stops at the first
+SaveStopped, saying how many it saved before that (SaveStopped.after). A save
+of one file writes it with new_page, which makes any failure the save's.
+
 A file, the page included, gets its name only once it's whole. So a save that
-fails leaves what had that name before as it was.
+fails leaves what had that name before as it was, and no file cut short.
 """
 
 import errno
@@ -46,8 +52,17 @@ _HELD_WAITS = (0.1, 0.2, 0.4, 0.8)
 class SaveStopped(Exception):
     """The save couldn't go on. Its message is for people, and is what the app shows."""
 
+    @classmethod
+    def because(cls, error: OSError, no_room: str = NO_ROOM) -> "SaveStopped":
+        """The save stopped by ``error`` (stops_save), in words for people; logged without its path."""
+        log_failure("a save stopped", error)
+        return cls(write_error(error, no_room))
+
     def after(self, saved: int, noun: str, failed: int = 0) -> "SaveStopped":
-        """The same, saying how the ``saved`` pages finished before it are, ``failed`` of their files not copied."""
+        """The same, saying how the ``saved`` pages finished before it are, ``failed`` of their files not copied.
+
+        ``failed`` is for pages only: the files that didn't make it into them.
+        """
         if not saved:
             return self
         which = f"{noun} saved before that" if saved == 1 else f"{saved:,} {noun}s saved before that"
@@ -73,13 +88,65 @@ def out_of_space(error: BaseException) -> bool:
             or getattr(error, "winerror", None) in (39, 112))  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
 
 
+# A name or size that drive won't take for one file: that file's problem, never the save's
+ONE_FILES_NAME = frozenset({errno.ENAMETOOLONG, errno.EINVAL, getattr(errno, "EILSEQ", -1)})
+_NOT_ALLOWED = (errno.EACCES, errno.EPERM, errno.EROFS)
+
+
+def stops_save(error: BaseException, folder: str) -> bool:
+    """Whether a failure to write into ``folder`` is the whole save's, not one file's.
+
+    The save's: no room (whatever is being saved: every file after would fail
+    the same way), the folder gone (its drive unplugged), or nothing allowed to
+    be written there. One file's: a name or size that drive won't take, a file
+    another program holds, a file that couldn't be read from the backup. This
+    is the one rule every save goes by (OE-329).
+    """
+    if not isinstance(error, OSError):
+        return False
+    if out_of_space(error):
+        return True
+    if not folder or not os.path.isdir(folder):
+        return True
+    if error.errno in ONE_FILES_NAME:
+        return False
+    if isinstance(error, PermissionError) or error.errno in _NOT_ALLOWED:
+        # A virus scanner holding one file says this too: only a folder nothing can go in stops the save
+        return not _can_rename_in(folder)
+    return False
+
+
 def write_error(error: OSError, no_room: str = NO_ROOM) -> str:
     """Why a save couldn't be written, in words for people."""
     if out_of_space(error):
         return no_room
-    if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+    if error.errno in _NOT_ALLOWED:
         return NOT_ALLOWED
     return UNFINISHED
+
+
+@contextmanager
+def saving_into(folder: str, no_room: str = NO_ROOM):
+    """Around saving one file of many into ``folder`` (the folder that was chosen).
+
+    A failure that is the whole save's (stops_save) comes out as SaveStopped,
+    for the save to stop at, saying how many it saved before that
+    (SaveStopped.after). Any other is left as it was: that one file's problem.
+    """
+    try:
+        yield
+    except OSError as e:
+        if stops_save(e, folder):
+            raise SaveStopped.because(e, no_room) from None
+        raise
+
+
+def make_folder(path: str, no_room: str = NO_ROOM) -> None:
+    """``os.makedirs`` for a folder a save writes into: failing is the save's (SaveStopped)."""
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as e:
+        raise SaveStopped.because(e, no_room) from None
 
 
 def log_failure(what: str, error: BaseException) -> None:
@@ -90,17 +157,22 @@ def log_failure(what: str, error: BaseException) -> None:
 
 
 @contextmanager
-def new_page(path: str, files=None):
-    """Open a save's page to write. It gets its name when it's finished; if it can't be, take back the save.
+def new_page(path: str, files=None, *, binary: bool = False, encoding: str = "utf-8",
+             newline=None, errors=None, no_room: str = NO_ROOM):
+    """Open a save's page (or any one file it writes) to write. It gets its name when it's finished;
+    if it can't be, take back the save.
 
     ``files`` is the page's attachment writer: ``take_back()`` removes the
-    files it made, and its ``no_room`` is what a full disk means for it. An
-    OSError becomes SaveStopped.
+    files it made, and its ``no_room`` is what a full disk means for it
+    (``no_room`` otherwise). An OSError becomes SaveStopped. ``binary`` opens
+    it for bytes; ``encoding``, ``newline`` and ``errors`` are open()'s.
     """
     replacing = os.path.lexists(path)
     partial = _partial_beside(path)
+    opening = {"mode": "xb"} if binary else {"mode": "x", "encoding": encoding, "newline": newline,
+                                             "errors": errors}
     try:
-        with open(partial, "x", encoding="utf-8") as f:
+        with open(partial, **opening) as f:
             yield f
         try:
             _give_name(partial, path, replacing)
@@ -112,9 +184,8 @@ def new_page(path: str, files=None):
             files.take_back()
         if not isinstance(e, OSError):
             raise
-        log_failure("a save stopped", e)
         # Not chained, for the same reason log_failure leaves the path out
-        raise SaveStopped(write_error(e, files.no_room if files is not None else NO_ROOM)) from None
+        raise SaveStopped.because(e, files.no_room if files is not None else no_room) from None
 
 
 def copy_whole(src: str, dest: str) -> None:
