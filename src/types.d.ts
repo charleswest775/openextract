@@ -52,6 +52,12 @@ declare global {
        */
       mediaThumbnail: (filePath: string, size?: number) => Promise<string | null>;
       platform: 'darwin' | 'win32' | 'linux' | string;
+      /**
+       * Shows or hides the Mac's close, minimise and zoom buttons, which sit inside the window's
+       * content there. Hidden while a photo or video viewer is open, so the red one isn't taken
+       * for the viewer's Close. Does nothing on Windows and Linux, whose buttons are outside it.
+       */
+      showWindowButtons?: (visible: boolean) => void;
       textSize: {
         get: () => Promise<TextSize>;
         set: (size: TextSize) => Promise<void>;

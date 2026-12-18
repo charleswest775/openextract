@@ -424,22 +424,23 @@ test('the photo viewer takes focus, keeps Tab inside, and gives focus back to th
   const close = buttons.find(n => n.props['aria-label'] === 'Close');
   const dialog = viewer.nodes.find(n => n.props.role === 'dialog');
   assert.equal(globalThis.document.activeElement, close, 'focus moves into the dialog, onto Close');
+  assert.equal(buttons[0], close, 'Close comes first, in the top corner');
+  const last = buttons[buttons.length - 1];
 
-  // Tab from the last button goes round to the first, Shift+Tab from the first to the last
+  // Shift+Tab from the first button goes round to the last, Tab from the last to the first
   const press = (shiftKey) => {
     const e = { key: 'Tab', shiftKey, prevented: false, preventDefault() { this.prevented = true; } };
     dialog.props.onKeyDown(e);
     return e;
   };
-  assert.equal(press(false).prevented, true);
-  assert.equal(globalThis.document.activeElement, buttons[0]);
   assert.equal(press(true).prevented, true);
+  assert.equal(globalThis.document.activeElement, last);
+  assert.equal(press(false).prevented, true);
   assert.equal(globalThis.document.activeElement, close);
   // Focus that somehow got behind the dialog comes back into it
   globalThis.document.activeElement = thumbnail;
   press(false);
   assert.equal(globalThis.document.activeElement, buttons[0]);
-  globalThis.document.activeElement = buttons[0];
   assert.equal(press(false).prevented, false, 'Tab between the buttons is left alone');
 
   viewer.unmount();
@@ -539,6 +540,26 @@ test('a Messages photo loads as the thumbnail the engine makes, then full size o
   assert.equal(find(wa.rerender(), el => el.type === 'img')?.props.src, `data:image/jpeg;base64,${Buffer.from('full get_whatsapp_attachment').toString('base64')}`);
   assert.deepEqual(engineCalls(bridge).map(([m, p]) => `${m}${p.thumbnail ? ' thumbnail' : ''}`),
     ['get_attachment thumbnail', 'get_attachment', 'get_whatsapp_attachment']);
+});
+
+test('a WhatsApp photo\'s thumbnail is made from the photo, not WhatsApp\'s small stored one; videos and stickers keep theirs', async (t) => {
+  const bridge = mediaBridge(t, (_m, p) => (p.thumbnail
+    ? { data: JPEG, mime_type: 'image/jpeg', ...(p.from_photo ? { width: 1600, height: 1200 } : {}) }
+    : { data: Buffer.from('full').toString('base64'), mime_type: 'image/jpeg' }));
+  const { R, mount } = hooksRuntime();
+  const { Picture } = loadTs(MEDIA, { stubs: { react: R }, expose: ['Picture'] });
+  const wa = (id, extra) => photo(id, { filename: `Media/x/${id}.jpg`, ...extra });
+  const shown = (props) => mount(Picture, { source: 'whatsapp', udid: 'u', onColour: false, tile: false, ...props });
+  // With a stored thumbnail, and without one (no reason to load the whole photo into the chat)
+  const stored = shown({ attachment: wa(11, { thumbnail_path: 'Media/x/11.thumb' }), kind: 'image' });
+  const bare = shown({ attachment: wa(12), kind: 'image' });
+  // A sticker keeps WhatsApp's stored one: a JPEG made of it would lose its see-through background
+  const sticker = shown({ attachment: wa(13, { mime_type: 'image/webp', thumbnail_path: 'Media/x/13.thumb' }), kind: 'sticker' });
+  await settle(12);
+  for (const tile of [stored, bare, sticker]) assert.equal(find(tile.rerender(), el => el.type === 'img')?.props.src, `data:image/jpeg;base64,${JPEG}`);
+  assert.deepEqual(engineCalls(bridge).map(([m, p]) => [m, p.attachment_id, !!p.thumbnail, !!p.from_photo]),
+    [['get_whatsapp_attachment', 11, true, true], ['get_whatsapp_attachment', 12, true, true],
+      ['get_whatsapp_attachment', 13, true, false]]);
 });
 
 test('a Messages file the engine has no thumbnail for is shown from the file itself; a missing one says so', async (t) => {
@@ -951,6 +972,72 @@ test("the People tile's line says what a person's page holds and fits on the til
   assert.equal(PEOPLE_LINE, 'Everything with each person');
   // The tile shows about two lines of 16 characters; a longer line is cut off
   assert.ok(PEOPLE_LINE.length <= 32);
+});
+
+test('while a viewer is open the Mac\'s window buttons are hidden, and its Close is where they were', async (t) => {
+  const shownOrHidden = [];
+  const bridge = mediaBridge(t, () => ({ data: JPEG, mime_type: 'image/jpeg' }), { showWindowButtons: v => shownOrHidden.push(v) });
+  viewerGlobals(t);
+  const { R, mount } = hooksRuntime();
+  const { Viewer, VideoViewer } = loadTs(MEDIA, { stubs: { react: R } });
+  let closed = 0;
+  const viewer = mount(Viewer, { source: 'whatsapp', udid: 'u', attachment: photo(5), label: 'Photo', onClose: () => { closed++; } });
+  assert.deepEqual(shownOrHidden, [false], 'the red button would close the window, and the backup with it');
+  const close = find(viewer.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.match(close.props.className, /\babsolute top-3 left-3\b/, 'top left on a Mac, where the window\'s close was');
+  const frame = find(viewer.out, el => el.props?.role === 'dialog');
+  assert.match(frame.props.className, /\bno-drag\b/, 'over the title bar, a click is the viewer\'s, not a window drag');
+  let stopped = false;
+  close.props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.deepEqual({ closed, stopped }, { closed: 1, stopped: true }, 'closed once, not again by the backdrop behind');
+
+  // Stepping from a photo to a video in the Media view: one viewer in place of another, no flash
+  viewer.unmount();
+  const video = mount(VideoViewer, { source: 'whatsapp', udid: 'u', attachment: photo(6), label: 'Video', onClose: () => {} });
+  await settle();
+  assert.deepEqual(shownOrHidden, [false]);
+  video.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(shownOrHidden, [false, true], 'shown again once no viewer is open');
+
+  // Elsewhere the window's buttons are outside the app, top right on Windows: Close goes top right
+  bridge.api.platform = 'win32';
+  const onWindows = mount(Viewer, { source: 'whatsapp', udid: 'u', attachment: photo(5), label: 'Photo', onClose: () => {} });
+  assert.match(find(onWindows.out, el => el.type === 'button' && el.props['aria-label'] === 'Close').props.className, /\bright-3\b/);
+  onWindows.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+});
+
+test("the Photos screen's and the Timeline's photo viewer hides the Mac's window buttons too", async (t) => {
+  // The same red button sat over this dark viewer (TimelinePhotoLightbox), and closed the backup with the window
+  const shownOrHidden = [];
+  const bridge = mediaBridge(t, () => ({ data: JPEG, mime_type: 'image/jpeg' }), { showWindowButtons: v => shownOrHidden.push(v) });
+  viewerGlobals(t);
+  const { R, mount } = hooksRuntime();
+  const AmrPlayer = props => ({ type: 'amr-player', props });
+  const stubs = { react: { ...R, memo: component => component }, '../voicemail/AmrPlayer': { __esModule: true, default: AmrPlayer } };
+  const { TimelinePhotoLightbox } = loadTs('src/components/timeline/TimelineEntryCard.tsx', { stubs });
+  let closed = 0;
+  const viewer = mount(TimelinePhotoLightbox, { fileHash: 'f1', udid: 'u', filename: 'IMG_0001.JPG', onClose: () => { closed++; } });
+  assert.deepEqual(shownOrHidden, [false]);
+  const close = find(viewer.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.deepEqual([close.props.style.left, close.props.style.right], [16, undefined], 'top left on a Mac, where the window\'s close was');
+  const frame = find(viewer.out, el => el.props?.style?.position === 'fixed');
+  assert.match(frame.props.className, /\bno-drag\b/, 'its Close is over the title bar: a click there is the viewer\'s, not a window drag');
+  let stopped = false;
+  close.props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.deepEqual({ closed, stopped }, { closed: 1, stopped: true }, 'closed once, not again by the backdrop behind');
+  viewer.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(shownOrHidden, [false, true], 'shown again once it closes');
+
+  // On Windows the window's buttons are outside the app: Close stays top right
+  bridge.api.platform = 'win32';
+  const onWindows = mount(TimelinePhotoLightbox, { fileHash: 'f1', udid: 'u', filename: 'IMG_0001.JPG', onClose: () => {} });
+  const closeOnWindows = find(onWindows.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.deepEqual([closeOnWindows.props.style.left, closeOnWindows.props.style.right], [undefined, 16]);
+  onWindows.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
 });
 
 test('a viewer opened from a message view sits above it, and Escape closes only the viewer', async (t) => {

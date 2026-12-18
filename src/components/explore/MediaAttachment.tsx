@@ -23,8 +23,9 @@ import type { AttachmentProps, MapPreviewProps } from './ChatBubble';
  * other one is somebody else's file, so every cache below is keyed by source.
  *
  * The engine answers one call at a time, so a page of 200 messages mustn't ask
- * for 200 full-size photos at once: pictures load small (WhatsApp's own
- * thumbnails, or one the engine makes from a Messages photo), only while
+ * for 200 full-size photos at once: pictures load small (a thumbnail the
+ * engine makes from the photo; for a WhatsApp video or map, WhatsApp's own
+ * small stored one, which is too soft to stand for a photo), only while
  * they're on or near the screen and two at a time; full size only in the
  * viewer, sound only when Play is pressed, and a video's poster frame, when
  * there's no stored one, one at a time and only for smaller videos. Each
@@ -87,7 +88,8 @@ const fileKey = (source: MediaSource, udid: string, attachmentId: number) => `${
 const pictureKey = (source: MediaSource, udid: string, attachmentId: number, thumbnail: boolean) =>
   `${fileKey(source, udid, attachmentId)}:${thumbnail ? 'thumb' : 'full'}`;
 
-function ask(source: MediaSource, udid: string, attachmentId: number, opts: { thumbnail?: boolean; as_file?: boolean } = {}) {
+function ask(source: MediaSource, udid: string, attachmentId: number,
+  opts: { thumbnail?: boolean; as_file?: boolean; from_photo?: boolean } = {}) {
   return sidecarCall<AttachmentResult>(METHOD[source], { udid, attachment_id: attachmentId, ...opts });
 }
 
@@ -105,15 +107,20 @@ function readResult(r: AttachmentResult | null | undefined): Loaded {
   return { url: `data:${r.mime_type || 'application/octet-stream'};base64,${r.data}` };
 }
 
-/** A picture as a data: URL, read once and kept. Errors aren't kept, so a later look tries again. */
-function loadPicture(source: MediaSource, udid: string, attachmentId: number, thumbnail: boolean): Promise<Loaded> {
+/**
+ * A picture as a data: URL, read once and kept. Errors aren't kept, so a later look tries again.
+ * `fromPhoto`: a WhatsApp photo's thumbnail is made from the photo itself (sharp), not WhatsApp's
+ * stored one (blurry at a chat's size); the engine falls back to the stored one when it must.
+ */
+function loadPicture(source: MediaSource, udid: string, attachmentId: number, thumbnail: boolean,
+  fromPhoto = false): Promise<Loaded> {
   const key = pictureKey(source, udid, attachmentId, thumbnail);
   const cache = thumbnail ? thumbs : fulls;
   const known = cache.get(key);
   if (known) return Promise.resolve(known);
   const pending = inFlight.get(key);
   if (pending) return pending;
-  const p = ask(source, udid, attachmentId, thumbnail ? { thumbnail: true } : {})
+  const p = ask(source, udid, attachmentId, thumbnail ? { thumbnail: true, ...(fromPhoto ? { from_photo: true } : {}) } : {})
     .then(r => {
       if (r?.width && r?.height) remember(shapes, THUMB_CACHE, fileKey(source, udid, attachmentId), { width: r.width, height: r.height });
       return readResult(r);
@@ -128,13 +135,19 @@ function loadPicture(source: MediaSource, udid: string, attachmentId: number, th
 }
 
 /**
- * Whether a picture is first shown from a thumbnail: WhatsApp's stored one when
- * it has one, and for Messages one the engine makes from any photo. A Messages
- * sticker is read as it is, so it keeps its see-through background.
+ * Whether a picture is first shown from a thumbnail: for a photo, one the engine
+ * makes from it (WhatsApp's or Messages'); for a WhatsApp sticker, WhatsApp's
+ * stored one when it has one. A Messages sticker is read as it is, so it keeps
+ * its see-through background.
  */
 function startsSmall(source: MediaSource, attachment: AttachmentProps['attachment'], kind: AttachmentKind): boolean {
-  if (source === 'whatsapp') return !!attachment.thumbnail_path;
-  return kind === 'image';
+  if (kind === 'image') return true;
+  return source === 'whatsapp' && !!attachment.thumbnail_path;
+}
+
+/** A WhatsApp photo's thumbnail is made from the photo, not WhatsApp's small stored one (see loadPicture). */
+function thumbnailFromPhoto(source: MediaSource, kind: AttachmentKind): boolean {
+  return source === 'whatsapp' && kind === 'image';
 }
 
 /**
@@ -192,7 +205,7 @@ type Turn = {
 };
 
 /** A picture for a tile: from the caches straight away, or else in its turn. */
-function pictureTurn(source: MediaSource, udid: string, attachmentId: number, thumbnail: boolean): Turn {
+function pictureTurn(source: MediaSource, udid: string, attachmentId: number, thumbnail: boolean, fromPhoto = false): Turn {
   const key = pictureKey(source, udid, attachmentId, thumbnail);
   const known = (thumbnail ? thumbs : fulls).get(key);
   if (known) return { result: Promise.resolve(known), withdraw: () => {} };
@@ -202,7 +215,7 @@ function pictureTurn(source: MediaSource, udid: string, attachmentId: number, th
   if (!job) {
     let finish: (l: Loaded | undefined) => void = () => {};
     const result = new Promise<Loaded | undefined>(resolve => { finish = resolve; });
-    job = { waiting: 0, load: () => loadPicture(source, udid, attachmentId, thumbnail), finish, result };
+    job = { waiting: 0, load: () => loadPicture(source, udid, attachmentId, thumbnail, fromPhoto), finish, result };
     pictureLine.set(key, job);
   }
   const mine = job;
@@ -441,6 +454,42 @@ export interface ViewerSteps {
   onShowInChat?: () => void;
 }
 
+// ── The window's own buttons, while a viewer is open ──
+// On a Mac the window's close, minimise and zoom buttons sit inside the app's own title bar,
+// so over the dark viewer they looked like its close button, in the corner where photo viewers
+// put one: a click on the red one closed the window, and the backup with it. While a viewer is
+// open they're hidden, and the viewer's Close sits where they were (onMac, viewerFrame). The
+// Photos screen's and the Timeline's photo viewer (TimelinePhotoLightbox) does the same.
+
+let viewersOpen = 0;
+let buttonsHidden = false;
+let showButtonsLater: ReturnType<typeof setTimeout> | null = null;
+
+function windowButtons(visible: boolean) {
+  if (buttonsHidden === !visible) return;
+  buttonsHidden = !visible;
+  window.openextract?.showWindowButtons?.(visible);
+}
+
+export function useWindowButtonsHidden() {
+  useEffect(() => {
+    if (showButtonsLater) clearTimeout(showButtonsLater);
+    showButtonsLater = null;
+    viewersOpen++;
+    windowButtons(false);
+    return () => {
+      viewersOpen--;
+      // Stepping from a photo to a video puts one viewer in place of another: no flash in between
+      showButtonsLater = setTimeout(() => {
+        showButtonsLater = null;
+        if (viewersOpen === 0) windowButtons(true);
+      }, 0);
+    };
+  }, []);
+}
+
+export const onMac = () => typeof window !== 'undefined' && window.openextract?.platform === 'darwin';
+
 /**
  * Escape closes the viewer, and only the viewer: it's heard first (capture) and
  * goes no further, so a message view it was opened from stays open, as Back from
@@ -449,6 +498,7 @@ export interface ViewerSteps {
  */
 function useViewerKeys(onClose: () => void, closeRef: RefObject<HTMLButtonElement>, steps?: ViewerSteps) {
   useDialogFocus(closeRef);
+  useWindowButtonsHidden();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const step = e.key === 'ArrowLeft' ? steps?.onPrev : e.key === 'ArrowRight' ? steps?.onNext : undefined;
@@ -467,9 +517,10 @@ function useViewerKeys(onClose: () => void, closeRef: RefObject<HTMLButtonElemen
 const stepButton = 'w-11 h-11 rounded-full bg-white text-text-primary flex items-center justify-center disabled:opacity-40';
 
 /**
- * The viewer's frame: what's shown, then "Open in another app" and Close. A
- * plain function rather than a component, so the dialog is the viewer's own
- * element.
+ * The viewer's frame: Close in the top corner (the left on a Mac, where the
+ * window's own buttons are, hidden while it's open; the right elsewhere), what's
+ * shown, then "Open in another app". A plain function rather than a component,
+ * so the dialog is the viewer's own element.
  */
 function viewerFrame({ dialogRef, closeRef, label, onClose, opener, steps, children }: {
   dialogRef: RefObject<HTMLDivElement>;
@@ -486,11 +537,22 @@ function viewerFrame({ dialogRef, closeRef, label, onClose, opener, steps, child
       role="dialog"
       aria-modal="true"
       aria-label={label}
-      // Above every other overlay (a message view it was opened from sits at 9999)
-      className="fixed inset-0 z-[10000] bg-black/80 flex flex-col items-center justify-center p-6 gap-3"
+      // Above every other overlay (a message view it was opened from sits at 9999). no-drag: over
+      // the Mac's title bar, a click is the viewer's (its Close is there), not a drag of the window.
+      className="no-drag fixed inset-0 z-[10000] bg-black/80 flex flex-col items-center justify-center px-6 pb-6 pt-16 gap-3"
       onClick={onClose}
       onKeyDown={e => keepTabInside(e, dialogRef.current, document.activeElement)}
     >
+      <button
+        ref={closeRef}
+        type="button"
+        onClick={e => { e.stopPropagation(); onClose(); }}
+        className={`${stepButton} absolute top-3 ${onMac() ? 'left-3' : 'right-3'}`}
+        title="Close (Esc)"
+        aria-label="Close"
+      >
+        <X size={22} />
+      </button>
       <div className="flex-1 min-h-0 w-full flex items-center justify-center gap-4" onClick={e => e.stopPropagation()}>
         {steps && (
           <button type="button" onClick={steps.onPrev} disabled={!steps.onPrev} className={`${stepButton} flex-shrink-0`}
@@ -521,10 +583,6 @@ function viewerFrame({ dialogRef, closeRef, label, onClose, opener, steps, child
         <button type="button" onClick={opener.open} className="hearth-ghost-btn !bg-white !text-text-primary">
           <ExternalLink size={16} />
           Open in another app
-        </button>
-        <button ref={closeRef} type="button" onClick={onClose} className="hearth-ghost-btn !bg-white !text-text-primary" aria-label="Close">
-          <X size={16} />
-          Close
         </button>
       </div>
       {opener.status && <div role="status" className="text-white/80 text-xs" onClick={e => e.stopPropagation()}>{opener.status}</div>}
@@ -653,6 +711,7 @@ function Picture({ source, udid, attachment, kind, onColour, tile, grid = false,
   const ref = useRef<HTMLButtonElement>(null);
   const inView = useInView(ref);
   const small = startsSmall(source, attachment, kind);
+  const fromPhoto = thumbnailFromPhoto(source, kind);
   const [loaded, setLoaded] = useState<Loaded | null>(() => keptPicture(source, udid, attachment.attachment_id, small));
   const [viewing, setViewing] = useState(false);
   const opener = useOpener(udid, attachment.attachment_id, source);
@@ -673,7 +732,7 @@ function Picture({ source, udid, attachment, kind, onColour, tile, grid = false,
   useEffect(() => {
     if (!inView || settled) return;
     let live = true;
-    let turn = pictureTurn(source, udid, attachment.attachment_id, small);
+    let turn = pictureTurn(source, udid, attachment.attachment_id, small, small && fromPhoto);
     (async () => {
       let l = await turn.result;
       // No thumbnail after all: the picture itself, in a turn of its own
@@ -687,7 +746,7 @@ function Picture({ source, udid, attachment, kind, onColour, tile, grid = false,
       live = false;
       turn.withdraw();
     };
-  }, [inView, settled, source, udid, attachment.attachment_id, small]);
+  }, [inView, settled, source, udid, attachment.attachment_id, small, fromPhoto]);
 
   if (loaded && 'missing' in loaded) return <Missing kind={kind} attachment={attachment} onColour={onColour} tile={tile} grid={grid} />;
 

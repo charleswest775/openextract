@@ -9,7 +9,7 @@ import { sidecarCall } from '../../lib/ipc';
 import { attachmentSummary } from '../../lib/attachmentSummary';
 import { useNearScreen } from '../../hooks/useNearScreen';
 import AmrPlayer from '../voicemail/AmrPlayer';
-import MediaAttachment, { type MediaSource } from '../explore/MediaAttachment';
+import MediaAttachment, { onMac, useWindowButtonsHidden, type MediaSource } from '../explore/MediaAttachment';
 import type { BubbleAttachment } from '../explore/ChatBubble';
 
 /**
@@ -111,10 +111,15 @@ export function TimelinePhotoLightbox({ fileHash, udid, filename, onClose }: Lig
   }, [fileHash, udid]);
 
   useEscape(onClose);
+  // On a Mac the window's red button sat over this dark viewer, where a photo viewer's close
+  // goes, and closed the window and the backup with it: hidden while it's open, as in Messages
+  useWindowButtonsHidden();
 
   return (
     <Overlay>
     <div
+      // Over the title bar, a click is the viewer's (its Close is there), not a drag of the window
+      className="no-drag"
       style={{
         position: 'fixed', inset: 0, zIndex: 9999,
         background: 'rgba(0,0,0,0.85)',
@@ -123,11 +128,13 @@ export function TimelinePhotoLightbox({ fileHash, udid, filename, onClose }: Lig
       }}
       onClick={e => { e.stopPropagation(); onClose(); }}
     >
-      {/* Close button */}
+      {/* Close: top left on a Mac, where the window's own close was; top right elsewhere */}
       <button
-        onClick={onClose}
+        onClick={e => { e.stopPropagation(); onClose(); }}
+        title="Close (Esc)"
+        aria-label="Close"
         style={{
-          position: 'absolute', top: 16, right: 16,
+          position: 'absolute', top: 16, ...(onMac() ? { left: 16 } : { right: 16 }),
           background: 'rgba(255,255,255,0.12)',
           border: 'none', borderRadius: '50%',
           width: 36, height: 36,

@@ -20,6 +20,7 @@ WhatsApp id must never reach a Messages method, nor a Messages id this one:
 each would quietly return the wrong rows rather than fail.
 """
 
+import base64
 import csv
 import hashlib
 import heapq
@@ -247,6 +248,8 @@ class WhatsAppExtractor:
         self._copies = AppCopies("whatsapp")
         self._export = _WhatsAppExport(self)
         self._app_found: dict[str, bool] = {}  # backup folder -> _app_in_backup()
+        # Thumbnails made from photos (from_photo), kept for the next ask
+        self._thumbnails = attachment_files.ThumbnailCache()
 
     @property
     def _temp_dir(self) -> Optional[str]:
@@ -267,6 +270,7 @@ class WhatsAppExtractor:
     def clear_cache(self) -> None:
         self._inner.clear_cache()
         self._app_found.clear()
+        self._thumbnails.clear()
 
     def has_whatsapp(self, backup) -> dict:
         return self._with_chats_left_out(backup, self._inner.has_whatsapp(backup))
@@ -306,11 +310,22 @@ class WhatsAppExtractor:
 
     # ── One media file ───────────────────────────────────────────────────────
 
-    def get_attachment(self, backup, attachment_id, thumbnail: bool = False, as_file: bool = False) -> dict:
+    def get_attachment(self, backup, attachment_id, thumbnail: bool = False, as_file: bool = False,
+                       from_photo: bool = False) -> dict:
         """A media file (or its thumbnail) for the app.
 
         Default: ``{data (base64), mime_type, filename, size}``; HEIC, HEIF
         and TIFF photos come as an upright JPEG (attachment_files.inline_answer).
+        ``thumbnail``: WhatsApp's own stored thumbnail (or a location's map
+        preview), sent as it is. That is a small, soft picture, made to stand
+        in while a photo downloads, and blurry at the size a chat shows it.
+        ``thumbnail`` with ``from_photo``, for a photo: a sharp thumbnail made
+        from the photo itself, as Messages' are, ``{data, mime_type:
+        "image/jpeg", filename, size, width, height}`` with the whole photo's
+        width and height, kept in memory for the next ask. When the photo
+        isn't in the backup or can't be read, WhatsApp's stored thumbnail
+        instead. Only for a photo: a video would be read whole (decrypted
+        whole, in an encrypted backup) only to find it isn't one.
         ``as_file``: ``{path, mime_type, filename, size,
         openable}``, a copy named with its real extension. ``openable`` is True
         only for a photo, video, audio file or document, which the app may
@@ -322,6 +337,10 @@ class WhatsAppExtractor:
         An id that matches nothing is ``{error: "Attachment not found"}``.
         """
         thumbnail, as_file = bool(thumbnail), bool(as_file)
+        if thumbnail and from_photo and not as_file:
+            made = self._photo_thumbnail(backup, attachment_id)
+            if made is not None:
+                return made
         found = self._inner.get_attachment(backup, attachment_id, thumbnail=thumbnail)
         if found.get("error"):
             return self._attachment_error(found["error"])
@@ -339,6 +358,32 @@ class WhatsAppExtractor:
         # A stored thumbnail is already JPEG; a HEIC or TIFF photo comes as one.
         return attachment_files.inline_answer(path, mime, name, size, MAX_INLINE_BYTES, convert=not thumbnail,
                                               log_label="whatsapp")
+
+    def _photo_thumbnail(self, backup, attachment_id) -> Optional[dict]:
+        """A thumbnail made from the photo itself (see get_attachment), or None when it can't be made."""
+        key = (getattr(backup, "udid", ""), getattr(backup, "backup_dir", ""), attachment_id)
+        cached = self._thumbnails.get(key)
+        if cached is not None:
+            return cached
+        found = self._inner.get_attachment(backup, attachment_id, thumbnail=False)
+        path, name = found.get("path"), found.get("filename") or ""
+        if found.get("error") or not path:
+            return None
+        mime = attachment_files.clean_mime(found.get("mime_type")) or _mime_for(name) or ""
+        if not attachment_files.is_picture(mime, name):
+            return None
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return None
+        made = attachment_files.thumbnail(path)
+        if made is None:
+            return None
+        jpeg, width, height = made
+        result = {"data": base64.b64encode(jpeg).decode("ascii"), "mime_type": "image/jpeg",
+                  "filename": name, "size": size, "width": width, "height": height}
+        self._thumbnails.put(key, result)
+        return result
 
     @staticmethod
     def _attachment_error(message: str) -> dict:

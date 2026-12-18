@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- WhatsApp: photos in a chat are sharp now, not blurry. They were drawn from the small preview WhatsApp keeps of each photo, which is too small for the size a chat shows it. OpenExtract now makes the picture from the photo itself, as it already did for Messages, in the chat, its Media view, the Timeline and People
+- Mac: closing a photo or video you opened full size no longer closes the whole backup. The window's own close, minimise and zoom buttons sit at the top left, over the photo, where they looked like the photo's close button, and the red one closed the window. While a photo or video is open they're now hidden and the viewer's Close is in that corner instead (top right on Windows and Linux), in Messages, WhatsApp, a chat's Media, Photos and the Timeline. Escape still closes it too
+
 ## [0.27.1] - 2026-12-17
 
 ### Fixed

@@ -22,6 +22,8 @@ export const BRIDGE = [
   'activity.screen', 'activity.get', 'activity.setEnabled', 'activity.clear',
   // Media in the window (MediaAttachment.tsx, electron/localMedia.ts)
   'mediaThumbnail',
+  // The Mac's window buttons, hidden while a photo viewer is open (MediaAttachment.tsx)
+  'showWindowButtons',
   // Older backups to the Trash (electron/olderBackups.ts)
   'trashOlderBackup',
   'trashBackup',
@@ -249,6 +251,12 @@ export default {
       const served = await app.app.evaluate(async ({ net }, url) => (await net.fetch(url, { headers: { Range: 'bytes=0-9' } })).status,
         'local-media://media/' + elsewhere.split(path.sep).filter(Boolean).map(encodeURIComponent).join('/'));
       check('local-media:// serves nothing outside the engine\'s copy folders', served === 404, served);
+
+      // ── The Mac's window buttons, hidden while a photo viewer is open (nothing changes elsewhere) ──
+      const hidden = await app.api('showWindowButtons', false);
+      await sleep(100);
+      const shown = await app.api('showWindowButtons', true);
+      check('showWindowButtons hides and shows the window\'s buttons', !hidden.__error && !hidden.__missing && !shown.__error, { hidden, shown });
 
       // Asking for a folder the engine doesn't offer: refused before any dialog, and nothing moves.
       const trashed = await app.api('trashOlderBackup', path.basename(b.dir), b.dir);
