@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-17
+
 ### Fixed
 - WhatsApp: group chats from a recent WhatsApp (version 25 or later) now name the people who wrote, instead of showing every member as "Unknown member", even people the one-to-one chats name. WhatsApp lists group members by a private ID rather than their phone number, and from version 25 it keeps the link from that ID to the number in a different place, which OpenExtract didn't read. Your address book name is used where you have one, as in one-to-one chats. Someone WhatsApp never had a number or name for still shows as "Unknown member"
 - Messages: a backup on an external drive that drops out for a moment now reads again once the drive is back. Before, every conversation said just "disk I/O error" from then on, until you went back to Your backups and opened the backup again, and a photo opened after the drop could say it wasn't in the backup. OpenExtract now opens the backup's databases again by itself and tries once more. If the drive still can't be read, it says so in plain words, with what to do
