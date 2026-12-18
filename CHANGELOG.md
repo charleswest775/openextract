@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Voicemail: after a save, OpenExtract now says how many voicemails had no recording in the backup: "Saved 205 voicemails. Audio files, in a Deleted folder. 12 had no recording in the backup, so they're in voicemails.csv without audio." A backup can hold a voicemail's details without its recording, and before, "Saved 205 voicemails" read as if every recording came too (in-app reports OE-342 and OE-343)
+- The activity log now says which Voicemail list was opened and saved ("Saved 205 voicemails from Deleted"), how many voicemails each list has, and how many of them have no recording in the backup. A problem report about Voicemail adds the same counts, and how the backup keeps voicemail (how many recordings and voicemail databases it has). These are numbers only: no names, numbers or dates
+
 ## [0.27.2] - 2026-12-18
 
 ### Fixed

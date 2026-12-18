@@ -10,7 +10,9 @@ Keeps openextract's CSV + audio-folder export wrapper.
 import base64
 import csv
 import os
+import re
 
+from ios_backup_core.db import connect_readonly, get_database
 from ios_backup_core.extractors.voicemail import (
     VoicemailExtractor as _CoreVoicemailExtractor,
 )
@@ -54,6 +56,73 @@ class VoicemailExtractor:
         except Exception as e:
             return {"error": f"Failed to read voicemail: {e}"}
 
+    # ── openextract-only: how the backup keeps voicemail, as counts ─────────
+
+    def check_voicemail(self, backup) -> dict:
+        """How the backup keeps its voicemail, as counts only, for the activity log and a
+        problem report about Voicemail (RPC ``check_voicemail``).
+
+        OE-342/343: an iPhone listed more deleted voicemails than a backup gave, and
+        nothing in the report could tell whether the backup left voicemails out or
+        kept them without their recordings. These counts tell:
+
+        - ``lists``: how many are in Voicemail, Spam and Deleted, as the screen lists them.
+        - ``no_recording``: of those, by list, how many have no recording in the backup.
+        - ``recordings``: the recordings (.amr) the backup holds, listed or not.
+        - ``stores``: the voicemail.db files: the main one and any in a folder of its own.
+          ``unlisted_stores``: of those, ones the list doesn't read (a folder without the
+          "A-" of a line's own store).
+        - ``deleted_table``: rows of voicemail.db's own ``deleted`` table, which aren't listed.
+        - ``other_files``: other files in the voicemail folder, by extension (".plist": 2).
+
+        No names, numbers, dates or ids. A backup without voicemail gives its
+        ``empty_reason`` and the counts at nought.
+        """
+        result = self._inner.voicemail_rows(backup)
+        if "error" in result:
+            return {"error": result["error"]}
+
+        lists = {name: 0 for name in _LIST_NAMES}
+        no_recording = {name: 0 for name in _LIST_NAMES}
+        try:
+            paths = {e["path"] for e in backup.list_files(domain="HomeDomain", path_like="Library/Voicemail/%")}
+        except Exception:
+            paths = set()
+        for row in result.get("rows", []):
+            folder = row["folder"] if row["folder"] in lists else "voicemail"
+            lists[folder] += 1
+            if _recording_path(row["id"]) not in paths:
+                no_recording[folder] += 1
+
+        stores, unlisted, other = [], 0, {}
+        recordings = 0
+        for path in paths:
+            name = path.rsplit("/", 1)[-1]
+            store = _STORE.match(path)
+            if store:
+                stores.append(path)
+                if store.group(1) and not store.group(1).startswith("A-"):
+                    unlisted += 1
+            elif name.endswith(".amr"):
+                recordings += 1
+            elif not (name.endswith(".transcript") or _STORE_PART.match(path)):
+                ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+                key = f".{ext}" if _EXTENSION.match(ext) else "other"
+                other[key] = other.get(key, 0) + 1
+
+        counts = {
+            "lists": lists,
+            "no_recording": no_recording,
+            "recordings": recordings,
+            "stores": len(stores),
+            "unlisted_stores": unlisted,
+            "deleted_table": _deleted_table_rows(backup, stores),
+            "other_files": dict(sorted(other.items(), key=lambda kv: (-kv[1], kv[0]))[:_MAX_OTHER_KINDS]),
+        }
+        if "empty_reason" in result:
+            counts["empty_reason"] = result["empty_reason"]
+        return counts
+
     # ── openextract-only: bulk export to disk (CSV + audio folder) ───────────
 
     def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None) -> dict:
@@ -73,6 +142,13 @@ class VoicemailExtractor:
         Nothing already in the folder is replaced: a list saved again is
         "voicemails (2).csv", a different recording of the same name "... (2).amr",
         and the same recording isn't copied again.
+
+        ``exported`` counts the voicemails in the list, recording or not. ``lists``
+        says how many of them are in each list (Voicemail, Spam, Deleted), and
+        ``no_recording`` how many had no recording in the backup, so only their
+        line in the list was saved. The app says so after the save and in its
+        activity log (OE-342/343: "Saved N voicemails" didn't say whether each
+        one's audio came too).
         """
         voicemails_data = self.list_voicemails(backup, contacts, include_deleted=True)
         if "error" in voicemails_data:
@@ -91,6 +167,8 @@ class VoicemailExtractor:
         names = SaveNames()
         exported_count = 0
         copied = 0
+        lists = {name: 0 for name in _LIST_NAMES}
+        no_recording = 0
 
         try:
             make_folder(audio_dir)
@@ -116,9 +194,12 @@ class VoicemailExtractor:
                         vm["transcript"]
                     ])
 
+                    lists[folder] = lists.get(folder, 0) + 1
                     # Copy audio file if present
                     src = self._inner.get_audio_path(backup, vm["id"])
-                    if src and os.path.exists(src):
+                    if not (src and os.path.exists(src)):
+                        no_recording += 1
+                    else:
                         try:
                             # No room, the folder gone or not allowed stops the save (SaveStopped)
                             with saving_into(output_dir):
@@ -135,7 +216,8 @@ class VoicemailExtractor:
 
                     exported_count += 1
 
-            return {"status": "success", "exported": exported_count, "path": output_dir}
+            return {"status": "success", "exported": exported_count, "path": output_dir,
+                    "lists": lists, "no_recording": no_recording}
         except SaveStopped as e:
             # The recordings copied before it are whole; the list, cut short, was taken back
             return {"error": str(e.after(copied, "voicemail recording"))}
@@ -158,6 +240,41 @@ class VoicemailExtractor:
 
 
 _LIST_NAMES = {"voicemail": "Voicemail", "spam": "Spam", "deleted": "Deleted"}
+
+# A voicemail.db: the main one, or one in a folder of its own (group 1)
+_STORE = re.compile(r"^Library/Voicemail/(?:([^/]+)/)?voicemail\.db$")
+# voicemail.db's own -wal, -shm and -journal, which go with it
+_STORE_PART = re.compile(r"^Library/Voicemail/(?:[^/]+/)?voicemail\.db-(?:wal|shm|journal)$")
+# An extension worth naming in a report: a short word, never text of someone's
+_EXTENSION = re.compile(r"^[a-z0-9]{1,10}$")
+_MAX_OTHER_KINDS = 8
+
+
+def _recording_path(voicemail_id) -> str:
+    """Where a listed voicemail's recording is in the backup: its ROWID, or "<folder>.<ROWID>"."""
+    text = str(voicemail_id)
+    store, _, rowid = text.rpartition(".")
+    folder = f"Library/Voicemail/{store}" if store else "Library/Voicemail"
+    return f"{folder}/{rowid}.amr"
+
+
+def _deleted_table_rows(backup, stores) -> int:
+    """Rows in the ``deleted`` table of every voicemail.db, which the list doesn't read."""
+    total = 0
+    for rel in stores:
+        try:
+            path = get_database(backup, rel, domain="HomeDomain")
+            if not path:
+                continue
+            conn = connect_readonly(path, backup)
+            try:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deleted'").fetchone():
+                    total += conn.execute("SELECT COUNT(*) FROM deleted").fetchone()[0]
+            finally:
+                conn.close()
+        except Exception:
+            continue  # a store that won't open has no count to give
+    return total
 
 
 class _RecordingNotCopied(Exception):

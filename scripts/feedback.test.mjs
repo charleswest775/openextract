@@ -470,6 +470,44 @@ test('files missing from the backup folder are noted in the facts (OE-102)', () 
   assert.match(lib.formatDiagnostics({ ...rec.diagnostics(), backup: { missingFiles: 1 } }), /Backup: 1 file missing from its folder/);
 });
 
+test('Voicemail counts go in the facts as numbers and extensions only (OE-342/343)', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.9.0');
+  const open = { status: 'open', info: { udid: 'abcd1234efgh', product_type: 'iPhone12,1', product_version: '17.6.1', encrypted: false, size_gb: null, backup_dir: '/b' } };
+  rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, { ok: true, result: open });
+  rec.recordCall('check_voicemail', { udid: 'abcd1234efgh' }, {
+    ok: true,
+    result: {
+      lists: { voicemail: 40, spam: 3, deleted: 1250 }, no_recording: { voicemail: 0, spam: 0, deleted: 180 },
+      recordings: 1113, stores: 2, unlisted_stores: 1, deleted_table: 5,
+      // Only short lower-case extensions (and "other") are names the engine gives; anything else is dropped
+      other_files: { '.plist': 2, '.summary': 6, 'Jane Appleseed': 4, '.WAV': 1, '.m4a': -3 },
+    },
+  });
+  const d = rec.diagnostics();
+  assert.deepEqual(d.backup.voicemail, {
+    lists: { voicemail: 40, spam: 3, deleted: 1250 }, noRecording: { voicemail: 0, spam: 0, deleted: 180 },
+    recordings: 1113, stores: 2, unlistedStores: 1, deletedTable: 5, otherFiles: { '.plist': 2, '.summary': 6 },
+  });
+  const text = lib.formatDiagnostics(d);
+  assert.match(text, /^Voicemail: 40 Voicemail, 3 Spam, 1250 Deleted · 180 with no recording in the backup \(Deleted 180\) · 1113 recordings · 2 voicemail\.db \(1 not read\) · 5 in its deleted table · other files: 2 \.plist, 6 \.summary$/m);
+  assert.doesNotMatch(text, /Jane/);
+  // Left out with the rest of the backup's details
+  assert.doesNotMatch(lib.formatDiagnostics(d, new Set(['backup'])), /Voicemail:/);
+
+  // Every voicemail with its recording, nothing else in the folder
+  rec.recordCall('check_voicemail', { udid: 'abcd1234efgh' }, {
+    ok: true, result: { lists: { voicemail: 318, spam: 14, deleted: 205 }, no_recording: {}, recordings: 537, stores: 1, unlisted_stores: 0, deleted_table: 0, other_files: {} },
+  });
+  assert.match(lib.formatDiagnostics(rec.diagnostics()),
+    /^Voicemail: 318 Voicemail, 14 Spam, 205 Deleted · every one has its recording · 537 recordings · 1 voicemail\.db$/m);
+
+  // A new backup opened starts over; an answer that isn't counts adds nothing
+  rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, { ok: true, result: open });
+  rec.recordCall('check_voicemail', { udid: 'abcd1234efgh' }, { ok: true, result: { error: 'Voicemail is in this backup but could not be read.' } });
+  assert.equal(rec.diagnostics().backup.voicemail, undefined);
+  assert.doesNotMatch(lib.formatDiagnostics(rec.diagnostics()), /Voicemail:/);
+});
+
 const diag = {
   appVersion: '0.9.0', os: 'macOS 14.3.0 (arm64)',
   backup: { model: 'iPhone14,2', iosVersion: '17.4', encrypted: false, sizeGB: 12.5 },

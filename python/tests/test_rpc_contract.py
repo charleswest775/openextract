@@ -705,6 +705,20 @@ def case_list_voicemails(ctx):
     assert everything["counts"] == {"voicemail": len(voicemails), "spam": 0, "deleted": 0}
 
 
+@contract("check_voicemail")
+def case_check_voicemail(ctx):
+    # Counts only (OE-342/343): Maren's voicemails are all in Voicemail, each with its recording,
+    # for the plain and the encrypted backup alike.
+    for engine in (ctx.maren, ctx.maren_enc):
+        result = engine.rpc("check_voicemail")
+        listed = len(engine.rpc("list_voicemails", include_deleted=True)["voicemails"])
+        assert result["lists"] == {"voicemail": listed, "spam": 0, "deleted": 0}, result
+        assert result["no_recording"] == {"voicemail": 0, "spam": 0, "deleted": 0}, result
+        assert result["recordings"] == listed and result["stores"] >= 1 and result["unlisted_stores"] == 0, result
+        assert isinstance(result["deleted_table"], int) and isinstance(result["other_files"], dict), result
+        assert "error" not in result and "empty_reason" not in result
+
+
 @contract("get_voicemail_audio")
 def case_get_voicemail_audio(ctx):
     for engine in (ctx.maren, ctx.maren_enc):
@@ -2449,6 +2463,13 @@ def empty_get_attachment(e, out):
 def empty_list_voicemails(e, out):
     result = e.rpc("list_voicemails")
     assert result["voicemails"] == [] and result.get("empty_reason") == "not_in_backup" and "error" not in result
+
+
+@empty_state("check_voicemail")
+def empty_check_voicemail(e, out):
+    result = e.rpc("check_voicemail")
+    assert result["empty_reason"] == "not_in_backup" and "error" not in result
+    assert result["lists"] == {"voicemail": 0, "spam": 0, "deleted": 0} and result["recordings"] == 0
 
 
 @empty_state("get_voicemail_audio")
