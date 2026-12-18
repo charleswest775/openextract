@@ -375,11 +375,41 @@ def test_drive_goes_away_while_creating_a_file(out, monkeypatch):
     assert run.error == device_backup._DRIVE_GONE, run.error
 
 
+def _windows_drive_error(winerror: int, filename: str) -> OSError:
+    # As Windows raises it: Python maps these codes to no particular errno (EINVAL), so only
+    # winerror says what happened. Set by hand because OSError ignores winerror elsewhere.
+    error = OSError(errno.EINVAL, "A device which does not exist was specified", filename)
+    error.winerror = winerror
+    return error
+
+
+# ERROR_NOT_READY (21), ERROR_NO_SUCH_DEVICE (433), ERROR_DEVICE_NOT_CONNECTED (1167)
+@pytest.mark.parametrize("winerror", [21, 433, 1167])
+def test_windows_cant_find_the_backup_folders_drive(out, monkeypatch, winerror):
+    # "[WinError 433] A device which does not exist was specified" from pymobiledevice3's mkdir
+    # in the backup folder (OE-336): the drive the folder is on wasn't there. Say so, not the raw text.
+    real_mkdir = Path.mkdir
+
+    def mkdir(self, *args, **kwargs):
+        if self != Path(out) and device_backup._is_inside(self, str(out)):
+            raise _windows_drive_error(winerror, str(self))
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_NOT_FOUND, run.error
+    assert "WinError" not in run.error
+    assert run.exception.__cause__.winerror == winerror
+
+
 def test_drive_errors_outside_the_backup_folder_are_passed_on():
     # Only the backup folder's drive is ours to explain.
     for code in (errno.EIO, errno.ENXIO):
         elsewhere = OSError(code, os.strerror(code), os.path.abspath(os.sep + "elsewhere"))
         assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
+    elsewhere = _windows_drive_error(433, os.path.abspath(os.sep + "elsewhere"))
+    assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
 
 
 def test_iphone_needs_more_space_than_the_drive_has(out):
