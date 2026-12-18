@@ -158,10 +158,17 @@ from bundle import BundleExporter  # noqa: E402
 from export_progress import ChatSaveProgress  # noqa: E402
 from person_export import PersonExporter  # noqa: E402
 from chat_media import ChatMedia  # noqa: E402
+from save_files import SaveStopped, make_folder, new_page, out_of_space, write_error  # noqa: E402
 import backup_files  # noqa: E402
 import older_backups  # noqa: E402
 import trash_backup  # noqa: E402
 import build_info  # noqa: E402
+
+
+def is_save(method: str) -> bool:
+    """Whether a method writes into a folder or file the person chose: every one of these stops on
+    a full drive in plain words (save_files.py; python/tests/test_saves_on_a_full_drive.py)."""
+    return method.startswith(("export_", "save_", "write_"))
 
 
 class SidecarServer:
@@ -368,12 +375,14 @@ class SidecarServer:
         return {"status": "ok", "version": build_info.app_version() or "unknown"}
 
     def write_file(self, params):
-        """Write text content to a file path. Used by timeline export."""
-        import os
+        """Write text content to a file path (replacing a file there). Used by timeline export.
+
+        The file gets its name once it's whole; no room raises SaveStopped (save_files.py).
+        """
         file_path = params["path"]
         content = params["content"]
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        with open(file_path, "w", encoding="utf-8") as f:
+        make_folder(os.path.dirname(file_path))
+        with new_page(file_path) as f:
             f.write(content)
         return {"status": "ok", "path": file_path}
 
@@ -1213,19 +1222,33 @@ class SidecarServer:
                 result = self.methods[method](params)
             _tlog(f"{method} total={time.perf_counter()-t0:.3f}s")
             return {"id": req_id, "result": result}
+        except SaveStopped as e:
+            # A save that stopped (no room, the folder gone or not allowed), already in words for people
+            _log_rpc_error(method, str(e))
+            return {"id": req_id, "error": {"code": -32000, "message": str(e)}}
+        except OSError as e:
+            if not is_save(method) or not out_of_space(e):
+                return self._failed(req_id, method, params, e)
+            # Every save stops on a full drive in plain words (save_files.py); this is in case one didn't
+            _log_rpc_error(method, f"{type(e).__name__}: {e.strerror or e}")
+            return {"id": req_id, "error": {"code": -32000, "message": write_error(e)}}
         except Exception as e:
-            import traceback
-            err_str = traceback.format_exc()
-            try:
-                with open(_LOG_PATH, "a", encoding="utf-8") as f:
-                    f.write(f"[RPC ERROR] {method}: {err_str}\n")
-            except Exception:
-                pass
-            traceback.print_exc(file=sys.stderr)
-            return {
-                "id": req_id,
-                "error": {"code": -32000, "message": self._error_message(params, e)},
-            }
+            return self._failed(req_id, method, params, e)
+
+    def _failed(self, req_id, method, params, e: Exception) -> dict:
+        """The error response for a call that failed, its traceback in the log."""
+        import traceback
+        err_str = traceback.format_exc()
+        try:
+            with open(_LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(f"[RPC ERROR] {method}: {err_str}\n")
+        except Exception:
+            pass
+        traceback.print_exc(file=sys.stderr)
+        return {
+            "id": req_id,
+            "error": {"code": -32000, "message": self._error_message(params, e)},
+        }
 
     def _error_message(self, params, error: Exception) -> str:
         """What the app shows for a request that failed: the error's own words, except SQLite's "disk I/O error".

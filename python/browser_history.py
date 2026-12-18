@@ -9,7 +9,6 @@ in the computer's time zone (local_dates.py); the library gives them in UTC.
 """
 
 import csv
-import os
 
 from ios_backup_core.extractors.browser_history import (
     BrowserHistoryExtractor as _CoreBrowserHistoryExtractor,
@@ -24,11 +23,13 @@ from record_document import (
     Section,
     csv_cell,
     date_span,
+    no_room_for,
     plural,
     unused_path,
     wanted_ids,
     write_document,
 )
+from save_files import make_folder, new_page
 
 FORMATS = ("csv",) + DOCUMENT_FORMATS
 
@@ -93,18 +94,18 @@ class BrowserHistoryExtractor:
             return {"success": False, "error": "No browser history found to export."}
 
         try:
-            os.makedirs(output_dir, exist_ok=True)
+            make_folder(output_dir, no_room_for(fmt))
             if fmt == "csv":
                 path = self._write_csv(visits, output_dir)
             else:
                 path = write_document(self._document(visits), output_dir, FILE_BASE, fmt)
             return {"success": True, "path": path, "file": path, "count": len(visits)}
-        except Exception as e:  # noqa: BLE001 - the save's failure is the answer
+        except Exception as e:  # noqa: BLE001 - the save's failure is the answer (SaveStopped: in plain words)
             return {"success": False, "error": str(e)}
 
     def _write_csv(self, visits: list, output_dir: str) -> str:
         path = unused_path(output_dir, FILE_BASE, ".csv")
-        with open(path, "w", newline="", encoding=CSV_ENCODING) as f:
+        with new_page(path, newline="", encoding=CSV_ENCODING) as f:  # named once whole
             writer = csv.writer(f)
             writer.writerow(CSV_HEADER)
             for visit in visits:

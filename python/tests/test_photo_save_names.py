@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import photos  # noqa: E402
+from save_files import NO_ROOM  # noqa: E402
 
 FIRST = "Media/DCIM/100APPLE/IMG_0001.JPG"
 SECOND = "Media/DCIM/110APPLE/IMG_0001.JPG"
@@ -153,7 +154,8 @@ class _SaveNameTests:
 
         with mock.patch("shutil.copyfile", side_effect=drive_full):
             result = self.save({FIRST: b"first"})
-        self.assertEqual((result["exported"], result["errors"], _saved(self.out)), (0, 1, []))
+        # A full drive stops the save in plain words: it isn't one photo that "couldn't be saved" (OE-329)
+        self.assertEqual((result, _saved(self.out)), ({"error": NO_ROOM}, []))
 
     def test_a_drive_that_will_not_take_file_details_still_gets_the_photo(self):
         with mock.patch("shutil.copystat", side_effect=PermissionError(1, "no")):

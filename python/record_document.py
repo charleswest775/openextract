@@ -31,6 +31,7 @@ from typing import Iterable, Optional
 
 from local_dates import format_day, local_datetime
 from messages import EXPORT_FOOTER_HTML
+from save_files import NO_ROOM, NO_ROOM_FOR_PDF, make_folder, new_page
 
 # The formats a document is written in, besides each kind's CSV.
 DOCUMENT_FORMATS = ("html", "pdf_source", "txt")
@@ -175,19 +176,26 @@ def date_span(isos: Iterable, tz: Optional[tzinfo] = None) -> str:
 
 # ── Writing ──────────────────────────────────────────────────────────────────
 
+def no_room_for(fmt: str) -> str:
+    """What a full disk means for a save in ``fmt``: a PDF's page is made on this computer first."""
+    return NO_ROOM_FOR_PDF if fmt == "pdf_source" else NO_ROOM
+
+
 def write_document(doc: RecordDocument, output_dir: str, base: str, fmt: str) -> str:
     """Write ``doc`` as 'html', 'pdf_source' or 'txt' into a new file in
-    ``output_dir`` named after ``base``; returns its path."""
+    ``output_dir`` named after ``base``; returns its path. The file gets its
+    name once it's whole; failing to write it raises SaveStopped (save_files.py)."""
     if fmt not in DOCUMENT_FORMATS:
         raise ValueError(f"Unsupported format: {fmt}")
-    os.makedirs(output_dir, exist_ok=True)
+    no_room = no_room_for(fmt)
+    make_folder(output_dir, no_room)
     if fmt == "txt":
         path = unused_path(output_dir, base, ".txt")
-        with open(path, "w", encoding="utf-8-sig") as f:
+        with new_page(path, encoding="utf-8-sig", no_room=no_room) as f:
             f.write(document_text(doc))
     else:
         path = unused_path(output_dir, base, ".html")
-        with open(path, "w", encoding="utf-8") as f:
+        with new_page(path, no_room=no_room) as f:
             f.write(document_html(doc))
     return path
 

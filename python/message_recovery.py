@@ -24,7 +24,6 @@ Read-only; nothing is written back to the backup.
 from __future__ import annotations
 
 import csv
-import os
 import sqlite3
 from typing import Optional
 
@@ -34,12 +33,14 @@ from ios_backup_core.text import parse_attributed_body
 from ios_backup_core.timestamps import apple_to_iso as apple_date_to_iso
 
 from local_dates import csv_date, readable_date
+from save_files import make_folder, new_page
 from record_document import (
     CSV_ENCODING,
     Column,
     RecordDocument,
     Section,
     csv_cell,
+    no_room_for,
     plural,
     unused_path,
     wanted_ids,
@@ -324,7 +325,8 @@ class MessageRecoveryExtractor:
             if not conversations:
                 return {"error": "None of these conversations were found when the backup was searched again."}
 
-        os.makedirs(output_dir, exist_ok=True)
+        # A full disk, the folder gone or not allowed raises SaveStopped, in plain words (save_files.py)
+        make_folder(output_dir, no_room_for(fmt))
         if fmt == "csv":
             filepath = _export_csv(conversations, messages_by_conversation, output_dir, self.local_tz)
         elif fmt == "pdf":
@@ -434,7 +436,7 @@ def _sender_label(msg: dict) -> str:
 def _export_csv(conversations: list, messages_by_conversation: dict,
                 output_dir: str, tz=None) -> str:
     filepath = unused_path(output_dir, FILE_BASE, ".csv")
-    with open(filepath, "w", newline="", encoding=CSV_ENCODING) as f:
+    with new_page(filepath, newline="", encoding=CSV_ENCODING) as f:  # named once whole
         writer = csv.writer(f)
         writer.writerow([
             "Conversation", "Source", "Date", "Sender", "Is From Me",
@@ -501,14 +503,19 @@ def _export_pdf(conversations: list, messages_by_conversation: dict,
         raise RuntimeError("reportlab is required for PDF export.") from e
 
     filepath = unused_path(output_dir, FILE_BASE, ".pdf")
-    c = canvas.Canvas(filepath, pagesize=letter)
+    with new_page(filepath, binary=True) as out:  # named once whole
+        _draw_pdf(canvas.Canvas(out, pagesize=letter), letter, conversations, messages_by_conversation)
+    return filepath
+
+
+def _draw_pdf(c, letter, conversations: list, messages_by_conversation: dict) -> None:
     width, height = letter
     left = 50
     right = width - 50
     y = height - 50
     line_h = 14
 
-    def new_page():
+    def next_page():
         nonlocal y
         c.showPage()
         y = height - 50
@@ -517,12 +524,12 @@ def _export_pdf(conversations: list, messages_by_conversation: dict,
                    indent: int = 0, space_after: int = 0) -> None:
         nonlocal y
         if y < 60:
-            new_page()
+            next_page()
         c.setFont(font, size)
         max_chars = max(20, int((right - left - indent) / (size * 0.55)))
         for chunk in _wrap(text, max_chars):
             if y < 60:
-                new_page()
+                next_page()
                 c.setFont(font, size)
             c.drawString(left + indent, y, chunk)
             y -= line_h
@@ -558,7 +565,6 @@ def _export_pdf(conversations: list, messages_by_conversation: dict,
         y -= 10
 
     c.save()
-    return filepath
 
 
 def _wrap(text: str, width: int) -> list[str]:

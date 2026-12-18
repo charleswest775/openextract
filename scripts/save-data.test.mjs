@@ -1010,3 +1010,60 @@ test('saveChatMedia: cancelled does nothing; a save that stopped is reported', a
   folder = '/tmp/out';
   await assert.rejects(save.saveChatMedia('u', 'messages', { chat_id: 1, name: 'Karin' }), { message: /enough space/ });
 });
+
+// ── A full drive (OE-329): every save shows one plain message, never a count ──
+
+test('every save that stops on a full drive shows the engine\'s words, in place of any count (OE-329)', async t => {
+  const stopped = "There isn't enough space to save here. Free up some space or choose another folder. "
+    + 'The 30 files saved before that are complete.';
+  // What the engine answers when a save stops, each kind as it answers it
+  // (python/tests/test_saves_on_a_full_drive.py checks the engine answers so)
+  const answers = {
+    thrown: { success: false, error: stopped }, // a JSON-RPC error, as sidecar:call passes it on
+    bare: { success: true, data: { error: stopped } },
+    notes: { success: true, data: { status: 'error', message: stopped } },
+    records: { success: true, data: { success: false, error: stopped } },
+    chatMedia: { success: true, data: { error: stopped, folder: '/tmp/out/Karin media' } },
+    person: { success: true, data: { error: stopped, errors: {} } },
+  };
+  const WHATSAPP = { chat_id: 2, display_name: 'Weekend Plans' };
+  const saves = [
+    ['saveConversation', s => s.saveConversation('u', MOM, 'txt'), 'thrown'],
+    ['saveConversation as PDF', s => s.saveConversation('u', MOM, 'pdf'), 'thrown'],
+    ['saveConversations', s => s.saveConversations('u', [MOM, { ...MOM, chat_id: 43 }], 'csv'), 'thrown'],
+    ['saveWhatsAppChat', s => s.saveWhatsAppChat('u', RILEY, 'html'), 'thrown'],
+    ['saveWhatsAppChats', s => s.saveWhatsAppChats('u', [RILEY, WHATSAPP], 'txt'), 'thrown'],
+    ['saveNote', s => s.saveNote('u', { note_id: 1, title: 'x' }, 'txt'), 'notes'],
+    ['saveNotes', s => s.saveNotes('u', 'html'), 'notes'],
+    ['saveCalls', s => s.saveCalls('u', 'csv'), 'records'],
+    ['saveBrowserHistory', s => s.saveBrowserHistory('u', 'txt'), 'records'],
+    ['saveRecoveredMessages', s => s.saveRecoveredMessages('u', 'csv'), 'thrown'],
+    ['savePerson', s => s.savePerson('u', PERSON, 'html', 'Saved everything with Theo'), 'person'],
+    ['saveChatMedia', s => s.saveChatMedia('u', 'messages', { chat_id: 1, name: 'Karin' }), 'chatMedia'],
+    ['savePodcasts', s => s.savePodcasts('u', 'csv'), 'bare'],
+    ['saveVoiceMemos', s => s.saveVoiceMemos('u', 'recordings'), 'bare'],
+    ['saveCalendar', s => s.saveCalendar('u', 'ics'), 'bare'],
+    // Photos, Voicemail and the data bundle are saved from their screens through checkEngineResult
+    ['export_photos', () => Promise.resolve().then(() => checkEngineResult(answers.bare.data)), 'bare'],
+  ];
+  for (const [name, save, kind] of saves) {
+    const { lib: s } = loadWith(t, {
+      saveFolder: async () => '/tmp/out',
+      call: async () => answers[kind],
+      exportPdf: async () => answers.thrown,
+    });
+    await assert.rejects(save(s), { message: stopped }, name);
+  }
+
+  // Files the main process writes: the Timeline's, and Contacts' (preload.ts passes on its words)
+  const { lib: s } = loadWith(t, {
+    saveFile: async () => '/tmp/out/Contacts.csv',
+    writeFile: async () => { throw new Error(stopped); },
+    writeNewFile: async () => { throw new Error(stopped); },
+    exportHtmlPdf: async () => answers.thrown,
+  });
+  await assert.rejects(s.saveTextFile({ title: 't', defaultName: 'Contacts.csv', filter: { name: 'CSV', extensions: ['csv'] }, content: 'x' }), { message: stopped });
+  for (const format of ['csv', 'pdf']) {
+    await assert.rejects(s.writeTimeline([ENTRY], format, '/tmp/out', 'Timeline'), { message: stopped }, format);
+  }
+});

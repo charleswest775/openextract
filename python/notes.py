@@ -9,7 +9,6 @@ to a PDF (record_document.py). A saved note's Created and Modified dates read
 library gives them in UTC.
 """
 
-import os
 
 from ios_backup_core.extractors.notes import NoteExtractor as _CoreNoteExtractor
 
@@ -18,10 +17,12 @@ from record_document import (
     RecordDocument,
     Section,
     file_base,
+    no_room_for,
     plural,
     unused_path,
     write_document,
 )
+from save_files import SaveStopped, make_folder, new_page
 
 # 'pdf' is the old PDF drawn by reportlab in the engine, kept so older callers
 # still work; the app prints 'pdf_source' with Chromium instead (one look with
@@ -87,15 +88,19 @@ class NoteExtractor:
         if not notes:
             return {"status": "error", "message": "No matching notes found."}
 
-        os.makedirs(output_dir, exist_ok=True)
+        files: list = []
         try:
+            make_folder(output_dir, no_room_for(fmt))
             if mode == "merged":
-                files = [self._write(notes, output_dir, MERGED_NAME, fmt, merged=True)]
+                files.append(self._write(notes, output_dir, MERGED_NAME, fmt, merged=True))
             else:
-                files = [
-                    self._write([note], output_dir, file_base(note.get("title"), f"Note_{note['note_id']}", 50), fmt)
-                    for note in notes
-                ]
+                for note in notes:
+                    base = file_base(note.get("title"), f"Note_{note['note_id']}", 50)
+                    files.append(self._write([note], output_dir, base, fmt))
+        except SaveStopped as e:
+            # No room, or the folder gone or not allowed: the notes saved before it are whole
+            # (a PDF's pages are only staged, so none of those is saved yet)
+            return {"status": "error", "message": str(e if fmt == "pdf_source" else e.after(len(files), "note"))}
         except ImportError:
             return {"status": "error", "message": "reportlab is required for PDF export."}
         except Exception as e:  # noqa: BLE001 - the save's failure is the answer
@@ -115,12 +120,13 @@ class NoteExtractor:
     def _write(self, notes: list, output_dir: str, base: str, fmt: str, merged: bool = False) -> str:
         if fmt == "txt":
             path = unused_path(output_dir, base, ".txt")
-            with open(path, "w", encoding="utf-8") as f:
+            with new_page(path) as f:  # named once whole, as every file a save writes
                 f.write(("\n\n" + "-" * 60 + "\n\n").join(self._note_text(n) for n in notes))
             return path
         if fmt == "pdf":
             path = unused_path(output_dir, base, ".pdf")
-            self._write_reportlab_pdf(path, notes)
+            with new_page(path, binary=True) as f:
+                self._write_reportlab_pdf(f, notes)
             return path
         return write_document(self._document(notes, merged), output_dir, base, fmt)
 
@@ -156,12 +162,12 @@ class NoteExtractor:
             sections=[Section(heading=n.get("title") or "Untitled", meta=dates(n), text=body(n)) for n in notes],
         )
 
-    def _write_reportlab_pdf(self, path: str, notes: list) -> None:
-        """The old engine-drawn PDF: Helvetica, one page or more per note."""
+    def _write_reportlab_pdf(self, out, notes: list) -> None:
+        """The old engine-drawn PDF: Helvetica, one page or more per note, into ``out`` (a path or a file)."""
         from reportlab.lib.pagesizes import letter
         from reportlab.pdfgen import canvas
 
-        c = canvas.Canvas(path, pagesize=letter)
+        c = canvas.Canvas(out, pagesize=letter)
         width, height = letter
         for i, note in enumerate(notes):
             if i:

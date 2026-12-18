@@ -41,6 +41,7 @@ sys.path.insert(0, str(HERE.parent))
 from rpc_contract_support import load_engine_module, read_csv, skip_or_fail  # noqa: E402
 import calendar_backup as cb  # noqa: E402
 from calendar_events import CalendarExtractor, repeats_text  # noqa: E402
+from save_files import UNFINISHED  # noqa: E402
 
 PDT = timezone(timedelta(hours=-7), "PDT")
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
@@ -306,7 +307,8 @@ class TestOneCalendar(IcsCase):
         self.assertFalse(out.exists())
         blocker = self.tmp / "a file"
         blocker.write_text("x")
-        self.assertTrue(self.save(out=blocker)["error"].startswith("The calendar couldn't be saved there: "))
+        # In plain words, as every save says it (save_files.py), never "[Errno 20] Not a directory"
+        self.assertEqual(self.save(out=blocker), {"error": UNFINISHED})
 
 
 # ── The CSV, from events in the library's shape ──────────────────────────────

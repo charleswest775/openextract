@@ -37,7 +37,7 @@ import backup_files
 from app_copies import AppCopies, NotEnoughSpace, is_openable, join_name, split_name
 from app_copies import ProgressCallback as CopyProgress
 from export_progress import ExportProgress, ProgressCallback
-from save_files import SaveStopped
+from save_files import SaveStopped, make_folder, saving_into
 from save_names import SaveNames, copy_new, holds, same_file, write_new
 from ios_backup_core.db import connect_readonly
 from ios_backup_core.extractors.photos import (
@@ -1398,7 +1398,10 @@ class PhotoExtractor:
         only_kind = options.get("kind") or None
         uuids = options.get("uuids")
 
-        os.makedirs(output_dir, exist_ok=True)
+        try:
+            make_folder(output_dir)
+        except SaveStopped as e:
+            return {"error": str(e)}
 
         errors = 0
         result: dict = {}
@@ -1452,10 +1455,6 @@ class PhotoExtractor:
 
             source = None
             try:
-                subfolder = self._export_subfolder(photo, folder_structure)
-                dest_dir = os.path.join(output_dir, subfolder) if subfolder else output_dir
-                os.makedirs(dest_dir, exist_ok=True)
-
                 source = self._source_to_save(backup, file_hash)
                 if not source:
                     errors += 1
@@ -1465,6 +1464,7 @@ class PhotoExtractor:
                 base, ext = os.path.splitext(filename)
                 taken = _date_taken(photo)
 
+                jpeg = None
                 if fmt == "jpeg" and ext.lower() in (".heic", ".heif") and HAS_PIL:
                     with Image.open(source) as img:
                         exif = _jpeg_exif(img, taken)
@@ -1472,32 +1472,40 @@ class PhotoExtractor:
                         buf = io.BytesIO()
                         rgb.save(buf, format="JPEG", quality=jpeg_quality, exif=exif)
                     jpeg = buf.getvalue()
-                    dest_path, there = names.place(dest_dir, base + ".jpg", lambda p: holds(p, jpeg))
-                    if not there:
-                        write_new(dest_path, jpeg)
-                else:
-                    dest_path, there = names.place(dest_dir, filename, lambda p: same_file(p, source))
-                    if not there:
-                        copy_new(source, dest_path)
-                if not there:
-                    _set_file_date(dest_path, taken)
-                else:
-                    already_there += 1
 
-                exported += 1
-
-                if include_sidecar:
-                    meta = {k: v for k, v in photo.items() if k != "file_hash"}
-                    # os.linesep, as earlier saves wrote it, so saving again finds those the same
-                    sidecar = json.dumps(meta, indent=2, default=str).replace("\n", os.linesep).encode("utf-8")
-                    sidecar_path, there = names.place(
-                        dest_dir, os.path.basename(dest_path) + ".json", lambda p: holds(p, sidecar))
+                # No room, the folder gone or not allowed stops the save (OE-329); one photo's own problem doesn't
+                with saving_into(output_dir):
+                    subfolder = self._export_subfolder(photo, folder_structure)
+                    dest_dir = os.path.join(output_dir, subfolder) if subfolder else output_dir
+                    os.makedirs(dest_dir, exist_ok=True)
+                    if jpeg is not None:
+                        dest_path, there = names.place(dest_dir, base + ".jpg", lambda p: holds(p, jpeg))
+                        if not there:
+                            write_new(dest_path, jpeg)
+                    else:
+                        dest_path, there = names.place(dest_dir, filename, lambda p: same_file(p, source))
+                        if not there:
+                            copy_new(source, dest_path)
                     if not there:
-                        write_new(sidecar_path, sidecar)
-                        _set_file_date(sidecar_path, taken)
+                        _set_file_date(dest_path, taken)
+                    else:
+                        already_there += 1
 
-            except SaveStopped as e:  # no room to decrypt: every photo after would fail the same way
-                return {"error": str(e.after(exported, "photo"))}
+                    exported += 1
+
+                    if include_sidecar:
+                        meta = {k: v for k, v in photo.items() if k != "file_hash"}
+                        # os.linesep, as earlier saves wrote it, so saving again finds those the same
+                        sidecar = json.dumps(meta, indent=2, default=str).replace("\n", os.linesep).encode("utf-8")
+                        sidecar_path, there = names.place(
+                            dest_dir, os.path.basename(dest_path) + ".json", lambda p: holds(p, sidecar))
+                        if not there:
+                            write_new(sidecar_path, sidecar)
+                            _set_file_date(sidecar_path, taken)
+
+            except SaveStopped as e:
+                # No room (here, or to decrypt): every photo after would fail the same way
+                return {"error": str(e.after(exported - already_there, "photo"))}
             except Exception:
                 errors += 1
             finally:

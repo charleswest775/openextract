@@ -17,6 +17,7 @@ from ios_backup_core.extractors.voicemail import (
 
 from local_dates import csv_date, local_datetime
 from record_document import unused_path, wanted_ids
+from save_files import SaveStopped, make_folder, new_page, saving_into
 from save_names import SaveNames, copy_new, same_file
 
 
@@ -86,19 +87,17 @@ class VoicemailExtractor:
         if not voicemails:
             return {"status": "success", "exported": 0}
 
-        os.makedirs(output_dir, exist_ok=True)
         audio_dir = os.path.join(output_dir, "audio")
-        os.makedirs(audio_dir, exist_ok=True)
-
-        csv_path = unused_path(output_dir, "voicemails", ".csv")
         names = SaveNames()
         exported_count = 0
-        list_made = False
+        copied = 0
 
         try:
-            # A byte-order mark, so Excel reads names and transcripts in any alphabet right
-            with open(csv_path, 'x', newline='', encoding='utf-8-sig') as f:
-                list_made = True
+            make_folder(audio_dir)
+            csv_path = unused_path(output_dir, "voicemails", ".csv")
+            # A byte-order mark, so Excel reads names and transcripts in any alphabet right. The list
+            # gets its name once it's whole: a save that stops leaves no list cut short.
+            with new_page(csv_path, newline='', encoding='utf-8-sig') as f:
                 writer = csv.writer(f)
                 writer.writerow(CSV_HEADER)
 
@@ -120,23 +119,27 @@ class VoicemailExtractor:
                     # Copy audio file if present
                     src = self._inner.get_audio_path(backup, vm["id"])
                     if src and os.path.exists(src):
-                        dest_dir = audio_dir if folder == "voicemail" else os.path.join(audio_dir, _LIST_NAMES[folder])
-                        os.makedirs(dest_dir, exist_ok=True)
-                        name = _safe_name(f"{vm['contact_name']}_{self._file_day(vm['date_received'])}_{vm['id']}")
-                        dest, there = names.place(dest_dir, f"{name}.amr", lambda p: same_file(p, src))
-                        if not there:
-                            copy_new(src, dest)
+                        try:
+                            # No room, the folder gone or not allowed stops the save (SaveStopped)
+                            with saving_into(output_dir):
+                                dest_dir = audio_dir if folder == "voicemail" else os.path.join(audio_dir, _LIST_NAMES[folder])
+                                os.makedirs(dest_dir, exist_ok=True)
+                                name = _safe_name(f"{vm['contact_name']}_{self._file_day(vm['date_received'])}_{vm['id']}")
+                                dest, there = names.place(dest_dir, f"{name}.amr", lambda p: same_file(p, src))
+                                if not there:
+                                    copy_new(src, dest)
+                                    copied += 1
+                        except OSError as e:
+                            # One recording's own problem, which new_page mustn't take for the drive's
+                            raise _RecordingNotCopied(e.strerror or str(e)) from e
 
                     exported_count += 1
 
             return {"status": "success", "exported": exported_count, "path": output_dir}
+        except SaveStopped as e:
+            # The recordings copied before it are whole; the list, cut short, was taken back
+            return {"error": str(e.after(copied, "voicemail recording"))}
         except Exception as e:
-            # Part of a list would keep the name from the whole one saved next. Only the one made here.
-            if list_made:
-                try:
-                    os.remove(csv_path)
-                except OSError:
-                    pass
             return {"error": f"Export failed: {e}"}
 
     # ── Dates in saves ───────────────────────────────────────────────────────
@@ -155,6 +158,10 @@ class VoicemailExtractor:
 
 
 _LIST_NAMES = {"voicemail": "Voicemail", "spam": "Spam", "deleted": "Deleted"}
+
+
+class _RecordingNotCopied(Exception):
+    """One recording couldn't be copied for a reason of its own (not the drive's)."""
 
 CSV_HEADER = ["ID", "List", "Date", "Contact", "Phone Number", "Spam", "Duration", "Is Read", "Transcript"]
 

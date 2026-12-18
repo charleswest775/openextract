@@ -42,7 +42,6 @@ leaves them out, so the counts match the screen. A part that can't be read
 """
 
 import csv
-import errno
 import heapq
 import os
 import re
@@ -52,7 +51,6 @@ from datetime import datetime, timezone
 from typing import Callable, Optional
 from urllib.parse import quote
 
-from bundle import _writing_failed
 from export_progress import ExportProgress
 from local_dates import csv_date, format_day, format_time, local_datetime, readable_date
 from messages import (
@@ -67,7 +65,7 @@ from messages import (
     _visible,
     _without_lone_surrogates,
 )
-from save_files import SaveStopped, write_error as _write_error
+from save_files import NO_ROOM, NO_ROOM_FOR_PDF, SaveStopped, stops_save, write_error as _write_error
 from whatsapp import (
     _StoreProblem,
     _WhatsAppHtmlMedia,
@@ -336,9 +334,6 @@ class _Item:
 _TALLY_KEYS = ("copied", "not_in_backup", "failed")
 
 # Errors about one file's name (too long, or characters this file system won't take)
-_ONE_FILES_NAME = {errno.ENAMETOOLONG, errno.EINVAL, getattr(errno, "EILSEQ", -1)}
-
-
 class _TalliedCopy:
     """Copies each original once into the writer's folder and counts how that went.
 
@@ -393,8 +388,9 @@ class _TalliedCopy:
                     _set_file_date(dest, when)
                     name, status = os.path.basename(dest), "copied"
                 except OSError as e:
-                    # A name this file system won't take is that file's problem, not the save's
-                    if _writing_failed(e, self._dir) and e.errno not in _ONE_FILES_NAME:
+                    # No room, the folder gone or not allowed is the save's; a name this drive won't take is
+                    # that one file's (save_files.stops_save)
+                    if stops_save(e, self._dir):
                         raise
                     _log(f"couldn't copy attachment {att.get('attachment_id')}: {e}")
                     status = "failed"
@@ -482,7 +478,7 @@ class _VoicemailFiles:
                 shutil.copyfile(src, dest)
                 name, status = os.path.basename(dest), "copied"
             except OSError as e:
-                if _writing_failed(e, self._dir):
+                if stops_save(e, self._dir):
                     raise
                 _log(f"couldn't copy voicemail {key}: {e}")
                 status = "failed"
@@ -652,7 +648,9 @@ class PersonExporter:
         except OSError as e:
             self._remove(page, folder)
             _log(f"couldn't write the save: {e}")
-            return {"error": _write_error(e), "errors": errors}
+            # A PDF's page is made on this computer; with a media folder, most of it goes where it was asked to
+            no_room = NO_ROOM_FOR_PDF if fmt == "pdf_source" and not media_dir else NO_ROOM
+            return {"error": _write_error(e, no_room), "errors": errors}
         except SaveStopped as e:  # from the shared writers: no room to decrypt
             self._remove(page, folder)
             return {"error": str(e), "errors": errors}

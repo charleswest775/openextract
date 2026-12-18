@@ -8,7 +8,6 @@ are in the computer's time zone (local_dates.py); the library gives them in UTC.
 """
 
 import csv
-import os
 
 from ios_backup_core.extractors.calls import CallExtractor as _CoreCallExtractor
 
@@ -20,11 +19,13 @@ from record_document import (
     RecordDocument,
     Section,
     date_span,
+    no_room_for,
     plural,
     unused_path,
     wanted_ids,
     write_document,
 )
+from save_files import make_folder, new_page
 
 FORMATS = ("csv",) + DOCUMENT_FORMATS
 
@@ -100,18 +101,18 @@ class CallExtractor:
             return {"success": False, "error": "No calls found to export."}
 
         try:
-            os.makedirs(output_dir, exist_ok=True)
+            make_folder(output_dir, no_room_for(fmt))
             if fmt == "csv":
                 path = self._write_csv(calls, output_dir)
             else:
                 path = write_document(self._document(calls), output_dir, FILE_BASE, fmt)
             return {"success": True, "path": path, "file": path, "count": len(calls)}
-        except Exception as e:  # noqa: BLE001 - the save's failure is the answer
+        except Exception as e:  # noqa: BLE001 - the save's failure is the answer (SaveStopped: in plain words)
             return {"success": False, "error": str(e)}
 
     def _write_csv(self, calls: list, output_dir: str) -> str:
         path = unused_path(output_dir, FILE_BASE, ".csv")
-        with open(path, "w", newline="", encoding=CSV_ENCODING) as f:
+        with new_page(path, newline="", encoding=CSV_ENCODING) as f:  # named once whole
             writer = csv.writer(f)
             writer.writerow(CSV_HEADER)
             for call in calls:

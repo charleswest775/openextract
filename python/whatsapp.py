@@ -47,7 +47,16 @@ from messages import (
     _visible,
     _without_lone_surrogates,
 )
-from save_files import CANT_READ, FileNotSaved, SaveStopped, log_failure, new_page
+from save_files import (
+    CANT_READ,
+    NO_ROOM,
+    NO_ROOM_FOR_PDF,
+    FileNotSaved,
+    SaveStopped,
+    log_failure,
+    make_folder,
+    new_page,
+)
 
 try:
     from ios_backup_core.extractors.whatsapp import (
@@ -689,7 +698,7 @@ class _WhatsAppExport(MessageExtractor):
                                                            part=part, progress=progress, window=False)
         except _StoreProblem as e:
             return e.result
-        os.makedirs(output_dir, exist_ok=True)
+        make_folder(output_dir, NO_ROOM_FOR_PDF if fmt == "pdf_source" else NO_ROOM)
         base = (self._get_filename_for_message_export(display_name, self._first_and_last_dated(messages))
                 or f"whatsapp_chat_{chat_id}")
         if fmt == "txt":
@@ -734,7 +743,7 @@ class _WhatsAppExport(MessageExtractor):
                                                   date_from=date_from, date_to=date_to, query=query,
                                                   display_name=names.get(chat_id), part=part, progress=progress)
             except SaveStopped as e:
-                if fmt != "html":
+                if fmt == "pdf_source":  # a PDF's pages are only staged: none of them is saved yet
                     raise
                 raise e.after(len(files), "chat", failed_files) from None
             if result.get("error"):
@@ -770,7 +779,7 @@ class _WhatsAppExport(MessageExtractor):
         # keeps each chat's arrival order even where its dates disagree.
         messages = list(heapq.merge(*chats, key=lambda m: m.get("date") or ""))
         progress.one_file()
-        os.makedirs(output_dir, exist_ok=True)
+        make_folder(output_dir, NO_ROOM_FOR_PDF if fmt == "pdf_source" else NO_ROOM)
         # One part of a PDF save split by year: "all_whatsapp_chats 2019-2021"
         label = pdf_parts.file_label(part)
         base = f"all_whatsapp_chats {label}" if label else "all_whatsapp_chats"
@@ -828,7 +837,7 @@ class _WhatsAppExport(MessageExtractor):
 
     def _write_txt(self, messages, output_dir, base, merged=False):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, base, ".txt"))
-        with open(filepath, "x", encoding="utf-8-sig") as f:
+        with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
             for msg in messages:
                 date = self._readable_date(msg.get("date"))
                 where = ""
@@ -841,7 +850,7 @@ class _WhatsAppExport(MessageExtractor):
 
     def _write_csv(self, messages, output_dir, base, merged=False):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, base, ".csv"))
-        with open(filepath, "x", newline="", encoding="utf-8-sig") as f:
+        with new_page(filepath, newline="", encoding="utf-8-sig") as f:  # named once whole
             writer = csv.writer(f)
             writer.writerow(_MERGED_CSV_HEADER if merged else _CSV_HEADER)
             for msg in messages:

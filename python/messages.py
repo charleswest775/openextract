@@ -840,7 +840,7 @@ class MessageExtractor:
         base = self._get_filename_for_message_export(display_name, messages)
         filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".txt")
         filepath = os.path.join(output_dir, filename)
-        with open(filepath, "x", encoding="utf-8-sig") as f:
+        with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
             for msg in messages:
                 date = self._readable_date(msg["date"])
                 sender = msg["sender"]
@@ -852,7 +852,7 @@ class MessageExtractor:
         base = self._get_filename_for_message_export(display_name, messages)
         filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".csv")
         filepath = os.path.join(output_dir, filename)
-        with open(filepath, "x", newline="", encoding="utf-8-sig") as f:
+        with new_page(filepath, newline="", encoding="utf-8-sig") as f:  # named once whole
             write = _csv_row_writer(f)
             write(["Date", "Sender", "Sender Phone/Email", "Text", "Is From Me", "Has Attachments"])
             for msg in messages:
@@ -964,7 +964,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                     display_name=conversation_names.get(chat_id), part=part, progress=progress
                 )
             except SaveStopped as e:
-                if fmt != "html":  # a PDF's pages are only staged: none of them is saved yet
+                if fmt == "pdf_source":  # a PDF's pages are only staged: none of them is saved yet
                     raise
                 raise e.after(len(files), "conversation", failed_files) from None
             if "error" not in result:
@@ -1101,7 +1101,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
 
     def _export_merged_txt(self, messages, output_dir):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, "all_conversations", ".txt"))
-        with open(filepath, "x", encoding="utf-8-sig") as f:
+        with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
             for msg in messages:
                 date = self._readable_date(msg["date"])
                 sender = msg["sender"]
@@ -1113,7 +1113,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
 
     def _export_merged_csv(self, messages, output_dir):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, "all_conversations", ".csv"))
-        with open(filepath, "x", newline="", encoding="utf-8-sig") as f:
+        with new_page(filepath, newline="", encoding="utf-8-sig") as f:  # named once whole
             write = _csv_row_writer(f)
             write(["Date", "Conversation", "Direction", "Sender", "Sender Phone/Email", "Text",
                    "Is From Me", "Has Attachments"])

@@ -36,6 +36,7 @@ from rpc_contract_support import load_engine_module, read_csv, skip_or_fail  # n
 import podcasts_backup as pb  # noqa: E402
 import podcasts  # noqa: E402
 from podcasts import PodcastExtractor  # noqa: E402
+from save_files import UNFINISHED  # noqa: E402
 
 UNREADABLE = "Podcasts are in this backup but could not be read. The backup may be incomplete or damaged."
 PACIFIC = timezone(timedelta(hours=-7))
@@ -224,7 +225,8 @@ class TestNothingToSave(AdapterCase):
         blocker = self.tmp / "a-file"
         blocker.write_text("in the way")
         result = self.pod.export_podcasts(self.backup, str(blocker / "out"), "csv")
-        self.assertTrue(result["error"].startswith("The podcasts couldn't be saved there"), result)
+        # In plain words, as every save says it (save_files.py), never "[Errno 20] Not a directory"
+        self.assertEqual(result, {"error": UNFINISHED})
 
 
 class TestOpml(AdapterCase):
