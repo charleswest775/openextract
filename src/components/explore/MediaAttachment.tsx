@@ -458,7 +458,8 @@ export interface ViewerSteps {
 // On a Mac the window's close, minimise and zoom buttons sit inside the app's own title bar,
 // so over the dark viewer they looked like its close button, in the corner where photo viewers
 // put one: a click on the red one closed the window, and the backup with it. While a viewer is
-// open they're hidden, and the viewer's Close sits where they were (onMac, viewerFrame).
+// open they're hidden, and the viewer's Close sits where they were (onMac, viewerFrame). The
+// Photos screen's and the Timeline's photo viewer (TimelinePhotoLightbox) does the same.
 
 let viewersOpen = 0;
 let buttonsHidden = false;
@@ -470,7 +471,7 @@ function windowButtons(visible: boolean) {
   window.openextract?.showWindowButtons?.(visible);
 }
 
-function useWindowButtonsHidden() {
+export function useWindowButtonsHidden() {
   useEffect(() => {
     if (showButtonsLater) clearTimeout(showButtonsLater);
     showButtonsLater = null;
@@ -487,7 +488,7 @@ function useWindowButtonsHidden() {
   }, []);
 }
 
-const onMac = () => typeof window !== 'undefined' && window.openextract?.platform === 'darwin';
+export const onMac = () => typeof window !== 'undefined' && window.openextract?.platform === 'darwin';
 
 /**
  * Escape closes the viewer, and only the viewer: it's heard first (capture) and

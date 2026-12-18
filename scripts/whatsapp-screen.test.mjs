@@ -1008,6 +1008,38 @@ test('while a viewer is open the Mac\'s window buttons are hidden, and its Close
   await new Promise(resolve => setTimeout(resolve, 5));
 });
 
+test("the Photos screen's and the Timeline's photo viewer hides the Mac's window buttons too", async (t) => {
+  // The same red button sat over this dark viewer (TimelinePhotoLightbox), and closed the backup with the window
+  const shownOrHidden = [];
+  const bridge = mediaBridge(t, () => ({ data: JPEG, mime_type: 'image/jpeg' }), { showWindowButtons: v => shownOrHidden.push(v) });
+  viewerGlobals(t);
+  const { R, mount } = hooksRuntime();
+  const AmrPlayer = props => ({ type: 'amr-player', props });
+  const stubs = { react: { ...R, memo: component => component }, '../voicemail/AmrPlayer': { __esModule: true, default: AmrPlayer } };
+  const { TimelinePhotoLightbox } = loadTs('src/components/timeline/TimelineEntryCard.tsx', { stubs });
+  let closed = 0;
+  const viewer = mount(TimelinePhotoLightbox, { fileHash: 'f1', udid: 'u', filename: 'IMG_0001.JPG', onClose: () => { closed++; } });
+  assert.deepEqual(shownOrHidden, [false]);
+  const close = find(viewer.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.deepEqual([close.props.style.left, close.props.style.right], [16, undefined], 'top left on a Mac, where the window\'s close was');
+  const frame = find(viewer.out, el => el.props?.style?.position === 'fixed');
+  assert.match(frame.props.className, /\bno-drag\b/, 'its Close is over the title bar: a click there is the viewer\'s, not a window drag');
+  let stopped = false;
+  close.props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.deepEqual({ closed, stopped }, { closed: 1, stopped: true }, 'closed once, not again by the backdrop behind');
+  viewer.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(shownOrHidden, [false, true], 'shown again once it closes');
+
+  // On Windows the window's buttons are outside the app: Close stays top right
+  bridge.api.platform = 'win32';
+  const onWindows = mount(TimelinePhotoLightbox, { fileHash: 'f1', udid: 'u', filename: 'IMG_0001.JPG', onClose: () => {} });
+  const closeOnWindows = find(onWindows.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.deepEqual([closeOnWindows.props.style.left, closeOnWindows.props.style.right], [undefined, 16]);
+  onWindows.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+});
+
 test('a viewer opened from a message view sits above it, and Escape closes only the viewer', async (t) => {
   mediaBridge(t, () => ({ data: JPEG, mime_type: 'image/jpeg' }));
   const listeners = [];
