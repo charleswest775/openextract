@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - Address book: saved contacts now have their street addresses and birthdays. The vCard (.vcf) has each address and birthday as Contacts, Outlook and Google Contacts read them, the spreadsheet (.csv) has Addresses and Birthday columns, and the Address book screen shows each card's addresses. Before, a save had only names, companies, phone numbers, email addresses and notes. A birthday saved without a year is written without one (OE-348)
+- Back up my iPhone: on Windows, a backup to a folder on a drive that isn't there (unplugged, asleep, or now under a different drive letter) now says so in plain words, with what to do: connect the drive and open it in File Explorer, or choose a folder on a drive you can see. Before, it showed Windows' own "[WinError 433] A device which does not exist was specified". "The device is not ready" and "The device is not connected" get the same message
 
 ## [0.27.3] - 2026-12-19
 
