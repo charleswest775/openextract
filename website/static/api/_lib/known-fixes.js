@@ -342,10 +342,12 @@ const KNOWN_FIXES = [
     // SQLite's "disk I/O error" reading an open backup (OE-337: Windows, 0.27.0, a backup on another
     // drive that dropped out for a moment). 0.27.0 kept the dead sms.db connection, so every chat and
     // every save of one failed until the backup was opened again (openextract#438 opens it again by
-    // itself, and says python/backup.py DRIVE_READ_ERROR when the drive still can't be read). Not for
-    // a backup being made: that drive's errors are backup-drive-stopped's.
+    // itself, and says python/backup.py DRIVE_READ_ERROR when the drive still can't be read), fixed
+    // in 0.27.1. No `fixedIn`: 0.27.1 and later still say DRIVE_READ_ERROR when the drive can't be
+    // read, and this advice is right for that. Not for a backup being made: that drive's errors are
+    // backup-drive-stopped's.
     match: /(?<!backup\.start(?: \(×\d+\))?: )disk I\/O error|had trouble reading this backup from its drive/,
-    text: "The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. Once the drive is back, go back to Your backups and open the backup again. OpenExtract 0.27.0 and earlier keep saying \"disk I/O error\" otherwise, until a fix is out. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy.",
+    text: "The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. OpenExtract 0.27.1 and later read the backup again by themselves once the drive is back. Older versions keep saying \"disk I/O error\" until you go back to Your backups and open the backup again, so install the latest version from openextract.app. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy.",
   },
   {
     id: 'files-missing-from-backup-folder',
