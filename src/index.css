@@ -96,6 +96,10 @@ body {
 .platform-darwin .titlebar :is(button, a, input, select, [role="button"]) {
   -webkit-app-region: no-drag;
 }
+/* Over the title bar (a full-window viewer): its clicks are its own, not a drag of the window */
+.no-drag {
+  -webkit-app-region: no-drag;
+}
 
 /* ===== Icons ===== */
 /* One stroke weight for every Lucide icon, whatever size it is drawn at */

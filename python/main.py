@@ -791,13 +791,19 @@ class SidecarServer:
         )
 
     def get_whatsapp_attachment(self, params):
-        """A media file as base64, or (as_file) a copy on disk to open in another app."""
+        """A media file as base64, or (as_file) a copy on disk to open in another app.
+
+        thumbnail: WhatsApp's stored thumbnail; with from_photo, for a photo, a sharp
+        one made from the photo itself (whatsapp.py, get_attachment).
+        """
         udid = params["udid"]
         attachment_id = params["attachment_id"]
         thumbnail = bool(params.get("thumbnail", False))
         as_file = bool(params.get("as_file", False))
+        from_photo = bool(params.get("from_photo", False))
         backup = self.backup_manager.get_open_backup(udid)
-        return self.whatsapp_extractor.get_attachment(backup, attachment_id, thumbnail=thumbnail, as_file=as_file)
+        return self.whatsapp_extractor.get_attachment(backup, attachment_id, thumbnail=thumbnail, as_file=as_file,
+                                                      from_photo=from_photo)
 
     # ── A chat's files (Messages or WhatsApp) ────────────────────────────────
 

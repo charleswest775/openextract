@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld('openextract', {
 
   // 'darwin', 'win32' or 'linux', for platform-specific window chrome
   platform: process.platform,
+  // Hide the Mac's window buttons while a photo viewer is open, so they aren't taken for its Close
+  showWindowButtons: (visible: boolean) => ipcRenderer.send('window:buttons', visible),
 
   // Text size (Settings): scales the whole window, like the View menu's zoom
   textSize: {

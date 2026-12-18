@@ -38,6 +38,9 @@ class FakeInner:
         self.calls.append((attachment_id, thumbnail))
         return dict(self.answers.get((attachment_id, thumbnail), {"error": "Attachment not found"}))
 
+    def clear_cache(self):
+        pass
+
 
 class Backup:
     def __init__(self, udid="00008120-0000000000000001"):
@@ -150,6 +153,88 @@ class TestInline(AdapterCase):
         self.assertTrue(base64.b64decode(result["data"]).startswith(b"\xff\xd8\xff"))
         # A stored thumbnail is sent as it is, never converted
         self.assertTrue(self.wa.get_attachment(self.backup, 5, thumbnail=True)["too_large"])
+
+
+class TestThumbnailFromPhoto(AdapterCase):
+    """from_photo: a photo's thumbnail is made from the photo, not WhatsApp's small stored one (blurry in a chat)."""
+
+    def jpeg(self, name, size, colour=(30, 120, 200)):
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", size, colour).save(buf, format="JPEG")
+        return self.file(name, buf.getvalue())
+
+    def test_made_from_the_photo_at_thumbnail_size(self):
+        import attachment_files
+        from PIL import Image
+        photo = self.jpeg("photo", (1600, 1200))
+        stored = self.jpeg("stored", (64, 48))
+        inner = self.answer({(5, False): {"path": photo, "mime_type": "image/jpeg", "filename": "abcd.jpg"},
+                             (5, True): {"path": stored, "mime_type": "image/jpeg", "filename": "abcd.thumb"}})
+        result = self.wa.get_attachment(self.backup, 5, thumbnail=True, from_photo=True)
+        self.assertEqual(inner.calls, [(5, False)])  # the stored thumbnail isn't even read
+        self.assertEqual((result["mime_type"], result["filename"], result["size"]),
+                         ("image/jpeg", "abcd.jpg", os.path.getsize(photo)))
+        # The whole photo's size, for the box it's drawn in
+        self.assertEqual((result["width"], result["height"]), (1600, 1200))
+        with Image.open(io.BytesIO(base64.b64decode(result["data"]))) as made:
+            self.assertEqual(max(made.size), attachment_files.THUMBNAIL_PX)
+        # Kept: asked again, the photo isn't read again
+        self.assertEqual(self.wa.get_attachment(self.backup, 5, thumbnail=True, from_photo=True), result)
+        self.assertEqual(inner.calls, [(5, False)])
+        # ...until the backup is closed
+        self.wa.clear_cache()
+        self.wa.get_attachment(self.backup, 5, thumbnail=True, from_photo=True)
+        self.assertEqual(inner.calls, [(5, False), (5, False)])
+
+    def test_without_from_photo_the_stored_thumbnail_as_before(self):
+        photo = self.jpeg("photo", (1600, 1200))
+        stored = self.jpeg("stored", (64, 48))
+        inner = self.answer({(5, False): {"path": photo, "mime_type": "image/jpeg", "filename": "abcd.jpg"},
+                             (5, True): {"path": stored, "mime_type": "image/jpeg", "filename": "abcd.thumb"}})
+        result = self.wa.get_attachment(self.backup, 5, thumbnail=True)
+        self.assertEqual(inner.calls, [(5, True)])
+        with open(stored, "rb") as f:
+            self.assertEqual(base64.b64decode(result["data"]), f.read())
+
+    def test_photo_not_in_the_backup_falls_back_to_the_stored_thumbnail(self):
+        stored = self.jpeg("stored", (64, 48))
+        inner = self.answer({(5, False): {"error": "Attachment file not found in backup"},
+                             (5, True): {"path": stored, "mime_type": "image/jpeg", "filename": "abcd.thumb"}})
+        result = self.wa.get_attachment(self.backup, 5, thumbnail=True, from_photo=True)
+        self.assertEqual(inner.calls, [(5, False), (5, True)])
+        with open(stored, "rb") as f:
+            self.assertEqual(base64.b64decode(result["data"]), f.read())
+        self.assertNotIn("width", result)
+
+    def test_neither_in_the_backup(self):
+        self.answer({(5, False): {"error": "Attachment file not found in backup"},
+                     (5, True): {"error": "Attachment file not found in backup"}})
+        self.assertEqual(self.wa.get_attachment(self.backup, 5, thumbnail=True, from_photo=True),
+                         {"error": "This file isn't in the backup", "empty_reason": "not_in_backup"})
+
+    def test_unreadable_photo_or_not_a_picture_falls_back(self):
+        stored = self.jpeg("stored", (64, 48))
+        for answer in ({"path": self.file("broken", b"\xff\xd8\xff not really"), "mime_type": "image/jpeg",
+                        "filename": "a.jpg"},
+                       {"path": self.file("clip", b"\x00\x00\x00\x18ftypmp42"), "mime_type": "video/mp4",
+                        "filename": "a.mp4"},
+                       {"path": os.path.join(self.src, "vanished"), "mime_type": "image/jpeg", "filename": "b.jpg"}):
+            with self.subTest(answer["filename"]):
+                self.answer({(5, False): answer,
+                             (5, True): {"path": stored, "mime_type": "image/jpeg", "filename": "abcd.thumb"}})
+                result = self.wa.get_attachment(self.backup, 5, thumbnail=True, from_photo=True)
+                with open(stored, "rb") as f:
+                    self.assertEqual(base64.b64decode(result["data"]), f.read())
+
+    def test_as_file_ignores_it(self):
+        photo = self.jpeg("photo", (1600, 1200))
+        stored = self.jpeg("stored", (64, 48))
+        self.answer({(5, False): {"path": photo, "mime_type": "image/jpeg", "filename": "abcd.jpg"},
+                     (5, True): {"path": stored, "mime_type": "image/jpeg", "filename": "abcd.thumb"}})
+        copy = self.wa.get_attachment(self.backup, 5, thumbnail=True, as_file=True, from_photo=True)
+        with open(stored, "rb") as a, open(copy["path"], "rb") as b:
+            self.assertEqual(a.read(), b.read())
 
 
 class TestErrors(AdapterCase):

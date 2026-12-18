@@ -197,6 +197,10 @@ export function createElectron({
     isDestroyed() {
       return this.destroyed;
     }
+    /** macOS only: the close, minimise and zoom buttons, each change kept in `windowButtons`. */
+    setWindowButtonVisibility(visible) {
+      (this.windowButtons ??= []).push(visible);
+    }
     /** Whether the window has the focus: a test sets `focused`. */
     isFocused() {
       return !!this.focused;

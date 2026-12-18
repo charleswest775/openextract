@@ -216,6 +216,17 @@ function applyTextSize() {
 
 // macOS needs an app menu for Cmd+C, Cmd+V, Cmd+Q and friends to work, even in text fields.
 // Windows and Linux keep no menu bar; their editing shortcuts don't depend on one.
+/**
+ * Shows or hides the Mac's close, minimise and zoom buttons. With the app's own title bar they
+ * sit inside the window's content, so over a photo viewer they looked like the viewer's own
+ * close: a click on the red one closed the window, and the backup with it. The viewer hides them
+ * while it's open (window:buttons, MediaAttachment.tsx) and has its own Close where they were.
+ */
+function setWindowButtons(visible: boolean) {
+  if (process.platform !== 'darwin' || !mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setWindowButtonVisibility(visible);
+}
+
 function macMenu() {
   return Menu.buildFromTemplate([
     { role: 'appMenu' },
@@ -264,6 +275,9 @@ function createWindow() {
   mainWindow.on('unresponsive', () => logAppError('not-responding', `The window stopped responding${duringPicker()}.`));
 
   mainWindow.webContents.on('did-finish-load', applyTextSize);
+  // A page that loads again with a photo open (a crash, or a reload in development) gets the
+  // window's buttons back (see window:buttons)
+  mainWindow.webContents.on('did-finish-load', () => setWindowButtons(true));
 
   if (isDev && !isE2E) {
     mainWindow.loadURL('http://127.0.0.1:5179');
@@ -935,6 +949,8 @@ app.whenReady().then(async () => {
   const lastTimeCrashed = feedback.lastTimeCrashed();
   ipcMain.handle('feedback:last-time-crashed', () => lastTimeCrashed);
   // An error in the window (its own handlers and the screen that catches a crash, App.tsx).
+  // A photo or video viewer opened or closed (see setWindowButtons)
+  ipcMain.on('window:buttons', (_event: any, visible: unknown) => setWindowButtons(visible !== false));
   ipcMain.on('app:window-error', (_event: any, message: unknown) => {
     if (typeof message === 'string') logAppError('window', message.slice(0, 4000));
   });

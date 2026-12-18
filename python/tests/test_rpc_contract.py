@@ -1268,8 +1268,15 @@ def case_get_whatsapp_attachment(ctx):
         assert (image["mime_type"], image["filename"], image["size"]) == ("image/jpeg", "abcd-image.jpg", len(s.image_bytes))
         thumb = engine.rpc("get_whatsapp_attachment", attachment_id=wb.ATT_IMAGE, thumbnail=True)
         assert decoded(thumb, "thumbnail") == s.thumb_bytes and thumb["mime_type"] == "image/jpeg"
+        # from_photo: made from the photo itself (sharp in a chat), with the photo's own size
+        made = engine.rpc("get_whatsapp_attachment", attachment_id=wb.ATT_IMAGE, thumbnail=True, from_photo=True)
+        assert made["mime_type"] == "image/jpeg" and (made["width"], made["height"]) == (64, 48)
+        assert decoded(made, "made thumbnail") != s.thumb_bytes  # not WhatsApp's small stored one
         map_preview = engine.rpc("get_whatsapp_attachment", attachment_id=wb.ATT_LOCATION, thumbnail=True)
         assert decoded(map_preview, "map") == s.map_bytes
+        # A location has no photo: from_photo still gives its map preview
+        assert decoded(engine.rpc("get_whatsapp_attachment", attachment_id=wb.ATT_LOCATION, thumbnail=True,
+                                  from_photo=True), "map") == s.map_bytes
         voice = engine.rpc("get_whatsapp_attachment", attachment_id=wb.ATT_VOICE_NOTE)
         assert decoded(voice, "voice note") == wb.VOICE_BYTES and voice["mime_type"] == "audio/ogg"
         doc = engine.rpc("get_whatsapp_attachment", attachment_id=wb.ATT_DOCUMENT, as_file=True)

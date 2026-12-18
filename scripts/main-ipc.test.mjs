@@ -1745,6 +1745,30 @@ describe('a Linux picker that never opened', () => {
   });
 });
 
+describe('the window\'s own buttons', () => {
+  test('a photo viewer hides the Mac\'s close, minimise and zoom buttons while it\'s open; a page that loads again shows them', async () => {
+    const m = await loadMain();
+    await asPlatform('darwin', () => {
+      m.env.sendFromWindow('window:buttons', false);
+      m.env.sendFromWindow('window:buttons', true);
+      m.env.sendFromWindow('window:buttons', false);
+      m.window.webContents.emit('did-finish-load');
+    });
+    assert.deepEqual(m.window.windowButtons, [false, true, false, true]);
+  });
+
+  test('on Windows and Linux the buttons are outside the app: nothing changes', async () => {
+    const m = await loadMain();
+    for (const platform of ['win32', 'linux']) {
+      await asPlatform(platform, () => {
+        m.env.sendFromWindow('window:buttons', false);
+        m.window.webContents.emit('did-finish-load');
+      });
+    }
+    assert.equal(m.window.windowButtons, undefined);
+  });
+});
+
 describe('errors in the app itself', () => {
   test('an error in the window goes to the log, the report\'s recorder and the activity log', async () => {
     const m = await loadMain();
