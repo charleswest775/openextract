@@ -67,6 +67,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.27.2" date="2026-12-18">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.2</url>
+      <description>
+        <ul>
+          <li>WhatsApp: photos in a chat are sharp now, not blurry. They were drawn from the small preview WhatsApp keeps of each photo, which is too small for the size a chat shows it. OpenExtract now makes the picture from the photo itself, as it already did for Messages, in the chat, its Media view, the Timeline and People.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.1" date="2026-12-17">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.1</url>
       <description>
