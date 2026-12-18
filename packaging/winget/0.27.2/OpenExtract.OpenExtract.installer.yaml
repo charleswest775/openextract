@@ -1,0 +1,15 @@
+PackageIdentifier: OpenExtract.OpenExtract
+PackageVersion: 0.27.2
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+UpgradeBehavior: install
+ReleaseDate: 2026-12-18
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/charleswest775/openextract/releases/download/v0.27.2/OpenExtract-Setup-0.27.2.exe
+    InstallerSha256: B7B88343CDE6C8829209DB2F190295A790D3133AAC014EEAECF21FCB8EBD1AA5
+ManifestType: installer
+ManifestVersion: 1.6.0
