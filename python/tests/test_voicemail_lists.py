@@ -190,6 +190,103 @@ class VoicemailListsTest(unittest.TestCase):
         self.assertIn("isn't in the backup", result["error"])
 
 
+def _with_deleted_table(db: bytes, rows: int) -> bytes:
+    """voicemail.db with its own ``deleted`` table holding ``rows`` rows, which the list doesn't read."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "voicemail.db")
+        with open(path, "wb") as f:
+            f.write(db)
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE deleted (ROWID INTEGER PRIMARY KEY, remote_uid INTEGER)")
+        conn.executemany("INSERT INTO deleted (remote_uid) VALUES (?)", [(n,) for n in range(rows)])
+        conn.commit()
+        conn.close()
+        with open(path, "rb") as f:
+            return f.read()
+
+
+# A folder without the "A-" of a line's own store: its voicemail.db isn't listed
+OTHER_FOLDER = "1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B"
+
+
+class VoicemailCountsTest(unittest.TestCase):
+    """What a save and check_voicemail count (OE-342/343): "Saved N voicemails" didn't
+    tell whether each recording came too, and a report didn't tell how the backup
+    keeps voicemail."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        backup_dir = os.path.join(self.tmp.name, UDID)
+        _make_backup(backup_dir, {
+            "Library/Voicemail/voicemail.db": _with_deleted_table(_voicemail_db([
+                (1, 1_700_000_000, "+15550000001", 78, LIVE, 0),
+                (2, 1_712_000_000, "+15550000002", 73, SPAM, 0),  # no recording
+                (3, 1_720_000_000, "+15550000003", 67, TRASHED, 1_720_000_100),
+                (4, 1_600_000_000, "+15550000004", 65, DELETED_LONG_AGO, 0),  # no recording
+            ]), rows=2),
+            f"Library/Voicemail/{ACCOUNT}/voicemail.db": _voicemail_db([
+                (418, 1_730_000_000, "+15550000418", 60, 0x200001, 0),
+            ]),
+            f"Library/Voicemail/{OTHER_FOLDER}/voicemail.db": _voicemail_db([
+                (7, 1_731_000_000, "+15550000007", 30, LIVE, 0),
+            ]),
+            "Library/Voicemail/1.amr": AMR,
+            "Library/Voicemail/3.amr": AMR,
+            f"Library/Voicemail/{ACCOUNT}/418.amr": AMR,
+            "Library/Voicemail/99.amr": AMR,  # a recording no voicemail lists
+            "Library/Voicemail/1.transcript": b"",
+            "Library/Voicemail/3.summary": b"",
+            f"Library/Voicemail/{OTHER_FOLDER}/Account.plist": b"",
+        })
+        manager = BackupManager()
+        self.assertEqual(manager.open_backup(UDID, backup_dir=backup_dir)["status"], "open")
+        self.addCleanup(manager.close_backup, UDID)
+        self.backup = manager.get_open_backup(UDID)
+
+    def test_save_says_each_list_and_the_ones_without_a_recording(self):
+        out = os.path.join(self.tmp.name, "all")
+        result = VoicemailExtractor().export_voicemails(self.backup, {}, out)
+        self.assertEqual(result["exported"], 5)
+        self.assertEqual(result["lists"], {"voicemail": 2, "spam": 1, "deleted": 2})
+        self.assertEqual(result["no_recording"], 2)
+        audio = [f for _, _, fs in os.walk(out) for f in fs if f.endswith(".amr")]
+        self.assertEqual(len(audio), 3)
+
+    def test_save_of_one_list_counts_that_list(self):
+        out = os.path.join(self.tmp.name, "deleted")
+        result = VoicemailExtractor().export_voicemails(self.backup, {}, out, voicemail_ids=["3", "4"])
+        self.assertEqual(result["lists"], {"voicemail": 0, "spam": 0, "deleted": 2})
+        self.assertEqual(result["no_recording"], 1)
+
+    def test_check_counts_how_the_backup_keeps_voicemail(self):
+        self.assertEqual(VoicemailExtractor().check_voicemail(self.backup), {
+            "lists": {"voicemail": 2, "spam": 1, "deleted": 2},
+            "no_recording": {"voicemail": 0, "spam": 1, "deleted": 1},
+            "recordings": 4,
+            "stores": 3,
+            "unlisted_stores": 1,
+            "deleted_table": 2,
+            "other_files": {".plist": 1, ".summary": 1},
+        })
+
+    def test_check_holds_no_names_numbers_or_ids(self):
+        text = repr(VoicemailExtractor().check_voicemail(self.backup))
+        for secret in ("+1555", "418", ACCOUNT, OTHER_FOLDER, "Account"):
+            self.assertNotIn(secret, text)
+
+    def test_check_without_voicemail(self):
+        backup_dir = os.path.join(self.tmp.name, "empty", UDID)
+        _make_backup(backup_dir, {"Library/Preferences/x.plist": b""})
+        manager = BackupManager()
+        self.assertEqual(manager.open_backup(UDID, backup_dir=backup_dir)["status"], "open")
+        self.addCleanup(manager.close_backup, UDID)
+        counts = VoicemailExtractor().check_voicemail(manager.get_open_backup(UDID))
+        self.assertEqual(counts["empty_reason"], "not_in_backup")
+        self.assertEqual(counts["lists"], {"voicemail": 0, "spam": 0, "deleted": 0})
+        self.assertEqual((counts["recordings"], counts["stores"]), (0, 0))
+
+
 PDT = timezone(timedelta(hours=-7), "PDT")
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
 # Fri Jul 5 2024, 5:48 PM in California: already Jul 6 in UTC (2024-07-06T00:48:12Z)

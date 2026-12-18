@@ -234,6 +234,7 @@ class SidecarServer:
             "get_photo_metadata": self.get_photo_metadata,
             "list_voicemails": self.list_voicemails,
             "get_voicemail_audio": self.get_voicemail_audio,
+            "check_voicemail": self.check_voicemail,
             "list_calls": self.list_calls,
             "list_contacts": self.list_contacts,
             "list_notes": self.list_notes,
@@ -557,6 +558,15 @@ class SidecarServer:
         return self.voicemail_extractor.list_voicemails(
             backup, contacts, include_deleted=bool(params.get("include_deleted")),
         )
+
+    def check_voicemail(self, params):
+        """How the open backup keeps voicemail, as counts only (voicemail.py check_voicemail).
+
+        The Voicemail screen asks after its list loads; the counts go into the activity
+        log and into a problem report about Voicemail, never anything else.
+        """
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        return self.voicemail_extractor.check_voicemail(backup)
 
     def get_voicemail_audio(self, params):
         udid = params["udid"]

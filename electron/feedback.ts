@@ -24,6 +24,53 @@ export interface BackupFacts {
   unfinished?: boolean;
   /** How many files the backup lists aren't in its folder (OE-102), from check_backup_files. */
   missingFiles?: number;
+  /** How the backup keeps voicemail, from check_voicemail once Voicemail was opened (OE-342/343). */
+  voicemail?: VoicemailFacts;
+}
+
+/**
+ * Counts only, from the engine's check_voicemail (python/voicemail.py): how many voicemails
+ * each list has, how many of them have no recording in the backup, and what else the
+ * backup's voicemail folder holds. Enough to tell a backup that left voicemails out from
+ * one that kept them without their recordings.
+ */
+export interface VoicemailFacts {
+  lists: { voicemail: number; spam: number; deleted: number };
+  noRecording: { voicemail: number; spam: number; deleted: number };
+  /** Recordings (.amr) in the backup, listed or not. */
+  recordings: number;
+  /** voicemail.db files, and how many of them the list doesn't read. */
+  stores: number;
+  unlistedStores: number;
+  /** Rows of voicemail.db's own `deleted` table, which aren't listed. */
+  deletedTable: number;
+  /** Other files in the voicemail folder, by extension (".plist": 2). */
+  otherFiles: Record<string, number>;
+}
+
+// An extension as check_voicemail names one, or "other": never text from a backup
+const EXTENSION_KEY = /^(?:\.[a-z0-9]{1,10}|other)$/;
+
+/** check_voicemail's answer as numbers and extensions only, or undefined if it isn't one. */
+export function voicemailFacts(result: any): VoicemailFacts | undefined {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
+  if (!result || typeof result !== 'object' || !result.lists || typeof result.lists !== 'object') return undefined;
+  const byList = (o: any) => ({ voicemail: num(o?.voicemail), spam: num(o?.spam), deleted: num(o?.deleted) });
+  const otherFiles: Record<string, number> = {};
+  if (result.other_files && typeof result.other_files === 'object') {
+    for (const [ext, n] of Object.entries(result.other_files).slice(0, 8)) {
+      if (EXTENSION_KEY.test(ext) && num(n)) otherFiles[ext] = num(n);
+    }
+  }
+  return {
+    lists: byList(result.lists),
+    noRecording: byList(result.no_recording),
+    recordings: num(result.recordings),
+    stores: num(result.stores),
+    unlistedStores: num(result.unlisted_stores),
+    deletedTable: num(result.deleted_table),
+    otherFiles,
+  };
 }
 
 export interface RecentFailure {
@@ -479,6 +526,10 @@ export class FeedbackRecorder {
     if (method === 'check_backup_files' && outcome.ok && this.backup
         && typeof outcome.result?.missing === 'number' && outcome.result.missing > 0) {
       this.backup.missingFiles = outcome.result.missing;
+    }
+    if (method === 'check_voicemail' && outcome.ok && this.backup) {
+      const facts = voicemailFacts(outcome.result);
+      if (facts) this.backup.voicemail = facts;
     }
     if (method === 'list_backups' && outcome.ok && Array.isArray(outcome.result?.backups)) {
       for (const b of outcome.result.backups) {

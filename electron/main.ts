@@ -956,9 +956,12 @@ app.whenReady().then(async () => {
   });
 
   // ── The activity log (activityLog.ts) ───────────────────────────────────
-  // The window says which screen it shows; the main process notes everything else itself.
-  ipcMain.on('activity:screen', (_event: any, screen: unknown) => {
-    if ((SCREENS as readonly unknown[]).includes(screen)) activity.record({ t: Date.now(), e: 'screen', screen: screen as any });
+  // The window says which screen it shows, and which list tab on it (Voicemail's Deleted);
+  // the main process notes everything else itself. safeEvent() keeps only known words.
+  ipcMain.on('activity:screen', (_event: any, screen: unknown, list?: unknown) => {
+    if ((SCREENS as readonly unknown[]).includes(screen)) {
+      activity.record({ t: Date.now(), e: 'screen', screen: screen as any, list: list as any });
+    }
   });
   // The log as sentences: all of it (Settings), the last part (a report), and added up (a thank-you).
   // The window lays them out (src/lib/activity.ts).

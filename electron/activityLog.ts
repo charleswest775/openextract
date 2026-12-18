@@ -24,6 +24,18 @@ export const SCREENS = [
 ] as const;
 export type Screen = typeof SCREENS[number];
 
+/**
+ * Lists within a screen: Voicemail's Voicemail, Spam and Deleted. A list tab opened is
+ * an entry of its own, and counts per list go in `n` under the same names.
+ */
+export const LISTS = ['voicemail', 'spam', 'deleted'] as const;
+export type List = typeof LISTS[number];
+
+/** A list as the person saw its tab: "Looked at Deleted voicemails". */
+const LIST_WORDS: Record<List, string> = { voicemail: 'Voicemail', spam: 'Spam voicemails', deleted: 'Deleted voicemails' };
+/** A list as its tab is named. */
+const LIST_NAMES: Record<List, string> = { voicemail: 'Voicemail', spam: 'Spam', deleted: 'Deleted' };
+
 const SCREEN_NAMES: Record<Screen, string> = {
   backups: 'the list of backups', create_backup: 'Back up my iPhone',
   home: "the backup's main page", dashboard: 'Backup details', people: 'People', timeline: 'Timeline', year: 'Year',
@@ -70,6 +82,10 @@ export const COUNTS = {
   iphones: 'iPhones',
   missing: "files missing from the backup's folder",
   parts: 'parts',
+  voicemail: 'in Voicemail',
+  spam: 'in Spam',
+  deleted: 'in Deleted',
+  no_recording: 'had no recording in the backup',
 } as const;
 export type CountKey = keyof typeof COUNTS;
 
@@ -80,6 +96,7 @@ export const EVENTS = [
   'backup.opened',    // a backup was opened (model, ios, encrypted, gb)
   'backup.password',  // a backup password was tried (ok)
   'backup.checked',   // the backup's files were checked (n.missing)
+  'voicemail.checked', // Voicemail's lists were counted (n.voicemail, n.spam, n.deleted, n.no_recording)
   'search',           // a search ran (screen, n.results); never what was searched for
   'saved',            // something was saved to the computer (kind, format, counts)
   'iphones.searched', // Back up my iPhone looked for iPhones (n.iphones)
@@ -99,6 +116,8 @@ export interface ActivityEvent {
   t: number;
   e: EventName;
   screen?: Screen;
+  /** The list tab opened on the screen (Voicemail's Deleted). */
+  list?: List;
   kind?: Kind;
   format?: Format;
   /** An engine method's name ("list_photos"): code, never data. */
@@ -140,6 +159,7 @@ export function safeEvent(raw: any): ActivityEvent | null {
   if (t === undefined || !isOneOf(EVENTS, raw.e)) return null;
   const ev: ActivityEvent = { t, e: raw.e };
   if (isOneOf(SCREENS, raw.screen)) ev.screen = raw.screen;
+  if (ev.screen === 'voicemail' && isOneOf(LISTS, raw.list)) ev.list = raw.list;
   if (isOneOf(KINDS, raw.kind)) ev.kind = raw.kind;
   if (isOneOf(FORMATS, raw.format)) ev.format = raw.format;
   if (isOneOf(ERROR_PLACES, raw.where)) ev.where = raw.where;
@@ -193,6 +213,7 @@ const RESULT_COUNTS: Record<string, CountKey> = {
   unreadable: 'unreadable',
   errors: 'failed', failed: 'failed',
   parts: 'parts',
+  no_recording: 'no_recording',
 };
 
 function lengthOf(v: unknown): number | undefined {
@@ -214,6 +235,10 @@ function resultCounts(result: any): Partial<Record<CountKey, number>> {
     if (typeof v === 'number') add(key, v);
     // "exported" is a list of files in some results (notes.py).
     else if (name === 'exported' && Array.isArray(v) && result.count === undefined) add(key, v.length);
+  }
+  // How many of each list a save held (voicemail.py: "lists": {"deleted": 205, …}).
+  if (result.lists && typeof result.lists === 'object') {
+    for (const list of LISTS) add(list, result.lists[list]);
   }
   return n;
 }
@@ -275,6 +300,16 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
       return safeEvent({ t, e: 'backup.password', ok: result?.valid !== false && result?.ok !== false });
     case 'check_backup_files':
       return safeEvent({ t, e: 'backup.checked', ms, n: { missing: result?.missing } });
+    case 'check_voicemail': {
+      // Counts per list, and how many of them have no recording in the backup (voicemail.py)
+      const lists = result?.lists ?? {};
+      const missing = result?.no_recording ?? {};
+      const noRecording = LISTS.reduce((sum, list) => sum + (count(missing[list]) ?? 0), 0);
+      return safeEvent({
+        t, e: 'voicemail.checked', ms,
+        n: { voicemail: lists.voicemail, spam: lists.spam, deleted: lists.deleted, no_recording: noRecording },
+      });
+    }
     case 'search_messages':
     case 'search_whatsapp_messages':
       return safeEvent({
@@ -342,7 +377,25 @@ const LEFT_OVER = {
   missing_from_folder: ["was missing from the backup's folder", "were missing from the backup's folder"],
   unreadable: ["couldn't be read from the backup", "couldn't be read from the backup"],
   failed: ["couldn't be saved", "couldn't be saved"],
+  no_recording: ['had no recording in the backup', 'had no recording in the backup'],
 } as const;
+
+/**
+ * Which lists a save held: " from Deleted" for one, " (318 Voicemail, 14 Spam, 205 Deleted)"
+ * for more, "" when the save didn't say.
+ */
+function listsWords(c: Partial<Record<CountKey, number>>): string {
+  const held = LISTS.filter(list => c[list]);
+  if (!held.length) return '';
+  if (held.length === 1) return ` from ${LIST_NAMES[held[0]]}`;
+  return ` (${held.map(list => `${n(c[list]!)} ${LIST_NAMES[list]}`).join(', ')})`;
+}
+
+/** "318 in Voicemail, 14 in Spam and 205 in Deleted". */
+function listCounts(c: Partial<Record<CountKey, number>>): string {
+  const parts = LISTS.map(list => `${n(c[list] ?? 0)} in ${LIST_NAMES[list]}`);
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
 
 function savedSentence(ev: ActivityEvent): string {
   const as = ev.format && FORMAT_WORDS[ev.format] ? ` ${FORMAT_WORDS[ev.format]}` : '';
@@ -360,7 +413,7 @@ function savedSentence(ev: ActivityEvent): string {
   const extras = (Object.keys(LEFT_OVER) as (keyof typeof LEFT_OVER)[])
     .filter(k => c[k])
     .map(k => `${n(c[k]!)} ${LEFT_OVER[k][c[k] === 1 ? 0 : 1]}`);
-  return `Saved ${what}${as}${extras.length ? `; ${extras.join(', ')}` : ''}${took(ev.ms)}`;
+  return `Saved ${what}${listsWords(c)}${as}${extras.length ? `; ${extras.join(', ')}` : ''}${took(ev.ms)}`;
 }
 
 const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {
@@ -374,7 +427,9 @@ const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {
 export function describeEvent(ev: ActivityEvent): string {
   switch (ev.e) {
     case 'app.started': return `Opened OpenExtract${ev.version ? ` ${ev.version}` : ''}`;
-    case 'screen': return `Looked at ${ev.screen ? SCREEN_NAMES[ev.screen] : 'a screen'}`;
+    case 'screen':
+      if (ev.list) return `Looked at ${LIST_WORDS[ev.list]}`;
+      return `Looked at ${ev.screen ? SCREEN_NAMES[ev.screen] : 'a screen'}`;
     case 'backups.listed': return `Looked for backups and ${found(ev.n?.backups)}`;
     case 'backup.opened': {
       const facts = [
@@ -390,6 +445,13 @@ export function describeEvent(ev: ActivityEvent): string {
       return ev.n?.missing
         ? `Checked the backup: ${n(ev.n.missing)} of its files weren't in its folder${took(ev.ms)}`
         : `Checked the backup: nothing missing${took(ev.ms)}`;
+    case 'voicemail.checked': {
+      const c = ev.n ?? {};
+      if (!LISTS.some(list => c[list])) return `Counted voicemails: none in this backup${took(ev.ms)}`;
+      const none = c.no_recording
+        ? `; ${n(c.no_recording)} ${c.no_recording === 1 ? 'has' : 'have'} no recording in the backup` : '';
+      return `Counted voicemails: ${listCounts(c)}${none}${took(ev.ms)}`;
+    }
     case 'search': return `Searched${ev.screen ? ` ${SCREEN_NAMES[ev.screen]}` : ''} and ${found(ev.n?.results)}${took(ev.ms)}`;
     case 'saved': return savedSentence(ev);
     case 'iphones.searched':

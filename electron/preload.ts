@@ -150,7 +150,7 @@ contextBridge.exposeInMainWorld('openextract', {
   // The activity log: actions and counts only, kept on this computer (electron/activityLog.ts).
   // Sent only inside a report or a thank-you, when the person includes it.
   activity: {
-    screen: (screen: string) => ipcRenderer.send('activity:screen', screen),
+    screen: (screen: string, list?: string) => ipcRenderer.send('activity:screen', screen, list),
     get: () => ipcRenderer.invoke('activity:get'),
     setEnabled: (on: boolean) => ipcRenderer.invoke('activity:set-enabled', on),
     clear: () => ipcRenderer.invoke('activity:clear'),
