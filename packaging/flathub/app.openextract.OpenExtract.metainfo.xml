@@ -67,6 +67,16 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.27.1" date="2026-12-17">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.1</url>
+      <description>
+        <ul>
+          <li>WhatsApp: group chats from a recent WhatsApp (version 25 or later) now name the people who wrote, instead of showing every member as &quot;Unknown member&quot;, even people the one-to-one chats name. WhatsApp lists group members by a private ID rather than their phone number, and from version 25 it keeps the link from that ID to the number in a different place, which OpenExtract didn't read. Your address book name is used where you have one, as in one-to-one chats. Someone WhatsApp never had a number or name for still shows as &quot;Unknown member&quot;.</li>
+          <li>Messages: a backup on an external drive that drops out for a moment now reads again once the drive is back. Before, every conversation said just &quot;disk I/O error&quot; from then on, until you went back to Your backups and opened the backup again, and a photo opened after the drop could say it wasn't in the backup. OpenExtract now opens the backup's databases again by itself and tries once more. If the drive still can't be read, it says so in plain words, with what to do.</li>
+          <li>Saving: when the drive you're saving to fills up, the save now stops and says so in one message, with how many it saved before that: &quot;There isn't enough space to save here. Free up some space or choose another folder. The 30 photos saved before that are complete.&quot; Nothing cut short is left behind. Before, a Photos save to a full drive went on through the whole library and ended &quot;Saved 30 photos; 3,912 couldn't be saved&quot; (OE-329), and other saves stopped with &quot;[Errno 28] No space left on device&quot; or left a half-written file. This now holds for every save: photos, Messages, WhatsApp, a chat's media, voicemail, voice memos, podcasts, calendars, notes, calls, web history, recovered messages, People, the data bundle, the Timeline, contacts and every PDF. A drive unplugged partway through, or a folder OpenExtract can't save in, stops the save the same way, in plain words.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.0" date="2026-12-15">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.0</url>
       <description>
