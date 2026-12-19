@@ -1234,6 +1234,91 @@ class TestStartBackup(unittest.TestCase):
         self.assertTrue(msg.startswith("Your iPhone is too full to make a backup"), msg)
         self.assertNotIn("drive", msg)
 
+    # OE-344: a 1 TB iPad holding 854 GB asked for more than 4 TB free, because it counts every
+    # clone of a file at full size; the drive had 1.3 TB free.
+    _IPAD_REFUSAL = (
+        "Device refused the backup: it needs more than 4037433585961 bytes free at D:\\backups, host "
+        "reported 1306832125952 (2730601460010 more needed) (MBErrorDomain/105). The device counts "
+        "every hardlink and clone at full size."
+    )
+
+    def _ipad_lockdown(self, will_encrypt=False, used=854_000_000_000):
+        lockdown = _make_lockdown_mock()
+
+        async def get_value(domain=None, key=None):
+            if domain == "com.apple.disk_usage":
+                return {"TotalDataCapacity": 1_000_000_000_000, "TotalDataAvailable": 1_000_000_000_000 - used}
+            if domain == "com.apple.mobile.backup" and key == "WillEncrypt":
+                return will_encrypt
+            raise _stub.exceptions.MissingValueError("MissingValue")
+
+        lockdown.get_value = AsyncMock(side_effect=get_value)
+        return lockdown
+
+    def test_device_asking_for_far_more_than_it_holds_is_tried_again(self):
+        """The drive has room for what the iPad holds: try once more, telling it there's room (OE-344)."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = [_stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL), None]
+        free = MagicMock(free=1_306_832_125_952)
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=free),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup._store_repeats_once") as store_once,
+            patch("device_backup._answer_free_space") as answer,
+        ):
+            result, _sleep = self._run_backup_with(mb2, self._ipad_lockdown())
+        self.assertTrue(result["success"])
+        self.assertEqual(mb2.backup.await_count, 2)
+        answer.assert_called_once_with(mb2, 4037433585961 + (1 << 30))
+        self.assertEqual(store_once.call_count, 2)  # repeated files are stored once on both tries
+
+    def test_drive_too_small_for_what_the_device_holds_is_not_tried_again(self):
+        """The drive can't hold even what the iPad really holds: say so, as before."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+        free = MagicMock(free=900_000_000_000)  # less than 854 GB x 1.1 + 5 GB
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=free),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup._answer_free_space") as answer,
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                self._run_backup_with(mb2, self._ipad_lockdown())
+        self.assertIn("needs more than 4037 GB free", str(ctx.exception))
+        self.assertEqual(mb2.backup.await_count, 1)
+        answer.assert_not_called()
+
+    def test_encrypted_or_linkless_backups_are_not_tried_again(self):
+        """Without storing repeats once, the copies would really fill the drive."""
+        for will_encrypt, links in ((True, True), (False, False)):
+            mb2 = self._make_mb2_mock()
+            mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+            free = MagicMock(free=1_306_832_125_952)
+            with (
+                patch("device_backup.shutil.disk_usage", return_value=free),
+                patch("device_backup.backup_dedupe.links_work", return_value=links),
+                patch("device_backup._answer_free_space") as answer,
+            ):
+                with self.assertRaises(RuntimeError):
+                    self._run_backup_with(mb2, self._ipad_lockdown(will_encrypt=will_encrypt))
+            self.assertEqual(mb2.backup.await_count, 1, (will_encrypt, links))
+            answer.assert_not_called()
+
+    def test_device_refusing_again_after_the_second_try_says_so(self):
+        """One more try only: a second refusal is the usual message."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+        free = MagicMock(free=1_306_832_125_952)
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=free),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup._answer_free_space"),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                self._run_backup_with(mb2, self._ipad_lockdown())
+        self.assertIn("Not enough free space", str(ctx.exception))
+        self.assertEqual(mb2.backup.await_count, 2)
+
     def test_device_errors_get_a_step_instead_of_please_report_it(self):
         """Errors 104 and 205 tell the user what to do, in either pymobiledevice3 wording (OE-6, OE-8)."""
         cases = {
