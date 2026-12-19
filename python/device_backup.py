@@ -20,6 +20,7 @@ import warnings
 from typing import Any, Callable, Optional
 
 import backup_beside
+import backup_dedupe
 import backup_incremental
 import backup_status
 
@@ -594,6 +595,52 @@ def _keep_last_backup_apart(mb2) -> None:
     mb2.device_link = guarded_device_link
 
 
+def _store_repeats_once(mb2, repeats: "backup_dedupe.Repeats", guarded: bool) -> None:
+    """Has the DeviceLink a Mobilebackup2Service makes for its backup store each repeated file
+    once (backup_dedupe.py). Its writes must be guarded so a linked file is never written into:
+    if it can't be, repeats are left as sent."""
+    from contextlib import asynccontextmanager
+
+    device_link = mb2.device_link
+
+    @asynccontextmanager
+    async def deduping_device_link(*args, **kwargs):
+        async with device_link(*args, **kwargs) as dl:
+            if not (guarded or backup_incremental.guard(dl)) or not repeats.attach(dl):
+                repeats.enabled = False
+                _dev_log("repeated files can't be stored once with this pymobiledevice3")
+            yield dl
+
+    mb2.device_link = deduping_device_link
+
+
+def _answer_free_space(mb2, told_bytes: int) -> None:
+    """Has the DeviceLink a Mobilebackup2Service makes for its backup tell the device the drive
+    has at least told_bytes free (see _room_to_try_anyway)."""
+    from contextlib import asynccontextmanager
+
+    device_link = mb2.device_link
+
+    @asynccontextmanager
+    async def answering_device_link(*args, **kwargs):
+        async with device_link(*args, **kwargs) as dl:
+            handlers = getattr(dl, "_dl_handlers", None)
+            ask = handlers.get("DLMessageGetFreeDiskSpace") if isinstance(handlers, dict) else None
+            if ask is None or not hasattr(dl, "status_response"):
+                _dev_log("can't answer the free-space question with this pymobiledevice3")
+            else:
+                async def answering(message):
+                    real = _free_bytes(str(dl.root_path)) or 0
+                    told = max(real, told_bytes)
+                    _dev_log(f"the device asked for free space: {real} free, telling it {told}")
+                    dl._reported_free_space = told
+                    await dl.status_response(0, status_dict=told)
+                handlers["DLMessageGetFreeDiskSpace"] = answering
+            yield dl
+
+    mb2.device_link = answering_device_link
+
+
 def _can_start_from_last_backup() -> bool:
     """This pymobiledevice3's DeviceLink can be guarded (backup_incremental.guard)."""
     try:
@@ -741,6 +788,34 @@ def _disk_space_from_error(exc: Exception) -> tuple[Optional[int], Optional[int]
     """(bytes the device requires, bytes we reported free), or (None, None) if the error doesn't say."""
     match = _DISK_SPACE_DETAIL_RE.search(str(exc))
     return (int(match[1]), int(match[2])) if match else (None, None)
+
+
+# An iPhone or iPad counts each hard link and APFS clone of a file at full size when it works out
+# the room a backup needs, so one with many clones can ask for several times what it holds: a 1 TB
+# iPad with 854 GB on it asked for more than 4 TB free (OE-344). When the drive has room for what
+# the device really holds, the backup is tried once more, telling the device the drive has the room
+# it asked for, and each repeated file is stored once (backup_dedupe.py). If the drive does fill
+# up, the backup stops with the usual "Not enough free space" and the earlier backup is untouched.
+_ROOM_BEYOND_DATA = 1.1         # the drive must have this times what the device holds, free
+_ROOM_MARGIN_BYTES = 5_000_000_000
+_TOLD_BEYOND_NEEDED = 1 << 30   # tell the device this much more than it asked for
+
+
+def _room_to_try_anyway(exc: Exception, folder: str, phone_used_bytes: int) -> Optional[int]:
+    """The free space to tell the device on a second try after it refused the backup for room
+    (MBErrorDomain/105), or None when the drive in folder really is too small or nothing says
+    otherwise."""
+    if _IPHONE_FULL_RE.search(str(exc)):
+        return None
+    needed_bytes, _reported = _disk_space_from_error(exc)
+    if needed_bytes is None or phone_used_bytes <= 0:
+        return None
+    free_bytes = _free_bytes(folder)
+    if free_bytes is None:
+        return None
+    if free_bytes < phone_used_bytes * _ROOM_BEYOND_DATA + _ROOM_MARGIN_BYTES:
+        return None
+    return needed_bytes + _TOLD_BEYOND_NEEDED
 
 
 def _free_bytes(path: str) -> Optional[int]:
@@ -1236,6 +1311,11 @@ class DeviceBackupManager:
         seeded: list = [None]
         # The iPhone's names for the files it couldn't send in the last try (MBErrorDomain/104).
         unsent: list = []
+        # Repeated files stored once in the latest try (backup_dedupe.Repeats), or None.
+        repeats: list = [None]
+        # Free space to tell the device on the second try after it asked for more room than it
+        # holds (_room_to_try_anyway), or None to tell it the truth.
+        told_free: list = [None]
 
         def _tracked_notify(phase: str, pct: int, fd: int, ft: int) -> None:
             """Emit a progress notification, enforcing monotone progress."""
@@ -1407,6 +1487,13 @@ class DeviceBackupManager:
                     _report_setup_steps(service, _on_setup_step)
                     if seeded[0] is not None:
                         _keep_last_backup_apart(service)
+                    # Each file gets its own key in an encrypted backup, so copies never match.
+                    repeats[0] = None
+                    if not (encrypted or already) and backup_dedupe.links_work(backup_root):
+                        repeats[0] = backup_dedupe.Repeats(log=_dev_log)
+                        _store_repeats_once(service, repeats[0], guarded=seeded[0] is not None)
+                    if told_free[0] is not None:
+                        _answer_free_space(service, told_free[0])
                     async with service as mb2:
                         await mb2.backup(
                             # A seeded folder holds the last backup, which the iPhone builds on.
@@ -1423,6 +1510,8 @@ class DeviceBackupManager:
                     raise
                 finally:
                     bytes_reporter.cancel()
+                    if repeats[0] is not None and repeats[0].linked:
+                        _dev_log(f"during the backup: {repeats[0].summary()}")
                     mb2_logger.removeHandler(passcode_watcher)
                     mb2_logger.setLevel(mb2_level)
                     unsent[:] = _unsent_files(backup_warnings)
@@ -1444,9 +1533,25 @@ class DeviceBackupManager:
                 time.sleep(_BACKUP_LOCK_RETRY_DELAY_S)
                 asyncio.run(_run_backup())
 
+        def _run_with_room_retry():
+            try:
+                _run_with_lock_retry()
+            except NotEnoughDiskSpaceError as e:
+                # Only when repeated files can be stored once: otherwise they'd fill the drive.
+                told = None
+                if told_free[0] is None and repeats[0] is not None and repeats[0].enabled:
+                    told = _room_to_try_anyway(e, destination.root, phone_used_bytes)
+                if told is None:
+                    raise
+                _dev_log(f"the device asked for more room than it holds ({e}); phone_used="
+                         f"{phone_used_bytes}: trying again, telling it {told} bytes free and "
+                         "storing repeated files once")
+                told_free[0] = told
+                _run_with_lock_retry()
+
         started_at = time.time()
         try:
-            _run_with_lock_retry()
+            _run_with_room_retry()
         except PasswordRequiredError as e:
             # Raised by lockdown StartService when the device is locked.
             raise RuntimeError(
