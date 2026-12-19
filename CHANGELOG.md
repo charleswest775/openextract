@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
-
 - Voicemail: after a save, OpenExtract now says how many voicemails had no recording in the backup: "Saved 205 voicemails. Audio files, in a Deleted folder. 12 had no recording in the backup, so they're in voicemails.csv without audio." A backup can hold a voicemail's details without its recording, and before, "Saved 205 voicemails" read as if every recording came too (in-app reports OE-342 and OE-343)
 - The activity log now says which Voicemail list was opened and saved ("Saved 205 voicemails from Deleted"), how many voicemails each list has, and how many of them have no recording in the backup. A problem report about Voicemail adds the same counts, and how the backup keeps voicemail (how many recordings and voicemail databases it has). These are numbers only: no names, numbers or dates
+
 ### Fixed
 - Back up my iPhone: an iPhone or iPad with many copies of the same files (video and photo editing apps keep them) no longer asks for several times its size in free space. The device counts every copy at full size, so a 1 TB iPad holding 854 GB asked for more than 4 TB free and the backup stopped with "Not enough free space" on a drive with 1.3 TB free (OE-344). When the drive has room for what the device really holds, OpenExtract now tries once more, and stores each repeated file once instead of once per copy, so the backup takes about the room of the data on the device. This works on drives that can give a file a second name (NTFS on Windows, APFS and Mac OS Extended on a Mac, most Linux drives), for backups that aren't encrypted: each file in an encrypted backup has its own key, so copies never match. If the drive does fill up, the backup stops with "Not enough free space" as before and any earlier backup is untouched
 
