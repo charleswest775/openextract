@@ -106,6 +106,57 @@ test('describeCall reads a save for counts only', () => {
   assert.equal(log.describeEvent(ev), "Saved 2 of 3 conversations as a PDF; 1 wasn't in the backup (took 4 seconds)");
 });
 
+test('Voicemail: a save says which list it held and how many had no recording (OE-342/343)', () => {
+  const deleted = log.describeCall('export_voicemails',
+    { udid: '00008030-001A2B3C4D5E6F70', output_dir: '/Users/jane/Backups', voicemail_ids: ['3', '4', 'A-0B1C2D3E.9'] },
+    { ok: true, result: { status: 'success', exported: 3, path: '/Users/jane/Backups', lists: { voicemail: 0, spam: 0, deleted: 3 }, no_recording: 1 } });
+  assertNoPrivate(deleted);
+  assert.deepEqual(deleted.n, { selected: 3, saved: 3, no_recording: 1, voicemail: 0, spam: 0, deleted: 3 });
+  assert.equal(log.describeEvent(deleted), 'Saved 3 voicemails from Deleted; 1 had no recording in the backup');
+
+  const all = log.describeCall('export_voicemails', { udid: 'u', output_dir: '/Users/jane' },
+    { ok: true, result: { status: 'success', exported: 1293, lists: { voicemail: 40, spam: 3, deleted: 1250 }, no_recording: 0 } });
+  assert.equal(log.describeEvent(all), 'Saved 1,293 voicemails (40 Voicemail, 3 Spam, 1,250 Deleted)');
+
+  // A save from before the counts (or another kind) reads as it did
+  const plain = log.describeCall('export_voicemails', { udid: 'u' }, { ok: true, result: { exported: 1293 } });
+  assert.equal(log.describeEvent(plain), 'Saved 1,293 voicemails');
+});
+
+test('Voicemail: counting its lists, and the list tab opened (OE-342/343)', () => {
+  const checked = log.describeCall('check_voicemail', { udid: '00008030-001A2B3C4D5E6F70' }, {
+    ok: true,
+    result: {
+      lists: { voicemail: 318, spam: 14, deleted: 205 }, no_recording: { voicemail: 0, spam: 1, deleted: 11 },
+      recordings: 525, stores: 2, unlisted_stores: 0, deleted_table: 0, other_files: { '.plist': 2 },
+    },
+  }, 300);
+  assertNoPrivate(checked);
+  assert.equal(checked.e, 'voicemail.checked');
+  assert.deepEqual(checked.n, { voicemail: 318, spam: 14, deleted: 205, no_recording: 12 });
+  assert.equal(log.describeEvent(checked),
+    'Counted voicemails: 318 in Voicemail, 14 in Spam and 205 in Deleted; 12 have no recording in the backup');
+  const all = log.describeCall('check_voicemail', { udid: 'u' }, {
+    ok: true, result: { lists: { voicemail: 5, spam: 0, deleted: 1 }, no_recording: { voicemail: 0, spam: 0, deleted: 0 } },
+  });
+  assert.equal(log.describeEvent(all), 'Counted voicemails: 5 in Voicemail, 0 in Spam and 1 in Deleted');
+  const none = log.describeCall('check_voicemail', { udid: 'u' }, {
+    ok: true, result: { empty_reason: 'not_in_backup', lists: { voicemail: 0, spam: 0, deleted: 0 }, no_recording: {} },
+  });
+  assert.equal(log.describeEvent(none), 'Counted voicemails: none in this backup');
+  // An answer that couldn't count is an error entry, as any failed call
+  assert.equal(log.describeCall('check_voicemail', { udid: 'u' }, { ok: true, result: { error: 'Could not read voicemail.db' } }).e, 'error');
+
+  // The list tab: one of Voicemail's three, and only on Voicemail
+  const tab = log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail', list: 'deleted' });
+  assert.equal(tab.list, 'deleted');
+  assert.equal(log.describeEvent(tab), 'Looked at Deleted voicemails');
+  assert.equal(log.describeEvent(log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail', list: 'spam' })), 'Looked at Spam voicemails');
+  assert.equal(log.safeEvent({ t: 1, e: 'screen', screen: 'notes', list: 'deleted' }).list, undefined);
+  for (const text of PRIVATE) assert.equal(log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail', list: text }).list, undefined);
+  assert.equal(log.describeEvent(log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail' })), 'Looked at Voicemail');
+});
+
 test('describeCall: photos, PDF handler, a failed save', () => {
   const photos = log.describeCall('export_photos', { output_dir: '/Users/jane' },
     { ok: true, result: { exported: 120, already_there: 4, errors: 0, not_in_backup: 30, missing_from_folder: 2 } });

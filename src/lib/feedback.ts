@@ -110,6 +110,31 @@ function fence(text: string): string {
  */
 export type DetailPart = 'computer' | 'backup' | 'shown' | 'trouble' | 'slow' | 'worked' | 'log';
 
+type VoicemailFacts = NonNullable<NonNullable<FeedbackDiagnostics['backup']>['voicemail']>;
+const VOICEMAIL_LISTS = [['voicemail', 'Voicemail'], ['spam', 'Spam'], ['deleted', 'Deleted']] as const;
+
+/**
+ * How the backup keeps voicemail, counts only (check_voicemail): "318 Voicemail, 14 Spam,
+ * 205 Deleted · 12 with no recording in the backup (Deleted 12) · 525 recordings · 2 voicemail.db".
+ * Whether a backup left voicemails out or kept them without their recordings (OE-342/343).
+ */
+function voicemailLine(vm: VoicemailFacts): string {
+  const lists = VOICEMAIL_LISTS.map(([id, name]) => `${vm.lists[id]} ${name}`).join(', ');
+  const without = VOICEMAIL_LISTS.filter(([id]) => vm.noRecording[id]);
+  const noRecording = without.reduce((sum, [id]) => sum + vm.noRecording[id], 0);
+  const other = Object.entries(vm.otherFiles).map(([ext, count]) => `${count} ${ext}`).join(', ');
+  return [
+    lists,
+    noRecording
+      ? `${noRecording} with no recording in the backup (${without.map(([id, name]) => `${name} ${vm.noRecording[id]}`).join(', ')})`
+      : 'every one has its recording',
+    `${vm.recordings} ${vm.recordings === 1 ? 'recording' : 'recordings'}`,
+    `${vm.stores} voicemail.db${vm.unlistedStores ? ` (${vm.unlistedStores} not read)` : ''}`,
+    vm.deletedTable ? `${vm.deletedTable} in its deleted table` : undefined,
+    other ? `other files: ${other}` : undefined,
+  ].filter(Boolean).join(' · ');
+}
+
 /** The details as the text Charles gets, without the parts in `omit`. The form shows it under "See exactly what will be sent". */
 export function formatDiagnostics(d: FeedbackDiagnostics, omit: ReadonlySet<DetailPart> = new Set()): string {
   const lines: string[] = [];
@@ -141,6 +166,7 @@ export function formatDiagnostics(d: FeedbackDiagnostics, omit: ReadonlySet<Deta
         typeof env?.freeGBBackupDrive === 'number' ? `${env.freeGBBackupDrive} GB free there` : undefined,
       ].filter(Boolean);
       if (where.length) lines.push(`Backup folder: ${where.join(' · ')}`);
+      if (b.voicemail) lines.push(`Voicemail: ${voicemailLine(b.voicemail)}`);
     } else {
       lines.push('Backup: none open');
     }

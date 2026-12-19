@@ -109,6 +109,9 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate }:
       } else if (res.data) {
         const list: Voicemail[] = res.data.voicemails || [];
         setVoicemails(list);
+        // How the backup keeps voicemail, as counts, for the activity log and a report about
+        // Voicemail (OE-342/343). Nothing waits for it, and nothing on the screen shows it.
+        void window.openextract.call('check_voicemail', { udid }).catch(() => {});
         setEmptyReason(res.data.empty_reason ?? null);
         if (res.data.error) setError(res.data.error);
         // Opened from a search: play-ready, with its transcript showing
@@ -218,14 +221,20 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate }:
     run(async () => {
       const outputDir = await exportFolder();
       if (!outputDir) return null;
-      const result = checkEngineResult(await sidecarCall<{ exported: number; path?: string }>(
+      const result = checkEngineResult(await sidecarCall<{ exported: number; path?: string; no_recording?: number }>(
         'export_voicemails', ids ? { udid, output_dir: outputDir, voicemail_ids: ids } : { udid, output_dir: outputDir },
       ));
+      const where = apart ? `Audio files, in a ${apart} folder`
+        : apart === null && (counts.spam || counts.deleted) ? 'Audio files, with spam and deleted ones in their own folders'
+          : 'Audio files';
+      // A voicemail can be in the backup without its recording; it's saved as a line in the list
+      // only (OE-342/343). Saying so, rather than letting "Saved N voicemails" stand for every recording.
+      const missing = result.no_recording ?? 0;
       return {
         title: `Saved ${plural(result.exported, 'voicemail')}`,
-        detail: apart ? `Audio files, in a ${apart} folder`
-          : apart === null && (counts.spam || counts.deleted) ? 'Audio files, with spam and deleted ones in their own folders'
-            : 'Audio files',
+        detail: missing
+          ? `${where}. ${missing.toLocaleString()} had no recording in the backup, so ${missing === 1 ? "it's" : "they're"} in voicemails.csv without audio.`
+          : where,
         path: result.path ?? outputDir,
       };
     });
@@ -253,6 +262,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate }:
     }
     setExpanded(null);
     setFolder(next);
+    window.openextract?.activity?.screen('voicemail', next);
   }
 
   const folderTabs = FOLDERS.filter(f => f.id === 'voicemail' || counts[f.id] > 0);

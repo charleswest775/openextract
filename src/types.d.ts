@@ -126,8 +126,8 @@ declare global {
       };
       /** The activity log: actions and counts only, kept on this computer (electron/activityLog.ts). */
       activity: {
-        /** The screen now showing. */
-        screen: (screen: ActivityScreen) => void;
+        /** The screen now showing, and the list tab opened on it (Voicemail's Deleted). */
+        screen: (screen: ActivityScreen, list?: ActivityList) => void;
         get: () => Promise<ActivityState>;
         /** Turning it off also clears it. */
         setEnabled: (on: boolean) => Promise<void>;
@@ -153,6 +153,13 @@ export interface FeedbackDiagnostics {
   backup: {
     model?: string; iosVersion?: string; encrypted?: boolean; sizeGB?: number | null; unfinished?: boolean;
     missingFiles?: number;
+    /** How the backup keeps voicemail, counts only (electron/feedback.ts VoicemailFacts). */
+    voicemail?: {
+      lists: { voicemail: number; spam: number; deleted: number };
+      noRecording: { voicemail: number; spam: number; deleted: number };
+      recordings: number; stores: number; unlistedStores: number; deletedTable: number;
+      otherFiles: Record<string, number>;
+    };
   } | null;
   loaded: string[];
   failed: string[];
@@ -170,6 +177,9 @@ export type ActivityScreen =
   | 'backups' | 'create_backup'
   | 'home' | 'dashboard' | 'people' | 'timeline' | 'year' | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls'
   | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
+
+/** Voicemail's list tabs (electron/activityLog.ts LISTS). */
+export type ActivityList = 'voicemail' | 'spam' | 'deleted';
 
 /** One entry of the activity log, as a sentence (electron/activityLog.ts ActivityItem). */
 export interface ActivityItem {
