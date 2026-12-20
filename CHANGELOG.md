@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Back up my iPhone: the log a problem report sends now has the device's own storage figures (its total and free space, as the device reports them), the backup drive's size, free space and file system, whether the backup is encrypted, and, when the device asks for more room than the drive has, why OpenExtract did or didn't try again. It also says how much arrived and how much the drive's free space went down. These are sizes only: no names of the device, the drive or any file (OE-344)
+
 ## [0.27.3] - 2026-12-19
 
 ### Changed

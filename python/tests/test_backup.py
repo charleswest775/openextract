@@ -1198,12 +1198,13 @@ class TestStartBackup(unittest.TestCase):
             "host reported 60300000000 (32100000001 more needed) (MBErrorDomain/105). The device counts "
             "every hardlink and clone at full size."
         )
-        with patch("device_backup.shutil.disk_usage") as disk_usage:
+        # The drive is measured for the log too: the message still uses the device's figures.
+        measured = MagicMock(total=500_000_000_000, free=1_000_000_000)
+        with patch("device_backup.shutil.disk_usage", return_value=measured):
             with self.assertRaises(RuntimeError) as ctx:
                 self._run_backup_with(mb2)
         msg = str(ctx.exception)
         self.assertIn("needs more than 92 GB free, but the drive you chose has 60 GB free", msg)
-        disk_usage.assert_not_called()
 
     def test_not_enough_disk_space_when_drive_is_gone(self):
         """If the drive can't be measured any more, still say it's a space problem."""
@@ -1303,6 +1304,39 @@ class TestStartBackup(unittest.TestCase):
                     self._run_backup_with(mb2, self._ipad_lockdown(will_encrypt=will_encrypt))
             self.assertEqual(mb2.backup.await_count, 1, (will_encrypt, links))
             answer.assert_not_called()
+
+    def _logged_refusal(self, will_encrypt, free_bytes):
+        """Runs a refused iPad backup; returns what it logged."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+        lines = []
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=MagicMock(total=2_000_000_000_000, free=free_bytes)),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup.backup_room_log.file_system", return_value="NTFS"),
+            patch("device_backup._answer_free_space"),
+            patch("device_backup._dev_log", side_effect=lines.append),
+        ):
+            with self.assertRaises(RuntimeError):
+                self._run_backup_with(mb2, self._ipad_lockdown(will_encrypt=will_encrypt))
+        return "\n".join(lines)
+
+    def test_a_refusal_logs_the_device_and_drive_figures(self):
+        """The report shows the iPad's own storage numbers and the drive's (OE-344)."""
+        log = self._logged_refusal(will_encrypt=True, free_bytes=1_306_832_125_952)
+        self.assertIn("TotalDataAvailable=146000000000 TotalDataCapacity=1000000000000", log)
+        self.assertIn("used 854.0 GB of 1000.0 GB for data", log)
+        self.assertIn("the backup drive: total=2000000000000 free=1306832125952", log)
+        self.assertIn("file system=NTFS hard links=yes", log)
+        self.assertIn("this backup: encrypted=yes repeats stored once=no", log)
+        self.assertIn("no second try: repeated files can't be stored once here", log)
+        self.assertIn("room used: 0 bytes received; drive free before=1306832125952", log)
+
+    def test_a_refusal_logs_why_the_drive_was_too_small(self):
+        log = self._logged_refusal(will_encrypt=False, free_bytes=900_000_000_000)
+        self.assertIn("this backup: encrypted=no repeats stored once=yes", log)
+        self.assertIn("no second try: the drive has 900000000000 bytes free, under the 944400000000 "
+                      "needed for what the device holds (854000000000 bytes used)", log)
 
     def test_device_refusing_again_after_the_second_try_says_so(self):
         """One more try only: a second refusal is the usual message."""

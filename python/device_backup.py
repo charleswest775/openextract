@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 
 import backup_beside
 import backup_dedupe
+import backup_room_log
 import backup_incremental
 import backup_status
 
@@ -806,14 +807,20 @@ def _room_to_try_anyway(exc: Exception, folder: str, phone_used_bytes: int) -> O
     (MBErrorDomain/105), or None when the drive in folder really is too small or nothing says
     otherwise."""
     if _IPHONE_FULL_RE.search(str(exc)):
+        _dev_log("no second try: the device itself has no room for its snapshot")
         return None
     needed_bytes, _reported = _disk_space_from_error(exc)
     if needed_bytes is None or phone_used_bytes <= 0:
+        _dev_log(f"no second try: needed={needed_bytes} phone_used={phone_used_bytes} (a figure is missing)")
         return None
     free_bytes = _free_bytes(folder)
     if free_bytes is None:
+        _dev_log("no second try: the drive's free space couldn't be read")
         return None
-    if free_bytes < phone_used_bytes * _ROOM_BEYOND_DATA + _ROOM_MARGIN_BYTES:
+    wanted = phone_used_bytes * _ROOM_BEYOND_DATA + _ROOM_MARGIN_BYTES
+    if free_bytes < wanted:
+        _dev_log(f"no second try: the drive has {free_bytes} bytes free, under the {int(wanted)} "
+                 f"needed for what the device holds ({phone_used_bytes} bytes used)")
         return None
     return needed_bytes + _TOLD_BEYOND_NEEDED
 
@@ -1398,8 +1405,11 @@ class DeviceBackupManager:
                     "Trust when it asks, and enter your passcode."
                 )
 
+            _dev_log(f"the device: {getattr(lockdown, 'product_type', None)} "
+                     f"iOS {getattr(lockdown, 'product_version', None)}")
             try:
                 usage = await lockdown.get_value("com.apple.disk_usage")
+                _dev_log(backup_room_log.device_storage(usage))
                 phone_used_bytes = usage["TotalDataCapacity"] - usage["TotalDataAvailable"]
             except Exception as e:
                 _dev_log(f"couldn't read the iPhone's disk usage: {e!r}")
@@ -1489,9 +1499,15 @@ class DeviceBackupManager:
                         _keep_last_backup_apart(service)
                     # Each file gets its own key in an encrypted backup, so copies never match.
                     repeats[0] = None
-                    if not (encrypted or already) and backup_dedupe.links_work(backup_root):
+                    links = backup_dedupe.links_work(backup_root)
+                    if not (encrypted or already) and links:
                         repeats[0] = backup_dedupe.Repeats(log=_dev_log)
                         _store_repeats_once(service, repeats[0], guarded=seeded[0] is not None)
+                    _dev_log(backup_room_log.drive(backup_root, links))
+                    _dev_log(f"this backup: encrypted={'yes' if (encrypted or already) else 'no'} "
+                             f"repeats stored once={'yes' if repeats[0] is not None else 'no'} "
+                             f"from the last backup={'yes' if seeded[0] is not None else 'no'} "
+                             f"told free={told_free[0]}")
                     if told_free[0] is not None:
                         _answer_free_space(service, told_free[0])
                     async with service as mb2:
@@ -1534,12 +1550,25 @@ class DeviceBackupManager:
                 asyncio.run(_run_backup())
 
         def _run_with_room_retry():
+            free_before = _free_bytes(destination.root)
+            try:
+                _run_with_room_retry_once()
+            finally:
+                _dev_log(f"room used: {received.update()} bytes received; drive free before="
+                         f"{free_before} after={_free_bytes(destination.root)}")
+
+        def _run_with_room_retry_once():
             try:
                 _run_with_lock_retry()
             except NotEnoughDiskSpaceError as e:
                 # Only when repeated files can be stored once: otherwise they'd fill the drive.
                 told = None
-                if told_free[0] is None and repeats[0] is not None and repeats[0].enabled:
+                if told_free[0] is not None:
+                    _dev_log("no second try: this was already the second try")
+                elif repeats[0] is None or not repeats[0].enabled:
+                    _dev_log("no second try: repeated files can't be stored once here "
+                             "(an encrypted backup, or a drive without hard links)")
+                else:
                     told = _room_to_try_anyway(e, destination.root, phone_used_bytes)
                 if told is None:
                     raise
