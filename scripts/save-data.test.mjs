@@ -16,7 +16,7 @@ function loadWith(t, handlers = {}) {
   return { lib: loadTs('src/lib/saveData.ts'), calls: bridge.calls };
 }
 const lib = loadTs('src/lib/saveData.ts');
-const { checkEngineResult, csvEscape, plural, contactsToCsv, contactsToVcard } = lib;
+const { checkEngineResult, csvEscape, plural, contactsToCsv, contactsToVcard, formatAddress } = lib;
 const BOM = '\uFEFF';
 
 /** RFC 4180 reader: quoted fields, doubled quotes, line breaks inside quotes. */
@@ -50,12 +50,18 @@ function parseVcards(text) {
       const colon = line.indexOf(':');
       const name = line.slice(0, colon);
       const raw = line.slice(colon + 1);
-      const value = name === 'N' ? raw.split(/(?<!\\);/).map(unescape) : unescape(raw);
+      const value = name === 'N' || name.startsWith('ADR') ? raw.split(/(?<!\\);/).map(unescape) : unescape(raw);
       (cards.at(-1)[name] ??= []).push(value);
     }
   }
   return cards;
 }
+
+/** An address as list_contacts gives it: every part, "" where the card has none. */
+const address = (over = {}) => ({
+  label: '', street: '', sub_locality: '', city: '', sub_administrative_area: '', state: '', postal_code: '', country: '',
+  country_code: '', ...over,
+});
 
 const contact = (over = {}) => ({
   first_name: '', last_name: '', display_name: '', organization: '', phones: [], emails: [], note: '', ...over,
@@ -67,6 +73,11 @@ const TRICKY = contact({
   phones: ['+1 (503) 555-0123', '+44 20 7946 0958'],
   emails: ['zoe@example.com', 'zo@work.example'],
   note: 'Gate code: 4521\nAllergic to "peanuts", shellfish\r\nC:\\Users\\zoe <script>alert(1)</script> 🎂',
+  birthday: '1984-07-09',
+  addresses: [
+    address({ label: 'Home', street: '12 Sample Lane\nApt 3', city: 'Springfield', state: 'IL', postal_code: '62701', country: 'United States', country_code: 'us' }),
+    address({ label: 'Work', street: '400 Example Ave; Suite "B"', city: 'Portland', state: 'OR', postal_code: '97201' }),
+  ],
 });
 
 test('checkEngineResult passes results through and throws the failures the engine reports', () => {
@@ -115,17 +126,22 @@ test('contacts CSV reads back field for field', () => {
   // A byte-order mark first, so Excel reads it as UTF-8
   assert.ok(csv.startsWith(BOM));
   const rows = parseCsv(csv.slice(1));
-  assert.deepEqual(rows[0], ['First Name', 'Last Name', 'Display Name', 'Organization', 'Phone Numbers', 'Email Addresses', 'Notes']);
+  assert.deepEqual(rows[0], [
+    'First Name', 'Last Name', 'Display Name', 'Organization', 'Phone Numbers', 'Email Addresses', 'Addresses', 'Birthday', 'Notes',
+  ]);
   assert.equal(rows.length, 5);
-  for (const r of rows) assert.equal(r.length, 7);
+  for (const r of rows) assert.equal(r.length, 9);
   assert.deepEqual(rows[1], [
     'Zoë', 'O\'Brien, Jr.', 'Zoë "Zo" O\'Brien, Jr.', 'Smith & Sons; Ltd.',
     '+1 (503) 555-0123; +44 20 7946 0958', 'zoe@example.com; zo@work.example',
+    'Home: 12 Sample Lane, Apt 3, Springfield, IL 62701, United States; Work: 400 Example Ave; Suite "B", Portland, OR 97201',
+    '1984-07-09',
     'Gate code: 4521 Allergic to "peanuts", shellfish C:\\Users\\zoe <script>alert(1)</script> 🎂',
   ]);
   assert.deepEqual(rows[2].slice(0, 5), ['محمد', 'العلي', 'محمد العلي', '', '+971 50 123 4567']);
-  assert.deepEqual(rows[4], ['No', 'Lists', '', '', '', '', '']);
-  assert.equal(contactsToCsv([]), `${BOM}"First Name","Last Name","Display Name","Organization","Phone Numbers","Email Addresses","Notes"`);
+  assert.deepEqual(rows[4], ['No', 'Lists', '', '', '', '', '', '', '']);
+  assert.equal(contactsToCsv([]),
+    `${BOM}"First Name","Last Name","Display Name","Organization","Phone Numbers","Email Addresses","Addresses","Birthday","Notes"`);
 });
 
 test('vCard: one card per contact, CRLF lines, text escaped per vCard 3.0', () => {
@@ -138,6 +154,9 @@ test('vCard: one card per contact, CRLF lines, text escaped per vCard 3.0', () =
   assert.ok(lines.includes('ORG:Smith & Sons\\; Ltd.'));
   assert.ok(lines.includes('TEL;TYPE=VOICE:+1 (503) 555-0123'));
   assert.ok(lines.includes('EMAIL;TYPE=INTERNET:zo@work.example'));
+  assert.ok(lines.includes('BDAY:1984-07-09'));
+  assert.ok(lines.includes('ADR;TYPE=HOME:;;12 Sample Lane\\nApt 3;Springfield;IL;62701;United States'));
+  assert.ok(lines.includes('ADR;TYPE=WORK:;;400 Example Ave\\; Suite "B";Portland;OR;97201;'));
 
   const [card] = parseVcards(vcf);
   assert.deepEqual(card.N[0], ['O\'Brien, Jr.', 'Zoë', '', '', '']);
@@ -146,6 +165,9 @@ test('vCard: one card per contact, CRLF lines, text escaped per vCard 3.0', () =
   assert.deepEqual(card['TEL;TYPE=VOICE'], TRICKY.phones);
   assert.deepEqual(card['EMAIL;TYPE=INTERNET'], TRICKY.emails);
   assert.deepEqual(card.NOTE, ['Gate code: 4521\nAllergic to "peanuts", shellfish\nC:\\Users\\zoe <script>alert(1)</script> 🎂']);
+  assert.deepEqual(card.BDAY, ['1984-07-09']);
+  assert.deepEqual(card['ADR;TYPE=HOME'], [['', '', '12 Sample Lane\nApt 3', 'Springfield', 'IL', '62701', 'United States']]);
+  assert.deepEqual(card['ADR;TYPE=WORK'], [['', '', '400 Example Ave; Suite "B"', 'Portland', 'OR', '97201', '']]);
 });
 
 test('vCard name falls back to first and last, then the organization', () => {
@@ -162,6 +184,73 @@ test('vCard name falls back to first and last, then the organization', () => {
   assert.equal(cards[0].NOTE, undefined);
   assert.deepEqual(cards[2].ORG, ['Alderbrook Vet']);
   assert.equal(contactsToVcard([]), '\r\n');
+});
+
+test('vCard and CSV: a birthday without a year, and birthdays that are not dates', () => {
+  const contacts = [
+    contact({ first_name: 'Bo', birthday: '--12-25' }),
+    contact({ first_name: 'Cy', birthday: null }),
+    contact({ first_name: 'Di', birthday: 'soon' }),
+    contact({ first_name: 'Ed', birthday: '1984-07-09\r\nX-INJECTED:1' }),
+    contact({ first_name: 'Flo', birthday: '2000-02-29' }),
+  ];
+  const cards = parseVcards(contactsToVcard(contacts));
+  assert.deepEqual(cards.map(c => c.BDAY?.[0]), ['--12-25', undefined, undefined, undefined, '2000-02-29']);
+  assert.ok(cards.every(c => !c['X-INJECTED']));
+  const rows = parseCsv(contactsToCsv(contacts).slice(1));
+  assert.deepEqual(rows.slice(1).map(r => r[7]), ['--12-25', '', '', '', '2000-02-29']);
+});
+
+test('vCard: addresses keep their labels, parts and cards', () => {
+  const cards = parseVcards(contactsToVcard([
+    contact({ first_name: 'Ada', addresses: [
+      address({ label: 'home', street: '1 First Street', city: 'Springfield' }),
+      address({ label: 'Cabin', city: 'Lakeview', country: 'Canada' }),
+      address({ label: '', street: '9 Ninth Street' }),
+      address({ label: 'Other', postal_code: '10115', country: 'Germany' }),
+      address({ label: 'constructor', city: 'Protoville' }),
+    ] }),
+    contact({ first_name: 'Bo', addresses: [
+      address({ label: 'Work', street: '4 Example Road', sub_locality: 'Northside', city: 'Exampleton',
+        sub_administrative_area: 'Sample County', postal_code: 'AB1 2CD', country: 'United Kingdom' }),
+    ] }),
+    contact({ first_name: 'Cy' }),
+  ]));
+  assert.deepEqual(cards[0]['ADR;TYPE=HOME'], [['', '', '1 First Street', 'Springfield', '', '', '']]);
+  // A label vCard has no TYPE for is written without one, so it still comes in as an address
+  assert.deepEqual(cards[0].ADR, [
+    ['', '', '', 'Lakeview', '', '', 'Canada'],
+    ['', '', '9 Ninth Street', '', '', '', ''],
+    ['', '', '', '', '', '10115', 'Germany'],
+    ['', '', '', 'Protoville', '', '', ''],
+  ]);
+  assert.deepEqual(cards[1]['ADR;TYPE=WORK'], [['', '', '4 Example Road\nNorthside', 'Exampleton', 'Sample County', 'AB1 2CD', 'United Kingdom']]);
+  assert.equal(cards[2].ADR, undefined);
+  assert.equal(Object.keys(cards[2]).some(k => k.startsWith('ADR')), false);
+});
+
+test('vCard and CSV: an address with nothing in it is left out', () => {
+  const contacts = [contact({ first_name: 'Ada', addresses: [address({ label: 'Home' }), address({ label: 'Work', street: ' \n ', city: '  ' })] })];
+  const [card] = parseVcards(contactsToVcard(contacts));
+  assert.equal(Object.keys(card).some(k => k.startsWith('ADR')), false);
+  assert.equal(parseCsv(contactsToCsv(contacts).slice(1))[1][6], '');
+});
+
+test('vCard and CSV from an engine that gives no birthdays or addresses', () => {
+  const old = { first_name: 'Ada', last_name: 'Example', display_name: 'Ada Example', organization: '', phones: ['555-0100'], emails: [], note: '' };
+  const vcf = contactsToVcard([old]);
+  assert.ok(!vcf.includes('BDAY') && !vcf.includes('ADR'));
+  assert.deepEqual(parseCsv(contactsToCsv([old]).slice(1))[1], ['Ada', 'Example', 'Ada Example', '', '555-0100', '', '', '', '']);
+});
+
+test('formatAddress puts an address on one line', () => {
+  assert.equal(formatAddress(address({ street: '12 Sample Lane\nApt 3', city: 'Springfield', state: 'IL', postal_code: '62701', country: 'United States' })),
+    '12 Sample Lane, Apt 3, Springfield, IL 62701, United States');
+  assert.equal(formatAddress(address({ street: '4 Example Road', sub_locality: 'Northside', city: 'Exampleton',
+    sub_administrative_area: 'Sample County', postal_code: 'AB1 2CD' })), '4 Example Road, Northside, Exampleton, Sample County, AB1 2CD');
+  assert.equal(formatAddress(address({ city: 'Lakeview' })), 'Lakeview');
+  assert.equal(formatAddress(address({ street: '\r\n  \n' })), '');
+  assert.equal(formatAddress({}), '');
 });
 
 test('plural', () => {
