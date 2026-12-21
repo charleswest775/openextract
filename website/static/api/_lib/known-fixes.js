@@ -95,6 +95,22 @@ const KNOWN_FIXES = [
     text: 'OpenExtract 0.10.2 and earlier stop waiting for a save after 5 minutes. That isn\'t long enough for a big photo library, especially from an encrypted backup. Install the latest version from openextract.app, which waits much longer and shows how far a save has got. If you can\'t update yet, the files usually go on saving anyway: open the folder you chose and wait until new files stop appearing, then quit and reopen OpenExtract before you browse again. A save that times out in 0.11.0 or later has a different cause: quit and reopen OpenExtract, save less at a time (one chat, say), and if it happens again tell us with Report this problem.',
   },
   {
+    id: 'pdf-save-stopped-on-one-conversation',
+    title: 'A PDF save of conversations stopped after an hour without progress',
+    area: 'app',
+    seen: ['Sidecar call timed out: export_conversation', 'Saving this PDF went an hour without getting any further'],
+    // electron/pdfExport.ts gives up on a conversation or chat that goes an hour without progress
+    // while it's written for a PDF, and up to 0.27.3 a "Save all" ended there (OE-351: 366 PDFs in
+    // five hours, then this, after every message had been read, so most likely on a photo). The
+    // engine stays busy with it, so other calls say "still busy" until the app is reopened. Later
+    // versions give each photo a minute, go on past a conversation that still stops, and say so in
+    // plain words ("went an hour without getting any further"), matched here too. Only for PDFs: a
+    // web page of them that times out isn't this; 0.10.2 and earlier have saving-timed-out.
+    match: /\bpdf:export_(?:conversation|whatsapp_chat)s?: [^\n]*(?:Sidecar call timed out|went an hour without getting any further)/,
+    when: /App: OpenExtract (?!0\.(?:\d|10)\.\d+\b)\d/,
+    text: "Saving conversations or chats as a PDF stops at one that goes an hour without getting any further, for example because a photo in it won't open. The PDFs saved before that are complete, in the folder you chose. OpenExtract stays busy with that conversation until you quit it, so quit and reopen OpenExtract, then save the ones that weren't saved, a few at a time. If the same one stops again, try saving it as a web page, or tell us with Report this problem.",
+  },
+  {
     id: 'windows-folder-window-stops-responding',
     title: 'The window for choosing a folder freezes on Windows',
     area: 'app',

@@ -62,6 +62,15 @@
       },
       {
         "@type": "Question",
+        "name": "A PDF save of conversations stopped after an hour without progress",
+        "url": "https://www.openextract.app/fixes#pdf-save-stopped-on-one-conversation",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Saving conversations or chats as a PDF stops at one that goes an hour without getting any further, for example because a photo in it won't open. The PDFs saved before that are complete, in the folder you chose. OpenExtract stays busy with that conversation until you quit it, so quit and reopen OpenExtract, then save the ones that weren't saved, a few at a time. If the same one stops again, try saving it as a web page, or tell us with Report this problem."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "The window for choosing a folder freezes on Windows",
         "url": "https://www.openextract.app/fixes#windows-folder-window-stops-responding",
         "acceptedAnswer": {
@@ -551,6 +560,11 @@
         <p class="fix__seen">What you see: <code>Sidecar call timed out: export_photos</code></p>
         <p class="fix__status">Fixed in OpenExtract 0.11.0. <a href="/#download">Get the latest version</a>.</p>
         <p>OpenExtract 0.10.2 and earlier stop waiting for a save after 5 minutes. That isn't long enough for a big photo library, especially from an encrypted backup. Install the latest version from openextract.app, which waits much longer and shows how far a save has got. If you can't update yet, the files usually go on saving anyway: open the folder you chose and wait until new files stop appearing, then quit and reopen OpenExtract before you browse again. A save that times out in 0.11.0 or later has a different cause: quit and reopen OpenExtract, save less at a time (one chat, say), and if it happens again tell us with Report this problem.</p>
+      </div>
+      <div class="fix" id="pdf-save-stopped-on-one-conversation">
+        <h3>A PDF save of conversations stopped after an hour without progress</h3>
+        <p class="fix__seen">What you see: <code>Sidecar call timed out: export_conversation</code> or <code>Saving this PDF went an hour without getting any further</code></p>
+        <p>Saving conversations or chats as a PDF stops at one that goes an hour without getting any further, for example because a photo in it won't open. The PDFs saved before that are complete, in the folder you chose. OpenExtract stays busy with that conversation until you quit it, so quit and reopen OpenExtract, then save the ones that weren't saved, a few at a time. If the same one stops again, try saving it as a web page, or tell us with Report this problem.</p>
       </div>
       <div class="fix" id="windows-folder-window-stops-responding">
         <h3>The window for choosing a folder freezes on Windows</h3>

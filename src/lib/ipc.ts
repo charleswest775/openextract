@@ -81,6 +81,10 @@ export interface PdfExportResult {
   media?: { copied: number; not_in_backup: number; failed: number };
   /** export_person: the parts that couldn't be read, by kind. */
   errors?: Record<string, string>;
+  /** A "Save all": the conversations or chats that weren't saved, by name ("Mom (2023)" when only some of its PDFs weren't). */
+  not_saved?: string[];
+  /** Why they weren't and what to do, when it's more than saving them again. Names no conversation. */
+  not_saved_why?: string;
 }
 
 /** Save an engine export (conversations, chats, notes, calls…) as PDF. Resolves to the PDF paths written. */

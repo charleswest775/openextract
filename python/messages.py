@@ -32,6 +32,7 @@ import io
 import os
 import re
 import sys
+import threading
 import uuid
 import unicodedata
 from datetime import datetime
@@ -62,6 +63,7 @@ from save_files import (
     CANT_READ,
     NO_ROOM,
     NO_ROOM_FOR_PDF,
+    TOO_SLOW,
     FileNotSaved,
     SaveStopped,
     copy_whole,
@@ -190,12 +192,27 @@ _IN_CHUNK = 500
 
 _heif_registered = False
 
+# Longest one picture may take to open and turn into a JPEG. A photo takes well under a
+# second. One the converter gets stuck on (a damaged file, a kind it can't handle, a drive
+# that stops answering) held a whole save, with no progress for the app to see, until the
+# app gave up on it an hour later (OE-351). Now it gets a label in its place
+# ("[Image couldn't be opened in time: IMG_1.HEIC]") and the save goes on.
+_CONVERT_TIMEOUT_S = 60.0
+# Pictures still opening past their time, each in a thread that can't be stopped. Once this
+# many are, no more are tried until one finishes: whatever jammed them would most likely jam
+# the next ones too, and each keeps memory (and maybe a processor) busy until the engine quits.
+_MAX_STUCK = 3
+_stuck: list = []
+# Pictures that took too long once, so a save doesn't wait for them again
+_too_slow: set = set()
+
 
 def _save_as_jpeg(src_path: str, dest_path: str, max_px: int) -> bool:
     """Write an image (HEIC included) as an upright JPEG no bigger than
     ``max_px`` on its longest side. Returns False, leaving nothing behind,
-    if the image can't be read. Raises if the JPEG can't be written, as
-    save_files.write_whole does."""
+    if the image can't be read. Raises FileNotSaved(TOO_SLOW), leaving
+    nothing behind, if reading it takes too long (_in_time). Raises if the
+    JPEG can't be written, as save_files.write_whole does."""
     global _heif_registered
     try:
         from PIL import Image, ImageOps
@@ -208,22 +225,56 @@ def _save_as_jpeg(src_path: str, dest_path: str, max_px: int) -> bool:
         except Exception:
             pass
         _heif_registered = True
-    try:
-        with Image.open(src_path) as opened:
-            img = ImageOps.exif_transpose(opened)
-            img.thumbnail((max_px, max_px))
-            if img.mode not in ("RGB", "L"):
-                rgba = img.convert("RGBA")
-                flat = Image.new("RGB", rgba.size, (255, 255, 255))
-                flat.paste(rgba, mask=rgba.getchannel("A"))
-                img = flat
-            # In memory first: Pillow raises OSError both for a damaged picture and for a full disk
-            jpeg = io.BytesIO()
-            img.save(jpeg, "JPEG", quality=85)
-    except Exception:
+
+    def convert() -> Optional[bytes]:
+        try:
+            with Image.open(src_path) as opened:
+                img = ImageOps.exif_transpose(opened)
+                img.thumbnail((max_px, max_px))
+                if img.mode not in ("RGB", "L"):
+                    rgba = img.convert("RGBA")
+                    flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                    flat.paste(rgba, mask=rgba.getchannel("A"))
+                    img = flat
+                # In memory first: Pillow raises OSError both for a damaged picture and for a full disk
+                jpeg = io.BytesIO()
+                img.save(jpeg, "JPEG", quality=85)
+                return jpeg.getvalue()
+        except Exception:
+            return None
+
+    jpeg = _in_time(convert, src_path)
+    if jpeg is None:
         return False
-    write_whole(dest_path, jpeg.getvalue())
+    write_whole(dest_path, jpeg)
     return True
+
+
+def _in_time(convert, key: str):
+    """``convert()``'s answer, waited for _CONVERT_TIMEOUT_S at most.
+
+    It runs in a thread of its own, the only way to stop waiting for a
+    converter stuck in Pillow's or libheif's code, or on a drive that doesn't
+    answer. Past its time, it raises FileNotSaved(TOO_SLOW); the thread goes
+    on by itself and its answer is dropped. It raises the same at once, without
+    trying, for a picture (``key``) that took too long before, and while
+    _MAX_STUCK others are still going.
+    """
+    _stuck[:] = [t for t in _stuck if t.is_alive()]
+    if key in _too_slow or len(_stuck) >= _MAX_STUCK:
+        raise FileNotSaved(TOO_SLOW)
+    answer: list = []
+    worker = threading.Thread(target=lambda: answer.append(convert()), name="open-picture", daemon=True)
+    worker.start()
+    worker.join(_CONVERT_TIMEOUT_S)
+    if worker.is_alive():
+        _stuck.append(worker)
+        _too_slow.add(key)
+        # Without the path: it has names in it, and this log goes into reports
+        print(f"[save] a picture took over {_CONVERT_TIMEOUT_S:g} s to open, so it's labelled instead"
+              f" ({len(_stuck)} still opening)", file=sys.stderr, flush=True)
+        raise FileNotSaved(TOO_SLOW)
+    return answer[0] if answer else None
 
 
 def _relative_attachment_path(sms_filename) -> str:

@@ -7,10 +7,12 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createElectron, loadElectronModule, freshDir, quietConsole } from './test-helpers/electron-env.mjs';
 
-const quiet = quietConsole(['[pdf-export]']);
+const require = createRequire(import.meta.url);
+const quiet = quietConsole(['[pdf-export]', '[Python]', 'Python sidecar exited']);
 process.on('exit', () => quiet.restore());
 
 const PREFIX = 'openextract-pdf-';
@@ -64,6 +66,18 @@ function fakeEngine(files = ['Mom.html'], { messageCount = 12, onCall, plan = { 
 }
 
 const stagingDirsIn = temp => fs.readdirSync(temp).filter(n => n.startsWith(PREFIX));
+
+// What electron/sidecar.ts rejects a call with when the app stops waiting for it, when the engine
+// is still busy with one it was given up on, and when there's no engine.
+const engineError = (message, code) => Object.assign(new Error(message), { code });
+const timedOut = (method = 'export_conversation') => engineError(`Sidecar call timed out: ${method}`, 'ENGINE_TIMED_OUT');
+const stillBusy = () => engineError("OpenExtract is still busy with a save that took too long, so it can't do this yet. "
+  + 'Try again in a few minutes, or quit and reopen OpenExtract to stop it.', 'ENGINE_STILL_BUSY');
+const notRunning = () => engineError('Sidecar exited with code 1', 'ENGINE_NOT_RUNNING');
+const NO_PROGRESS = 'Saving this PDF went an hour without getting any further, so OpenExtract stopped waiting. '
+  + 'Quit and reopen OpenExtract, then save less at a time, or save it as a web page instead.';
+const STILL_ON_IT = 'One conversation went an hour without getting any further, so OpenExtract stopped waiting for it, '
+  + "but it's still busy with that one. Quit and reopen OpenExtract, then save the conversations that weren't saved.";
 
 /** Write a staged HTML page the way the engine does, and return its path. */
 function writePage(stagingDir, name) {
@@ -271,11 +285,13 @@ describe('exportMessagesPdf', () => {
     assert.deepEqual(result, { files: [path.join(outputDir, 'Riley (2).pdf')], message_count: 9, splits: [] });
     assert.equal(fs.readFileSync(path.join(outputDir, 'Riley.pdf'), 'utf-8'), 'from Messages');
 
-    const many = fakeEngine(['Riley (2).html', 'Hiking crew.html'], { messageCount: 30 });
-    const merged = await pdf.exportMessagesPdf(many, 'export_whatsapp_chats', { udid: 'u', chat_ids: [3, 4], output_dir: outputDir });
-    assert.equal(many.calls[0].method, 'export_whatsapp_chats');
-    assert.deepEqual(merged.files.map(f => path.basename(f)), ['Riley (2) (2).pdf', 'Hiking crew.pdf']);
-    assert.equal(merged.message_count, 30);
+    // "Save all": a call per chat, through the one-chat WhatsApp method
+    const names = { 3: 'Riley (2)', 4: 'Hiking crew' };
+    const many = fakeEngine([], { onCall: params => ({ file: writePage(params.output_dir, `${names[params.chat_id]}.html`), message_count: 15 }) });
+    const all = await pdf.exportMessagesPdf(many, 'export_whatsapp_chats', { udid: 'u', chat_ids: [3, 4], output_dir: outputDir });
+    assert.deepEqual(many.calls.map(c => [c.method, c.params.chat_id]), [['export_whatsapp_chat', 3], ['export_whatsapp_chat', 4]]);
+    assert.deepEqual(all.files.map(f => path.basename(f)), ['Riley (2) (2).pdf', 'Hiking crew.pdf']);
+    assert.equal(all.message_count, 30);
     assert.deepEqual(stagingDirsIn(temp), []);
   });
 
@@ -307,8 +323,9 @@ describe('exportMessagesPdf', () => {
     await assert.rejects(pdf.exportMessagesPdf(answers, 'export_conversation', { output_dir: outputDir }), {
       message: 'This conversation has no messages',
     });
-    const throws = { call: async () => { throw new Error('Sidecar call timed out: export_conversation'); } };
-    await assert.rejects(pdf.exportMessagesPdf(throws, 'export_conversation', { output_dir: outputDir }), /timed out/);
+    // One the app gave up waiting for says so in plain words (OE-351)
+    const throws = { call: async () => { throw timedOut(); } };
+    await assert.rejects(pdf.exportMessagesPdf(throws, 'export_conversation', { output_dir: outputDir }), { message: NO_PROGRESS });
     assert.deepEqual(stagingDirsIn(temp), []);
     assert.deepEqual(fs.readdirSync(outputDir), []);
     assert.equal(env.windows.length, 0);
@@ -633,11 +650,20 @@ describe('a PDF too big for one file, split by year', () => {
       { kind: 'whatsapp', part, parts: 3, printing: { file: part, files: 3 } },
     ]));
 
-    // An unsplit "Save all" is one engine call that several PDFs are printed from
+    // An unsplit "Save all" is a call per conversation, so one that fails can be skipped
     const all = [];
-    await pdf.exportMessagesPdf(fakeEngine(['Mom.html', 'Dad.html']), 'export_conversations',
+    const each = fakeEngine([], { onCall: params => ({ file: writePage(params.output_dir, `${params.chat_id}.html`) }) });
+    await pdf.exportMessagesPdf(each, 'export_conversations',
       { udid: 'u', chat_ids: [1, 2], output_dir: freshDir('pdf-out') }, s => all.push(s));
-    assert.deepEqual(all, [
+    assert.deepEqual(all, [1, 2].flatMap(part => [
+      { kind: 'messages', part, parts: 2 },
+      { kind: 'messages', part, parts: 2, printing: { file: part, files: 2 } },
+    ]));
+    // Asked for as one call (no list of chats), several PDFs are printed from it
+    const one = [];
+    await pdf.exportMessagesPdf(fakeEngine(['Mom.html', 'Dad.html']), 'export_conversations',
+      { udid: 'u', output_dir: freshDir('pdf-out') }, s => one.push(s));
+    assert.deepEqual(one, [
       { kind: 'messages', part: 1, parts: 1 },
       { kind: 'messages', part: 1, parts: 1, printing: { file: 1, files: 2 } },
       { kind: 'messages', part: 1, parts: 1, printing: { file: 2, files: 2 } },
@@ -666,12 +692,12 @@ describe('a PDF too big for one file, split by year', () => {
     const engine = fakeEngine([], {
       plan,
       onCall: params => {
-        if (params.part.label === '2024') throw new Error('Sidecar call timed out: export_conversation');
+        if (params.part.label === '2024') throw timedOut();
         return { file: writePage(params.output_dir, `Mom, ${params.part.label}.html`) };
       },
     });
     await assert.rejects(pdf.exportMessagesPdf(engine, 'export_conversation', { udid: 'u', chat_id: 7, output_dir: outputDir }), {
-      message: 'Sidecar call timed out: export_conversation. The first 2 PDFs were saved before this happened.',
+      message: `${NO_PROGRESS} The first 2 PDFs were saved before this happened.`,
     });
     assert.deepEqual(fs.readdirSync(outputDir).sort(), ['Mom, 2022.pdf', 'Mom, 2023.pdf']);
     assert.deepEqual(stagingDirsIn(temp), []);
@@ -1137,5 +1163,223 @@ describe('a person\'s PDF that can\'t be made', () => {
     };
     await assert.rejects(pdf.exportMessagesPdf(partial, 'export_person', personParams(outputDir)), /timed out/);
     assert.deepEqual(tree(outputDir), [`${PERSON_BASE}_attachments/`]);
+  });
+});
+
+// ── A "Save all" that can't save every conversation (OE-351) ─────────────────────
+
+describe('a "Save all" goes on past a conversation it can\'t save', () => {
+  const PEOPLE = { 1: 'Ann', 2: 'Bea', 3: 'Cal', 4: 'Dev' };
+  const saveAll = (outputDir, ids = [1, 2, 3, 4], over = {}) =>
+    ({ udid: 'u', chat_ids: ids, conversation_names: PEOPLE, mode: 'separate', output_dir: outputDir, ...over });
+  /** An engine that saves each conversation as `<name>.html`, unless `fail[chat_id]` says how not to. */
+  const engineFailing = (fail = {}, plan) => fakeEngine([], {
+    ...(plan ? { plan } : {}),
+    onCall: params => {
+      const why = fail[params.chat_id];
+      if (why instanceof Error) throw why;
+      if (typeof why === 'function') return why(params);
+      if (why) return { error: why };
+      const label = params.part?.label ? `, ${params.part.label}` : '';
+      return { file: writePage(params.output_dir, `${PEOPLE[params.chat_id]}${label}.html`), message_count: 10 };
+    },
+  });
+  const saved = outputDir => fs.readdirSync(outputDir).sort();
+
+  test('a conversation that fails is skipped, the rest are saved, and the result names it', async () => {
+    const { pdf, temp, outputDir } = setup();
+    const engine = engineFailing({ 2: 'This conversation has no messages', 3: params => ({ file: stagePage(params, { name: 'Cal.html', pageBytes: pdf.PDF_LIMITS.pageBytes + 1 }) }) });
+    const failures = [];
+    const result = await pdf.exportMessagesPdf(engine, 'export_conversations', saveAll(outputDir), undefined, (m, e) => failures.push([m, e]));
+    assert.deepEqual(engine.calls.map(c => c.params.chat_id), [1, 2, 3, 4]);
+    assert.deepEqual(saved(outputDir), ['Ann.pdf', 'Dev.pdf']);
+    assert.deepEqual(result.not_saved, ['Bea', 'Cal']);
+    assert.equal(result.not_saved_why, undefined, 'they can be saved again as they are');
+    assert.equal(result.message_count, 20);
+    // For problem reports: the errors as they came, and no names
+    assert.deepEqual(failures, [['export_conversation', 'This conversation has no messages'], ['export_conversation', TOO_MUCH_ENGINE_PAGE]]);
+    assert.deepEqual(stagingDirsIn(temp), []);
+  });
+
+  test('one the app gave up waiting for is skipped, and the next is saved once the engine is done with it', async () => {
+    const { pdf, outputDir } = setup();
+    const failures = [];
+    const result = await pdf.exportMessagesPdf(engineFailing({ 2: timedOut() }), 'export_conversations', saveAll(outputDir),
+      undefined, (m, e) => failures.push(e));
+    assert.deepEqual(saved(outputDir), ['Ann.pdf', 'Cal.pdf', 'Dev.pdf']);
+    assert.deepEqual(result.not_saved, ['Bea']);
+    // Later conversations were saved, so the engine finished with it: nothing more to say
+    assert.equal(result.not_saved_why, undefined);
+    assert.deepEqual(failures, ['Sidecar call timed out: export_conversation']);
+  });
+
+  test('the last one given up on: the engine is still busy with it, so it says to quit and reopen', async () => {
+    const { pdf, outputDir } = setup();
+    const result = await pdf.exportMessagesPdf(engineFailing({ 4: timedOut() }), 'export_conversations', saveAll(outputDir));
+    assert.deepEqual(result.not_saved, ['Dev']);
+    assert.equal(result.not_saved_why, STILL_ON_IT);
+    // Any other answer after it is the engine's own, so it's free again
+    const answered = await pdf.exportMessagesPdf(engineFailing({ 3: timedOut(), 4: 'This conversation has no messages' }),
+      'export_conversations', saveAll(freshDir('pdf-out')));
+    assert.deepEqual(answered.not_saved, ['Cal', 'Dev']);
+    assert.equal(answered.not_saved_why, undefined);
+  });
+
+  test('an engine still busy with the one given up on stops the save, naming what wasn\'t saved', async () => {
+    const { pdf, temp, outputDir } = setup();
+    const engine = engineFailing({ 2: timedOut(), 3: stillBusy() });
+    const failures = [];
+    const result = await pdf.exportMessagesPdf(engine, 'export_conversations', saveAll(outputDir), undefined, (m, e) => failures.push(e));
+    assert.deepEqual(engine.calls.map(c => c.params.chat_id), [1, 2, 3], 'it went on asking an engine that can\'t answer');
+    assert.deepEqual(saved(outputDir), ['Ann.pdf']);
+    assert.deepEqual(result.files, [path.join(outputDir, 'Ann.pdf')]);
+    assert.deepEqual(result.not_saved, ['Bea', 'Cal', 'Dev']);
+    assert.equal(result.not_saved_why, STILL_ON_IT);
+    assert.doesNotMatch(result.not_saved_why, /sidecar|engine|timed out|Ann|Bea|Cal|Dev/i);
+    assert.equal(failures.length, 2);
+    assert.deepEqual(stagingDirsIn(temp), []);
+
+    // WhatsApp says chats
+    const chats = await pdf.exportMessagesPdf(engineFailing({ 2: timedOut('export_whatsapp_chat'), 3: stillBusy() }), 'export_whatsapp_chats', saveAll(freshDir('pdf-out')));
+    assert.match(chats.not_saved_why, /^One chat went an hour .* save the chats that weren't saved\.$/);
+  });
+
+  test('an engine that stopped, no room, or a folder it can\'t save in stops the save too', async () => {
+    const { pdf } = setup();
+    const NO_ROOM_FOR_PDF = "There isn't enough space on this computer to make the PDF. Free up some space and try again.";
+    const cases = [
+      [notRunning(), "Part of OpenExtract stopped working. Quit and reopen OpenExtract, then save the conversations that weren't saved."],
+      [NO_ROOM_FOR_PDF, NO_ROOM_FOR_PDF],
+      ["OpenExtract can't save in that folder. Choose another folder.", "OpenExtract can't save in that folder. Choose another folder."],
+    ];
+    for (const [why, said] of cases) {
+      const engine = engineFailing({ 3: why });
+      const result = await pdf.exportMessagesPdf(engine, 'export_conversations', saveAll(freshDir('pdf-out')));
+      assert.deepEqual(engine.calls.map(c => c.params.chat_id), [1, 2, 3], said);
+      assert.deepEqual(result.not_saved, ['Cal', 'Dev'], said);
+      assert.equal(result.not_saved_why, said);
+    }
+  });
+
+  test('printing that broke stops the save: every later PDF would fail', async () => {
+    const { env, pdf, outputDir } = setup();
+    let printed = 0;
+    env.hooks.printToPDF = async win => {
+      if (++printed === 2) return rendererDiesWhilePrinting(win);
+      return Buffer.from('%PDF-1.4\n');
+    };
+    const engine = engineFailing();
+    const result = await pdf.exportMessagesPdf(engine, 'export_conversations', saveAll(outputDir));
+    assert.equal(engine.calls.length, 2);
+    assert.deepEqual(saved(outputDir), ['Ann.pdf']);
+    assert.deepEqual(result.not_saved, ['Bea', 'Cal', 'Dev']);
+    assert.equal(result.not_saved_why, PRINTING_STOPPED_RESTART);
+  });
+
+  test('nothing saved at all is an error, in plain words, as for one conversation', async () => {
+    const { pdf, outputDir } = setup();
+    // The first to fail says why
+    await assert.rejects(pdf.exportMessagesPdf(engineFailing({ 1: timedOut(), 2: 'No messages', 3: 'No messages', 4: 'No messages' }),
+      'export_conversations', saveAll(outputDir)), { message: NO_PROGRESS });
+    // A save that stops before any is saved says why it stopped
+    await assert.rejects(pdf.exportMessagesPdf(engineFailing({ 1: timedOut(), 2: stillBusy() }), 'export_conversations', saveAll(outputDir)),
+      { message: /^OpenExtract is still busy with a save/ });
+    assert.deepEqual(saved(outputDir), []);
+  });
+
+  test('a split conversation with a PDF that failed is named with that part, a whole one by its name', async () => {
+    const { pdf, outputDir } = setup();
+    const WHOLE_GROUP = id => ({ chat_ids: [id], split: false, messages: 5, images: 0, estimate: { pages: 1, megabytes: 0 }, parts: [WHOLE] });
+    const plan = {
+      groups: [
+        { chat_ids: [1], split: true, messages: 300, images: 30, estimate: ESTIMATE, parts: YEARS },
+        WHOLE_GROUP(2),
+        { chat_ids: [3], split: true, messages: 200, images: 20, estimate: ESTIMATE, parts: YEARS.slice(1) },
+      ],
+    };
+    const engine = engineFailing({}, plan);
+    const failing = engine.call.bind(engine);
+    engine.call = async (method, params, ms) => {
+      if (method !== 'plan_pdf_parts' && ((params.chat_id === 1 && params.part.label === '2023') || params.chat_id === 3)) {
+        engine.calls.push({ method, params });
+        throw new Error('Printing failed');
+      }
+      return failing(method, params, ms);
+    };
+    const result = await pdf.exportMessagesPdf(engine, 'export_conversations', saveAll(outputDir, [1, 2, 3]));
+    assert.deepEqual(saved(outputDir), ['Ann, 2022.pdf', 'Ann, 2024.pdf', 'Bea.pdf']);
+    assert.deepEqual(result.not_saved, ['Ann (2023)', 'Cal']);
+    assert.deepEqual(result.splits.map(s => s.name), ['Ann', 'Cal']);
+  });
+
+  test('a plan that couldn\'t be made: still a call per conversation, each whole', async () => {
+    const { pdf, outputDir } = setup();
+    const engine = engineFailing({ 2: 'No messages' }, new Error('Sidecar call timed out: plan_pdf_parts'));
+    const result = await pdf.exportMessagesPdf(engine, 'export_conversations', saveAll(outputDir));
+    assert.deepEqual(engine.calls.map(c => [c.method, c.params.chat_id, c.params.display_name, 'part' in c.params]), [
+      ['export_conversation', 1, 'Ann', false], ['export_conversation', 2, 'Bea', false],
+      ['export_conversation', 3, 'Cal', false], ['export_conversation', 4, 'Dev', false],
+    ]);
+    assert.deepEqual(result.not_saved, ['Bea']);
+  });
+
+  test('everything in one file, and one conversation, still end at a failure, saying what was saved', async () => {
+    const { pdf, outputDir } = setup();
+    const plan = { groups: [{ chat_ids: [1, 2], split: true, messages: 300, images: 30, estimate: ESTIMATE, parts: YEARS }] };
+    const engine = fakeEngine([], {
+      plan,
+      onCall: params => {
+        if (params.part.label === '2023') throw timedOut('export_conversations');
+        return { files: [writePage(params.output_dir, `all ${params.part.label}.html`)] };
+      },
+    });
+    await assert.rejects(pdf.exportMessagesPdf(engine, 'export_conversations', saveAll(outputDir, [1, 2], { mode: 'merged' })), {
+      message: `${NO_PROGRESS} The first PDF was saved before this happened.`,
+    });
+    assert.equal(engine.calls.length, 2);
+  });
+});
+
+describe('a "Save all" with the real engine client (sidecar.ts) and an engine stuck on one conversation', () => {
+  const FAKE_ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-helpers', 'fake-engine.cjs');
+
+  /** pdfExport and sidecar.ts from the same copy, the engine running, and the save's limit shortened to `saveMs`. */
+  async function realEngine(t, saveMs) {
+    const temp = freshDir('pdf-temp');
+    const env = createElectron({ paths: { temp } });
+    const { module: pdf, dir } = loadElectronModule('pdfExport', { electron: env.electron });
+    pdf.PDF_TIMEOUTS.saveMs = saveMs;
+    const { PythonSidecar } = require(path.join(dir, 'sidecar.js'));
+    const sidecar = new PythonSidecar(process.execPath, [FAKE_ENGINE, 'normal'], path.join(freshDir('pdf-log'), 'python_log.txt'));
+    await sidecar.start();
+    t.after(() => sidecar.stop());
+    return { pdf, sidecar, temp };
+  }
+
+  const params = (outputDir, slow) => ({
+    udid: 'u', chat_ids: [1, 2, 3], conversation_names: { 1: 'Ann', 2: 'Bea', 3: 'Cal' }, mode: 'separate', output_dir: outputDir, slow,
+  });
+
+  test('the engine finishes the one given up on: the next conversations are saved', async t => {
+    const { pdf, sidecar } = await realEngine(t, 300);
+    const outputDir = freshDir('pdf-out');
+    // Given up on at 300 ms; the engine is done at 450, before the next call would stop waiting (600)
+    const result = await pdf.exportMessagesPdf(sidecar, 'export_conversations', params(outputDir, { 2: 450 }));
+    assert.deepEqual(fs.readdirSync(outputDir).sort(), ['Ann.pdf', 'Cal.pdf']);
+    assert.deepEqual(result.not_saved, ['Bea']);
+    assert.equal(result.not_saved_why, undefined);
+  });
+
+  test('the engine is still on it: the save stops, saying what wasn\'t saved and to quit and reopen', async t => {
+    const { pdf, sidecar, temp } = await realEngine(t, 200);
+    const outputDir = freshDir('pdf-out');
+    const started = Date.now();
+    const result = await pdf.exportMessagesPdf(sidecar, 'export_conversations', params(outputDir, { 2: 3000 }));
+    const took = Date.now() - started;
+    assert.ok(took < 2500, `it waited for the engine (${took} ms)`);
+    assert.deepEqual(fs.readdirSync(outputDir), ['Ann.pdf']);
+    assert.deepEqual(result.not_saved, ['Bea', 'Cal']);
+    assert.equal(result.not_saved_why, STILL_ON_IT);
+    assert.deepEqual(stagingDirsIn(temp), []);
   });
 });

@@ -201,8 +201,10 @@ describe('PythonSidecar with a running engine', () => {
     const started = Date.now();
     const save = sidecar.call('busy', { ms: 900 }, 150);
     const next = sidecar.call('echo', { sent: true }, 5000);
-    await assert.rejects(save, { message: 'Sidecar call timed out: busy' });
+    // A save of many (pdfExport.ts) tells these apart by their code
+    await assert.rejects(save, { message: 'Sidecar call timed out: busy', code: sidecarModule.TIMED_OUT });
     await assert.rejects(next, err => {
+      assert.equal(err.code, sidecarModule.STILL_BUSY);
       assert.match(err.message, /^OpenExtract is still busy with something that took too long/);
       assert.match(err.message, /quit and reopen OpenExtract/);
       assert.doesNotMatch(err.message, /sidecar|engine|timed out/i);
@@ -215,7 +217,7 @@ describe('PythonSidecar with a running engine', () => {
 
     // A new call is told straight away, and never sent.
     const asked = Date.now();
-    await assert.rejects(sidecar.call('echo', { refused: true }), /still busy/);
+    await assert.rejects(sidecar.call('echo', { refused: true }), { message: /still busy/, code: sidecarModule.STILL_BUSY });
     assert.ok(Date.now() - asked < 100);
 
     // Once the engine is free again, calls work.
@@ -321,11 +323,12 @@ describe('PythonSidecar engine lifecycle', { concurrency: true }, () => {
     for (const r of results) {
       assert.equal(r.status, 'rejected');
       assert.equal(r.reason.message, 'Sidecar exited with code 3');
+      assert.equal(r.reason.code, sidecarModule.NOT_RUNNING);
     }
     assert.equal(sidecar.pending.size, 0);
 
     const started = Date.now();
-    await assert.rejects(sidecar.call('echo'), { message: 'Python sidecar is not running' });
+    await assert.rejects(sidecar.call('echo'), { message: 'Python sidecar is not running', code: sidecarModule.NOT_RUNNING });
     assert.ok(Date.now() - started < 1000);
     assert.match(readLog(logPath), /\[EXIT\] code 3/);
     sidecar.stop(); // no-op once it's gone

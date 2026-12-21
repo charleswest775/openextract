@@ -433,13 +433,50 @@ async function exportOne(methods: ExportMethods, params: Record<string, unknown>
     : checkEngineResult(await sidecarCall(methods.one, { ...params, format }));
 }
 
-async function exportMany(methods: ExportMethods, params: Record<string, unknown>, format: ConversationFormat): Promise<{ files: string[]; message_count: number; splits?: PdfSplit[]; failed_files?: number }> {
+interface ManySaved {
+  files: string[];
+  message_count: number;
+  splits?: PdfSplit[];
+  failed_files?: number;
+  not_saved?: string[];
+  not_saved_why?: string;
+}
+
+async function exportMany(methods: ExportMethods, params: Record<string, unknown>, format: ConversationFormat): Promise<ManySaved> {
   const result: any = format === 'pdf'
     ? await exportMessagesPdf(methods.many, params)
     : checkEngineResult(await sidecarCall<{ files: string[]; message_count: number }>(methods.many, { ...params, format }));
   // Every file written, however the engine named them
   const files: string[] = Array.isArray(result?.files) ? result.files : result?.file ? [result.file] : [];
-  return { files, message_count: result?.message_count ?? 0, splits: result?.splits, failed_files: result?.failed_files };
+  return {
+    files, message_count: result?.message_count ?? 0, splits: result?.splits, failed_files: result?.failed_files,
+    not_saved: result?.not_saved, not_saved_why: result?.not_saved_why,
+  };
+}
+
+/**
+ * What a PDF "Save all" says about the conversations it couldn't save (electron/pdfExport.ts
+ * goes on past one that fails, OE-351): which, and what to do. Undefined when it saved them all.
+ */
+export function notSavedNote(notSaved: string[] | undefined, why: string | undefined, noun: 'conversation' | 'chat'): string | undefined {
+  if (!notSaved?.length) return undefined;
+  const n = notSaved.length;
+  const names = n > 5 ? [...notSaved.slice(0, 3), `${(n - 3).toLocaleString()} more`] : notSaved;
+  const which = `${plural(n, noun)} ${n === 1 ? "wasn't" : "weren't"} saved: ${joinList(names)}.`;
+  return `${which} ${why ?? (n === 1
+    ? 'Try it again on its own, or save it as a web page instead.'
+    : 'Try them again on their own, or save them as web pages instead.')}`;
+}
+
+/** "12 conversations", or "10 of 12 conversations" when a "Save all" couldn't save them all. */
+function savedOf(total: number, notSaved: string[] | undefined, noun: string): string {
+  const missing = notSaved?.length ?? 0;
+  return missing ? `${(total - missing).toLocaleString()} of ${plural(total, noun)}` : plural(total, noun);
+}
+
+/** A notice's notes, in order of what matters most, as one; undefined when there are none. */
+function notes(...each: (string | undefined)[]): string | undefined {
+  return each.filter(Boolean).join(' ') || undefined;
 }
 
 // ── Why a PDF save is several files ───────────────────────────────────────────
@@ -558,9 +595,12 @@ export async function saveConversations(
   const result = await exportMany(MESSAGES_EXPORT, params, format);
   return {
     title: `Saved ${plural(result.message_count, 'message')}`,
-    detail: `${plural(convos.length, 'conversation')} in ${plural(result.files.length, 'file')}`,
+    detail: `${savedOf(convos.length, result.not_saved, 'conversation')} in ${plural(result.files.length, 'file')}`,
     path: result.files.length === 1 ? result.files[0] : outputDir,
-    ...noted(failedFilesNote(result.failed_files) ?? pdfSplitNote(result.splits, 'conversation')),
+    ...noted(notes(
+      notSavedNote(result.not_saved, result.not_saved_why, 'conversation'),
+      failedFilesNote(result.failed_files) ?? pdfSplitNote(result.splits, 'conversation'),
+    )),
   };
 }
 
@@ -604,9 +644,12 @@ export async function saveWhatsAppChats(
   const result = await exportMany(WHATSAPP_EXPORT, params, format);
   return {
     title: `Saved ${plural(result.message_count, 'WhatsApp message')}`,
-    detail: `${plural(chats.length, 'chat')} in ${plural(result.files.length, 'file')}`,
+    detail: `${savedOf(chats.length, result.not_saved, 'chat')} in ${plural(result.files.length, 'file')}`,
     path: result.files.length === 1 ? result.files[0] : outputDir,
-    ...noted(failedFilesNote(result.failed_files) ?? pdfSplitNote(result.splits, 'chat')),
+    ...noted(notes(
+      notSavedNote(result.not_saved, result.not_saved_why, 'chat'),
+      failedFilesNote(result.failed_files) ?? pdfSplitNote(result.splits, 'chat'),
+    )),
   };
 }
 

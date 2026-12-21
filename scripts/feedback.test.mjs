@@ -1162,6 +1162,34 @@ const REAL_ERRORS = [
     area: 'photos',
     errors: [['export_photos', 'Sidecar call timed out: export_photos'], ['get_photo_thumbnail', 'Sidecar call timed out: get_photo_thumbnail']],
   },
+  // electron/pdfExport.ts in 0.27.3: a Messages "Save all" as PDFs given up on at one conversation
+  // after an hour without progress, five hours in (OE-351).
+  {
+    fix: 'pdf-save-stopped-on-one-conversation',
+    os: WINDOWS,
+    area: 'messages',
+    version: '0.27.3',
+    errors: [['pdf:export_conversations', 'Sidecar call timed out: export_conversation. The first 366 PDFs were saved before this happened.']],
+  },
+  // Later versions: one conversation of a "Save all" given up on, and the save stopped because the
+  // engine was still busy with it, as electron/main.ts records them; and one conversation on its own.
+  {
+    fix: 'pdf-save-stopped-on-one-conversation',
+    os: MAC,
+    area: 'whatsapp',
+    version: '0.28.0',
+    errors: [
+      ['pdf:export_whatsapp_chat', 'Sidecar call timed out: export_whatsapp_chat'],
+      ['pdf:export_whatsapp_chats', "One chat went an hour without getting any further, so OpenExtract stopped waiting for it, but it's still busy with that one. Quit and reopen OpenExtract, then save the chats that weren't saved."],
+    ],
+  },
+  {
+    fix: 'pdf-save-stopped-on-one-conversation',
+    os: WINDOWS,
+    area: 'messages',
+    version: '0.28.0',
+    errors: [['pdf:export_conversation', 'Saving this PDF went an hour without getting any further, so OpenExtract stopped waiting. Quit and reopen OpenExtract, then save less at a time, or save it as a web page instead.']],
+  },
   // electron/sidecar.ts call() giving up on a backup after 2 hours in all, still copying, in 0.12.0
   // (OE-17, OE-18, OE-31).
   {
@@ -1398,14 +1426,20 @@ test('reports about something else get no known fix', async () => {
     assert.deepEqual(await knownFixesFor({ ...search, version }), [], version);
   }
   // 0.11.0 and later give saving far longer, so a save that times out there (OE-132) has another
-  // cause, and "update" is no answer. Nor is it for a report that doesn't say its version.
+  // cause, and "update" is no answer. Nor is it for a report that doesn't say its version. A PDF of
+  // chats that times out there stopped at one chat, most often a photo (OE-351), which has its own.
   const saveTimedOut = { os: WINDOWS, area: 'whatsapp', errors: [['pdf:export_whatsapp_chats', 'Sidecar call timed out: export_whatsapp_chats']] };
   for (const version of ['0.9.1', '0.10.0', '0.10.2']) {
     assert.deepEqual(await knownFixesFor({ ...saveTimedOut, version }), ['saving-timed-out'], version);
   }
-  for (const version of ['0.11.0', '0.17.0', '0.18.0', '1.0.0']) {
-    assert.deepEqual(await knownFixesFor({ ...saveTimedOut, version }), [], version);
+  for (const version of ['0.11.0', '0.17.0', '0.27.3', '1.0.0']) {
+    assert.deepEqual(await knownFixesFor({ ...saveTimedOut, version }), ['pdf-save-stopped-on-one-conversation'], version);
   }
+  // Not for a web page of them, nor for other saves, that time out
+  const htmlTimedOut = { os: WINDOWS, area: 'messages', version: '0.27.3', errors: [['export_conversations', 'Sidecar call timed out: export_conversations']] };
+  assert.deepEqual(await knownFixesFor(htmlTimedOut), []);
+  assert.deepEqual(await knownFixesFor({ ...htmlTimedOut, errors: [['pdf:export_notes', 'Sidecar call timed out: export_notes']] }), []);
+  assert.deepEqual(await knownFixesFor({ ...htmlTimedOut, errors: [['export_photos', 'Sidecar call timed out: export_photos']] }), []);
   const { matchKnownFixes } = require(path.join(root, 'website/static/api/_lib/feedback.js'));
   const typed = { kind: 'broken', details: 'Sidecar call timed out: export_photos', diagnostics: '' };
   assert.deepEqual(matchKnownFixes(typed).map(f => f.id), []);

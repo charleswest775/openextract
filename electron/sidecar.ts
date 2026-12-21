@@ -23,12 +23,25 @@ interface PendingRequest {
   proc: any;
 }
 
+/**
+ * The `code` of a call's error when the engine, not the call, is why it failed. A PDF save of
+ * many conversations (pdfExport.ts) goes on past one that timed out, and stops when the engine
+ * can't take another call.
+ */
+export const TIMED_OUT = 'ENGINE_TIMED_OUT'; // the app stopped waiting; the engine is still on it
+export const STILL_BUSY = 'ENGINE_STILL_BUSY'; // the engine is stuck on a call the app gave up on
+export const NOT_RUNNING = 'ENGINE_NOT_RUNNING'; // there is no engine: it never started, or it stopped
+
+function engineError(message: string, code: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
 /** What a call is told when the engine is stuck on an earlier one the app gave up on. */
-function stillBusyMessage(method: string): string {
+function stillBusy(method: string): Error {
   const saving = method.startsWith('export_') || method === 'plan_pdf_parts';
   const what = saving ? 'a save' : 'something';
-  return `OpenExtract is still busy with ${what} that took too long, so it can't do this yet. `
-    + 'Try again in a few minutes, or quit and reopen OpenExtract to stop it.';
+  return engineError(`OpenExtract is still busy with ${what} that took too long, so it can't do this yet. `
+    + 'Try again in a few minutes, or quit and reopen OpenExtract to stop it.', STILL_BUSY);
 }
 
 /** Shape of a JSON-RPC notification (no id field). */
@@ -139,7 +152,7 @@ export class PythonSidecar {
       if (req.proc !== proc) continue;
       if (req.timeout) clearTimeout(req.timeout);
       this.pending.delete(id);
-      req.reject(new Error(reason));
+      req.reject(engineError(reason, NOT_RUNNING));
     }
   }
 
@@ -175,7 +188,7 @@ export class PythonSidecar {
   private giveUp(req: PendingRequest): void {
     req.timeout = null;
     req.gaveUp = true;
-    req.reject(new Error(`Sidecar call timed out: ${req.method}`));
+    req.reject(engineError(`Sidecar call timed out: ${req.method}`, TIMED_OUT));
     this.startClock(req.proc);
   }
 
@@ -191,7 +204,7 @@ export class PythonSidecar {
     for (const [, waiting] of this.pending) {
       if (waiting.proc !== req.proc || waiting.gaveUp) continue;
       waiting.gaveUp = true; // already sent, so the engine will still get to it
-      waiting.reject(new Error(stillBusyMessage(req.method)));
+      waiting.reject(stillBusy(req.method));
     }
   }
 
@@ -260,12 +273,12 @@ export class PythonSidecar {
 
   async call(method: string, params: any = {}, timeoutMs?: number): Promise<any> {
     if (!this.running) {
-      throw new Error('Python sidecar is not running');
+      throw engineError('Python sidecar is not running', NOT_RUNNING);
     }
 
     const proc = this.process;
     const busy = this.working(proc);
-    if (busy?.stuck) throw new Error(stillBusyMessage(busy.method));
+    if (busy?.stuck) throw stillBusy(busy.method);
     // Unguessable. The window can make the engine write lines on this pipe (write_file to
     // /dev/stdout), and with ids it could count it could answer its own calls in the engine's
     // place, backup.check_older's "allowed" included (olderBackups.ts).
@@ -280,7 +293,7 @@ export class PythonSidecar {
       this.startClock(proc);
       proc.stdin.write(request, (err: Error | null | undefined) => {
         if (!err || !this.finish(id)) return;
-        reject(new Error('Python sidecar is not running'));
+        reject(engineError('Python sidecar is not running', NOT_RUNNING));
       });
     });
   }

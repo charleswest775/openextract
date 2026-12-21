@@ -462,6 +462,49 @@ test('saveConversations as PDF: the note names the conversations that were split
   assert.match(result.note, /^Your conversation with Mom would be one PDF of about 710 MB/);
 });
 
+test('notSavedNote: which conversations a PDF "Save all" couldn\'t save, and what to do', () => {
+  const note = lib.notSavedNote;
+  assert.equal(note(undefined, undefined, 'conversation'), undefined);
+  assert.equal(note([], undefined, 'chat'), undefined);
+  assert.equal(note(['Mom'], undefined, 'conversation'),
+    "1 conversation wasn't saved: Mom. Try it again on its own, or save it as a web page instead.");
+  assert.equal(note(['Mom (2023)', 'Dad'], undefined, 'chat'),
+    "2 chats weren't saved: Mom (2023) and Dad. Try them again on their own, or save them as web pages instead.");
+  // Many: the first three, then how many more; the reason it stopped, as the save said it
+  const many = Array.from({ length: 120 }, (_, i) => `Person ${i + 1}`);
+  assert.equal(note(many, 'Part of OpenExtract stopped working. Quit and reopen OpenExtract, then save the conversations that weren\'t saved.', 'conversation'),
+    "120 conversations weren't saved: Person 1, Person 2, Person 3 and 117 more. "
+    + "Part of OpenExtract stopped working. Quit and reopen OpenExtract, then save the conversations that weren't saved.");
+  assert.match(note(many.slice(0, 5), undefined, 'conversation'), /: Person 1, Person 2, Person 3, Person 4 and Person 5\./);
+});
+
+test('saveConversations as PDF that couldn\'t save them all says how many, which, and why', async t => {
+  const why = "One conversation went an hour without getting any further, so OpenExtract stopped waiting for it, but it's still busy with that one. "
+    + "Quit and reopen OpenExtract, then save the conversations that weren't saved.";
+  const { lib: save } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    exportPdf: async () => ({ success: true, data: {
+      files: ['/tmp/out/Mom.pdf', '/tmp/out/a.pdf', '/tmp/out/b.pdf'], message_count: 70000, splits: [SPLIT],
+      not_saved: ['Dad', 'Sam'], not_saved_why: why,
+    } }),
+  });
+  const dad = { chat_id: 7, display_name: 'Dad', chat_identifier: 'dad' };
+  const sam = { chat_id: 8, display_name: 'Sam', chat_identifier: 'sam' };
+  const result = await save.saveConversations('u', [MOM, dad, sam], 'pdf', 'separate');
+  assert.equal(result.title, 'Saved 70,000 messages');
+  assert.equal(result.detail, '1 of 3 conversations in 3 files');
+  assert.equal(result.note, `2 conversations weren't saved: Dad and Sam. ${why} ${lib.pdfSplitNote([SPLIT], 'conversation')}`);
+
+  // WhatsApp too; and everything saved says nothing of it
+  const { lib: wa } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    exportPdf: async () => ({ success: true, data: { files: ['/tmp/out/Riley.pdf'], message_count: 9, not_saved: ['Sam'] } }),
+  });
+  const chats = await wa.saveWhatsAppChats('u', [{ chat_id: 1, display_name: 'Riley' }, { chat_id: 2, display_name: 'Sam' }], 'pdf', 'separate');
+  assert.equal(chats.detail, '1 of 2 chats in 1 file');
+  assert.equal(chats.note, "1 chat wasn't saved: Sam. Try it again on its own, or save it as a web page instead.");
+});
+
 test('saveWhatsAppChat as PDF split by year', async t => {
   const { lib: save } = loadWith(t, {
     saveFolder: async () => '/tmp/out',
