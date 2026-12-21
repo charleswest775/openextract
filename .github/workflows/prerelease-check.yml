@@ -139,6 +139,12 @@ jobs:
       - name: Build Python sidecar
         run: npm run python:bundle
 
+      # As release.yml does: the Mac and Windows apps carry the pinned ask server (none while
+      # ask-server.json pins nothing), so the end-to-end run checks the app as it ships.
+      - name: Fetch Ask's program
+        if: runner.os != 'Linux'
+        run: node scripts/ask-server-pin.mjs fetch
+
       - name: Build Electron app
         run: npm run build
 

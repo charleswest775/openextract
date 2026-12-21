@@ -299,6 +299,14 @@ jobs:
       - name: Build Python sidecar
         run: npm run python:bundle
 
+      # Ask's program (openextract-ask) rides inside the app: Ask shows only when it's there.
+      # ask-server.json pins the build published on openextract-ai-releases (publish it there first:
+      # RELEASING.md, "Ask's program"); the download is checked against the pin. With nothing pinned,
+      # the app carries no ask server and Ask stays hidden.
+      - name: Fetch Ask's program
+        shell: bash
+        run: node scripts/ask-server-pin.mjs fetch
+
       - name: Build Electron app
         run: npm run build
 
@@ -359,6 +367,9 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
+      - name: Check the app carries Ask's program
+        run: node scripts/ask-server-pin.mjs check release/mac-arm64/OpenExtract.app/Contents/Resources
+
       - name: Remove signing keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
@@ -403,6 +414,14 @@ jobs:
       - name: Build Python sidecar
         run: npm run python:bundle
 
+      # Ask's program (openextract-ask) rides inside the app: Ask shows only when it's there.
+      # ask-server.json pins the build published on openextract-ai-releases (publish it there first:
+      # RELEASING.md, "Ask's program"); the download is checked against the pin. With nothing pinned,
+      # the app carries no ask server and Ask stays hidden.
+      - name: Fetch Ask's program
+        shell: bash
+        run: node scripts/ask-server-pin.mjs fetch
+
       - name: Build Electron app
         run: npm run build
 
@@ -413,6 +432,9 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+
+      - name: Check the app carries Ask's program
+        run: node scripts/ask-server-pin.mjs check release/win-unpacked/resources
 
       # build/sign-windows.js (afterPack) signs every DLL, .pyd and other non-.exe PE file in
       # the packed app in one batch; electron-builder signs the .exe files, the installer

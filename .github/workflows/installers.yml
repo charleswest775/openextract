@@ -43,6 +43,9 @@ on:
       - 'python/requirements.txt'
       # Moving the pin changes the engine that gets bundled, like a dependency bump.
       - 'ios-backup-core.ref'
+      # Moving the ask server's pin changes the program the Mac and Windows apps carry.
+      - 'ask-server.json'
+      - 'scripts/ask-server-pin.mjs'
       - 'scripts/bundle-engine.mjs'
       - 'scripts/installers/**'
       - 'scripts/update-feed.mjs'
@@ -139,6 +142,13 @@ jobs:
 
       - name: Build Python sidecar
         run: npm run python:bundle
+
+      # As release.yml does: the Mac and Windows apps carry the pinned ask server (none while
+      # ask-server.json pins nothing).
+      - name: Fetch Ask's program
+        if: runner.os != 'Linux'
+        shell: bash
+        run: node scripts/ask-server-pin.mjs fetch
 
       - name: Build Electron app
         run: npm run build
