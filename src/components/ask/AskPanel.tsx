@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import OrganicLoader from '../shared/OrganicLoader';
 import TimelineEntryCard from '../timeline/TimelineEntryCard';
 import { AskIcon, SendIcon, StopIcon } from './AskIcons';
-import type { AskApi, AskEvent, AskSuggestion } from '../../lib/ask';
+import { leftWords, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
 import type { TimelineEntry } from '../../types/timeline';
 import type { OpenOptions, Tab } from '../explore/sections';
 import { REF_PATTERN, findRefs, refsIn, type AskRef, type RefOpens } from './askRefs';
@@ -30,23 +30,18 @@ const RefContext = createContext<{
 } | null>(null);
 
 interface Turn {
-  role: 'user' | 'assistant';
+  /** A note is a line between questions ("the conversation got too long"). */
+  role: 'user' | 'assistant' | 'note';
   text: string;
   activity?: string;
   tools?: number;
   seconds?: number;
-  /** What answering cost, in dollars (the test build shows it). */
-  cost?: number;
   error?: string;
+  /** No question could be asked: the limit card says why. */
+  limit?: boolean;
   /** Stopped by the person: said in grey, not as an error. */
   stopped?: boolean;
   done?: boolean;
-}
-
-/** "about 8¢", "$1.20". */
-function costWords(dollars: number): string {
-  if (dollars < 0.995) return `about ${Math.max(1, Math.round(dollars * 100))}¢`;
-  return `$${dollars.toFixed(2)}`;
 }
 
 const CHIP = 'inline-block px-1.5 mx-0.5 rounded-full text-[11px] leading-[18px] align-baseline';
@@ -297,8 +292,87 @@ function modelLabel(id: string): string {
   return `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
 }
 
+/** What goes to Anthropic, said once on each computer before the first question. */
+function Notice({ onRead }: { onRead: () => void }) {
+  return (
+    <div className="mb-4 rounded-xl border border-border-strong bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-text-secondary" data-ask-notice>
+      <p className="mb-2 text-text-primary font-medium">Before you ask</p>
+      <p className="mb-2">
+        Claude, an AI made by Anthropic, answers your questions. Each question, and the parts of this backup Claude
+        reads to answer it (messages, notes, photos and the rest), goes to Anthropic through openextract.app.
+      </p>
+      <p className="mb-3">
+        openextract.app passes them on and keeps nothing of them: it only counts questions. Anthropic doesn't use them
+        to train its models. Nothing else from your backup leaves this computer.{' '}
+        <button type="button" className="text-accent hover:underline"
+          onClick={() => window.openextract.openExternal('https://www.openextract.app/privacy#ask')}>
+          Privacy
+        </button>
+      </p>
+      <button type="button" onClick={onRead}
+        className="px-3 py-1.5 rounded-lg bg-accent text-white text-[13px] font-medium">
+        OK, I understand
+      </button>
+    </div>
+  );
+}
+
+/** Why no more questions can be asked now, a key to buy for this iPhone, and the box for one. */
+function Limit({ message, standing, onKey }: { message: string; standing: AskStanding | null; onKey: () => void }) {
+  // Nothing to buy when no more can be asked today, or once questions can be asked again (a key went in)
+  const closed = standing?.why === 'closed_today' || !!standing?.next;
+  return (
+    <div className="my-3 rounded-xl border border-border-strong px-4 py-3 text-[13px]" data-ask-limit>
+      <p className="text-text-primary mb-3">{message}</p>
+      {!closed && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => window.openextract.openExternal(standing?.buy || 'https://www.openextract.app/ai/buy')}
+            className="px-3 py-1.5 rounded-lg bg-accent text-white font-medium">
+            Buy a key: {standing?.price || '$29'} for {standing?.key_questions || 30} questions
+          </button>
+          <button type="button" onClick={onKey} className="px-3 py-1.5 rounded-lg border border-border-strong text-text-primary">
+            I have a key
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Where a key is pasted: openextract.app checks it, and a good one is kept on this computer. */
+function KeyBox({ phone, onAdd, onClose }: { phone: string; onAdd: (text: string) => Promise<string | null>; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const add = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setProblem(null);
+    const said = await onAdd(text);
+    setBusy(false);
+    if (said) setProblem(said);
+  };
+  return (
+    <div className="mb-2 rounded-xl border border-border-strong px-3 py-2.5 text-[13px]" data-ask-key>
+      <label htmlFor="ask-key" className="block text-text-primary mb-1.5">
+        Paste your OpenExtract AI key for this iPhone{phone ? ` (phone code ${phone})` : ''}
+      </label>
+      <textarea id="ask-key" value={text} onChange={e => setText(e.target.value)} rows={2} spellCheck={false} autoFocus
+        placeholder="OEAI1-…" className="w-full resize-none rounded-lg border border-border-strong bg-base px-2 py-1.5 font-mono text-[12px] text-text-primary focus:outline-none focus:ring-2 focus:ring-accent" />
+      {problem && <p className="text-xs text-apple-error mt-1">{problem}</p>}
+      <div className="flex gap-2 mt-2">
+        <button type="button" onClick={add} disabled={!text.trim() || busy}
+          className="px-3 py-1.5 rounded-lg bg-accent text-white font-medium disabled:opacity-50">
+          {busy ? 'Checking…' : 'Use this key'}
+        </button>
+        <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-text-secondary hover:text-text-primary">Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 /**
- * Ask about the open backup: Claude, through the Claude API, with the backup's tools (OpenExtract
+ * Ask about the open backup: Claude, through openextract.app, with the backup's tools (OpenExtract
  * AI's, reading only this backup) and nothing else.
  */
 export default function AskPanel({ api, udid, backupDir, onClose, deviceName, items }: {
@@ -318,13 +392,45 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [text, setText] = useState('');
+  const [phone, setPhone] = useState('');
+  const [standing, setStanding] = useState<AskStanding | null>(null);
+  // Until the conversation starts, the notice isn't known to be read
+  const [noticeRead, setNoticeRead] = useState(true);
+  const [keyOpen, setKeyOpen] = useState(false);
+  const [keyAdded, setKeyAdded] = useState(false);
   const idRef = useRef<string | null>(null);
+  // The question last sent: one refused for want of questions goes back in the box, to send with a key
+  const asked = useRef('');
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     return api.onEvent((id: string, event: AskEvent) => {
       if (id !== idRef.current) return;
+      if (event.type === 'standing') {
+        setStanding(event.standing);
+        return;
+      }
+      if (event.type === 'fresh') {
+        setTurns(prev => {
+          const next = [...prev];
+          next.splice(Math.max(0, next.length - 2), 0, { role: 'note', text: "Earlier questions aren't sent with this one: the conversation got too long to send. Ask again about anything you need from them." });
+          return next;
+        });
+        return;
+      }
+      if (event.type === 'limit') {
+        if (event.standing) setStanding(event.standing);
+        setBusy(false);
+        setText(cur => cur || asked.current);
+        setTurns(prev => {
+          const next = [...prev];
+          const t = next[next.length - 1];
+          if (t?.role === 'assistant' && !t.done) next[next.length - 1] = { ...t, done: true, activity: undefined, limit: true, text: '', error: event.message };
+          return next;
+        });
+        return;
+      }
       setTurns(prev => {
         const next = [...prev];
         const lastTurn = next[next.length - 1];
@@ -342,7 +448,6 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
           t.activity = undefined;
           t.seconds = event.seconds;
           t.tools = event.tools;
-          t.cost = event.cost;
           if (event.model) setModel(event.model);
           if (event.isError && !t.text) t.error = "Claude couldn't answer that.";
         } else if (event.type === 'error') {
@@ -384,6 +489,9 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
         const opened = await api.start(udid, backupDir);
         if (opened.model) setModel(opened.model);
         if (opened.suggestions?.length) setSuggestions(opened.suggestions);
+        setPhone(opened.phone || '');
+        setStanding(opened.standing ?? null);
+        setNoticeRead(!!opened.noticeRead);
         idRef.current = opened.id;
         return opened.id;
       } catch (err: any) {
@@ -403,20 +511,48 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
     ensureConversation();
   }, [udid]);  // eslint-disable-line react-hooks/exhaustive-deps
 
+  const readNotice = () => {
+    setNoticeRead(true);
+    api.readNotice().catch(() => {});
+  };
+
+  const addKey = async (keyText: string): Promise<string | null> => {
+    const id = await ensureConversation();
+    if (!id) return 'Ask isn\'t ready: see above.';
+    try {
+      const out = await api.addKey(id, keyText);
+      if (out.problem) return out.problem;
+      if (out.standing) setStanding(out.standing);
+      setKeyOpen(false);
+      setKeyAdded(true);
+      return null;
+    } catch (err: any) {
+      return String(err?.message ?? err);
+    }
+  };
+
+  const blocked = standing?.next === null;
+
   const send = async (question: string) => {
     const q = question.trim();
-    if (!q || busy) return;
+    if (!q || busy || !noticeRead || blocked) return;
     setText('');
     const id = await ensureConversation();
     if (!id) {
       setText(q); // not lost: the problem shows above, and the question is still there to send again
       return;
     }
+    asked.current = q;
+    setKeyAdded(false);
     setTurns(prev => [...prev, { role: 'user', text: q }, { role: 'assistant', text: '', activity: 'Thinking' }]);
     setBusy(true);
     try {
       await api.send(id, q);
     } catch (err: any) {
+      // Refused at once: the conversation is over (its ask server ended), so the next question starts a
+      // new one, and this question waits in the box to be asked again
+      if (idRef.current === id) idRef.current = null;
+      setText(cur => cur || q);
       setBusy(false);
       setTurns(prev => {
         const next = [...prev];
@@ -439,6 +575,10 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
 
   const featured = suggestions.filter(s => s.featured);
   const more = suggestions.filter(s => !s.featured);
+  const left = leftWords(standing);
+  const lastTurn = turns[turns.length - 1];
+  // The limit card after the last answer, unless the last question just showed it
+  const showLimit = blocked && !(lastTurn?.limit) && !busy;
 
   return (
     <aside className="w-[440px] max-w-[45vw] flex-shrink-0 border-l border-rule bg-surface flex flex-col min-h-0" aria-label="Ask about this backup" data-ask-panel>
@@ -446,20 +586,21 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
         <AskIcon className="text-accent mt-0.5" size={20} />
         <div className="flex-1 min-w-0">
           <div className="text-[15px] font-medium text-text-primary">Ask about {deviceName}</div>
-          <div className="text-xs text-text-tertiary">
-            {modelLabel(model)} · through the Claude API, on your Claude Console account
+          <div className="text-xs text-text-tertiary" data-ask-left>
+            {modelLabel(model)}{left ? ` · ${left}` : ''}
           </div>
         </div>
         <button onClick={onClose} className="text-text-tertiary hover:text-text-primary text-xl leading-none" aria-label="Close Ask">×</button>
       </div>
 
       <div ref={list} className="flex-1 overflow-y-auto px-5 py-4 text-sm text-text-primary">
+        {!noticeRead && <Notice onRead={readNotice} />}
         {turns.length === 0 && (
           <div className="text-text-secondary">
             <p className="mb-3">Ask anything about this backup in plain words. Claude looks through the messages, calls, notes, calendar and photos, and says where it found each thing.</p>
             <div className="flex flex-col gap-2">
               {featured.map(s => (
-                <button key={s.text} onClick={() => send(s.text)} disabled={busy || starting}
+                <button key={s.text} onClick={() => send(s.text)} disabled={busy || starting || !noticeRead || blocked}
                   className="text-left px-3 py-2 rounded-lg border border-border-strong hover:bg-[var(--bg-elevated)] text-text-primary disabled:opacity-60">
                   {s.text}
                 </button>
@@ -470,7 +611,7 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
                 <div className="mt-4 mb-1.5 text-xs text-text-tertiary">More to try</div>
                 <div className="flex flex-col gap-1">
                   {more.map(s => (
-                    <button key={s.text} onClick={() => send(s.text)} disabled={busy || starting}
+                    <button key={s.text} onClick={() => send(s.text)} disabled={busy || starting || !noticeRead || blocked}
                       className="text-left text-[13px] text-accent hover:underline disabled:opacity-60">
                       {s.text}
                     </button>
@@ -480,7 +621,11 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
             )}
           </div>
         )}
-        {turns.map((t, i) => t.role === 'user' ? (
+        {turns.map((t, i) => t.role === 'note' ? (
+          <div key={i} className="my-3 text-xs text-text-tertiary border-t border-rule pt-2">{t.text}</div>
+        ) : t.limit ? (
+          <Limit key={i} message={t.error || ''} standing={standing} onKey={() => setKeyOpen(true)} />
+        ) : t.role === 'user' ? (
           <div key={i} className="flex justify-end my-3">
             <div className="max-w-[85%] px-3.5 py-2 rounded-2xl bg-accent text-white whitespace-pre-wrap">{t.text}</div>
           </div>
@@ -497,16 +642,20 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
             {t.done && t.seconds !== undefined && !t.error && (
               <div className="text-[11px] font-mono text-text-tertiary">
                 {t.seconds} s{t.tools ? ` · ${t.tools} look-up${t.tools === 1 ? '' : 's'}` : ''}
-                {t.cost !== undefined ? ` · ${costWords(t.cost)}` : ''}
               </div>
             )}
           </AssistantTurn>
         ))}
         {starting && <div className="flex items-center gap-2 text-text-tertiary text-xs my-2"><OrganicLoader size={16} /> Getting your backup ready…</div>}
         {problem && <div className="text-sm text-apple-error my-2">{problem}</div>}
+        {showLimit && standing?.message && <Limit message={standing.message} standing={standing} onKey={() => setKeyOpen(true)} />}
+        {keyAdded && (
+          <div className="my-3 text-[13px] text-text-secondary" role="status">Your key is saved on this computer.{left ? ` ${left}.` : ''}</div>
+        )}
       </div>
 
       <form className="border-t border-rule p-3" onSubmit={e => { e.preventDefault(); send(text); }}>
+        {keyOpen && <KeyBox phone={phone} onAdd={addKey} onClose={() => setKeyOpen(false)} />}
         <div className="flex items-end gap-2 rounded-xl border border-border-strong bg-base px-3 py-2 focus-within:ring-2 focus-within:ring-accent">
           <textarea ref={input} value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Ask about this backup…"
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }}
@@ -516,14 +665,17 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
               <StopIcon size={14} />
             </button>
           ) : (
-            <button type="submit" disabled={!text.trim() || starting} title="Ask" className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center disabled:opacity-40">
+            <button type="submit" disabled={!text.trim() || starting || !noticeRead || blocked} title="Ask" className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center disabled:opacity-40">
               <SendIcon size={16} />
             </button>
           )}
         </div>
         <p className="text-[11px] text-text-tertiary mt-2 px-1">
-          Your question and the parts of the backup Claude reads to answer it go to Anthropic. OpenExtract doesn't keep
-          the conversation. Test build: each question is billed to your Claude Console account.
+          Your question and the parts of the backup Claude reads to answer it go to Anthropic through openextract.app,
+          which keeps none of it.{' '}
+          {!keyOpen && (
+            <button type="button" onClick={() => setKeyOpen(true)} className="text-accent hover:underline">Have a key?</button>
+          )}
         </p>
       </form>
     </aside>

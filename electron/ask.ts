@@ -1,21 +1,24 @@
 /**
- * Ask: questions about the open backup, answered by Claude through the Claude API.
+ * Ask: questions about the open backup, answered by Claude through openextract.app.
  *
- * Only a build that carries OpenExtract AI's ask server shows Ask (available() below). Today that's
- * the OpenExtract Ask Preview test build; release builds don't carry it until paying for questions
- * is built.
+ * Only a build that carries OpenExtract AI's ask server shows Ask (available() below).
  *
  * The backup's tools come from that ask server, one per conversation, which OpenExtract starts and
  * talks MCP to over stdin and stdout. It reads only the backup open here, never changes it, and gets
  * the backup's password (for an encrypted one) on its first line, never on the command line or in
  * the environment. Claude gets those tools and nothing else: no files, no shell, no web.
  *
- * Credentials (the test build): the Claude Console sign-in on this computer (`ant auth login`), or
- * ANTHROPIC_API_KEY. The SDK finds either; no key is in the app. Each question is billed to that
- * Console account.
+ * Claude is reached through openextract.app's relay (website/static/api/_lib/ask.js), which holds the
+ * Claude API key: no key is in the app, and no Claude account is needed. Each question starts at the
+ * relay (/question), which counts it: 3 free on each computer, then a key's questions (30 with each
+ * $29 key). It answers with the question's pass, which the Claude SDK sends instead of an API key
+ * for that question's turns, and a token the ask server checks on every tool call. A question Claude
+ * never answered is given back (/status, `unanswered`).
  *
- * Nothing of the conversation is written to disk or logged: the ask server works in a temporary
- * folder that is deleted when the conversation ends.
+ * What this computer keeps (ask.json in the app's settings folder): a random id for the computer, the
+ * keys entered here, and when the notice about Anthropic was read. Nothing of the conversation is
+ * written to disk or logged: the ask server works in a temporary folder that is deleted when the
+ * conversation ends, and the relay keeps only counts.
  */
 const fs = require('fs');
 const os = require('os');
@@ -34,12 +37,17 @@ function loadSdk(): typeof Anthropic {
   return sdk as typeof Anthropic;
 }
 
-export const ASK_MODEL = process.env.OPENEXTRACT_ASK_MODEL || 'claude-opus-5-5';
+/** The model the relay answers with (it chooses; this is what the app asks for and shows). */
+export const ASK_MODEL = 'claude-opus-5-5';
 const EFFORT = 'medium';
 const MAX_TOKENS = 16000;
+/** The relay stops a question sooner (25 turns for a free one, 40 with a key): this is in case it doesn't. */
 const MAX_TURNS = 40;
-/** What one question may cost before Ask stops it, in dollars. */
-const QUESTION_CAP = Number(process.env.OPENEXTRACT_ASK_QUESTION_CAP) || 2;
+/** A conversation longer than this (as JSON) starts afresh at the next question: openextract.app takes
+ *  requests up to 4.5 MB, pictures included, and each turn sends the conversation so far. */
+const HISTORY_CHARS = 2_500_000;
+/** The relay takes a tool result's text up to 400,000 characters. */
+const RESULT_CHARS = 390_000;
 /** How long the ask server may take to open the backup (a large encrypted one takes a while), and a tool. */
 const OPEN_TIMEOUT_MS = 10 * 60_000;
 const TOOL_TIMEOUT_MS = 5 * 60_000;
@@ -69,20 +77,45 @@ const TOOL_LABELS: Record<string, string> = {
   list_photos: 'Looking at photos', view_photos: 'Looking at photos', view_photo: 'Looking at a photo',
 };
 
-/** Dollars per million tokens: input, output, cache write (5 minutes), cache read. */
-const PRICES: Record<string, [number, number, number, number]> = {
-  'claude-opus-5-5': [4, 20, 5, 0.2],
-  'claude-opus-5': [5, 25, 6.25, 0.5],
-  'claude-opus-4-8': [5, 25, 6.25, 0.5],
-  'claude-sonnet-5-5': [2, 10, 2.5, 0.1],
-};
+/** A key's place in openextract.app's count, or what's wrong with it. */
+export interface AskKeyStanding {
+  id?: string;
+  kind?: string;
+  name?: string;
+  /** "JN35-Q4HN", or null for a key that works for any iPhone */
+  phone?: string | null;
+  until?: string | null;
+  left?: number;
+  of?: number;
+  problem?: string;
+}
+
+/** Where this computer and its keys stand for one iPhone, as openextract.app says (/api/ask/status). */
+export interface AskStanding {
+  free: { left: number; of: number; today: boolean };
+  keys: AskKeyStanding[];
+  /** What the next question would use: a key's, a free one, or none (`message` says why). */
+  next: 'key' | 'free' | null;
+  why: string | null;
+  message: string | null;
+  /** Where to buy a key for this iPhone, with its phone code filled in. */
+  buy: string;
+  price: string;
+  key_questions: number;
+}
 
 export type AskEvent =
   | { type: 'text'; text: string }
   | { type: 'text_start' }
   | { type: 'tool'; name: string; label: string }
-  | { type: 'done'; seconds: number; turns?: number; tools: number; isError: boolean; cost?: number; model?: string }
-  | { type: 'error'; message: string };
+  | { type: 'done'; seconds: number; turns?: number; tools: number; isError: boolean; model?: string }
+  | { type: 'error'; message: string }
+  /** A question started or was given back: what's left now. */
+  | { type: 'standing'; standing: AskStanding }
+  /** No question can be asked now: why, and how to get more. */
+  | { type: 'limit'; message: string; standing: AskStanding | null }
+  /** The conversation got too long to send: this question starts it afresh. */
+  | { type: 'fresh' };
 
 export interface AskSuggestion {
   text: string;
@@ -94,6 +127,212 @@ export interface AskBackup {
   backupDir: string;
   /** The password the backup was opened with in OpenExtract (an encrypted one). */
   password?: string | null;
+  /** The iPhone's unique ID (Info.plist's), for its phone code. */
+  udid?: string | null;
+}
+
+// ── Phone codes and keys ───────────────────────────────────────────────────
+
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** The phone code of the iPhone with this unique ID ("JN35Q4HN"), as OpenExtract AI makes it
+ *  (access.phone_code): the first 40 bits of a SHA-256, in Crockford's base32. */
+export function phoneCode(udid: unknown): string | null {
+  const id = String(udid ?? '').trim().toUpperCase();
+  if (!id) return null;
+  const n = crypto.createHash('sha256').update(`openextract-ai phone v1:${id}`, 'utf8').digest().readUIntBE(0, 5);
+  let code = '';
+  for (let i = 7; i >= 0; i--) code += CROCKFORD[Math.floor(n / 2 ** (5 * i)) % 32];
+  return code;
+}
+
+/** "JN35-Q4HN". */
+export function showCode(code: string): string {
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+/** The key in what was pasted ("Here is my OpenExtract AI key: OEAI1-…", line breaks and all), or null. */
+export function keyIn(text: unknown): string | null {
+  const m = /OEAI1-[A-Za-z0-9_-]{40,}/i.exec(String(text ?? '').replace(/[\s\u200b-\u200d\ufeff]+/g, ''));
+  return m ? `OEAI1-${m[0].slice(6)}` : null;
+}
+
+/** The phone code a key names (unchecked: openextract.app checks it), null for any iPhone, undefined if unreadable. */
+export function keyPhone(key: string): string | null | undefined {
+  try {
+    const raw = Buffer.from(key.slice(6), 'base64url');
+    const fields = JSON.parse(raw.subarray(0, raw.length - 64).toString('utf8'));
+    return typeof fields?.p === 'string' ? fields.p : fields?.p == null ? null : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What this computer keeps for Ask: a random id for the computer, the keys entered here, and when
+ *  the notice about Anthropic was read. */
+interface AskState {
+  install: string;
+  keys: string[];
+  notice: string | null;
+}
+
+class AskAccount {
+  private file: string;
+  private state: AskState | null = null;
+
+  constructor(file: string) {
+    this.file = file;
+  }
+
+  read(): AskState {
+    if (this.state) return this.state;
+    let saved: any = null;
+    try {
+      saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    } catch {
+      saved = null;
+    }
+    const good = typeof saved?.install === 'string' && /^[0-9a-f]{32}$/.test(saved.install);
+    this.state = {
+      install: good ? saved.install : crypto.randomBytes(16).toString('hex'),
+      keys: Array.isArray(saved?.keys) ? saved.keys.filter((k: unknown) => typeof k === 'string' && keyIn(k) === k) : [],
+      notice: typeof saved?.notice === 'string' ? saved.notice : null,
+    };
+    if (!good) this.save();
+    return this.state;
+  }
+
+  update(change: (state: AskState) => void) {
+    change(this.read());
+    this.save();
+  }
+
+  /** The keys to send for this iPhone: its own, and those for any iPhone. */
+  keysFor(phone: string): string[] {
+    return this.read().keys.filter(k => {
+      const p = keyPhone(k);
+      return p === null || p === phone;
+    }).slice(0, 8);
+  }
+
+  private save() {
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const temp = `${this.file}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, JSON.stringify(this.state, null, 2));
+      fs.renameSync(temp, this.file);
+    } catch {
+      // kept for this run only
+    }
+  }
+}
+
+// ── openextract.app's relay ────────────────────────────────────────────────
+
+export const RELAY_URL = 'https://www.openextract.app/api/ask';
+
+/** Where Ask's questions go: openextract.app, or in development OPENEXTRACT_ASK_RELAY (a local relay with a
+ *  stand-in Claude, scripts/ask-relay-local.mjs, which costs nothing). */
+export function relayUrl(isDev: boolean): string {
+  const named = isDev ? process.env.OPENEXTRACT_ASK_RELAY : undefined;
+  return (named || RELAY_URL).replace(/\/+$/, '');
+}
+
+const UNREACHABLE = "Couldn't reach openextract.app. Check the internet connection and try again.";
+
+/** A question openextract.app has started: the pass for its turns and the ask server's token. */
+interface Begun {
+  question: string;
+  token: string;
+}
+
+/** The relay's two questions about counting, for one iPhone on this computer. */
+class Relay {
+  private base: string;
+  private fetchFn: typeof fetch;
+  private account: AskAccount;
+  /** The last standing per iPhone, kept current as questions start. */
+  private last = new Map<string, AskStanding>();
+
+  constructor(base: string, fetchFn: typeof fetch, account: AskAccount) {
+    this.base = base;
+    this.fetchFn = fetchFn;
+    this.account = account;
+  }
+
+  private async post(what: 'status' | 'question', body: any): Promise<{ status: number; body: any }> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.base}/${what}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      throw new Error(UNREACHABLE);
+    }
+    let json: any = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    return { status: res.status, body: json };
+  }
+
+  private fail(out: { status: number; body: any }): Error {
+    const said = out.body?.error?.message;
+    return new Error(typeof said === 'string' && said ? said : `openextract.app couldn't answer (${out.status}). Try again in a minute.`);
+  }
+
+  /** Where this iPhone stands on this computer; `keys` in place of the ones kept here, `unanswered` to give one back. */
+  async standing(phone: string, { keys, unanswered }: { keys?: string[]; unanswered?: string } = {}): Promise<AskStanding & { gave_back?: boolean }> {
+    const out = await this.post('status', {
+      install: this.account.read().install, phone, keys: keys ?? this.account.keysFor(phone), ...(unanswered ? { unanswered } : {}),
+    });
+    if (out.status !== 200 || !out.body?.free) throw this.fail(out);
+    if (!keys) this.last.set(phone, out.body);
+    return out.body;
+  }
+
+  /** Starts a question: its pass and token, or null when none can be asked now (`limit` says why). */
+  async begin(phone: string, limit: (message: string, standing: AskStanding | null) => void,
+    left: (standing: AskStanding) => void): Promise<Begun | null> {
+    const out = await this.post('question', { install: this.account.read().install, phone, keys: this.account.keysFor(phone) });
+    if (out.status === 402) {
+      const standing = out.body?.status?.free ? out.body.status as AskStanding : null;
+      if (standing) this.last.set(phone, standing);
+      limit(String(out.body?.error?.message || 'No more questions can be asked now.'), standing);
+      return null;
+    }
+    const q = out.body;
+    if (out.status !== 200 || typeof q?.question !== 'string' || typeof q?.token !== 'string') throw this.fail(out);
+    const was = this.last.get(phone);
+    if (was) {
+      const now: AskStanding = { ...was, free: { ...was.free }, keys: was.keys.map(k => ({ ...k })) };
+      if (typeof q.left?.free === 'number') now.free.left = q.left.free;
+      const key = now.keys.find(k => k.id && k.id === q.left?.key_id && !k.problem);
+      if (key && typeof q.left?.key === 'number') key.left = q.left.key;
+      this.last.set(phone, now);
+      left(now);
+    }
+    return { question: q.question, token: q.token };
+  }
+
+  /** Gives back a question Claude never answered (openextract.app checks that it wasn't). */
+  async giveBack(phone: string, pass: string): Promise<AskStanding | null> {
+    try {
+      const standing = await this.post('status', {
+        install: this.account.read().install, phone, keys: this.account.keysFor(phone), unanswered: pass,
+      });
+      if (standing.status !== 200 || !standing.body?.free) return null;
+      this.last.set(phone, standing.body);
+      return standing.body;
+    } catch {
+      return null;
+    }
+  }
 }
 
 // ── Dates in words ─────────────────────────────────────────────────────────
@@ -264,7 +503,7 @@ class AskServer {
       if (!waiting) continue; // a notification, or an answer no one waits for any more
       this.pending.delete(msg.id);
       clearTimeout(waiting.timer);
-      if (msg.error) waiting.reject(new Error(String(msg.error.message || 'The backup tools failed.')));
+      if (msg.error) waiting.reject(Object.assign(new Error(String(msg.error.message || 'The backup tools failed.')), { code: msg.error.code }));
       else waiting.resolve(msg.result);
     }
   }
@@ -319,46 +558,52 @@ class AskServer {
 
 // ── Claude ─────────────────────────────────────────────────────────────────
 
-function cost(usage: any, model: string): number {
-  const [inp, out, write, read] = PRICES[model] ?? PRICES['claude-opus-5'];
-  const n = (x: unknown) => (typeof x === 'number' ? x : 0);
-  return (n(usage?.input_tokens) * inp + n(usage?.output_tokens) * out
-    + n(usage?.cache_creation_input_tokens) * write + n(usage?.cache_read_input_tokens) * read) / 1_000_000;
-}
+/** The ask server's JSON-RPC error for a call without a good token from openextract.app (ask_server.py). */
+const TOKEN_REFUSED = -32010;
+const ENDED = 'This question took too long and has ended. Ask it again.';
 
-/** What went wrong with the Claude API, in words for the person using the test build. */
+/** What went wrong reaching Claude through openextract.app, in words for the person. */
 export function apiProblem(err: any): string {
   const status = err?.status;
+  const type = String(err?.error?.error?.type ?? '');
   const text = String(err?.error?.error?.message ?? err?.message ?? err ?? '');
-  if (/credit balance is too low/i.test(text)) {
-    return 'Your Claude Console organization has no API credits left. Add credits under Billing in the Claude Console, then ask again.';
+  // The relay's own answers are written for people
+  if (type.startsWith('openextract_')) {
+    if (type === 'openextract_question_limit') return 'This question needed more looking than Ask allows for one question. Try asking something narrower.';
+    return text || "Ask isn't available right now. Please try again later.";
   }
-  if (status === 401 || /authentication|credentials|api key|auth token|ant auth login|invalid_grant/i.test(text)) {
-    return 'Ask needs a Claude API sign-in on this Mac. Open Terminal, run "ant auth login" and sign in to the Claude Console, then ask again.';
-  }
-  if (status === 403) return `This Claude Console sign-in can't use the API (${text.slice(0, 200)}).`;
-  if (status === 429) return 'Claude is getting too many questions from this account right now. Wait a minute and ask again.';
+  if (status === 413) return 'This question gathered more than Ask can send at once (too many pictures). Ask about fewer photos at a time.';
+  if (status === 401) return ENDED;
+  if (status === 429) return 'Ask is getting too many questions right now. Wait a minute and ask again.';
   if (status === 529 || status >= 500) return 'Claude is busy right now. Wait a minute and ask again.';
   // The SDK is loaded by the time the API can have failed.
   if ((sdk && err instanceof sdk.APIConnectionError) || /fetch failed|ENOTFOUND|ECONNREFUSED|network/i.test(text)) {
-    return "Couldn't reach Claude. Check the internet connection and ask again.";
+    return UNREACHABLE;
   }
   return `Claude couldn't answer: ${text.slice(0, 300)}`;
 }
 
-function apiClient(isDev: boolean): Anthropic {
-  // Development tests point Ask at a stand-in API that costs nothing (never the person's sign-in).
-  const testUrl = isDev ? process.env.OPENEXTRACT_ASK_TEST_API : undefined;
+/** The Claude SDK for one question: openextract.app's relay, with the question's pass in place of an API
+ *  key (null, so no key on this computer is ever sent). */
+function questionClient(base: string, pass: string): Anthropic {
   const Claude = loadSdk();
-  if (testUrl) return new Claude({ baseURL: testUrl, apiKey: 'test-key-for-a-stand-in-api', maxRetries: 0 });
-  return new Claude({ maxRetries: 3 });
+  return new Claude({ baseURL: base, apiKey: null, authToken: pass, maxRetries: 3 });
+}
+
+/** What a conversation needs from the runner to start a question and give one back. */
+interface Questions {
+  base: string;
+  begin: () => Promise<Begun | null>;
+  giveBack: (pass: string) => void;
 }
 
 /** One conversation: its ask server, Claude's tools and the messages so far. */
 class Conversation {
   readonly id = crypto.randomBytes(9).toString('base64url');
   private server: AskServer;
-  private client: Anthropic;
+  private questions: Questions;
+  /** The ask server's token for the question being answered. */
+  private token = '';
   private tools: any[] = [];
   private system: any[] = [];
   private messages: any[] = [];
@@ -373,9 +618,9 @@ class Conversation {
     return this.server.exited;
   }
 
-  constructor(server: AskServer, client: Anthropic, emit: (id: string, event: AskEvent) => void) {
+  constructor(server: AskServer, questions: Questions, emit: (id: string, event: AskEvent) => void) {
     this.server = server;
-    this.client = client;
+    this.questions = questions;
     this.emit = (event) => emit(this.id, event);
   }
 
@@ -424,31 +669,40 @@ class Conversation {
     this.busy = true;
     this.last = Date.now();
     const started = Date.now();
-    const before = this.messages.length;
     const abort = new AbortController();
     this.abort = abort;
-    this.messages.push({ role: 'user', content: [{ type: 'text', text: question }] });
-    let spent = 0;
+    if (this.messages.length && JSON.stringify(this.messages).length > HISTORY_CHARS) {
+      this.messages = [];
+      this.emit({ type: 'fresh' });
+    }
+    const before = this.messages.length;
     let looked = 0;
     let turns = 0;
     let model = ASK_MODEL;
+    let begun: Begun | null = null;
+    let finished = false;
     const finish = (extra: Partial<Extract<AskEvent, { type: 'done' }>> = {}) => {
+      finished = true;
       this.emit({ type: 'done', seconds: Math.round((Date.now() - started) / 100) / 10, turns, tools: looked,
-        isError: false, cost: Math.round(spent * 10000) / 10000, model, ...extra });
+        isError: false, model, ...extra });
     };
     try {
+      begun = await this.questions.begin();
+      if (!begun) return; // none can be asked now: the panel says why
+      if (abort.signal.aborted) return;
+      this.token = begun.token;
+      const client = questionClient(this.questions.base, begun.question);
+      this.messages.push({ role: 'user', content: [{ type: 'text', text: question }] });
       for (;;) {
-        if (turns >= MAX_TURNS || spent >= QUESTION_CAP) {
+        if (turns >= MAX_TURNS) {
           this.emit({ type: 'text_start' });
-          this.emit({ type: 'text', text: spent >= QUESTION_CAP
-            ? `(Stopped here: this question reached the test build's limit of $${QUESTION_CAP.toFixed(2)}.)`
-            : '(Stopped here: this question took too many steps.)' });
+          this.emit({ type: 'text', text: '(Stopped here: this question took too many steps.)' });
           this.messages.length = before; // the next question starts from before this one
           finish({ isError: true });
           return;
         }
         turns++;
-        const stream = (this.client.beta.messages as any).stream({
+        const stream = (client.beta.messages as any).stream({
           model: ASK_MODEL,
           max_tokens: MAX_TOKENS,
           system: this.system,
@@ -471,7 +725,6 @@ class Conversation {
         }
         const message = await stream.finalMessage();
         model = message.model || model;
-        spent += cost(message.usage, model);
         // Every block goes back as it came (thinking, fallback and tool blocks included)
         this.messages.push({ role: 'assistant', content: message.content });
         if (message.stop_reason === 'refusal') {
@@ -504,6 +757,9 @@ class Conversation {
       this.emit({ type: 'error', message: sdk && err instanceof sdk.AnthropicError ? apiProblem(err)
         : String(err?.message ?? err) });
     } finally {
+      // A question that didn't get its answer: openextract.app gives it back if Claude never answered
+      if (begun && !finished) this.questions.giveBack(begun.question);
+      this.token = '';
       this.busy = false;
       this.abort = null;
       this.last = Date.now();
@@ -512,21 +768,19 @@ class Conversation {
 
   private async runTool(call: any): Promise<any> {
     try {
-      const result = await this.server.request('tools/call', { name: call.name, arguments: call.input || {} }, TOOL_TIMEOUT_MS);
+      const result = await this.server.request('tools/call', {
+        name: call.name, arguments: call.input || {}, _meta: { 'openextract/token': this.token },
+      }, TOOL_TIMEOUT_MS);
       const content = (result?.content ?? []).map((c: any) => c?.type === 'image'
         ? { type: 'image', source: { type: 'base64', media_type: c.mimeType || 'image/jpeg', data: c.data } }
-        : { type: 'text', text: String(c?.text ?? '') });
+        : { type: 'text', text: cut(String(c?.text ?? '')) });
       return { type: 'tool_result', tool_use_id: call.id, content: content.length ? content : [{ type: 'text', text: '(nothing)' }],
         ...(result?.isError ? { is_error: true } : {}) };
     } catch (err: any) {
       if (this.server.exited) throw err; // the conversation can't go on
+      if (err?.code === TOKEN_REFUSED) throw new Error(ENDED); // the question's time is up
       return { type: 'tool_result', tool_use_id: call.id, content: [{ type: 'text', text: String(err?.message ?? err) }], is_error: true };
     }
-  }
-
-  /** Whether the Claude API takes this Mac's sign-in: reading the model's details costs nothing. */
-  async checkSignIn() {
-    await this.client.models.retrieve(ASK_MODEL);
   }
 
   /** Stops the answer being written; the conversation goes on from before that question. */
@@ -540,17 +794,50 @@ class Conversation {
   }
 }
 
+/** A tool result's text, cut to what openextract.app takes. */
+function cut(text: string): string {
+  return text.length > RESULT_CHARS ? `${text.slice(0, RESULT_CHARS)}\n(cut short here: too long to send)` : text;
+}
+
+export interface AskRunnerOptions {
+  resourcesPath: string;
+  isDev: boolean;
+  aiHome: string;
+  version: string;
+  /** ask.json: this computer's id for Ask, its keys, and when the notice was read. */
+  statePath: string;
+  /** For tests: in place of the global fetch, for openextract.app. */
+  fetchFn?: typeof fetch;
+}
+
+/** What the panel shows when a conversation starts. */
+export interface AskStart {
+  id: string;
+  model: string;
+  suggestions: AskSuggestion[];
+  /** "JN35-Q4HN": the phone code a key for this iPhone is bought for. */
+  phone: string;
+  /** Where this computer stands, or null when openextract.app couldn't be asked just now. */
+  standing: AskStanding | null;
+  /** Whether the notice about what goes to Anthropic has been read on this computer. */
+  noticeRead: boolean;
+}
+
 export class AskRunner {
   private conversations = new Map<string, Conversation>();
+  private phones = new Map<string, string>();
   private emit: (id: string, event: AskEvent) => void;
   private log: (line: string) => void;
-  private opts: { resourcesPath: string; isDev: boolean; aiHome: string; version: string };
+  private opts: AskRunnerOptions;
+  private account: AskAccount;
+  private relay: Relay;
 
-  constructor(opts: { resourcesPath: string; isDev: boolean; aiHome: string; version: string },
-    emit: (id: string, event: AskEvent) => void, log: (line: string) => void) {
+  constructor(opts: AskRunnerOptions, emit: (id: string, event: AskEvent) => void, log: (line: string) => void) {
     this.opts = opts;
     this.emit = emit;
     this.log = log;
+    this.account = new AskAccount(opts.statePath);
+    this.relay = new Relay(relayUrl(opts.isDev), opts.fetchFn ?? fetch, this.account);
     // Work folders an earlier run left behind (it quit before its servers ended)
     try {
       for (const name of fs.readdirSync(os.tmpdir())) {
@@ -567,23 +854,37 @@ export class AskRunner {
         if (!c.busy && Date.now() - c.last > 30 * 60 * 1000) {
           c.close();
           this.conversations.delete(id);
+          this.phones.delete(id);
         }
       }
     }, 60_000).unref();
   }
 
-  /** Whether this build can Ask (the test build carries the ask server). */
+  /** Whether this build can Ask (it carries the ask server). */
   available(): boolean {
     return askServerCommand(this.opts.resourcesPath, this.opts.isDev) !== null;
   }
 
-  async start(backup: AskBackup): Promise<{ id: string; model: string; suggestions: AskSuggestion[] }> {
+  async start(backup: AskBackup): Promise<AskStart> {
     const command = askServerCommand(this.opts.resourcesPath, this.opts.isDev);
     if (!command) throw new Error("This build of OpenExtract doesn't include Ask.");
     if (!backup?.backupDir) throw new Error('Open a backup first.');
+    const phone = phoneCode(backup.udid);
+    if (!phone) throw new Error("Ask can't tell which iPhone this backup is from. Open the backup again, then ask.");
     fs.mkdirSync(this.opts.aiHome, { recursive: true });
     const server = new AskServer(command, this.opts.aiHome, backup);
-    const conversation = new Conversation(server, apiClient(this.opts.isDev), this.emit);
+    const base = relayUrl(this.opts.isDev);
+    const conversation = new Conversation(server, {
+      base,
+      begin: () => this.relay.begin(phone,
+        (message, standing) => this.emit(conversation.id, { type: 'limit', message, standing }),
+        (standing) => this.emit(conversation.id, { type: 'standing', standing })),
+      giveBack: (pass) => {
+        this.relay.giveBack(phone, pass).then((standing) => {
+          if (standing) this.emit(conversation.id, { type: 'standing', standing });
+        });
+      },
+    }, this.emit);
     let overview: any;
     try {
       overview = await conversation.open(this.opts.version);
@@ -593,15 +894,46 @@ export class AskRunner {
       if (words) this.log(`[Ask] the backup's tools: ${words.split('\n').pop()}`);
       throw new Error(String(err?.message ?? err));
     }
+    let standing: AskStanding | null = null;
     try {
-      await conversation.checkSignIn();
+      standing = await this.relay.standing(phone);
     } catch (err: any) {
-      conversation.close();
-      throw new Error(apiProblem(err));
+      // Not a reason to stop: the first question tries again, and says what's wrong
+      this.log(`[Ask] openextract.app's count: ${String(err?.message ?? err).slice(0, 200)}`);
     }
     this.conversations.set(conversation.id, conversation);
+    this.phones.set(conversation.id, phone);
     this.log('[Ask] conversation started');
-    return { id: conversation.id, model: ASK_MODEL, suggestions: suggestionsFor(overview) };
+    return { id: conversation.id, model: ASK_MODEL, suggestions: suggestionsFor(overview), phone: showCode(phone),
+      standing, noticeRead: !!this.account.read().notice };
+  }
+
+  /** The notice about what goes to Anthropic has been read: it isn't shown again on this computer. */
+  readNotice() {
+    this.account.update(state => { state.notice = new Date().toISOString(); });
+  }
+
+  /** Where the conversation's iPhone stands now. */
+  async standing(id: string): Promise<AskStanding> {
+    const phone = this.phones.get(id);
+    if (!phone) throw new Error('That conversation has ended.');
+    return this.relay.standing(phone);
+  }
+
+  /** Checks a pasted key with openextract.app and keeps it if it's good: the new standing, or what's wrong with it. */
+  async addKey(id: string, text: string): Promise<{ standing?: AskStanding; problem?: string }> {
+    const phone = this.phones.get(id);
+    if (!phone) throw new Error('That conversation has ended.');
+    const key = keyIn(text);
+    if (!key) return { problem: "That isn't an OpenExtract AI key: those start with OEAI1-. Copy the whole key again." };
+    const checked = await this.relay.standing(phone, { keys: [key] });
+    const said = checked.keys[0];
+    if (!said || said.problem) return { problem: said?.problem || "openextract.app couldn't check that key. Try again in a minute." };
+    this.account.update(state => {
+      if (!state.keys.includes(key)) state.keys.push(key);
+    });
+    this.log('[Ask] a key was added');
+    return { standing: await this.relay.standing(phone) };
   }
 
   send(id: string, text: string) {
@@ -626,6 +958,7 @@ export class AskRunner {
     if (conversation) {
       conversation.close();
       this.conversations.delete(id);
+      this.phones.delete(id);
     }
   }
 

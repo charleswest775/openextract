@@ -120,4 +120,7 @@ This is an open-source public good. Prioritize:
 - **Reliability** over feature breadth
 - **Clear error messages** for non-technical users
 - **Cross-platform compatibility** (Mac first, then Windows)
-- **Zero cost to the end user** — no license checks, no paywalls, no telemetry
+- **Zero cost to the end user** for everything the app does by itself — no license checks, no paywalls,
+  no telemetry. Ask is the one exception, because each answer costs money: a few free questions, then
+  a key. openextract.app counts the questions and keeps nothing else, and nothing else in the app
+  depends on it.
