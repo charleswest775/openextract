@@ -7,7 +7,7 @@ import Highlight from '../shared/Highlight';
 import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { useGrowingList } from '../../hooks/useGrowingList';
-import { contactsToCsv, contactsToVcard, plural, saveTextFile } from '../../lib/saveData';
+import { contactsToCsv, contactsToVcard, formatAddress, plural, saveTextFile } from '../../lib/saveData';
 import { matches } from '../../lib/search';
 import { gatherPeople, linkCards } from '../people/gather';
 import type { ExploreContext } from './sections';
@@ -116,6 +116,9 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
                     {c.emails.map((e, i) => <div key={i} className="truncate"><Highlight text={e} query={query} /></div>)}
                   </div>
                 )}
+                {(c.addresses ?? []).map(formatAddress).filter(Boolean).map((a, i) => (
+                  <div key={i} className="text-sm text-text-secondary mt-1">{a}</div>
+                ))}
                 {person && (
                   <button
                     onClick={() => ctx.openTab('people', { person: person.identifier })}

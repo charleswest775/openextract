@@ -69,6 +69,21 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 // ── Contacts ───────────────────────────────────────────────────────────────────
 
+/** A postal address on a card, as list_contacts gives it: every part, "" where the card has none. */
+export interface ContactAddress {
+  /** "Home", "Work", or the card's own label ("" when it has none). */
+  label: string;
+  /** One or more lines. */
+  street: string;
+  sub_locality: string;
+  city: string;
+  sub_administrative_area: string;
+  state: string;
+  postal_code: string;
+  country: string;
+  country_code: string;
+}
+
 export interface ContactRecord {
   first_name: string;
   last_name: string;
@@ -77,15 +92,42 @@ export interface ContactRecord {
   phones: string[];
   emails: string[];
   note: string;
+  /** "1984-07-09", or "--07-09" when the card has no year; null when it has no birthday. */
+  birthday?: string | null;
+  addresses?: ContactAddress[];
+}
+
+/** Birthdays the engine gives: "YYYY-MM-DD", or "--MM-DD" without a year (vCard writes both as they are). */
+const BIRTHDAY = /^(?:\d{4}|-)-\d\d-\d\d$/;
+
+function contactBirthday(c: ContactRecord): string {
+  return c.birthday && BIRTHDAY.test(c.birthday) ? c.birthday : '';
+}
+
+function addressLines(a: Partial<ContactAddress>): string[] {
+  return (a.street || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+}
+
+/** An address on one line: "12 Sample Lane, Apt 3, Springfield, IL 62701, United States". */
+export function formatAddress(a: Partial<ContactAddress>): string {
+  const region = [a.state, a.postal_code].map(s => (s || '').trim()).filter(Boolean).join(' ');
+  return [...addressLines(a), a.sub_locality, a.city, a.sub_administrative_area, region, a.country]
+    .map(s => (s || '').trim()).filter(Boolean).join(', ');
+}
+
+/** The card's addresses that have something in them. */
+function contactAddresses(c: ContactRecord): ContactAddress[] {
+  return (c.addresses || []).filter(a => a && formatAddress(a));
 }
 
 /** The address book as a spreadsheet, with a byte-order mark so Excel reads it as UTF-8 (as every CSV the app saves). */
 export function contactsToCsv(contacts: ContactRecord[]): string {
-  const rows = ['"First Name","Last Name","Display Name","Organization","Phone Numbers","Email Addresses","Notes"'];
+  const rows = ['"First Name","Last Name","Display Name","Organization","Phone Numbers","Email Addresses","Addresses","Birthday","Notes"'];
   for (const c of contacts) {
+    const addresses = contactAddresses(c).map(a => (a.label ? `${a.label}: ` : '') + formatAddress(a));
     rows.push([
       c.first_name, c.last_name, c.display_name, c.organization,
-      (c.phones || []).join('; '), (c.emails || []).join('; '), c.note,
+      (c.phones || []).join('; '), (c.emails || []).join('; '), addresses.join('; '), contactBirthday(c), c.note,
     ].map(v => csvEscape(v || '')).join(','));
   }
   return CSV_BOM + rows.join('\n');
@@ -94,6 +136,24 @@ export function contactsToCsv(contacts: ContactRecord[]): string {
 // vCard 3.0 text values escape backslash, comma, semicolon and newline.
 function vcardText(value: string): string {
   return (value || '').replace(/\\/g, '\\\\').replace(/,/g, '\\,').replace(/;/g, '\\;').replace(/\r?\n/g, '\\n');
+}
+
+/** ADR's TYPE for Contacts' own Home and Work labels; any other label is written without one. */
+function addressType(label: string): string {
+  const name = (label || '').toLowerCase();
+  return name === 'home' ? ';TYPE=HOME' : name === 'work' ? ';TYPE=WORK' : '';
+}
+
+/**
+ * vCard 3.0's ADR: PO box; extended address; street; city; region; postal code; country.
+ * A sub-locality (a district) is the street's last line, and a sub-administrative area
+ * (a county) goes with the state.
+ */
+function vcardAddress(a: ContactAddress): string {
+  const street = [...addressLines(a), (a.sub_locality || '').trim()].filter(Boolean).join('\n');
+  const region = [a.sub_administrative_area, a.state].map(s => (s || '').trim()).filter(Boolean).join(', ');
+  const parts = ['', '', street, (a.city || '').trim(), region, (a.postal_code || '').trim(), (a.country || '').trim()];
+  return `ADR${addressType(a.label)}:${parts.map(vcardText).join(';')}`;
 }
 
 /** One .vcf holding every contact; Contacts, Outlook and Google Contacts all import it. */
@@ -106,8 +166,11 @@ export function contactsToVcard(contacts: ContactRecord[]): string {
       `FN:${vcardText(c.display_name || [c.first_name, c.last_name].filter(Boolean).join(' ') || c.organization)}`,
     ];
     if (c.organization) lines.push(`ORG:${vcardText(c.organization)}`);
+    const birthday = contactBirthday(c);
+    if (birthday) lines.push(`BDAY:${birthday}`);
     for (const p of c.phones || []) lines.push(`TEL;TYPE=VOICE:${vcardText(p)}`);
     for (const e of c.emails || []) lines.push(`EMAIL;TYPE=INTERNET:${vcardText(e)}`);
+    for (const a of contactAddresses(c)) lines.push(vcardAddress(a));
     if (c.note) lines.push(`NOTE:${vcardText(c.note)}`);
     lines.push('END:VCARD');
     return lines.join('\r\n');

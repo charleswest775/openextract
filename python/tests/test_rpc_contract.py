@@ -758,6 +758,9 @@ def case_list_contacts(ctx):
     assert f"{owner['first']} {owner['last']}" in {c["display_name"] for c in contacts}
     for c in contacts:
         assert isinstance(c["phones"], list) and isinstance(c["emails"], list) and c["display_name"]
+        # A Save writes them as BDAY and ADR (OE-348): "YYYY-MM-DD", "--MM-DD" or None, and a list
+        assert c["birthday"] is None or re.fullmatch(r"(\d{4}|-)-\d\d-\d\d", c["birthday"])
+        assert isinstance(c["addresses"], list)
 
 
 @contract("list_notes")

@@ -23,6 +23,7 @@ import { matchesTerms, parseQuery, searchText } from '../lib/search';
 import { attachmentKind } from '../lib/whatsapp';
 import type { Conversation, Message } from './useMessages';
 import type { PhotoAsset } from '../types';
+import type { ContactAddress } from '../lib/saveData';
 import type { WhatsAppChatsResult, WhatsAppConversation, WhatsAppMessage, WhatsAppMessagesResult } from '../types/whatsapp';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -311,6 +312,9 @@ export interface AddressCard {
   phones: string[];
   emails: string[];
   note: string;
+  /** "1984-07-09", or "--07-09" when the card has no year. */
+  birthday?: string | null;
+  addresses?: ContactAddress[];
 }
 
 export interface BackupIndex {
