@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Loader2, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
-import { useTimeline, type BackupIndex } from '../../hooks/useTimeline';
+import { slowChatsNote, useTimeline, type BackupIndex } from '../../hooks/useTimeline';
 import { TimelineEntry, TimelineEntryType, TimelineFilters } from '../../types/timeline';
 import TimelineFilterBar from './TimelineFilterBar';
 import EventStream from './EventStream';
@@ -162,6 +162,25 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
           </div>
         </div>
       )}
+
+      {/* Conversations left out because reading them ran out of time before (OE-354) */}
+      {(['message', 'whatsapp'] as const).filter(kind => index.slowChats[kind] > 0).map(kind => {
+        const note = `${LOADING_LABELS[kind]}: ${slowChatsNote(kind, index.slowChats[kind])}`;
+        return (
+          <div key={`slow-${kind}`} style={{ flexShrink: 0, padding: '6px 20px' }}>
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              padding: '5px 10px', borderRadius: 6,
+              background: 'var(--bg-surface)', border: '0.5px solid var(--border-default)',
+              fontSize: 14, color: 'var(--text-secondary)',
+            }} role="status">
+              <Info size={16} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+              {note}
+              <ReportProblemButton error={note} area="timeline" className="ml-1" />
+            </div>
+          </div>
+        );
+      })}
 
       {/* Loading progress (shown while any type is still loading AND no entries yet) */}
       {loading && filteredEntries.length === 0 && (

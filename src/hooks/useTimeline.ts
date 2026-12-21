@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { sidecarCall } from '../lib/ipc';
+import { engineCantAnswer, ranOutOfTime, sidecarCall, slowReadsFor } from '../lib/ipc';
 import {
   TimelineEntry,
   TimelineEntryType,
@@ -335,6 +335,11 @@ export interface BackupIndex {
    * `loaded` of `total` are in the Timeline, search and People.
    */
   whatsappCap: { loaded: number; total: number } | null;
+  /**
+   * How many conversations (Messages) and chats (WhatsApp) are left out because reading them ran
+   * out of time before: the engine was still at it, and every other call waited (OE-354).
+   */
+  slowChats: { message: number; whatsapp: number };
   loadAllMessages: () => Promise<void>;
   /** Reads one day's messages ahead of the rest, for opening the Timeline on a day. */
   loadDay: (day: string) => void;
@@ -343,6 +348,22 @@ export interface BackupIndex {
 
 // While messages load, hand over what's read at most this often, so search fills in as it goes.
 const FLUSH_MS = 1500;
+
+// The engine ran out of time reading one conversation (OE-354). It's still at it, and every other
+// call waits for it, so the read stops there, and the app leaves that conversation out from the next
+// time on (electron/slowReads.ts): without that, reopening got stuck on the same one again.
+export const SLOW_CONVERSATION = "Reading one conversation took too long, so the rest weren't read. "
+  + 'Quit and reopen OpenExtract: it leaves that conversation out from then on.';
+export const SLOW_CHAT = "Reading one chat took too long, so the rest weren't read. "
+  + 'Quit and reopen OpenExtract: it leaves that chat out from then on.';
+
+/** What's said of the conversations (or chats) the read leaves out (slowChats), after "Messages: " or "WhatsApp: ". */
+export function slowChatsNote(kind: 'message' | 'whatsapp', count: number): string {
+  const noun = kind === 'message' ? 'conversation' : 'chat';
+  return count === 1
+    ? `one ${noun} is left out of the Timeline and search, because reading it took too long before.`
+    : `${count.toLocaleString()} ${noun}s are left out of the Timeline and search, because reading them took too long before.`;
+}
 
 function dedupe(entries: TimelineEntry[]): TimelineEntry[] {
   // A message can be in two chats: keep it once.
@@ -365,6 +386,7 @@ export function useBackupIndex(udid: string): BackupIndex {
   const [messageCap, setMessageCap] = useState<{ loaded: number; total: number } | null>(null);
   // How many WhatsApp messages were read and how many there are, when there were too many to read every one
   const [whatsappCap, setWhatsappCap] = useState<{ loaded: number; total: number } | null>(null);
+  const [slowChats, setSlowChats] = useState<{ message: number; whatsapp: number }>({ message: 0, whatsapp: 0 });
   const [addressBook, setAddressBook] = useState<AddressCard[] | null>(null);
   const [identifierGroupMap, setIdentifierGroupMap] = useState<IdentifierGroupMap>(new Map());
   const loadEpochRef = useRef(0);
@@ -412,6 +434,8 @@ export function useBackupIndex(udid: string): BackupIndex {
       );
       if (loadEpochRef.current !== epoch) return;
       conversationsRef.current = conversations;
+      const slow = new Set((await slowReadsFor(udid)).message);
+      if (loadEpochRef.current !== epoch) return;
 
       // Newest conversations first, so recent messages are searchable soonest
       const sorted = [...conversations].sort((a, b) =>
@@ -422,9 +446,15 @@ export function useBackupIndex(udid: string): BackupIndex {
       const totalAcross = sorted.reduce((s, c) => s + c.message_count, 0);
       const entries: TimelineEntry[] = [];
       let flushedAt = Date.now();
+      let left = 0;
+      let stopped: string | null = null;
 
       for (const conv of sorted) {
         if (loaded >= MAX_MESSAGES) break;
+        if (slow.has(conv.chat_id)) {
+          left += 1;
+          continue;
+        }
         try {
           // Every message in this conversation, a page at a time
           let offset = 0;
@@ -440,8 +470,13 @@ export function useBackupIndex(udid: string): BackupIndex {
             offset += batchSize;
             if (offset >= total || messages.length === 0) break;
           }
-        } catch {
-          // Skip one failed conversation, continue with others
+        } catch (e: any) {
+          // Skip one failed conversation, continue with others; but not when the engine can't
+          // answer: the rest would only wait behind it, and be refused.
+          if (engineCantAnswer(e)) {
+            stopped = ranOutOfTime(e) ? SLOW_CONVERSATION : e.message;
+            break;
+          }
         }
         if (Date.now() - flushedAt > FLUSH_MS) {
           putMessages(entries);
@@ -451,6 +486,11 @@ export function useBackupIndex(udid: string): BackupIndex {
 
       messagesDoneRef.current = true;
       putMessages(entries);
+      setSlowChats(prev => ({ ...prev, message: left }));
+      if (stopped) {
+        markError('message', stopped);
+        return;
+      }
       setLoadingTypes(prev => {
         const next = new Set(prev);
         next.delete('message');
@@ -557,6 +597,8 @@ export function useBackupIndex(udid: string): BackupIndex {
         return;
       }
 
+      const slow = new Set((await slowReadsFor(udid)).whatsapp);
+      if (loadEpochRef.current !== epoch) return;
       const sorted = [...(res?.conversations ?? [])].sort((a, b) =>
         (b.last_message_date || '').localeCompare(a.last_message_date || '')
       );
@@ -565,12 +607,18 @@ export function useBackupIndex(udid: string): BackupIndex {
       let loaded = 0;
       let capped = false;
       let failure: string | null = null;
+      let stopped: string | null = null;
+      let left = 0;
       let flushedAt = Date.now();
 
       for (const conv of sorted) {
         if (loaded >= MAX_WHATSAPP) {
           capped = true;
           break;
+        }
+        if (slow.has(conv.chat_id)) {
+          left += 1;
+          continue;
         }
         try {
           let offset = 0;
@@ -601,6 +649,11 @@ export function useBackupIndex(udid: string): BackupIndex {
           }
         } catch (e: any) {
           if (loadEpochRef.current !== epoch) return;
+          // As for Messages: the engine can't answer, so the rest would only wait, and be refused
+          if (engineCantAnswer(e)) {
+            stopped = ranOutOfTime(e) ? SLOW_CHAT : e.message;
+            break;
+          }
           failure ??= e?.message || "Couldn't read a WhatsApp chat";
         }
         if (Date.now() - flushedAt > FLUSH_MS) {
@@ -611,6 +664,11 @@ export function useBackupIndex(udid: string): BackupIndex {
 
       putWhatsApp(entries);
       setWhatsappCap(capped ? { loaded, total } : null);
+      setSlowChats(prev => ({ ...prev, whatsapp: left }));
+      if (stopped) {
+        markError('whatsapp', stopped);
+        return;
+      }
       // Every chat failed: say so. Some did: show what could be read.
       if (entries.length === 0 && failure) {
         markError('whatsapp', failure);
@@ -646,6 +704,7 @@ export function useBackupIndex(udid: string): BackupIndex {
     setErrors({});
     setMessageCap(null);
     setWhatsappCap(null);
+    setSlowChats({ message: 0, whatsapp: 0 });
     setAddressBook(null);
     setLoadingTypes(new Set(ALL_KINDS));
     conversationsRef.current = null;
@@ -712,8 +771,10 @@ export function useBackupIndex(udid: string): BackupIndex {
         { udid }
       );
       if (loadEpochRef.current !== epoch) return;
+      const slow = new Set((await slowReadsFor(udid)).message);
       const entries: TimelineEntry[] = [];
       for (const conv of conversations) {
+        if (slow.has(conv.chat_id)) continue;
         try {
           const { messages } = await sidecarCall<{ messages: Message[]; total: number; next_offset: number }>(
             'get_messages',
@@ -721,8 +782,9 @@ export function useBackupIndex(udid: string): BackupIndex {
           );
           if (loadEpochRef.current !== epoch) return;
           entries.push(...messages.filter(m => !m.is_reaction).map(m => normalizeMessage(m, conv)));
-        } catch {
-          // Skip
+        } catch (e: any) {
+          // Skip; but the rest would only wait behind an engine that can't answer
+          if (engineCantAnswer(e)) break;
         }
       }
       addEntries(entries, 'message');
@@ -762,10 +824,11 @@ export function useBackupIndex(udid: string): BackupIndex {
     errors,
     messageCap,
     whatsappCap,
+    slowChats,
     loadAllMessages,
     loadDay,
     refresh: load,
-  }), [entries, contacts, addressBook, identifierGroupMap, counts, loadingTypes, errors, messageCap, whatsappCap, loadAllMessages, loadDay, load]);
+  }), [entries, contacts, addressBook, identifierGroupMap, counts, loadingTypes, errors, messageCap, whatsappCap, slowChats, loadAllMessages, loadDay, load]);
 }
 
 // ── One filtered view of it ───────────────────────────────────────────────────

@@ -44,6 +44,13 @@ describe('PythonSidecar with a running engine', () => {
     assert.equal(env.PYTHONUNBUFFERED, '1');
   });
 
+  test('each call tells the engine its time limit, for the stack it writes when stuck (OE-354)', async () => {
+    const plain = await sidecar.call('request', { udid: 'x' });
+    assert.deepEqual(Object.keys(plain).sort(), ['id', 'method', 'params', 'time_limit_ms']);
+    assert.equal(plain.time_limit_ms, 300_000);
+    assert.equal((await sidecar.call('request', {}, 7_200_000)).time_limit_ms, 7_200_000);
+  });
+
   test('ids are unique and unguessable, and each of many concurrent calls gets its own answer', async () => {
     const first = await Promise.all(Array.from({ length: 200 }, (_, i) => sidecar.call('echo', { i })));
     first.forEach((r, i) => assert.equal(r.params.i, i, `call ${i} got another call's answer`));

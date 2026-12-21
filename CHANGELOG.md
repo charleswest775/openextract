@@ -8,9 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- A problem report now shows where OpenExtract was stuck when something took longer than it waits for: the file, line and function it was in. These are names in OpenExtract's own code only, nothing from the backup (OE-354)
 - Back up my iPhone: the log a problem report sends now has the device's own storage figures (its total and free space, as the device reports them), the backup drive's size, free space and file system, whether the backup is encrypted, and, when the device asks for more room than the drive has, why OpenExtract did or didn't try again. It also says how much arrived and how much the drive's free space went down. These are sizes only: no names of the device, the drive or any file (OE-344)
 
 ### Fixed
+- OpenExtract no longer stays stuck each time a backup is opened when reading one conversation never finishes. While a backup is open, OpenExtract reads every conversation in the background for search, the Timeline and People. When reading one took too long, everything else said "OpenExtract is still busy" until the app was quit, and reopening the backup got stuck on the same conversation again (OE-354). Now the background read stops there and says to quit and reopen, and from then on it leaves that conversation out, saying so in the Timeline and in a search on the Messages or WhatsApp screen. A newer version of OpenExtract tries it again. The same goes for WhatsApp chats
 - Address book: saved contacts now have their street addresses and birthdays. The vCard (.vcf) has each address and birthday as Contacts, Outlook and Google Contacts read them, the spreadsheet (.csv) has Addresses and Birthday columns, and the Address book screen shows each card's addresses. Before, a save had only names, companies, phone numbers, email addresses and notes. A birthday saved without a year is written without one (OE-348)
 
 ## [0.27.3] - 2026-12-19

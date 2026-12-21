@@ -54,6 +54,9 @@ const handlers = {
 
   pid: id => line({ id, result: process.pid }),
 
+  // The whole request, as the engine got it.
+  request: (id, params, req) => line({ id, result: req }),
+
   // No answer until a `release` call.
   hold: (id, params) => held.push({ id, params }),
 
@@ -158,6 +161,6 @@ process.stdin.on('data', chunk => {
     }
     const handler = handlers[req.method];
     if (!handler) line({ id: req.id, error: { code: -32601, message: `Unknown method: ${req.method}` } });
-    else handler(req.id, req.params ?? {});
+    else handler(req.id, req.params ?? {}, req);
   }
 });

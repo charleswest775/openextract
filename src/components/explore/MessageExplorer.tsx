@@ -349,6 +349,8 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   // Too many messages for the index to hold: the engine searches every chat as well
   const fullSearch = source.fullSearch;
   const capped = !!fullSearch && fullSearch.capped(index);
+  // Conversations the shared index leaves out: reading them ran out of time before (OE-354)
+  const slowChats = source.entryType === 'message' || source.entryType === 'whatsapp' ? index.slowChats?.[source.entryType] ?? 0 : 0;
   const [found, setFound] = useState<{ query: string; results: FoundMessage[] | null; error?: string } | null>(null);
   useEffect(() => {
     if (!fullSearch || !capped || terms.length === 0) {
@@ -826,6 +828,14 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
             )
           ) : query && index.loadingTypes.has(source.entryType) && (
             <div className="px-3 py-2 text-xs text-text-tertiary border-b border-rule">{source.stillReading}</div>
+          )}
+          {query && !(fullSearch && capped) && slowChats > 0 && (
+            // Left out of the shared index because reading them ran out of time before (OE-354)
+            <div className="px-3 py-2 text-xs text-text-tertiary border-b border-rule" role="status">
+              {slowChats === 1
+                ? `One ${noun} isn't searched: reading it took too long before.`
+                : `${slowChats.toLocaleString()} ${nouns} aren't searched: reading them took too long before.`}
+            </div>
           )}
           {filteredConversations.map((c) => {
             const name = source.name(c);

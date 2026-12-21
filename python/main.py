@@ -159,6 +159,7 @@ from export_progress import ChatSaveProgress  # noqa: E402
 from person_export import PersonExporter  # noqa: E402
 from chat_media import ChatMedia  # noqa: E402
 from save_files import SaveStopped, make_folder, new_page, out_of_space, write_error  # noqa: E402
+from stuck_stack import StackOnTimeout  # noqa: E402
 import backup_files  # noqa: E402
 import older_backups  # noqa: E402
 import trash_backup  # noqa: E402
@@ -173,6 +174,8 @@ def is_save(method: str) -> bool:
 
 class SidecarServer:
     def __init__(self):
+        # Where the engine is, in the log, when a call runs past the app's time limit (OE-354).
+        self._stack_on_timeout = StackOnTimeout(_LOG_PATH)
         self.backup_manager = BackupManager()
         # The app stops an engine by killing it, so an engine never removes the folder
         # ios-backup-core decrypts an encrypted backup's files into ("iosbackup_<process
@@ -320,6 +323,8 @@ class SidecarServer:
         notification = {"jsonrpc": "2.0", "method": method, "params": params}
         _rpc_out.write(json.dumps(notification) + "\n")
         _rpc_out.flush()
+        # The app starts the call's time limit over (electron/sidecar.ts), so the stack waits as long again.
+        self._stack_on_timeout.progress()
 
     def _export_progress(self, kind: str):
         """
@@ -1299,10 +1304,16 @@ class SidecarServer:
                 _rpc_out.flush()
                 continue
 
-            response = self.handle_request(request)
-            method = request.get("method") if isinstance(request, dict) else None
-            _rpc_out.write(encode_response(response, method) + "\n")
-            _rpc_out.flush()
+            # The app's time limit for this call, sent beside its params: if the engine is
+            # still on it then, its stack goes into the log (stuck_stack.py).
+            self._stack_on_timeout.start(request.get("time_limit_ms") if isinstance(request, dict) else None)
+            try:
+                response = self.handle_request(request)
+                method = request.get("method") if isinstance(request, dict) else None
+                _rpc_out.write(encode_response(response, method) + "\n")
+                _rpc_out.flush()
+            finally:
+                self._stack_on_timeout.stop()
 
 
 if __name__ == "__main__":

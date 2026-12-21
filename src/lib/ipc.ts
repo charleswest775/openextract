@@ -6,6 +6,33 @@ import { askPriceFirst } from './payItForward';
 
 const isElectron = typeof window !== 'undefined' && window.openextract;
 
+/**
+ * The engine can't answer now: this call ran out of time, or the engine is still busy with
+ * one that did (electron/sidecar.ts). Another call would only wait behind it, or be refused.
+ */
+export function engineCantAnswer(error: unknown): boolean {
+  return ranOutOfTime(error) || /^OpenExtract is still busy with /.test(errorText(error));
+}
+
+/** This call ran out of time: the engine is still at it (electron/sidecar.ts, giveUp). */
+export function ranOutOfTime(error: unknown): boolean {
+  return /^Sidecar call timed out:/.test(errorText(error));
+}
+
+const errorText = (error: unknown) => String((error as any)?.message ?? error ?? '');
+
+/** Chat ids of a backup's conversations whose reading ran out of time before, by kind (electron/slowReads.ts). */
+export async function slowReadsFor(udid: string): Promise<{ message: number[]; whatsapp: number[] }> {
+  const none = { message: [] as number[], whatsapp: [] as number[] };
+  if (!isElectron || typeof window.openextract.slowReads !== 'function') return none;
+  try {
+    const slow = await window.openextract.slowReads(udid);
+    return { message: slow?.message ?? [], whatsapp: slow?.whatsapp ?? [] };
+  } catch {
+    return none;
+  }
+}
+
 export async function sidecarCall<T = any>(method: string, params: any = {}): Promise<T> {
   if (!isElectron) {
     console.warn(`[Mock] sidecar.${method}`, params);
