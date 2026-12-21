@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useBackup, type BackupInfo } from './hooks/useBackup';
 import HomeScreen from './components/HomeScreen';
 import ExploreLayout from './components/explore/ExploreLayout';
@@ -17,8 +17,11 @@ import FixedReportNotice from './components/shared/FixedReportNotice';
 import CrashNotice, { CrashCatcher } from './components/shared/CrashNotice';
 import { FeedbackProvider, ReportProblemButton } from './components/shared/Feedback';
 import { NoticeProvider } from './components/shared/Notices';
+import AskAiScreen from './components/ai/AskAiScreen';
+import { onOpenAskAi } from './lib/askAi';
 
-type Screen = 'home' | 'explore' | 'create-backup';
+// 'ask-ai' only in builds that have Ask AI (src/lib/askAi.ts): nothing else opens it.
+type Screen = 'home' | 'explore' | 'create-backup' | 'ask-ai';
 
 interface PendingOpen {
   udid: string;
@@ -66,6 +69,16 @@ export default function App() {
   // Counts up to have the home screen read its list again.
   const [homeReload, setHomeReload] = useState(0);
   const [browseChoices, setBrowseChoices] = useState<{ folder: string; backups: BackupInfo[] } | null>(null);
+
+  // Ask AI from an open backup's title bar or its note there. Back returns to that backup (at
+  // its home), or Home if none is open.
+  const [askAiFrom, setAskAiFrom] = useState<'home' | 'explore'>('home');
+  const screenNow = useRef<Screen>(screen);
+  screenNow.current = screen;
+  useEffect(() => onOpenAskAi(() => {
+    setAskAiFrom(screenNow.current === 'explore' ? 'explore' : 'home');
+    setScreen('ask-ai');
+  }), []);
 
   const openAndNavigate = useCallback(async (
     udid: string,
@@ -200,6 +213,10 @@ export default function App() {
             setScreen('create-backup');
           }}
         />
+      )}
+
+      {screen === 'ask-ai' && (
+        <AskAiScreen onBack={() => setScreen(askAiFrom === 'explore' && backup.activeBackup ? 'explore' : 'home')} />
       )}
 
       {screen === 'create-backup' && (
