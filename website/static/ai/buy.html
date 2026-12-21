@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#faf6f1" />
   <title>OpenExtract AI for your iPhone</title>
-  <meta name="description" content="Unlimited questions about one iPhone's backup with OpenExtract AI: $29 once, or $9 for a week." />
+  <meta name="description" content="Unlimited questions about one iPhone's backup with OpenExtract AI: $29 once." />
   <!-- Only the add-on links here (its paywall gives /ai/buy?phone=<code>): not in the sitemap or the nav. -->
   <meta name="robots" content="noindex" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
@@ -32,14 +32,14 @@
   </header>
 
   <!--
-    The Stripe payment links (live, account OpenExtract): data-link-phone is "OpenExtract AI: one iPhone"
-    ($29), data-link-week "OpenExtract AI: one iPhone for 7 days" ($9). Each link's "after payment"
-    setting sends people to https://www.openextract.app/ai/thanks?session_id={CHECKOUT_SESSION_ID}, and
-    /api/ai-key knows them by their price ids (AI_PRICE_PHONE, AI_PRICE_WEEK). Empty both to take the
-    keys off sale: the buttons then say so.
+    The Stripe payment link (live, account OpenExtract): data-link-phone is "OpenExtract AI: one iPhone"
+    ($29). Its "after payment" setting sends people to
+    https://www.openextract.app/ai/thanks?session_id={CHECKOUT_SESSION_ID}, and /api/ai-key knows it by
+    its price id (AI_PRICE_PHONE). Empty it to take keys off sale: the button then says so. The $9 week
+    was taken off sale on 2026-12-21; /api/ai-key still makes week keys for its price (AI_PRICE_WEEK), so
+    a checkout already started still gets its key.
   -->
-  <section class="ai-buy" data-ai-buy data-link-phone="https://buy.stripe.com/00w7sL7wk8PQaaNcPy2wU06"
-           data-link-week="https://buy.stripe.com/eVq3cvbMAfee0Ad3eY2wU07">
+  <section class="ai-buy" data-ai-buy data-link-phone="https://buy.stripe.com/00w7sL7wk8PQaaNcPy2wU06">
     <div class="ai-buy__phone">
       <div class="ai-buy__label">For the iPhone with phone code</div>
       <div class="ai-buy__code" data-code-shown>—</div>
@@ -56,11 +56,6 @@
         <div class="ai-buy__price">$29 <span>once</span></div>
         <p>This iPhone, for good. No subscription.</p>
         <a class="btn btn--primary" data-buy="phone" href="#" aria-disabled="true">Buy for this iPhone</a>
-      </div>
-      <div class="ai-buy__option">
-        <div class="ai-buy__price">$9 <span>for 7 days</span></div>
-        <p>This iPhone, for a week. It ends on its own; nothing renews.</p>
-        <a class="btn" data-buy="week" href="#" aria-disabled="true">Buy a week</a>
       </div>
     </div>
     <p class="ai-buy__closed" data-closed hidden>Keys aren’t on sale yet. Check back soon.</p>

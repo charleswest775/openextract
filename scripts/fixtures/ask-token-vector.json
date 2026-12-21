@@ -1,0 +1,22 @@
+{
+  "about": "A shared test vector: Ask's relay (website/static/api/_lib/ask.js makeToken) must make this exact token from this seed, and the add-on's ask server must accept it for this phone until its end and refuse the others. Test-only seed (the same as ai-key-vector.json): never a real one.",
+  "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+  "context": "openextract-ask token v1\n",
+  "token": {
+    "phone": "JN35Q4HN",
+    "expires": 1798000000,
+    "question": "0123456789abcdef",
+    "token": "OEAT1-eyJ2IjoxLCJrIjoiYXNrIiwicCI6IkpOMzVRNEhOIiwiZSI6MTc5ODAwMDAwMCwicSI6IjAxMjM0NTY3ODlhYmNkZWYifTa1GeRzazfUWWI4YEGV5P-awCIfyR0ii7cR_ui19qDKYeoUCzXZHfzDHa81sKR7XzjYpeH2FuWbnkyuUoik5Ag"
+  },
+  "refuse": [
+    {
+      "why": "signed over the payload alone, without the context line",
+      "token": "OEAT1-eyJ2IjoxLCJrIjoiYXNrIiwicCI6IkpOMzVRNEhOIiwiZSI6MTc5ODAwMDAwMCwicSI6IjAxMjM0NTY3ODlhYmNkZWYifb55wABfRGlMKB7V8LVFORVbIP4DX7wIU5SDmp6mTrofiztOVC8aa8wz0Xt7m-GirosJm-FAHD4ixB7HXGmrDgg"
+    },
+    {
+      "why": "an OEAI1- key, not a token",
+      "token": "OEAI1-eyJ2IjoxLCJuIjoiWm_DqyDDhW5nc3Ryw7ZtIiwiayI6IndlZWsiLCJpIjoiMjAyNi0xMS0yNiIsImUiOiIyMDI2LTEyLTAzIiwiaWQiOiJhMWIyYzMiLCJwIjoiSk4zNVE0SE4ifbi29u6GQz1OODX4On464bbbQwkDUY0InW0VCMU-UI5moM2af0F_DXhfXEaZ4-4A7dZNNHFjxRXWOilO5BWNgwk"
+    }
+  ]
+}

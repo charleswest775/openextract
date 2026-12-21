@@ -1,4 +1,4 @@
-// /ai/buy: the phone code from the add-on's link (?phone=7F3KQ9M2), and the two payment links with it.
+// /ai/buy: the phone code from the add-on's link (?phone=7F3KQ9M2), and the payment link with it.
 // Stripe keeps the code as the checkout's client_reference_id, and /api/ai-key puts it in the key.
 (function () {
   'use strict';
@@ -20,8 +20,8 @@
   }
 
   function show(root, code) {
-    var links = { phone: root.getAttribute('data-link-phone'), week: root.getAttribute('data-link-week') };
-    var open = !!(payLink(links.phone, 'X') && payLink(links.week, 'X'));
+    var links = { phone: root.getAttribute('data-link-phone') };
+    var open = !!payLink(links.phone, 'X');
     root.querySelector('[data-code-shown]').textContent = code ? code.slice(0, 4) + '-' + code.slice(4) : '—';
     root.querySelector('[data-code-form]').hidden = !!code;
     root.querySelector('[data-closed]').hidden = open;

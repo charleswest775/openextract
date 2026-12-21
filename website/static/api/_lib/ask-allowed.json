@@ -1,0 +1,32 @@
+{
+  "about": "What Ask's relay (ask.js) lets through, as sha256 hashes: the ask server's instructions, Ask's prompt (electron/ask.ts) and the ask server's tools as the Ask panel sends them. Made by scripts/ask-allowed.mjs; a release whose ask server or prompt changes must add its hashes before it ships.",
+  "instructions": [
+    "e12f40b75d697b09839dbea678c9a1052cf0425ef30983b7ec748625e6b8479c"
+  ],
+  "prompts": [
+    "d84a342b8bf690638314713dce5c4b857a87c24d8dfce010e1df115e68f584d8"
+  ],
+  "tools": [
+    "0a522f81eb6d45d05eeaa49b0824d51b2ed57e7e57dc0e7e879cc8fcb9c3aec2",
+    "0ef74b09bc5946953a21f7b000134c02eff3b82b278ee304a30f82fea8a398f9",
+    "1845d023fa9df1f4f546fcaec05ee306ff91e63ea2a5b62bae35d0efc2805f8a",
+    "2d14365c93a14f8856c8909bf637d3f0c94cb6956414ac8d1b8f11f6e4c75aee",
+    "42781db3af9096a650569aac4acf6fbbfbf3517c37bce0e947c172dc137961df",
+    "47bd629d7ed8bb3d0da40bb2c40c53480046b2d51bbe07a5cce51f2b44814ddc",
+    "4f793e2faa0b80a038f67589c3abe27bb74d31c2dc66b6db9e5f56bfd0e9b9be",
+    "59c21528cdc9cc9d28ae1fc2d8c1ad676c5a37f4b84cc7b6212d1b6b353caf79",
+    "61786e2e394cea02aedf1c896faa1f7f6d9fee5c5b1ada7323b4d3cc78fd0346",
+    "6c01cf9d58f0ee60a383190d725b10d643b0bfc3cda57eb125dc8fad6090194a",
+    "711a2b307f9af3b319c37d79e8daa42b308ad3768b4e62a6b65728b2e543d1fa",
+    "8de6ec8fc87264dc67cf5501a5062c271229c4916fa463ac5d492d03960c5718",
+    "8dfb65039e28929d1c4cfc29222ad058d865b580fb7ab7a74f4cf86289e9dd66",
+    "9a0dce7948424c9b0a40528081f3f6256fefbe4aba1ab4da6974ede9e936a809",
+    "a00ee8f0c8b941188894e1ae68d61407acfea1053dcdba752e580a0208357819",
+    "a13eeda764a003ce17adb2f671b4228314274f01231e53dc15189cb7c42fd1dc",
+    "ab6f8ccce516179b89a4c29507f595de883ce71f811a5d3deca2ab4dc0ac0427",
+    "ccb0db207a533335962ec6f894a70c647770efc5038ecceab20fae1aeb71af08",
+    "db18d7fc4f0788339d6a622068b3232e1314bdb0daf1cd401f2d8cde02b36002",
+    "e3ab4ca66c6427fb8d997586c7970c0ff4b294d5d889b7db4c9bee25ad5f7421",
+    "f6dde8d5fd6f4bbef470d7f57008581bf22c3712188311269067f1f617f814d7"
+  ]
+}
