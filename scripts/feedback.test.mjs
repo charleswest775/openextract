@@ -1276,6 +1276,19 @@ const REAL_ERRORS = [
     area: 'contacts',
     details: 'The vcf file only has 1 contact in it',
   },
+  {
+    fix: 'contacts-vcf-first-card-only',
+    os: WINDOWS,
+    kind: 'missing',
+    area: 'contacts',
+    details: 'Only 1 of my 500 contacts saved',
+  },
+  {
+    fix: 'contacts-vcf-first-card-only',
+    kind: 'missing',
+    area: 'contacts',
+    details: 'I exported my contacts and only one came through',
+  },
 ];
 
 test('each known fix shows for the app\'s real error, and only that fix', async () => {
@@ -1352,6 +1365,14 @@ test('reports about something else get no known fix', async () => {
   // in a program that adds only the first card.
   assert.deepEqual(await knownFixesFor({ area: 'contacts', details: 'Only one contact shows in the Address book' }), []);
   assert.deepEqual(await knownFixesFor({ area: 'photos', details: 'Only one photo was saved' }), []);
+  // A Messages save of one person's chat, or "only one" counting something that isn't a card, isn't
+  // a contacts file either, even with a contact or save word on the line.
+  for (const details of [
+    'Saved messages only from one contact',
+    'I only have one iPhone and want to save contacts',
+    'The address book only shows one contact after saving messages',
+    'I saved messages for only one contact',
+  ]) assert.deepEqual(await knownFixesFor({ area: 'contacts', details }), [], details);
   // People who count their iCloud storage get it too.
   assert.deepEqual(await knownFixesFor({ ...noSpace, details: 'I pay for 2 TB of iCloud storage, why is there not enough space?' }),
     ['backup-folder-in-cloud-storage']);

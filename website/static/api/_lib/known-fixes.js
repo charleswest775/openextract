@@ -515,13 +515,15 @@ const KNOWN_FIXES = [
     title: 'Only one contact came out of my saved contacts',
     area: 'data',
     seen: ['Contact cards', 'Save contacts'],
-    // A contacts save is one Contacts.vcf with every card in it, or every card the Address book's
-    // search shows (src/components/explore/ContactExplorer.tsx, contactsToVcard in
+    // A contacts save is one Contacts.vcf with every card in it, or every card the top search box
+    // leaves showing (src/components/explore/ContactExplorer.tsx, contactsToVcard in
     // src/lib/saveData.ts). Some programs that open a .vcf with many cards add only the first, so
     // "only one contact" came out though the file has them all. Only on a line about a vCard, or
-    // about contacts being saved, exported or imported: one card in the Address book is another problem.
-    match: new RegExp(String.raw`^(?=[^\n]*(?:\bv ?cards?\b|\bvcf\b|\bcontact cards?\b|\b(?:contacts?|address(?:es)?)\b[^\n]*\b(?:sav|export|import|outlook)|\b(?:sav|export|import|outlook)\w*\b[^\n]*\b(?:contacts?|address(?:es)?)\b))[^\n]*\bonly\b(?: \w+){0,2}? (?:one|1|the first|a single)\b`, 'im'),
-    text: "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the Address book's search box first: Save contacts then saves only the cards it shows, and Save all saves every card.",
+    // about contacts being saved, exported or imported, and only when what "only" counts is a contact,
+    // card or vCard (or "one", or a verb like "came through"). Lines about Messages, chats or one
+    // card showing in the Address book are other problems ("saved messages only from one contact").
+    match: new RegExp(String.raw`^(?=[^\n]*(?:\bv ?cards?\b|\bvcf\b|\bcontact cards?\b|\b(?:contacts?|address(?:es)?)\b[^\n]*\b(?:sav|export|import|outlook)|\b(?:sav|export|import|outlook)\w*\b[^\n]*\b(?:contacts?|address(?:es)?)\b))(?=[^\n]*\b(?:v ?cards?|vcf)\b|(?![^\n]*\b(?:messages?|chats?|conversations?|texts?|whatsapp)\b))[^\n]*(?<!\b(?:for|from|with|to|by) )\bonly\b(?: (?:has|had|got|gets|imported|imports|exported|exports|saved|saves|added|adds|came|contains|contained|includes|included|kept|keeps|opened|opens|took|takes))? (?:one|1|a single|the first)(?: of(?: my| the| all)?(?: [\d,]+)?)?(?: (?:contacts?|cards?|v ?cards?|address(?:es)?|entr(?:y|ies)|names?|persons?|people|one)\b| (?:was|were|came|got|is|went|made|showed|appeared|imported|exported|saved|added|in)\b|[.,!?]|$)`, 'im'),
+    text: "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card.",
   },
 ];
 
