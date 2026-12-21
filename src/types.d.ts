@@ -135,6 +135,8 @@ declare global {
       };
       /** Copy text to the system clipboard. */
       copyText: (text: string) => Promise<void>;
+      /** Ask about the open backup (the Ask Preview test build). */
+      ask?: import('./lib/ask').AskApi;
     };
   }
 }

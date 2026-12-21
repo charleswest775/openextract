@@ -525,12 +525,14 @@ interface Props {
   onOpenWhatsApp?: (entry: TimelineEntry) => void;
   /** Opens a text message in its conversation on the Messages screen. */
   onOpenMessage?: (entry: TimelineEntry) => void;
+  /** Shows the date beside the time (where no day heading above the card says it, as in Ask). */
+  withDate?: boolean;
 }
 
 // Drawn again only when its own entry changes: a stream holds thousands of cards
 export default memo(TimelineEntryCard);
 
-function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props) {
+function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage, withDate = false }: Props) {
   const [vmExpanded, setVmExpanded] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -543,7 +545,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
       <Icon size={18} style={{ color, flexShrink: 0 }} />
       <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)' }}>{badge}</span>
       <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
-        · {formatTime(entry.timestamp)}
+        · {withDate ? [formatDate(entry.timestamp), formatTime(entry.timestamp)].filter(Boolean).join(', ') : formatTime(entry.timestamp)}
         {entry.type === 'message' && entry.message?.service && entry.message.service !== 'iMessage' && ` · ${entry.message.service}`}
       </span>
     </div>

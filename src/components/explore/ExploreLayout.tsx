@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { sidecarCall } from '../../lib/ipc';
 import type { RecentSession } from '../../lib/appState';
 import { ArrowLeftIcon } from '../shared/Icons';
@@ -33,6 +33,8 @@ import HomeCrumb from './HomeCrumb';
 import BackupHome from './BackupHome';
 import BackupBanner from './BackupBanner';
 import { UNFINISHED_MESSAGE } from '../../lib/foundBackups';
+import AskPanel, { type AskItems } from '../ask/AskPanel';
+import { askApi } from '../../lib/ask';
 import { missingFilesMessage, type BackupFilesCheck } from '../../lib/backupFiles';
 import {
   availableData, missingKinds, sectionFor, SCOPED,
@@ -66,6 +68,15 @@ function whatsappMessageId(select: OpenOptions['select']): number | null {
  * filters that list in place; elsewhere it searches the whole backup.
  */
 export default function ExploreLayout({ udid, session, onBack, unfinished = false, onNewBackup }: Props) {
+  // Ask (the Ask Preview test build): a panel beside the screens, opened from the title bar
+  const ask = askApi();
+  const [canAsk, setCanAsk] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    ask?.available().then(ok => { if (live) setCanAsk(!!ok); }).catch(() => {});
+    return () => { live = false; };
+  }, [ask]);
   const [activeTab, setActiveTab] = useState<Tab>('home');
   // What the active screen opens on: a day, a conversation, the record a search found
   const [target, setTarget] = useState<OpenOptions>({});
@@ -124,6 +135,16 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
   const openMessageAt = useCallback((entry: TimelineEntry) => openTab('messages', { select: entry }), [openTab]);
   const openWhatsAppAt = useCallback((entry: TimelineEntry) => openTab('whatsapp', { select: entry }), [openTab]);
   const openPersonAt = useCallback((person?: string) => openTab('people', person ? { person } : {}), [openTab]);
+  // The items Ask's answers cite, found in the index by the ids the Timeline uses (only while the panel is open).
+  const askRecords = useMemo(() => (askOpen ? new Map(index.entries.map(e => [e.id, e])) : null), [askOpen, index.entries]);
+  const askItems = useMemo<AskItems | null>(() => (askRecords ? {
+    udid,
+    find: (key: string) => askRecords.get(key) ?? null,
+    reading: index.loading,
+    onOpenMessage: openMessageAt,
+    onOpenWhatsApp: openWhatsAppAt,
+    openTab,
+  } : null), [askRecords, udid, index.loading, openMessageAt, openWhatsAppAt, openTab]);
 
   // Cmd+K (Ctrl+K) from anywhere
   useEffect(() => {
@@ -355,6 +376,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
         onLogo={goHome}
         onHelp={() => openFeedback({ area: area as FeedbackArea })}
         onSettings={() => setSettingsOpen(true)}
+        onAsk={canAsk && ask ? () => setAskOpen(open => !open) : undefined}
+        askOpen={askOpen}
       />
       {bannerMessage && <BackupBanner key={udid} message={bannerMessage} onNewBackup={onNewBackup} />}
       {scope && query && (
@@ -367,10 +390,16 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
           </button>
         </div>
       )}
-      <div className="flex-1 overflow-hidden min-w-0">
-        {searchingAll
-          ? <SearchResults ctx={ctx} timeline={results} query={query} keyRef={resultsKey} />
-          : renderSection(activeTab)}
+      <div className="flex-1 flex min-h-0">
+        <div className="flex-1 overflow-hidden min-w-0">
+          {searchingAll
+            ? <SearchResults ctx={ctx} timeline={results} query={query} keyRef={resultsKey} />
+            : renderSection(activeTab)}
+        </div>
+        {askOpen && canAsk && ask && (
+          <AskPanel key={udid} api={ask} udid={udid} backupDir={session?.backupDir} deviceName={deviceName}
+            items={askItems} onClose={() => setAskOpen(false)} />
+        )}
       </div>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>
