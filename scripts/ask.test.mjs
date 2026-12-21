@@ -195,7 +195,7 @@ const PHONE = 'JN35Q4HN';
 const MAREN = { backupDir: '/backups/maren', password: null, udid: UDID };
 
 const standingOf = (extra = {}) => ({
-  free: { left: 3, of: 3, today: true }, keys: [], next: 'free', why: null, message: null,
+  free: { left: 3, of: 3 }, keys: [], next: 'free', why: null, message: null,
   buy: 'https://www.openextract.app/ai/buy?phone=JN35-Q4HN', price: '$29', key_questions: 30, ...extra,
 });
 
@@ -433,7 +433,7 @@ describe('a question, answered', () => {
     assert.equal(started.model, 'claude-opus-5-5');
     assert.equal(started.suggestions.length, 8);
     assert.equal(started.phone, 'JN35-Q4HN');
-    assert.deepEqual(started.standing.free, { left: 3, of: 3, today: true });
+    assert.deepEqual(started.standing.free, { left: 3, of: 3 });
     assert.equal(started.noticeRead, false);
     const [{ command, args, options, lines }] = server.spawned;
     assert.match(command, /openextract-ask(\.exe)?$/);
@@ -527,7 +527,7 @@ describe('a question, answered', () => {
 
     assert.ok(events.some(e => e.type === 'tool' && e.name === 'search' && e.label === 'Searching'));
     assert.equal(textOf(events), 'Theo wished you a happy birthday [msg:1:2].');
-    assert.deepEqual(events.find(e => e.type === 'standing').standing.free, { left: 2, of: 3, today: true });
+    assert.deepEqual(events.find(e => e.type === 'standing').standing.free, { left: 2, of: 3 });
     const end = events.find(e => e.type === 'done');
     assert.equal(end.id, id);
     assert.deepEqual({ tools: end.tools, turns: end.turns, isError: end.isError, model: end.model },
@@ -536,7 +536,7 @@ describe('a question, answered', () => {
   });
 
   test("no question left: the panel is told why, and nothing is asked", async () => {
-    const used = standingOf({ free: { left: 0, of: 3, today: true }, next: null, why: 'free_used',
+    const used = standingOf({ free: { left: 0, of: 3 }, next: null, why: 'free_used',
       message: 'The 3 free questions on this computer have been used. A key for this iPhone ($29) gives 30 questions.' });
     const claude = fakeClaude({ turns: [{ content: [{ type: 'text', text: 'Hi.' }], stop_reason: 'end_turn', usage: {} }] });
     const relay = fakeRelay({ questions: [{ status: 402, body: { error: { type: 'free_used', message: used.message }, status: used } }] });
@@ -705,15 +705,15 @@ describe('keys entered in Ask', () => {
 describe("the window's Ask bridge (src/lib/ask.ts)", () => {
   test("what's left, in a few words", () => {
     const { leftWords } = loadTs('src/lib/ask.ts');
-    const st = (extra = {}) => ({ free: { left: 3, of: 3, today: true }, keys: [], next: 'free', why: null, ...extra });
+    const st = (extra = {}) => ({ free: { left: 3, of: 3 }, keys: [], next: 'free', why: null, ...extra });
     assert.equal(leftWords(null), null);
     assert.equal(leftWords(st()), '3 of 3 free questions left');
     assert.equal(leftWords(st({ keys: [{ id: 'a', left: 29, of: 30 }], next: 'key' })), '29 questions left on your key');
-    assert.equal(leftWords(st({ keys: [{ id: 'a', left: 0, of: 30 }], free: { left: 2, of: 3, today: true } })), '2 of 3 free questions left');
-    assert.equal(leftWords(st({ keys: [{ id: 'a', left: 0, of: 30 }], free: { left: 0, of: 3, today: true }, next: null, why: 'key_used' })), 'No questions left on your key');
-    assert.equal(leftWords(st({ free: { left: 2, of: 3, today: false }, next: null, why: 'free_today' })), 'No free questions left today');
-    assert.equal(leftWords(st({ free: { left: 0, of: 3, today: true }, next: null, why: 'free_used' })), 'Free questions used');
-    assert.equal(leftWords(st({ next: null, why: 'closed_today' })), 'No more questions today');
+    assert.equal(leftWords(st({ keys: [{ id: 'a', left: 0, of: 30 }], free: { left: 2, of: 3 } })), '2 of 3 free questions left');
+    assert.equal(leftWords(st({ keys: [{ id: 'a', left: 0, of: 30 }], free: { left: 0, of: 3 }, next: null, why: 'key_used' })), 'No questions left on your key');
+    // Refused for the network's count: this computer's own free questions are still there
+    assert.equal(leftWords(st({ free: { left: 2, of: 3 }, next: null, why: 'free_network' })), '2 of 3 free questions left');
+    assert.equal(leftWords(st({ free: { left: 0, of: 3 }, next: null, why: 'free_used' })), 'Free questions used');
   });
 
   test('is the preload bridge when there is one, else nothing', () => {

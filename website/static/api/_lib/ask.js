@@ -23,23 +23,21 @@
 // can't both have the last one. If Claude never starts answering it (the app couldn't reach Claude, or Claude
 // was busy), the app sends its pass back with its next status call and gets the question back.
 //
-// The rules (Charles, 2026-12-21). Each is a Vercel setting, so it can change without a release:
+// The rules (Charles, 2026-12-21): only the number of questions is limited, with no limit by the day.
+// Each is a Vercel setting, so it can change without a release:
 //   ASK_FREE_QUESTIONS      3     free questions per computer (the app makes the computer's random id)
-//   ASK_FREE_DAILY_CAP      7     dollars a day for every computer's free questions together; once that's
-//                                 spent, free questions wait for the next day (UTC)
 //   ASK_KEY_QUESTIONS       30    Ask questions with each $29 key for an iPhone (also with a week key while
 //                                 it lasts, and a friends-and-family key); after that, another key
 //   ASK_DEV_KEY_QUESTIONS   300   with one of Charles's development keys
 // And the relay's own limits, also settings:
-//   ASK_DAY_CEILING         30    dollars a day for all of Ask, free and paid: past it Ask stops until the
-//                                 next day (UTC), whatever went wrong. Raise it as sales grow.
 //   ASK_FREE_QUESTION_CAP   0.75  dollars one free question may cost; ASK_KEY_QUESTION_CAP 1.50 one on a key
 //   ASK_FREE_TURNS 25, ASK_KEY_TURNS 40   Claude calls in one question
 //   ASK_MODEL claude-opus-5-5, ASK_EFFORT medium
 //
 // Setup (Vercel project settings → Environment Variables):
-//   ANTHROPIC_API_KEY       the Claude API key Ask is billed to (best in its own Console workspace, with a
-//                           monthly spend limit there as a backstop)
+//   ANTHROPIC_API_KEY       the Claude API key Ask is billed to, in its own Console workspace. Set a monthly
+//                           spend limit there before Ask goes live: nothing here limits what Ask spends
+//                           in all, only what each question may cost
 //   AI_KEY_SIGNING_SEED     the store's signing seed, which /api/ai-key already has: it signs the tokens
 //   UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or the KV_REST_API_URL and KV_REST_API_TOKEN that
 //                           Vercel's Upstash integration makes): where the counts are kept
@@ -47,8 +45,8 @@
 //
 // What's kept, in Redis: per computer id, its free questions used; per key (by a hash of it), its questions
 // used; per question, for two hours, its cost so far and turns; per day (UTC), free and paid spend, questions
-// and turns (for the daily cap, and for the dashboard to read later); per network, its rate-limit counts and
-// free questions today, under a keyed hash of its address that changes every day. Never a question, an
+// and turns (for the dashboard to read later; they limit nothing); per network, its rate-limit counts and
+// free questions that day, under a keyed hash of its address that changes every day. Never a question, an
 // answer or anything from a backup.
 
 const crypto = require('node:crypto');
@@ -59,10 +57,8 @@ const ALLOWED = require('./ask-allowed.json');
 
 const DEFAULTS = {
   ASK_FREE_QUESTIONS: 3,
-  ASK_FREE_DAILY_CAP: 7,
   ASK_KEY_QUESTIONS: 30,
   ASK_DEV_KEY_QUESTIONS: 300,
-  ASK_DAY_CEILING: 30,
   ASK_FREE_QUESTION_CAP: 0.75,
   ASK_KEY_QUESTION_CAP: 1.5,
   ASK_FREE_TURNS: 25,
@@ -90,7 +86,7 @@ const RATE = {
   turn: [400, 600],
 };
 /** Free questions one network may have in a day (a few computers' worth), so that making up computer ids
- *  doesn't give one person the whole day's free questions. */
+ *  doesn't give one person free questions without end. */
 const FREE_PER_NETWORK = 9;
 
 /** Dollars per million tokens: input, output, cache write (5 minutes), cache read. A model not listed (a
@@ -166,10 +162,6 @@ function toolHash(tool) {
 
 function today(now) {
   return new Date(now).toISOString().slice(0, 10);
-}
-
-function dollars(micro) {
-  return Math.round(Number(micro) || 0) / MICRO;
 }
 
 function micros(value) {
@@ -344,9 +336,9 @@ function readAsk(body) {
 }
 
 /**
- * Where this computer and these keys stand: free questions left (and whether today's are still there),
- * each key's questions left, and which a new question would use: next is "key", "free" or null, and why
- * says why not ("closed_today", "key_used", "free_today" or "free_used").
+ * Where this computer and these keys stand: free questions left, each key's questions left, and which a
+ * new question would use: next is "key", "free" or null, and why says why not ("key_used" or "free_used";
+ * a question refused for its network's count says "free_network").
  */
 async function standing(store, s, seed, { install, phone, keys }, now, handKeys) {
   const date = today(now);
@@ -367,14 +359,11 @@ async function standing(store, s, seed, { install, phone, keys }, now, handKeys)
     }
     if (!good.some(g => g.hash === k.hash)) good.push(k);
   }
-  const [freeUsedRaw, dayRaw, ...keyUsed] = await store.run([
-    ['GET', K.free(install)], ['HGETALL', K.day(date)], ...good.map(k => ['HGET', K.key(k.hash), 'used']),
+  const [freeUsedRaw, ...keyUsed] = await store.run([
+    ['GET', K.free(install)], ...good.map(k => ['HGET', K.key(k.hash), 'used']),
   ]);
-  const day = hashOf(dayRaw);
-  const freeSpent = dollars(day.free_spend);
-  const open = freeSpent + dollars(day.key_spend) < s.ASK_DAY_CEILING;
   const freeUsed = Math.max(0, Number(freeUsedRaw) || 0);
-  const free = { left: Math.max(0, s.ASK_FREE_QUESTIONS - freeUsed), of: s.ASK_FREE_QUESTIONS, today: open && freeSpent < s.ASK_FREE_DAILY_CAP };
+  const free = { left: Math.max(0, s.ASK_FREE_QUESTIONS - freeUsed), of: s.ASK_FREE_QUESTIONS };
   const withLeft = good.map((k, i) => {
     const of = k.kind === 'dev' ? s.ASK_DEV_KEY_QUESTIONS : s.ASK_KEY_QUESTIONS;
     const left = Math.max(0, of - (Number(keyUsed[i]) || 0));
@@ -384,23 +373,19 @@ async function standing(store, s, seed, { install, phone, keys }, now, handKeys)
   const usable = withLeft.filter(k => k.left > 0);
   let next = null;
   let why = null;
-  if (!open) why = 'closed_today';
-  else if (usable.length) next = 'key';
-  else if (free.left > 0 && free.today) next = 'free';
-  else if (withLeft.length) why = 'key_used';
-  else why = free.left > 0 ? 'free_today' : 'free_used';
+  if (usable.length) next = 'key';
+  else if (free.left > 0) next = 'free';
+  else why = withLeft.length ? 'key_used' : 'free_used';
   return { free, keys: shown, next, why, usable, buy: phone ? `${BUY_URL}?phone=${aiKey.showCode(phone)}` : BUY_URL };
 }
 
 /** In words, why no question can be asked now. */
 function whyWords(why, s) {
   switch (why) {
-    case 'closed_today':
-      return 'Ask has answered all the questions it can today. Please try again tomorrow.';
     case 'key_used':
       return `This iPhone’s key has used its ${questions(s.ASK_KEY_QUESTIONS)}. Another key for this iPhone (${KEY_PRICE}) gives ${s.ASK_KEY_QUESTIONS} more.`;
-    case 'free_today':
-      return `Today’s free questions have all been asked. Try again tomorrow, or get a key for this iPhone: ${KEY_PRICE} for ${questions(s.ASK_KEY_QUESTIONS)}.`;
+    case 'free_network':
+      return `No more free questions can be asked from this internet connection right now. A key for this iPhone (${KEY_PRICE}) gives ${questions(s.ASK_KEY_QUESTIONS)}.`;
     default:
       return `The ${questions(s.ASK_FREE_QUESTIONS, 'free question')} on this computer have been used. A key for this iPhone (${KEY_PRICE}) gives ${questions(s.ASK_KEY_QUESTIONS)}.`;
   }
@@ -462,7 +447,7 @@ async function holdFree(store, s, install, net, date) {
   ]);
   if (Number(used) <= s.ASK_FREE_QUESTIONS && Number(fromNetwork) <= FREE_PER_NETWORK) return true;
   await store.run([['DECR', K.free(install)], ['DECR', K.network(net, date)]]);
-  return Number(used) <= s.ASK_FREE_QUESTIONS ? 'free_today' : 'free_used';
+  return Number(used) <= s.ASK_FREE_QUESTIONS ? 'free_network' : 'free_used';
 }
 
 /** Holds one question on the first of these keys that has one left. */

@@ -92,7 +92,7 @@ export interface AskKeyStanding {
 
 /** Where this computer and its keys stand for one iPhone, as openextract.app says (/api/ask/status). */
 export interface AskStanding {
-  free: { left: number; of: number; today: boolean };
+  free: { left: number; of: number };
   keys: AskKeyStanding[];
   /** What the next question would use: a key's, a free one, or none (`message` says why). */
   next: 'key' | 'free' | null;
