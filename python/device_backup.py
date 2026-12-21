@@ -177,6 +177,17 @@ _DRIVE_GONE = (
     "hub), keep the computer awake, then try again with a new, empty folder. If the backup was "
     "going to the computer's own drive, restart the computer first."
 )
+# Windows' words for a drive that isn't there: "[WinError 433] A device which does not exist was
+# specified" (ERROR_NO_SUCH_DEVICE; OE-336, the backup folder's drive was missing when the backup
+# started), "The device is not ready" (ERROR_NOT_READY, 21) and "The device is not connected"
+# (ERROR_DEVICE_NOT_CONNECTED, 1167). Python maps them to no errno of their own (EINVAL).
+_WINDOWS_DRIVE_NOT_FOUND = (21, 433, 1167)
+_DRIVE_NOT_FOUND = (
+    "Windows couldn't find the drive the backup folder is on. This happens when an external "
+    "drive is unplugged or asleep, or has a different drive letter than last time. Connect the "
+    "drive and open it in File Explorer to wake it, then try again. Or choose a folder on a "
+    "drive you can see in File Explorer."
+)
 
 _SYNC_LOCK_RE = re.compile(r"Failed to lock itunes sync file|Could not lock the device's sync lock file")
 _SYNC_IN_PROGRESS = (
@@ -257,6 +268,9 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
     if isinstance(exc, OSError) and exc.errno in (errno.EIO, errno.ENXIO) and (
             exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
         return _DRIVE_IO_ERROR if exc.errno == errno.EIO else _DRIVE_GONE
+    if isinstance(exc, OSError) and getattr(exc, "winerror", None) in _WINDOWS_DRIVE_NOT_FOUND and (
+            exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
+        return _DRIVE_NOT_FOUND
     return None
 
 
