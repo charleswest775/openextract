@@ -15,6 +15,12 @@ about a new version if someone tells them. This file lists all of it in order.
       pin first: `scripts/bump-ios-backup-core.sh` (it prints what changed since the current pin),
       run the tests, open a PR with the new `ios-backup-core.ref` and merge it
       ([docs/TESTING.md](docs/TESTING.md#which-ios-backup-core)).
+- [ ] Ask's relay on openextract.app answers only the system prompt and tools it knows
+      (`website/static/api/_lib/ask-allowed.json`, as hashes). If this release changes Ask's prompt
+      (`ASK_PROMPT` in `electron/ask.ts`) or ships a new ask server, add their hashes first and get
+      that onto the site before the release goes out, or Ask in the new version is refused:
+      `node scripts/ask-allowed.mjs --server <openextract-ask> --backup <a synthetic test backup>`
+      (`--check` only says whether they're listed). Keep the old hashes: older versions still ask.
 - [ ] Credentials that have broken releases before:
   - Apple: if notarization answers 403 "A required agreement is missing", accept the new
     agreement at developer.apple.com/account.

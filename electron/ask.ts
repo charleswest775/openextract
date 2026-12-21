@@ -44,7 +44,7 @@ const QUESTION_CAP = Number(process.env.OPENEXTRACT_ASK_QUESTION_CAP) || 2;
 const OPEN_TIMEOUT_MS = 10 * 60_000;
 const TOOL_TIMEOUT_MS = 5 * 60_000;
 
-const ASK_PROMPT = [
+export const ASK_PROMPT = [
   'You are the Ask panel inside OpenExtract, answering the person\'s questions about their own iPhone backup',
   'through the OpenExtract tools. Their backup is already open: don\'t look for another one. Answer from the',
   'backup only, and say when something isn\'t in it. Name the people, dates and places you found, and keep',
