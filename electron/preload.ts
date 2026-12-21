@@ -162,11 +162,14 @@ contextBridge.exposeInMainWorld('openextract', {
   // Clipboard (used by the share prompt's Copy link and the feedback form)
   copyText: (text: string) => ipcRenderer.invoke('clipboard:writeText', text),
 
-  // Ask about the open backup (the Ask Preview test build; available() is false in every other build)
+  // Ask about the open backup (builds that carry the ask server; available() is false in the rest)
   ask: {
     available: () => ipcRenderer.invoke('ask:available'),
     start: (udid: string, backupDir?: string) => ipcRenderer.invoke('ask:start', udid, backupDir).catch(handlerSaid),
     send: (id: string, text: string) => ipcRenderer.invoke('ask:send', id, text).catch(handlerSaid),
+    standing: (id: string) => ipcRenderer.invoke('ask:standing', id).catch(handlerSaid),
+    addKey: (id: string, text: string) => ipcRenderer.invoke('ask:add-key', id, text).catch(handlerSaid),
+    readNotice: () => ipcRenderer.invoke('ask:read-notice'),
     cancel: (id: string) => ipcRenderer.invoke('ask:cancel', id),
     stop: (id: string) => ipcRenderer.invoke('ask:stop', id),
     onEvent: (callback: (id: string, event: any) => void) => {

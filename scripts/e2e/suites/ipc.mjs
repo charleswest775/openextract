@@ -32,7 +32,7 @@ export const BRIDGE = [
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
   // Ask about the open backup (AskPanel.tsx, electron/ask.ts): only in a build that carries the ask server
-  'ask.available', 'ask.start', 'ask.send', 'ask.cancel', 'ask.stop', 'ask.onEvent',
+  'ask.available', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.cancel', 'ask.stop', 'ask.onEvent',
 ];
 
 export default {
@@ -282,13 +282,17 @@ export default {
       const askAvailable = await app.api('ask.available');
       const askStart = await app.api('ask.start', 'no-such-iphone', b.dir);
       const askSend = await app.api('ask.send', 'no-such-conversation', 'Who do I talk to most?');
+      const askStanding = await app.api('ask.standing', 'no-such-conversation');
+      const askKey = await app.api('ask.addKey', 'no-such-conversation', 'OEAI1-not-a-key');
+      const askNotice = await app.api('ask.readNotice');
       const askCancel = await app.api('ask.cancel', 'no-such-conversation');
       const askStop = await app.api('ask.stop', 'no-such-conversation');
       const askEvents = await app.eval(() => typeof window.openextract.ask.onEvent(() => {}) === 'function');
       check("ask: without the ask server it's unavailable, starts nothing and ends nothing",
         askAvailable.value === false && /doesn't include Ask/.test(askStart.__error ?? '') && /has ended/.test(askSend.__error ?? '')
+          && /has ended/.test(askStanding.__error ?? '') && /has ended/.test(askKey.__error ?? '') && !askNotice.__error
           && !askCancel.__error && !askStop.__error && askEvents === true,
-        { askAvailable, askStart, askSend, askCancel, askStop, askEvents });
+        { askAvailable, askStart, askSend, askStanding, askKey, askNotice, askCancel, askStop, askEvents });
 
       // relaunch and updates.check/download/install restart or reach the network, so they are
       // only checked for existence above. The updater's logic is unit tested in scripts/updater.test.mjs.
