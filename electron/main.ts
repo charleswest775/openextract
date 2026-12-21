@@ -803,8 +803,15 @@ app.whenReady().then(async () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
         }
+      }, (one, error) => {
+        // A conversation a "Save all" went on without, as the engine or printer said it (OE-351).
+        // Only the folder and udid: the save's own params would count every conversation.
+        noteCall(`pdf:${one}`, { udid: params?.udid, output_dir: params?.output_dir }, { ok: false, error });
       });
-      noteCall(`pdf:${method}`, params, { ok: true, result: data }, Date.now() - started);
+      // A "Save all" that stopped early, or whose last conversation the engine is still busy with,
+      // is a problem a report should show; its words name no conversation.
+      noteCall(`pdf:${method}`, params, data.not_saved_why ? { ok: false, error: data.not_saved_why } : { ok: true, result: data },
+        Date.now() - started);
       return { success: true, data };
     } catch (error: any) {
       console.error('PDF export failed', error);

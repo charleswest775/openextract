@@ -11,6 +11,7 @@
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 
 const mode = process.argv[2] || 'normal';
 const EOL = mode === 'crlf' ? '\r\n' : '\n';
@@ -135,6 +136,23 @@ const handlers = {
   stderr: (id, params) => {
     process.stderr.write(params.text);
     line({ id, result: 'ok' });
+  },
+
+  // A "Save all" PDF (electron/pdfExport.ts): no plan to split anything, then one call per
+  // conversation that writes its print-ready page into the staging folder it's given.
+  // params.slow[chat_id] ms first, reading nothing else meanwhile, like an engine stuck on
+  // one conversation's picture (OE-351).
+  plan_pdf_parts: id => line({ id, result: { groups: [] } }),
+  export_conversation: (id, params) => {
+    const ms = params.slow?.[params.chat_id];
+    if (ms) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    try {
+      const file = path.join(params.output_dir, `${params.display_name}.html`);
+      fs.writeFileSync(file, '<html><body>a conversation</body></html>');
+      line({ id, result: { file, message_count: 1 } });
+    } catch (err) {
+      line({ id, error: { code: -32000, message: err.message } }); // the app gave up and took its folder back
+    }
   },
 
   // Die mid-line, like a crash in native code.

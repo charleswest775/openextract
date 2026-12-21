@@ -39,6 +39,8 @@ UNFINISHED = "The save couldn't finish. Check that the drive is still connected,
 # One file's problem, as its label says it ("Image couldn't be read: IMG_1.jpg").
 CANT_READ = "couldn't be read"
 CANT_SAVE = "couldn't be saved"
+# A picture that took too long to open for a PDF or a preview (messages._save_as_jpeg).
+TOO_SLOW = "couldn't be opened in time"
 
 # The biggest file FAT32 takes
 FAT32_LARGEST = 4 * 1024 ** 3 - 1
