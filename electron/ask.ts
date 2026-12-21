@@ -1,0 +1,637 @@
+/**
+ * Ask: questions about the open backup, answered by Claude through the Claude API.
+ *
+ * Only a build that carries OpenExtract AI's ask server shows Ask (available() below). Today that's
+ * the OpenExtract Ask Preview test build; release builds don't carry it until paying for questions
+ * is built.
+ *
+ * The backup's tools come from that ask server, one per conversation, which OpenExtract starts and
+ * talks MCP to over stdin and stdout. It reads only the backup open here, never changes it, and gets
+ * the backup's password (for an encrypted one) on its first line, never on the command line or in
+ * the environment. Claude gets those tools and nothing else: no files, no shell, no web.
+ *
+ * Credentials (the test build): the Claude Console sign-in on this computer (`ant auth login`), or
+ * ANTHROPIC_API_KEY. The SDK finds either; no key is in the app. Each question is billed to that
+ * Console account.
+ *
+ * Nothing of the conversation is written to disk or logged: the ask server works in a temporary
+ * folder that is deleted when the conversation ends.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+import type Anthropic from '@anthropic-ai/sdk';
+
+/** The Claude SDK, loaded the first time Ask is used, so an app that never asks never loads it. */
+let sdk: typeof Anthropic | undefined;
+function loadSdk(): typeof Anthropic {
+  if (!sdk) {
+    const mod = require('@anthropic-ai/sdk');
+    sdk = mod.default ?? mod;
+  }
+  return sdk as typeof Anthropic;
+}
+
+export const ASK_MODEL = process.env.OPENEXTRACT_ASK_MODEL || 'claude-opus-5-5';
+const EFFORT = 'medium';
+const MAX_TOKENS = 16000;
+const MAX_TURNS = 40;
+/** What one question may cost before Ask stops it, in dollars. */
+const QUESTION_CAP = Number(process.env.OPENEXTRACT_ASK_QUESTION_CAP) || 2;
+/** How long the ask server may take to open the backup (a large encrypted one takes a while), and a tool. */
+const OPEN_TIMEOUT_MS = 10 * 60_000;
+const TOOL_TIMEOUT_MS = 5 * 60_000;
+
+const ASK_PROMPT = [
+  'You are the Ask panel inside OpenExtract, answering the person\'s questions about their own iPhone backup',
+  'through the OpenExtract tools. Their backup is already open: don\'t look for another one. Answer from the',
+  'backup only, and say when something isn\'t in it. Name the people, dates and places you found, and keep',
+  'answers short and plain unless asked for more. Keep plans apart from what happened. You can\'t save files,',
+  'open apps or use the computer: you only have the backup tools. When a question names a time such as last',
+  'weekend, yesterday or this year, work out the dates from today\'s date below and say which dates you used;',
+  'if they fall outside what the backup holds, say so and offer the nearest period it does hold. When you',
+  'mention a particular message, photo, voicemail, call, note or calendar event, put its ref in square brackets',
+  'right after it, exactly as the tools gave it, like [vm:9]: the panel shows the item itself there (the photo,',
+  'the voicemail to play, the message). Pick the few most telling items rather than citing everything, and',
+  'don\'t explain refs or list them on their own.',
+].join(' ');
+
+/** Tools the panel doesn't offer: picking another backup, saving files, the add-on's own viewer and keys. */
+const HIDDEN_TOOLS = new Set(['list_backups', 'open_backup', 'save_person', 'save_photos', 'show_photos', 'activate']);
+
+const TOOL_LABELS: Record<string, string> = {
+  backup_overview: "Checking what's in the backup", find_people: 'Looking up people', rank_people: 'Ranking people',
+  contact_history: 'Looking at your history with someone', search: 'Searching', read_conversation: 'Reading a conversation',
+  open_ref: 'Opening an item', list_calls: 'Looking at calls', list_voicemails: 'Checking voicemail',
+  list_notes: 'Looking at notes', read_note: 'Reading a note', list_events: 'Looking at the calendar',
+  list_photos: 'Looking at photos', view_photos: 'Looking at photos', view_photo: 'Looking at a photo',
+};
+
+/** Dollars per million tokens: input, output, cache write (5 minutes), cache read. */
+const PRICES: Record<string, [number, number, number, number]> = {
+  'claude-opus-5-5': [4, 20, 5, 0.2],
+  'claude-opus-5': [5, 25, 6.25, 0.5],
+  'claude-opus-4-8': [5, 25, 6.25, 0.5],
+  'claude-sonnet-5-5': [2, 10, 2.5, 0.1],
+};
+
+export type AskEvent =
+  | { type: 'text'; text: string }
+  | { type: 'text_start' }
+  | { type: 'tool'; name: string; label: string }
+  | { type: 'done'; seconds: number; turns?: number; tools: number; isError: boolean; cost?: number; model?: string }
+  | { type: 'error'; message: string };
+
+export interface AskSuggestion {
+  text: string;
+  /** One of the few shown first. */
+  featured?: boolean;
+}
+
+export interface AskBackup {
+  backupDir: string;
+  /** The password the backup was opened with in OpenExtract (an encrypted one). */
+  password?: string | null;
+}
+
+// ── Dates in words ─────────────────────────────────────────────────────────
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+  'October', 'November', 'December'];
+
+function longDate(d: Date, { year = true, weekday = false } = {}): string {
+  const text = `${d.getDate()} ${MONTHS[d.getMonth()]}${year ? ` ${d.getFullYear()}` : ''}`;
+  return weekday ? `${DAYS[d.getDay()]} ${text}` : text;
+}
+
+function dayOf(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function addDays(d: Date, n: number): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+}
+
+/** Monday to Friday, the weekend just past; on a Saturday or Sunday, the one before. */
+export function lastWeekend(today: Date): [Date, Date] {
+  const monday0 = (today.getDay() + 6) % 7; // Monday 0 .. Sunday 6
+  const saturday = addDays(dayOf(today), -(monday0 + 2));
+  return [saturday, addDays(saturday, 1)];
+}
+
+export function weekendWords([saturday, sunday]: [Date, Date]): string {
+  if (saturday.getFullYear() !== sunday.getFullYear()) {
+    return `Saturday ${longDate(saturday)} and Sunday ${longDate(sunday)}`;
+  }
+  if (saturday.getMonth() !== sunday.getMonth()) {
+    return `Saturday ${longDate(saturday, { year: false })} and Sunday ${longDate(sunday)}`;
+  }
+  return `Saturday ${saturday.getDate()} and Sunday ${sunday.getDate()} ${MONTHS[sunday.getMonth()]} ${sunday.getFullYear()}`;
+}
+
+function dateOf(iso: unknown): Date | null {
+  if (typeof iso !== 'string' || !iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** The questions offered before the first one, with the weekend's dates written out. */
+export function suggestionsFor(overview: any, now: Date = new Date()): AskSuggestion[] {
+  const weekend = lastWeekend(now);
+  const lastMessage = dateOf(overview?.messages_to);
+  // A backup that ends before last weekend: its own last weekend
+  const weekendQuestion = lastMessage && lastMessage < weekend[0]
+    ? `What was I up to on the weekend of ${weekendWords(lastWeekend(addDays(dayOf(lastMessage), 1)))}?`
+    : `What was I up to last weekend (${weekendWords(weekend)})?`;
+  return [
+    { text: 'What are the nicest things people have said to me?', featured: true },
+    { text: 'Who do I talk to most, and what about?', featured: true },
+    { text: weekendQuestion, featured: true },
+    { text: 'What did I do on my last birthday?' },
+    { text: 'Whose birthdays should I remember?' },
+    { text: 'What trips have I taken? Show me a photo from each.' },
+    { text: "Show me all the addresses I've lived at." },
+    { text: "What's coming up on my calendar?" },
+  ];
+}
+
+/** Today's date and what the backup covers, so "last weekend" and "this year" mean the right days. */
+export function contextBlock(overview: any, now: Date = new Date()): string {
+  const offsetMinutes = -now.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMinutes);
+  const offset = `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const lines = [`Today is ${longDate(now, { weekday: true })}, ${clock} (${zone ? `${zone}, ` : ''}${offset}).`];
+  const owner = overview?.owner?.name;
+  let about = `The open backup is of ${overview?.device || 'an iPhone'}${owner ? ` (${owner})` : ''}`;
+  const made = dateOf(overview?.backup_date);
+  if (made && dayOf(made) <= dayOf(now)) about += `, made ${longDate(made)}`;
+  const first = dateOf(overview?.messages_from);
+  const last = dateOf(overview?.messages_to);
+  if (first && last) about += `. Its messages run from ${longDate(first)} to ${longDate(last)}`;
+  lines.push(`${about}.`);
+  return lines.join('\n');
+}
+
+// ── The ask server (MCP over stdio) ────────────────────────────────────────
+
+/** The ask server's command: bundled with the test build, or named by OPENEXTRACT_ASK_SERVER in development. */
+export function askServerCommand(resourcesPath: string, isDev: boolean): { command: string; args: string[] } | null {
+  const named = isDev ? process.env.OPENEXTRACT_ASK_SERVER : undefined;
+  if (named) {
+    if (named.endsWith('.py')) {
+      const python = process.env.OPENEXTRACT_ASK_PYTHON;
+      return python ? { command: python, args: [named] } : null;
+    }
+    return { command: named, args: [] };
+  }
+  const exe = path.join(resourcesPath, 'ask-server', process.platform === 'win32' ? 'openextract-ask.exe' : 'openextract-ask');
+  try {
+    fs.accessSync(exe, fs.constants.X_OK);
+    return { command: exe, args: [] };
+  } catch {
+    return null;
+  }
+}
+
+class AskServer {
+  private proc: any;
+  private partial = '';
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: any }>();
+  private stderrTail = '';
+  private dir: string;
+  exited = false;
+
+  constructor(command: { command: string; args: string[] }, aiHome: string, backup: AskBackup) {
+    this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openextract-ask-'));
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (typeof v === 'string' && !k.startsWith('ANTHROPIC_')) env[k] = v;
+    }
+    Object.assign(env, {
+      TMPDIR: this.dir, TMP: this.dir, TEMP: this.dir,
+      OPENEXTRACT_AI_HOME: aiHome,
+      OPENEXTRACT_LOG_PATH: path.join(this.dir, 'engine_log.txt'),
+      OPENEXTRACT_MCP_NO_PASSWORD_BOX: '1',
+      PYTHONIOENCODING: 'utf-8',
+    });
+    this.proc = spawn(command.command, command.args, { cwd: this.dir, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.proc.stdout.setEncoding('utf8');
+    this.proc.stdout.on('data', (chunk: string) => this.read(chunk));
+    this.proc.stderr.setEncoding('utf8');
+    this.proc.stderr.on('data', (chunk: string) => { this.stderrTail = (this.stderrTail + chunk).slice(-3000); });
+    this.proc.stdin.on('error', () => { /* gone: the exit handler says so */ });
+    this.proc.on('exit', () => this.ended("The backup's tools stopped."));
+    this.proc.on('error', (err: any) => this.ended(`The backup's tools didn't start: ${err?.message ?? err}`));
+    // The hello line: which backup, and the password it was opened with (never kept here)
+    this.proc.stdin.write(JSON.stringify({ backup_dir: backup.backupDir, password: backup.password || null }) + '\n');
+  }
+
+  private ended(message: string) {
+    if (this.exited) return;
+    this.exited = true;
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error(message));
+    }
+    this.pending.clear();
+    fs.rm(this.dir, { recursive: true, force: true }, () => {});
+  }
+
+  /** The last lines the server wrote to stderr, for a problem report (no conversation is in them). */
+  lastWords(): string {
+    return this.stderrTail.trim().split('\n').slice(-6).join('\n');
+  }
+
+  private read(text: string) {
+    this.partial += text;
+    const lines = this.partial.split('\n');
+    this.partial = lines.pop() ?? '';
+    for (const line of lines) {
+      let msg: any;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const waiting = typeof msg?.id === 'number' ? this.pending.get(msg.id) : undefined;
+      if (!waiting) continue; // a notification, or an answer no one waits for any more
+      this.pending.delete(msg.id);
+      clearTimeout(waiting.timer);
+      if (msg.error) waiting.reject(new Error(String(msg.error.message || 'The backup tools failed.')));
+      else waiting.resolve(msg.result);
+    }
+  }
+
+  request(method: string, params: any, timeoutMs: number): Promise<any> {
+    if (this.exited) return Promise.reject(new Error("The backup's tools stopped."));
+    const id = this.nextId++; // unique for the life of this server
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error("The backup's tools took too long to answer."));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+  }
+
+  notify(method: string, params: any = {}) {
+    if (!this.exited) this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+  }
+
+  /** Ends the server: gently (stdin closes, then a kill after 3 s), or at once when the app quits, work folder included. */
+  close(now = false) {
+    if (now) {
+      try {
+        if (this.proc.exitCode === null) this.proc.kill();
+      } catch {
+        // gone
+      }
+      try {
+        fs.rmSync(this.dir, { recursive: true, force: true });
+      } catch {
+        // tidied at a later start
+      }
+      return;
+    }
+    try {
+      this.proc.stdin.end();
+    } catch {
+      // gone
+    }
+    const proc = this.proc;
+    setTimeout(() => {
+      try {
+        if (proc.exitCode === null) proc.kill();
+      } catch {
+        // gone
+      }
+    }, 3000).unref?.();
+  }
+}
+
+// ── Claude ─────────────────────────────────────────────────────────────────
+
+function cost(usage: any, model: string): number {
+  const [inp, out, write, read] = PRICES[model] ?? PRICES['claude-opus-5'];
+  const n = (x: unknown) => (typeof x === 'number' ? x : 0);
+  return (n(usage?.input_tokens) * inp + n(usage?.output_tokens) * out
+    + n(usage?.cache_creation_input_tokens) * write + n(usage?.cache_read_input_tokens) * read) / 1_000_000;
+}
+
+/** What went wrong with the Claude API, in words for the person using the test build. */
+export function apiProblem(err: any): string {
+  const status = err?.status;
+  const text = String(err?.error?.error?.message ?? err?.message ?? err ?? '');
+  if (/credit balance is too low/i.test(text)) {
+    return 'Your Claude Console organization has no API credits left. Add credits under Billing in the Claude Console, then ask again.';
+  }
+  if (status === 401 || /authentication|credentials|api key|auth token|ant auth login|invalid_grant/i.test(text)) {
+    return 'Ask needs a Claude API sign-in on this Mac. Open Terminal, run "ant auth login" and sign in to the Claude Console, then ask again.';
+  }
+  if (status === 403) return `This Claude Console sign-in can't use the API (${text.slice(0, 200)}).`;
+  if (status === 429) return 'Claude is getting too many questions from this account right now. Wait a minute and ask again.';
+  if (status === 529 || status >= 500) return 'Claude is busy right now. Wait a minute and ask again.';
+  // The SDK is loaded by the time the API can have failed.
+  if ((sdk && err instanceof sdk.APIConnectionError) || /fetch failed|ENOTFOUND|ECONNREFUSED|network/i.test(text)) {
+    return "Couldn't reach Claude. Check the internet connection and ask again.";
+  }
+  return `Claude couldn't answer: ${text.slice(0, 300)}`;
+}
+
+function apiClient(isDev: boolean): Anthropic {
+  // Development tests point Ask at a stand-in API that costs nothing (never the person's sign-in).
+  const testUrl = isDev ? process.env.OPENEXTRACT_ASK_TEST_API : undefined;
+  const Claude = loadSdk();
+  if (testUrl) return new Claude({ baseURL: testUrl, apiKey: 'test-key-for-a-stand-in-api', maxRetries: 0 });
+  return new Claude({ maxRetries: 3 });
+}
+
+/** One conversation: its ask server, Claude's tools and the messages so far. */
+class Conversation {
+  readonly id = crypto.randomBytes(9).toString('base64url');
+  private server: AskServer;
+  private client: Anthropic;
+  private tools: any[] = [];
+  private system: any[] = [];
+  private messages: any[] = [];
+  private abort: AbortController | null = null;
+  private running: Promise<void> | null = null;
+  private emit: (event: AskEvent) => void;
+  busy = false;
+  last = Date.now();
+
+  /** The ask server stopped: nothing more can be asked in this conversation. */
+  get ended(): boolean {
+    return this.server.exited;
+  }
+
+  constructor(server: AskServer, client: Anthropic, emit: (id: string, event: AskEvent) => void) {
+    this.server = server;
+    this.client = client;
+    this.emit = (event) => emit(this.id, event);
+  }
+
+  /** Opens the backup in the ask server and reads its overview: what the first question needs. */
+  async open(version: string): Promise<any> {
+    const init = await this.server.request('initialize', {
+      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'OpenExtract', version },
+    }, OPEN_TIMEOUT_MS);
+    this.server.notify('notifications/initialized');
+    const listed = await this.server.request('tools/list', {}, TOOL_TIMEOUT_MS);
+    this.tools = (listed?.tools ?? [])
+      .filter((t: any) => t?.name && !HIDDEN_TOOLS.has(t.name))
+      .map((t: any) => ({ name: t.name, description: t.description || '', input_schema: t.inputSchema || { type: 'object' } }));
+    const first = await this.server.request('tools/call', { name: 'backup_overview', arguments: {} }, OPEN_TIMEOUT_MS);
+    const text = (first?.content ?? []).find((c: any) => c?.type === 'text')?.text ?? '';
+    if (first?.isError) {
+      if (/encrypted and wasn't opened/.test(text)) {
+        throw new Error("Ask couldn't open this encrypted backup. Go back to your backups, open it again with its password, then open Ask.");
+      }
+      throw new Error(`The backup didn't open for Ask: ${text.slice(0, 300)}`);
+    }
+    let overview: any = {};
+    try {
+      overview = JSON.parse(text);
+    } catch {
+      overview = {};
+    }
+    this.system = [
+      ...(init?.instructions ? [{ type: 'text', text: String(init.instructions) }] : []),
+      { type: 'text', text: ASK_PROMPT, cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: contextBlock(overview) },
+    ];
+    return overview;
+  }
+
+  async ask(question: string) {
+    // Right after a stop, the stopped answer may still be winding down
+    if (this.busy && this.abort?.signal.aborted && this.running) await this.running.catch(() => {});
+    if (this.busy) throw new Error('Still answering the last question.');
+    const run = this.answer(question);
+    this.running = run;
+    return run;
+  }
+
+  private async answer(question: string) {
+    this.busy = true;
+    this.last = Date.now();
+    const started = Date.now();
+    const before = this.messages.length;
+    const abort = new AbortController();
+    this.abort = abort;
+    this.messages.push({ role: 'user', content: [{ type: 'text', text: question }] });
+    let spent = 0;
+    let looked = 0;
+    let turns = 0;
+    let model = ASK_MODEL;
+    const finish = (extra: Partial<Extract<AskEvent, { type: 'done' }>> = {}) => {
+      this.emit({ type: 'done', seconds: Math.round((Date.now() - started) / 100) / 10, turns, tools: looked,
+        isError: false, cost: Math.round(spent * 10000) / 10000, model, ...extra });
+    };
+    try {
+      for (;;) {
+        if (turns >= MAX_TURNS || spent >= QUESTION_CAP) {
+          this.emit({ type: 'text_start' });
+          this.emit({ type: 'text', text: spent >= QUESTION_CAP
+            ? `(Stopped here: this question reached the test build's limit of $${QUESTION_CAP.toFixed(2)}.)`
+            : '(Stopped here: this question took too many steps.)' });
+          this.messages.length = before; // the next question starts from before this one
+          finish({ isError: true });
+          return;
+        }
+        turns++;
+        const stream = (this.client.beta.messages as any).stream({
+          model: ASK_MODEL,
+          max_tokens: MAX_TOKENS,
+          system: this.system,
+          tools: this.tools,
+          messages: this.messages,
+          thinking: { type: 'adaptive' },
+          output_config: { effort: EFFORT },
+          cache_control: { type: 'ephemeral' },
+          betas: ['server-side-fallback-2026-07-01'],
+          fallbacks: 'default',
+        }, { signal: abort.signal });
+        for await (const event of stream) {
+          if (event.type === 'content_block_start') {
+            const block = event.content_block || {};
+            if (block.type === 'text') this.emit({ type: 'text_start' });
+            else if (block.type === 'tool_use') this.emit({ type: 'tool', name: block.name, label: TOOL_LABELS[block.name] || 'Looking' });
+          } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+            this.emit({ type: 'text', text: event.delta.text || '' });
+          }
+        }
+        const message = await stream.finalMessage();
+        model = message.model || model;
+        spent += cost(message.usage, model);
+        // Every block goes back as it came (thinking, fallback and tool blocks included)
+        this.messages.push({ role: 'assistant', content: message.content });
+        if (message.stop_reason === 'refusal') {
+          this.messages.length = before;
+          this.emit({ type: 'text_start' });
+          this.emit({ type: 'text', text: "(Claude won't answer that one. Try asking it another way.)" });
+          finish({ isError: true });
+          return;
+        }
+        const calls = (message.content || []).filter((b: any) => b.type === 'tool_use');
+        if (message.stop_reason !== 'tool_use' || !calls.length) {
+          if (message.stop_reason === 'max_tokens') {
+            this.emit({ type: 'text', text: '\n\n(The answer was cut off here: it ran too long.)' });
+          }
+          finish();
+          return;
+        }
+        const results: any[] = [];
+        for (const call of calls) {
+          if (abort.signal.aborted) throw new Error('stopped');
+          looked++;
+          this.emit({ type: 'tool', name: call.name, label: TOOL_LABELS[call.name] || 'Looking' });
+          results.push(await this.runTool(call));
+        }
+        this.messages.push({ role: 'user', content: results });
+      }
+    } catch (err: any) {
+      this.messages.length = before; // the next question starts from before this one
+      if (abort.signal.aborted) return; // stopped: the panel says so
+      this.emit({ type: 'error', message: sdk && err instanceof sdk.AnthropicError ? apiProblem(err)
+        : String(err?.message ?? err) });
+    } finally {
+      this.busy = false;
+      this.abort = null;
+      this.last = Date.now();
+    }
+  }
+
+  private async runTool(call: any): Promise<any> {
+    try {
+      const result = await this.server.request('tools/call', { name: call.name, arguments: call.input || {} }, TOOL_TIMEOUT_MS);
+      const content = (result?.content ?? []).map((c: any) => c?.type === 'image'
+        ? { type: 'image', source: { type: 'base64', media_type: c.mimeType || 'image/jpeg', data: c.data } }
+        : { type: 'text', text: String(c?.text ?? '') });
+      return { type: 'tool_result', tool_use_id: call.id, content: content.length ? content : [{ type: 'text', text: '(nothing)' }],
+        ...(result?.isError ? { is_error: true } : {}) };
+    } catch (err: any) {
+      if (this.server.exited) throw err; // the conversation can't go on
+      return { type: 'tool_result', tool_use_id: call.id, content: [{ type: 'text', text: String(err?.message ?? err) }], is_error: true };
+    }
+  }
+
+  /** Whether the Claude API takes this Mac's sign-in: reading the model's details costs nothing. */
+  async checkSignIn() {
+    await this.client.models.retrieve(ASK_MODEL);
+  }
+
+  /** Stops the answer being written; the conversation goes on from before that question. */
+  cancel() {
+    this.abort?.abort();
+  }
+
+  close(now = false) {
+    this.abort?.abort();
+    this.server.close(now);
+  }
+}
+
+export class AskRunner {
+  private conversations = new Map<string, Conversation>();
+  private emit: (id: string, event: AskEvent) => void;
+  private log: (line: string) => void;
+  private opts: { resourcesPath: string; isDev: boolean; aiHome: string; version: string };
+
+  constructor(opts: { resourcesPath: string; isDev: boolean; aiHome: string; version: string },
+    emit: (id: string, event: AskEvent) => void, log: (line: string) => void) {
+    this.opts = opts;
+    this.emit = emit;
+    this.log = log;
+    // Work folders an earlier run left behind (it quit before its servers ended)
+    try {
+      for (const name of fs.readdirSync(os.tmpdir())) {
+        const dir = path.join(os.tmpdir(), name);
+        if (name.startsWith('openextract-ask-') && Date.now() - fs.statSync(dir).mtimeMs > 12 * 3600_000) {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // nothing to tidy
+    }
+    setInterval(() => {
+      for (const [id, c] of this.conversations) {
+        if (!c.busy && Date.now() - c.last > 30 * 60 * 1000) {
+          c.close();
+          this.conversations.delete(id);
+        }
+      }
+    }, 60_000).unref();
+  }
+
+  /** Whether this build can Ask (the test build carries the ask server). */
+  available(): boolean {
+    return askServerCommand(this.opts.resourcesPath, this.opts.isDev) !== null;
+  }
+
+  async start(backup: AskBackup): Promise<{ id: string; model: string; suggestions: AskSuggestion[] }> {
+    const command = askServerCommand(this.opts.resourcesPath, this.opts.isDev);
+    if (!command) throw new Error("This build of OpenExtract doesn't include Ask.");
+    if (!backup?.backupDir) throw new Error('Open a backup first.');
+    fs.mkdirSync(this.opts.aiHome, { recursive: true });
+    const server = new AskServer(command, this.opts.aiHome, backup);
+    const conversation = new Conversation(server, apiClient(this.opts.isDev), this.emit);
+    let overview: any;
+    try {
+      overview = await conversation.open(this.opts.version);
+    } catch (err: any) {
+      const words = server.lastWords();
+      conversation.close();
+      if (words) this.log(`[Ask] the backup's tools: ${words.split('\n').pop()}`);
+      throw new Error(String(err?.message ?? err));
+    }
+    try {
+      await conversation.checkSignIn();
+    } catch (err: any) {
+      conversation.close();
+      throw new Error(apiProblem(err));
+    }
+    this.conversations.set(conversation.id, conversation);
+    this.log('[Ask] conversation started');
+    return { id: conversation.id, model: ASK_MODEL, suggestions: suggestionsFor(overview) };
+  }
+
+  send(id: string, text: string) {
+    const conversation = this.conversations.get(id);
+    if (conversation?.ended) {
+      conversation.close();
+      this.conversations.delete(id);
+    }
+    if (!conversation || conversation.ended) throw new Error('That conversation has ended. Ask again to start a new one.');
+    const question = String(text || '').trim();
+    if (!question) throw new Error('Ask something.');
+    // Answered in the background: the panel follows it through the events
+    conversation.ask(question.slice(0, 4000)).catch((err: any) => this.emit(id, { type: 'error', message: String(err?.message ?? err) }));
+  }
+
+  cancel(id: string) {
+    this.conversations.get(id)?.cancel();
+  }
+
+  stop(id: string) {
+    const conversation = this.conversations.get(id);
+    if (conversation) {
+      conversation.close();
+      this.conversations.delete(id);
+    }
+  }
+
+  /** The app is quitting: every server ends now and its work folder goes. */
+  stopAll() {
+    for (const c of this.conversations.values()) c.close(true);
+    this.conversations.clear();
+  }
+}

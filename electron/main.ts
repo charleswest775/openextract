@@ -18,6 +18,20 @@ import { listedSessions } from './recentBackups';
 const os = require('os');
 const { nativeImage } = require('electron');
 import { handleLocalMedia, mediaThumbnail } from './localMedia';
+import { AskRunner, type AskBackup } from './ask';
+
+// OpenExtract Ask Preview: a test build with Ask (questions about the open backup, answered by
+// Claude through the Claude API), installed beside the regular app. It has its own name (so its own
+// settings folder) and never updates itself to the regular app. The packaged build carries the flag
+// in its package.json (electron-builder extraMetadata).
+const ASK_PREVIEW: boolean = (() => {
+  if (process.env.OPENEXTRACT_ASK_PREVIEW === '1') return true;
+  try {
+    return require('../package.json').openextractFlavor === 'ask-preview';
+  } catch {
+    return false;
+  }
+})();
 
 // Extensions that start a program or script when opened, on Windows, macOS or Linux.
 // shell:openPath refuses these: it opens media and documents from a backup, and a
@@ -51,6 +65,10 @@ export function hasFileType(filePath: string): boolean {
 
 let mainWindow: any = null;
 let sidecar: any = null;
+let ask: AskRunner | null = null;
+// Each backup opened in this run, by its ID and by its folder, with the password it was opened
+// with, for Ask: kept in memory only, never logged or written anywhere.
+const askBackups = new Map<string, AskBackup>();
 
 const isDev = !app.isPackaged;
 // The end-to-end tests (scripts/e2e) run an unpackaged build with the renderer from dist/,
@@ -62,7 +80,7 @@ const isE2E = isDev && process.env.OPENEXTRACT_E2E === '1';
 // was never shown still renders (paintWhenInitiallyHidden), so the tests and screenshots work.
 const e2eHidden = isE2E && process.env.OPENEXTRACT_E2E_HIDDEN === '1';
 
-app.setName('OpenExtract');
+app.setName(ASK_PREVIEW ? 'OpenExtract Ask Preview' : 'OpenExtract');
 
 // Register custom scheme before app is ready — required for streaming/range requests
 protocol.registerSchemesAsPrivileged([
@@ -585,7 +603,7 @@ app.whenReady().then(async () => {
 
   createWindow();
 
-  initUpdater({
+  if (!ASK_PREVIEW) initUpdater({
     store,
     getWindow: () => mainWindow,
     // The installer replaces the engine binary, so it must not be running (Windows locks it).
@@ -596,6 +614,27 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('app:get-version', () => app.getVersion());
+
+  // ── Ask (the Ask Preview test build, which carries OpenExtract AI's ask server) ──
+  ask = new AskRunner({
+    resourcesPath: (process as any).resourcesPath ?? "",
+    isDev,
+    aiHome: path.join(app.getPath('userData'), 'ask-ai'),
+    version: app.getVersion(),
+  }, (id, event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ask:event', id, event);
+  }, (line) => appendLog(logPath, line));
+  ipcMain.handle('ask:available', () => !!ask?.available());
+  ipcMain.handle('ask:start', async (_e: any, udid: string, backupDir?: string) => {
+    if (!ask) throw new Error('Ask is not available.');
+    const known = askBackups.get(udid) ?? (backupDir ? askBackups.get(resolveReal(backupDir)) : undefined);
+    const backup = known ?? (backupDir ? { backupDir, password: null } : null);
+    if (!backup) throw new Error('Open the backup again, then ask.');
+    return ask.start(backup);
+  });
+  ipcMain.handle('ask:send', (_e: any, id: string, text: string) => ask?.send(id, text));
+  ipcMain.handle('ask:cancel', (_e: any, id: string) => ask?.cancel(id));
+  ipcMain.handle('ask:stop', (_e: any, id: string) => ask?.stop(id));
 
   // ── Sidecar IPC bridge ──────────────────────────────────────────────────
   // Backups being made now: none may go to the Trash meanwhile (backup:trash below).
@@ -624,6 +663,13 @@ app.whenReady().then(async () => {
         // dated folder name, but it's still the same iPhone.
         const id = (result as any)?.info?.udid ?? params?.udid;
         openDeviceId = typeof id === 'string' && id.trim() ? id : null;
+        const dir = params?.backup_dir || (result as any)?.info?.backup_dir;
+        if (typeof dir === 'string' && dir) {
+          const opened: AskBackup = { backupDir: dir, password: typeof params?.password === 'string' && params.password ? params.password : null };
+          for (const key of [params?.udid, (result as any)?.info?.udid, resolveReal(dir)]) {
+            if (typeof key === 'string' && key) askBackups.set(key, opened);
+          }
+        }
       }
       if (method === 'open_backup') {
         const ts = new Date().toTimeString().slice(0, 8);
@@ -1060,7 +1106,11 @@ app.whenReady().then(async () => {
   });
 });
 
+// Cmd+Q quits without window-all-closed: Ask's servers end with the app all the same
+app.on('will-quit', () => ask?.stopAll());
+
 app.on('window-all-closed', () => {
+  ask?.stopAll();
   if (sidecar) sidecar.stop();
   if (process.platform !== 'darwin') app.quit();
 });

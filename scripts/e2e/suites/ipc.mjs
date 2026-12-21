@@ -29,6 +29,8 @@ export const BRIDGE = [
   'trashBackup',
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
+  // Ask about the open backup (AskPanel.tsx, electron/ask.ts): only in a build that carries the ask server
+  'ask.available', 'ask.start', 'ask.send', 'ask.cancel', 'ask.stop', 'ask.onEvent',
 ];
 
 export default {
@@ -270,6 +272,18 @@ export default {
       const notMoved = await app.api('trashBackup', notBackup);
       check('trashBackup moves nothing the engine refuses',
         notMoved.value?.status === 'refused' && !(await opened()).some(c => c[0] === 'trash') && fs.existsSync(path.join(notBackup, 'notes.txt')), notMoved);
+
+      // Ask: this build doesn't carry the ask server, so Ask says so and starts nothing.
+      const askAvailable = await app.api('ask.available');
+      const askStart = await app.api('ask.start', 'no-such-iphone', b.dir);
+      const askSend = await app.api('ask.send', 'no-such-conversation', 'Who do I talk to most?');
+      const askCancel = await app.api('ask.cancel', 'no-such-conversation');
+      const askStop = await app.api('ask.stop', 'no-such-conversation');
+      const askEvents = await app.eval(() => typeof window.openextract.ask.onEvent(() => {}) === 'function');
+      check("ask: without the ask server it's unavailable, starts nothing and ends nothing",
+        askAvailable.value === false && /doesn't include Ask/.test(askStart.__error ?? '') && /has ended/.test(askSend.__error ?? '')
+          && !askCancel.__error && !askStop.__error && askEvents === true,
+        { askAvailable, askStart, askSend, askCancel, askStop, askEvents });
 
       // relaunch and updates.check/download/install restart or reach the network, so they are
       // only checked for existence above. The updater's logic is unit tested in scripts/updater.test.mjs.

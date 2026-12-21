@@ -157,6 +157,11 @@ h1.text-lg, h1.text-base, h2.text-lg {
   line-height: 1.05;
 }
 
+/* The Ask panel (440px) is on the right: notices sit to its left while it's open. */
+body.ask-open .notice-stack {
+  right: calc(440px + 1.5rem);
+}
+
 .hearth-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
