@@ -183,8 +183,9 @@ test('the buy page says the prices and that each iPhone needs its own key', () =
   assert.match(html, /Each iPhone needs its own key/);
   assert.match(html, /A new iPhone needs a new key/);
   assert.match(html, /No subscription/);
-  assert.match(html, /OpenExtract itself stays free/);
+  assert.match(html, /Everything else in OpenExtract stays free/);
   assert.match(html, /goes to that AI company/);
+  assert.match(html, /30 questions in Ask inside OpenExtract/, "what a key gives in the app's own Ask");
 });
 
 test('the thank-you page says what the key covers and copies a message the AI app understands', () => {
