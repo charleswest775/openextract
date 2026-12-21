@@ -1,5 +1,5 @@
 // Tests for Ask's relay on openextract.app (website/static/api/_lib/ask.js): free questions per computer
-// and per network, the $7 daily cap and the day's ceiling, keys and their 30 questions, holding a question
+// and per network, no limit on a day's questions or spending, keys and their 30 questions, holding a question
 // and giving back one Claude never answered, the ask server's token (a vector the add-on tests too), what
 // it lets through to Claude, and Claude's answer streamed back and costed. A stand-in Redis and a stand-in
 // Claude: no network. One test runs the real Claude SDK against the relay, as the app does.
@@ -57,7 +57,7 @@ describe('free questions', () => {
     const id = install();
     const before = await status(store, { install: id, phone: 'jn35-q4hn' });
     assert.equal(before.status, 200);
-    assert.deepEqual(before.body.free, { left: 3, of: 3, today: true });
+    assert.deepEqual(before.body.free, { left: 3, of: 3 });
     assert.equal(before.body.next, 'free');
     assert.equal(before.body.message, null);
     assert.equal(before.body.buy, 'https://www.openextract.app/ai/buy?phone=JN35-Q4HN');
@@ -110,48 +110,37 @@ describe('free questions', () => {
       }
     }
     assert.equal(asked, relay.FREE_PER_NETWORK);
-    assert.equal(refused.body.error.type, 'free_today');
+    assert.equal(refused.body.error.type, 'free_network');
+    assert.equal(refused.body.error.message,
+      'No more free questions can be asked from this internet connection right now. A key for this iPhone ($29) gives 30 questions.');
+    assert.equal(refused.body.status.free.left, 3, 'the computer keeps the question it didn’t get');
+    // A key still works there
+    assert.equal((await start(store, { install: install(), phone: PHONE, keys: [phoneKey()] })).body.kind, 'key');
     // Another network still has its own
     assert.equal((await start(store, { install: install(), phone: PHONE }, { ip: '198.51.100.20' })).status, 200);
-    // The computer refused keeps the question it didn't get
+    // And a new day's count starts again
     const nextDay = { ip: '203.0.113.7', now: NOW + 86400_000 };
     const last = await relay.startQuestion(post({ install: install(), phone: PHONE }), ENV, deps(store, nextDay));
     assert.equal(last.status, 200, 'a new day, a new count for the network');
   });
 
-  test('once $7 of free questions is spent today, free ones wait for tomorrow (UTC)', async () => {
+  test('no day’s total stops anyone: only the number of questions does', async () => {
     const store = fakeRedis();
-    await store.run([['HSET', 'ask:day:2026-12-21', 'free_spend', 7_000_000]]);
+    await store.run([['HSET', 'ask:day:2026-12-21', 'free_spend', 900_000_000, 'key_spend', 900_000_000]]);
+    // Settings from before (2026-12-21) mean nothing now
+    const env = { ...ENV, ASK_FREE_DAILY_CAP: '7', ASK_DAY_CEILING: '30' };
     const id = install();
-    const st = await status(store, { install: id, phone: PHONE });
-    assert.deepEqual(st.body.free, { left: 3, of: 3, today: false });
-    assert.equal(st.body.why, 'free_today');
-    assert.match(st.body.message, /^Today’s free questions have all been asked\. Try again tomorrow, or get a key for this iPhone: \$29 for 30 questions\.$/);
-    assert.equal((await start(store, { install: id, phone: PHONE })).body.error.type, 'free_today');
-    // A key still works
-    assert.equal((await start(store, { install: id, phone: PHONE, keys: [phoneKey()] })).body.kind, 'key');
-    // Tomorrow, free questions are back
-    const tomorrow = await relay.status(post({ install: id, phone: PHONE }), ENV, deps(store, { now: NOW + 9 * 3600_000 }));
-    assert.equal(tomorrow.body.next, 'free');
+    const st = await relay.status(post({ install: id, phone: PHONE }), env, deps(store));
+    assert.deepEqual([st.body.free, st.body.next, st.body.message], [{ left: 3, of: 3 }, 'free', null]);
+    assert.equal((await relay.startQuestion(post({ install: id, phone: PHONE }), env, deps(store))).body.kind, 'free');
+    const onKey = await relay.startQuestion(post({ install: id, phone: PHONE, keys: [phoneKey()] }), env, deps(store));
+    assert.equal(onKey.body.kind, 'key');
   });
 
-  test('the cap is a setting', async () => {
-    const store = fakeRedis();
-    await store.run([['HSET', 'ask:day:2026-12-21', 'free_spend', 7_000_000]]);
-    const env = { ...ENV, ASK_FREE_DAILY_CAP: '12', ASK_FREE_QUESTIONS: '5' };
-    const st = await relay.status(post({ install: install(), phone: PHONE }), env, deps(store));
-    assert.deepEqual(st.body.free, { left: 5, of: 5, today: true });
-  });
-
-  test('past the day’s ceiling, Ask stops for everyone until tomorrow', async () => {
-    const store = fakeRedis();
-    await store.run([['HSET', 'ask:day:2026-12-21', 'free_spend', 2_000_000, 'key_spend', 28_500_000]]);
-    const st = await status(store, { install: install(), phone: PHONE, keys: [phoneKey()] });
-    assert.deepEqual([st.body.next, st.body.why], [null, 'closed_today']);
-    assert.equal(st.body.message, 'Ask has answered all the questions it can today. Please try again tomorrow.');
-    assert.equal(st.body.free.today, false);
-    const q = await start(store, { install: install(), phone: PHONE, keys: [phoneKey()] });
-    assert.deepEqual([q.status, q.body.error.type], [402, 'closed_today']);
+  test('how many are free is a setting', async () => {
+    const env = { ...ENV, ASK_FREE_QUESTIONS: '5' };
+    const st = await relay.status(post({ install: install(), phone: PHONE }), env, deps(fakeRedis()));
+    assert.deepEqual(st.body.free, { left: 5, of: 5 });
   });
 });
 

@@ -17,7 +17,7 @@ export interface AskKeyStanding {
 
 /** Where this computer and its keys stand for one iPhone, as openextract.app says. */
 export interface AskStanding {
-  free: { left: number; of: number; today: boolean };
+  free: { left: number; of: number };
   keys: AskKeyStanding[];
   /** What the next question would use: a key's, a free one, or none (`message` says why). */
   next: 'key' | 'free' | null;
@@ -86,10 +86,8 @@ export function leftWords(s: AskStanding | null): string | null {
   if (!s) return null;
   const keys = s.keys.filter(k => !k.problem && typeof k.left === 'number');
   const onKeys = keys.reduce((n, k) => n + (k.left ?? 0), 0);
-  if (s.why === 'closed_today') return 'No more questions today';
   if (onKeys > 0) return `${onKeys} question${onKeys === 1 ? '' : 's'} left on your key${keys.length > 1 ? 's' : ''}`;
-  if (s.next === 'free') return `${s.free.left} of ${s.free.of} free question${s.free.of === 1 ? '' : 's'} left`;
+  if (s.free.left > 0) return `${s.free.left} of ${s.free.of} free question${s.free.of === 1 ? '' : 's'} left`;
   if (keys.length) return 'No questions left on your key';
-  if (s.free.left > 0) return 'No free questions left today';
   return 'Free questions used';
 }

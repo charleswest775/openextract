@@ -319,12 +319,12 @@ function Notice({ onRead }: { onRead: () => void }) {
 
 /** Why no more questions can be asked now, a key to buy for this iPhone, and the box for one. */
 function Limit({ message, standing, onKey }: { message: string; standing: AskStanding | null; onKey: () => void }) {
-  // Nothing to buy when no more can be asked today, or once questions can be asked again (a key went in)
-  const closed = standing?.why === 'closed_today' || !!standing?.next;
+  // Nothing to buy once questions can be asked again (a key went in)
+  const canAsk = !!standing?.next;
   return (
     <div className="my-3 rounded-xl border border-border-strong px-4 py-3 text-[13px]" data-ask-limit>
       <p className="text-text-primary mb-3">{message}</p>
-      {!closed && (
+      {!canAsk && (
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => window.openextract.openExternal(standing?.buy || 'https://www.openextract.app/ai/buy')}
             className="px-3 py-1.5 rounded-lg bg-accent text-white font-medium">
@@ -531,7 +531,8 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
     }
   };
 
-  const blocked = standing?.next === null;
+  // A network's count frees up by itself, so that question can be tried again; the others need a key
+  const blocked = standing?.next === null && standing.why !== 'free_network';
 
   const send = async (question: string) => {
     const q = question.trim();
