@@ -23,8 +23,8 @@
 // can't both have the last one. If Claude never starts answering it (the app couldn't reach Claude, or Claude
 // was busy), the app sends its pass back with its next status call and gets the question back.
 //
-// The rules (Charles, 2026-12-21): what's limited is the number of questions, never a day's. Each is a
-// Vercel setting, so it can change without a release:
+// The rules (Charles, 2026-12-21): only the number of questions is limited, with no limit by the day.
+// Each is a Vercel setting, so it can change without a release:
 //   ASK_FREE_QUESTIONS      3     free questions per computer (the app makes the computer's random id)
 //   ASK_KEY_QUESTIONS       30    Ask questions with each $29 key for an iPhone (also with a week key while
 //                                 it lasts, and a friends-and-family key); after that, another key
@@ -35,7 +35,7 @@
 //   ASK_MODEL claude-opus-5-5, ASK_EFFORT medium
 //
 // Setup (Vercel project settings → Environment Variables):
-//   ANTHROPIC_API_KEY       the Claude API key Ask is billed to in its own Console workspace. Set a monthly
+//   ANTHROPIC_API_KEY       the Claude API key Ask is billed to, in its own Console workspace. Set a monthly
 //                           spend limit there before Ask goes live: nothing here limits what Ask spends
 //                           in all, only what each question may cost
 //   AI_KEY_SIGNING_SEED     the store's signing seed, which /api/ai-key already has: it signs the tokens
