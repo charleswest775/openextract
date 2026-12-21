@@ -227,15 +227,24 @@ def _is_disk_full(exc: Exception) -> bool:
     return isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112))
 
 
+def _resolved(path) -> str:
+    try:
+        return os.path.normcase(os.path.realpath(path))
+    except OSError:
+        # On Windows, realpath raises for a path on a drive that isn't there (WinError 21, 433
+        # or 1167), the very error being explained here. The path as given is the best we have.
+        return os.path.normcase(os.path.abspath(path))
+
+
 def _is_inside(path, folder: str) -> bool:
     if not isinstance(path, (str, os.PathLike)):
         return False
     # pymobiledevice3 names files from the folder's resolved path (DeviceLink resolves its root),
     # so resolve both: a folder reached through a link, a mapped drive or a short (8.3) name
     # wouldn't match otherwise.
-    folder = os.path.normcase(os.path.realpath(folder))
+    folder = _resolved(folder)
     try:
-        return os.path.commonpath([os.path.normcase(os.path.realpath(path)), folder]) == folder
+        return os.path.commonpath([_resolved(path), folder]) == folder
     except ValueError:  # on another drive
         return False
 
