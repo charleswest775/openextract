@@ -351,6 +351,69 @@ test('extractLogExcerpt keeps the last four errors and says which are from an ea
   assert.doesNotMatch(main.extractLogExcerpt(text), /START|2026/);
 });
 
+// ── Where the engine was when a call ran out of time (OE-354) ───────────────
+//
+// OE-354's report said a background read of one conversation never answered, for hours,
+// and nothing more. The engine now writes its stack into the log when the app's time
+// limit for a call is up (python/stuck_stack.py), in faulthandler's words.
+
+const STUCK_FRAMES = [
+  '  File "/Users/jane/Applications/OpenExtract.app/Contents/Resources/engine/ios_backup_core/text.py", line 120 in clean_message_text',
+  '  File "ios_backup_core/extractors/messages.py", line 690 in get_messages',
+  '  File "messages.py", line 415 in get_messages',
+  '  File "main.py", line 436 in get_messages',
+  '  File "main.py", line 1238 in handle_request',
+  '  File "main.py", line 1310 in run',
+  '  File "main.py", line 1345 in <module>',
+];
+/** faulthandler's dump: a helper thread first, then the engine's main thread. */
+const stuckStack = (frames = STUCK_FRAMES) => [
+  'Timeout (0:05:00)!',
+  'Thread 0x000000016caab000 (most recent call first):',
+  '  File "threading.py", line 324 in wait',
+  '  File "device_backup.py", line 88 in _keep_alive',
+  '',
+  'Thread 0x00000001f0a96240 (most recent call first):',
+  ...frames,
+  '',
+].join('\n');
+
+test('extractLogExcerpt keeps where the engine was stuck: the main thread, innermost first (OE-354)', () => {
+  const log = '[TIMING 10:00:00] list_conversations total=0.4s\n' + stuckStack() + '[TIMING 13:28:00] get_messages total=12000.1s\n';
+  const expected = ['Timeout (0:05:00)!', 'Thread 0x00000001f0a96240 (most recent call first):', ...STUCK_FRAMES].join('\n');
+  assert.equal(main.extractLogExcerpt(log), expected);
+  // The engine's own text writes end lines with \r\n on Windows.
+  assert.equal(main.extractLogExcerpt(log.replace(/\n/g, '\r\n')), expected);
+});
+
+test('a very deep stack keeps its innermost frames and the call it was on', () => {
+  const frames = Array.from({ length: 60 }, (_, i) => `  File "lib.py", line ${i + 1} in level_${i + 1}`);
+  const out = main.extractLogExcerpt(stuckStack(frames)).split('\n');
+  assert.deepEqual(out.slice(0, 3), ['Timeout (0:05:00)!', 'Thread 0x00000001f0a96240 (most recent call first):', frames[0]]);
+  assert.deepEqual(out.slice(-5), ['  …', ...frames.slice(-4)]);
+  assert.equal(out.length, 2 + 24 + 1);
+});
+
+test('the stack stays in the report when more errors than are sent come after it', () => {
+  const later = [1, 2, 3, 4, 5].map(n => ERR('get_photo_thumbnail', `KeyError: ${n}`)).join('');
+  const out = main.extractLogExcerpt(ERR('list_notes', 'KeyError: before') + stuckStack() + later);
+  assert.match(out, /^Timeout \(0:05:00\)!\n/);
+  assert.deepEqual(outline(out), ['KeyError: 3', 'KeyError: 4', 'KeyError: 5']);
+  // Several: the last one.
+  const twice = stuckStack(['  File "photos.py", line 9 in first_time']) + stuckStack() + later;
+  assert.doesNotMatch(main.extractLogExcerpt(twice), /first_time/);
+});
+
+test('a report sends the stack with the home folder taken out', () => {
+  const log = engineLog();
+  const rec = log.open('0.27.4', '2026-12-21T09:00:00Z');
+  log.write(stuckStack().replace(/\/Users\/jane/g, os.homedir()));
+  const excerpt = rec.diagnostics().logExcerpt;
+  assert.match(excerpt, /^Timeout \(0:05:00\)!$/m);
+  assert.match(excerpt, /line 120 in clean_message_text$/m);
+  assert.ok(!excerpt.includes(os.homedir()), 'the home folder is in the report');
+});
+
 test('a crash\'s exit code is not mistaken for a phone number', () => {
   const out = main.scrubText('[EXIT] code 3221225477\nCall me on 415 555 0132', new Map());
   assert.match(out, /\[EXIT\] code 3221225477/);

@@ -270,10 +270,13 @@ export class PythonSidecar {
     // /dev/stdout), and with ids it could count it could answer its own calls in the engine's
     // place, backup.check_older's "allowed" included (olderBackups.ts).
     const id: string = randomUUID();
-    const request = JSON.stringify({ id, method, params }) + '\n';
+    const limit = timeoutMs ?? this.TIMEOUT_MS;
+    // The engine is told the limit too: if it's still on the call when the limit is up, it
+    // writes where it is into the log, for a report to show (python/stuck_stack.py, OE-354).
+    const request = JSON.stringify({ id, method, params, time_limit_ms: limit }) + '\n';
 
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { method, resolve, reject, timeoutMs: timeoutMs ?? this.TIMEOUT_MS, timeout: null, gaveUp: false, stuck: false, proc });
+      this.pending.set(id, { method, resolve, reject, timeoutMs: limit, timeout: null, gaveUp: false, stuck: false, proc });
       this.startClock(proc);
       proc.stdin.write(request, (err: Error | null | undefined) => {
         if (!err || !this.finish(id)) return;

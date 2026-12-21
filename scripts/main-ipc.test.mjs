@@ -37,6 +37,8 @@ const EXPECTED_CHANNELS = [
   'backup:trashOlder', 'backup:trash',
   // Whether a chosen backup folder is in OneDrive or the like (electron/syncedFolder.ts)
   'folder:syncedService',
+  // Conversations whose reading ran out of time before (electron/slowReads.ts)
+  'slow-reads:get',
 ];
 
 // Development-only switches in main.ts that a developer's shell might have set.
@@ -1170,6 +1172,27 @@ describe('sidecar:call', () => {
     const log = fs.readFileSync(m.sidecar.logPath, 'utf-8');
     assert.match(log, /\[Electron\] open_backup → status=ready udid=U1 dir=D1/);
     assert.match(log, /\[Electron\] open_backup FAILED: Manifest\.db is missing \| udid=bad dir=D2/);
+  });
+
+  test('a conversation whose reading ran out of time is left out of the background read from then on (OE-354)', async () => {
+    const m = await loadMain();
+    m.sidecar.answer = async (method, params) => {
+      if (params.chat_id === 7) throw new Error(`Sidecar call timed out: ${method}`);
+      if (params.chat_id === 8) throw new Error('OpenExtract is still busy with something that took too long');
+      return { messages: [], total: 0 };
+    };
+    for (const [method, chat_id] of [['get_messages', 7], ['get_messages', 8], ['get_whatsapp_messages', 7], ['get_messages', 9]]) {
+      await m.invoke('sidecar:call', method, { udid: 'U1', chat_id, offset: 0, limit: 500 });
+    }
+    // Only the reads that ran out of time; a call refused behind one isn't the slow one.
+    assert.deepEqual(await m.invoke('slow-reads:get', 'U1'), { message: [7], whatsapp: [7] });
+    assert.deepEqual(await m.invoke('slow-reads:get', 'U2'), { message: [], whatsapp: [] });
+    assert.deepEqual(await m.invoke('slow-reads:get', 42), { message: [], whatsapp: [] });
+    // Kept with the app's state, under the version that couldn't read them
+    assert.equal(m.readState().slowReads.version, '1.2.3');
+    const log = fs.readFileSync(m.sidecar.logPath, 'utf-8');
+    assert.match(log, /\[Electron\] get_messages ran out of time; the background read leaves that conversation out/);
+    assert.doesNotMatch(log, /U1/, 'the log names no backup');
   });
 
   test('a stopped engine comes back as a failure, not a throw', async () => {

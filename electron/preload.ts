@@ -76,6 +76,9 @@ contextBridge.exposeInMainWorld('openextract', {
   // App version (the packaged one, not a hard-coded string)
   getVersion: () => ipcRenderer.invoke('app:get-version'),
 
+  // Conversations of a backup whose reading ran out of time before, by kind ('message', 'whatsapp')
+  slowReads: (udid: string) => ipcRenderer.invoke('slow-reads:get', udid),
+
   // Auto-update. Nothing is checked until the user allows it (setAutoCheck) or clicks Check.
   updates: {
     getState: () => ipcRenderer.invoke('updates:get-state'),

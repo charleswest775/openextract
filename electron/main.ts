@@ -14,6 +14,7 @@ import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
 import { CHECK_OLDER_TIMEOUT_MS, takeMoveLock, trashBackup, trashOlderBackup } from './olderBackups';
 import { isBusinessAnswer, recordSave, shouldAskBusiness } from './businessUse';
 import { listedSessions } from './recentBackups';
+import { SlowReads } from './slowReads';
 // ── Media in the window (videos, posters): only from the engine's copy folders ──
 const os = require('os');
 const { nativeImage } = require('electron');
@@ -636,6 +637,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('ask:cancel', (_e: any, id: string) => ask?.cancel(id));
   ipcMain.handle('ask:stop', (_e: any, id: string) => ask?.stop(id));
 
+  // Conversations whose reading ran out of time: the background read leaves them out (slowReads.ts, OE-354).
+  const slowReads = new SlowReads(store, app.getVersion());
+  ipcMain.handle('slow-reads:get', (_event: any, udid: unknown) =>
+    slowReads.forBackup(typeof udid === 'string' ? udid : ''));
+
   // ── Sidecar IPC bridge ──────────────────────────────────────────────────
   // Backups being made now: none may go to the Trash meanwhile (backup:trash below).
   let backupsRunning = 0;
@@ -689,6 +695,9 @@ app.whenReady().then(async () => {
       // Said here, where the folder is known: a report shows the error but never the folder.
       if (method === 'backup.start') message = withSyncedFolderNote(message, syncedFolderAt(params?.output_dir));
       noteCall(method, params, { ok: false, error: message }, Date.now() - started);
+      if (slowReads.note(method, params, error)) {
+        appendLog(logPath, `[Electron] ${method} ran out of time; the background read leaves that conversation out until the next version`);
+      }
       if (method === 'open_backup') {
         const ts = new Date().toTimeString().slice(0, 8);
         fs.appendFileSync(logPath,

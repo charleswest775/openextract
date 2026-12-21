@@ -66,6 +66,11 @@ declare global {
       /** Subscribe to JSON-RPC notifications from the Python sidecar (e.g. backup.progress). Returns a cleanup function. */
       onNotification: (callback: (notification: { method: string; params: Record<string, any> }) => void) => () => void;
       getVersion: () => Promise<string>;
+      /**
+       * The conversations of backup `udid` whose reading ran out of time with this version, by
+       * chat_id: the background read leaves them out (electron/slowReads.ts, OE-354).
+       */
+      slowReads: (udid: string) => Promise<{ message: number[]; whatsapp: number[] }>;
       updates: {
         getState: () => Promise<UpdatesState>;
         setAutoCheck: (enabled: boolean) => Promise<void>;

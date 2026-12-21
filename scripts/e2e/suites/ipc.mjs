@@ -11,6 +11,8 @@ import { check, launch, sleep } from '../harness.mjs';
 export const BRIDGE = [
   'call', 'exportPdf', 'exportHtmlPdf', 'selectFolder', 'saveFolder', 'saveFile', 'writeFile', 'writeNewFile', 'openExternal', 'relaunch',
   'openPath', 'showInFolder', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
+  // Conversations whose reading ran out of time, left out of the background read (electron/slowReads.ts)
+  'slowReads',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
   'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'incrementExportCount',
   'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid',
@@ -62,6 +64,9 @@ export default {
 
       const v = await app.api('getVersion');
       check('getVersion', /^\d+\.\d+\.\d+/.test(v.value ?? ''), v);
+      // Nothing has run out of time in a fresh app, and the answer has both kinds.
+      const slow = await app.api('slowReads', 'no-such-backup');
+      check('slowReads: nothing for a backup that never ran out of time', JSON.stringify(slow.value) === JSON.stringify({ message: [], whatsapp: [] }), slow);
 
       // Engine calls.
       const ping = await app.api('call', 'ping', {});

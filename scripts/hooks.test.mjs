@@ -793,7 +793,9 @@ function fakeIndex(engine) {
     useEffect: fn => { runEffects.push(fn); },
   };
   const calls = [];
+  // The real module (outside Electron) but for the engine's calls
   const ipc = {
+    ...loadTs('src/lib/ipc.ts'),
     sidecarCall: async (method, params) => {
       calls.push([method, params]);
       return engine(method, params);
@@ -1034,25 +1036,34 @@ function stateful() {
 }
 
 // Runs useBackupIndex once with the engine answering from `results` (method →
-// data), lets every load finish, and returns what the hook hands over then.
-async function loadIndex(results) {
+// data, or a function of the params that returns it or throws the engine's error),
+// lets every load finish, and returns what the hook hands over then. `slow`: the
+// conversations the main process remembers as having run out of time (slowReads.ts).
+async function loadIndex(results, slow) {
   const react = stateful();
   const asked = [];
+  const calls = [];
   globalThis.window = {
     openextract: {
       call: async (method, params) => {
         asked.push(method);
-        return method in results
-          ? { success: true, data: results[method] }
-          : { success: false, error: `${method} isn't in this fake engine` };
+        calls.push({ method, params });
+        if (!(method in results)) return { success: false, error: `${method} isn't in this fake engine` };
+        if (typeof results[method] !== 'function') return { success: true, data: results[method] };
+        try {
+          return { success: true, data: await results[method](params) };
+        } catch (e) {
+          return { success: false, error: e.message };
+        }
       },
+      ...(slow ? { slowReads: async () => slow } : {}),
     },
   };
   try {
     const { useBackupIndex } = loadTs('src/hooks/useTimeline.ts', { stubs: { react: react.react } });
     react.render(() => useBackupIndex('fake-udid')).runEffects();
-    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
-    return { index: react.render(() => useBackupIndex('fake-udid')).out, asked };
+    for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve));
+    return { index: react.render(() => useBackupIndex('fake-udid')).out, asked, calls };
   } finally {
     delete globalThis.window;
   }
@@ -1099,6 +1110,76 @@ test("call history the engine couldn't read is still an error", async () => {
   assert.equal(index.loadingTypes.has('call'), false);
   assert.equal(index.errors.call, error);
   assert.deepEqual(Object.keys(index.errors), ['call']);
+});
+
+// ── A conversation whose reading ran out of time (OE-354) ─────────────────────
+// The engine never answered one conversation's read, in the background, for hours; every
+// other call waited behind it, and reopening the app got stuck on the same one again.
+const { SLOW_CONVERSATION, SLOW_CHAT, slowChatsNote } = timeline;
+const chatNo = n => ({ ...MOM_CHAT, chat_id: n, display_name: `Chat ${n}`, message_count: 1, last_message_date: `2024-03-0${n}T09:00:00+00:00` });
+const THREE_CHATS = { ...QUIET_ENGINE, list_calls: { calls: [], total: 0 }, list_conversations: { conversations: [chatNo(1), chatNo(2), chatNo(3)] } };
+const oneEach = params => ({ messages: [msg(params.chat_id * 100, local(2024, 3, params.chat_id), `in ${params.chat_id}`)], total: 1, next_offset: 1 });
+const failingOn = (chat, why) => params => {
+  if (params.chat_id === chat) throw new Error(why);
+  return oneEach(params);
+};
+const readChats = calls => calls.filter(c => c.method === 'get_messages').map(c => c.params.chat_id);
+const indexedChats = index => index.entries.filter(e => e.type === 'message').map(e => e.message.chatId).sort();
+const STILL_BUSY = "OpenExtract is still busy with a save that took too long, so it can't do this yet. Try again in a few minutes, or quit and reopen OpenExtract to stop it.";
+
+test('a conversation whose reading ran out of time before is left out, and the index says how many', async () => {
+  const { index, calls } = await loadIndex({ ...THREE_CHATS, get_messages: oneEach }, { message: [2], whatsapp: [] });
+  assert.deepEqual(readChats(calls), [3, 1]);
+  assert.deepEqual(indexedChats(index), [1, 3]);
+  assert.deepEqual(index.slowChats, { message: 1, whatsapp: 0 });
+  assert.equal(index.errors.message, undefined);
+  assert.equal(index.loadingTypes.has('message'), false);
+  // Without the main process's list (an older one): every conversation, as before
+  const { calls: all, index: none } = await loadIndex({ ...THREE_CHATS, get_messages: oneEach });
+  assert.deepEqual(readChats(all), [3, 2, 1]);
+  assert.deepEqual(none.slowChats, { message: 0, whatsapp: 0 });
+});
+
+test('when the engine runs out of time on a conversation, the read stops there and says what to do', async () => {
+  const { index, calls } = await loadIndex({ ...THREE_CHATS, get_messages: failingOn(2, 'Sidecar call timed out: get_messages') });
+  assert.deepEqual(readChats(calls), [3, 2], 'nothing more is asked of an engine that is still at it');
+  assert.deepEqual(indexedChats(index), [3], 'what was read before is kept');
+  assert.equal(index.errors.message, SLOW_CONVERSATION);
+  assert.equal(index.loadingTypes.has('message'), false);
+  // Refused because the engine is stuck on something else: its own words, which say what to do
+  const { index: refused, calls: asked } = await loadIndex({ ...THREE_CHATS, get_messages: failingOn(2, STILL_BUSY) });
+  assert.deepEqual(readChats(asked), [3, 2]);
+  assert.equal(refused.errors.message, STILL_BUSY);
+  // Any other failure skips that one conversation only, as before
+  const { index: other, calls: rest } = await loadIndex({ ...THREE_CHATS, get_messages: failingOn(2, 'disk I/O error') });
+  assert.deepEqual(readChats(rest), [3, 2, 1]);
+  assert.deepEqual(indexedChats(other), [1, 3]);
+  assert.equal(other.errors.message, undefined);
+});
+
+test('WhatsApp chats are left out and stopped on the same way', async () => {
+  const chats = { ...THREE_CHATS, list_whatsapp_chats: { conversations: [WA_RILEY, WA_FAMILY] } };
+  const page = params => ({ messages: [waMsg(params.chat_id, local(2024, 3, 9), `in ${params.chat_id}`)], total: 1 });
+  const waRead = calls => calls.filter(c => c.method === 'get_whatsapp_messages').map(c => c.params.chat_id);
+  const waIndexed = index => index.entries.filter(e => e.type === 'whatsapp').length;
+
+  const { index, calls } = await loadIndex({ ...chats, get_messages: oneEach, get_whatsapp_messages: page }, { message: [], whatsapp: [WA_RILEY.chat_id] });
+  assert.deepEqual(waRead(calls), [WA_FAMILY.chat_id]);
+  assert.equal(waIndexed(index), 1);
+  assert.deepEqual(index.slowChats, { message: 0, whatsapp: 1 });
+
+  const timedOut = params => {
+    if (params.chat_id === WA_RILEY.chat_id) throw new Error('Sidecar call timed out: get_whatsapp_messages');
+    return page(params);
+  };
+  const { index: stopped, calls: asked } = await loadIndex({ ...chats, get_messages: oneEach, get_whatsapp_messages: timedOut });
+  assert.deepEqual(waRead(asked), [WA_RILEY.chat_id]);
+  assert.equal(stopped.errors.whatsapp, SLOW_CHAT);
+});
+
+test('what the Timeline says about the ones left out', () => {
+  assert.equal(slowChatsNote('message', 1), 'one conversation is left out of the Timeline and search, because reading it took too long before.');
+  assert.equal(slowChatsNote('whatsapp', 2), '2 chats are left out of the Timeline and search, because reading them took too long before.');
 });
 
 // ── useYearCounts, useUpdates ────────────────────────────────────────────────

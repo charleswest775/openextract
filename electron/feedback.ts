@@ -128,6 +128,18 @@ const MAX_SLOW_CALLS = 6;
 const LOG_TAIL_BYTES = 256 * 1024;
 const MAX_LOG_ENTRIES = 4;
 const MAX_LINES_PER_ENTRY = 18;
+// Where the engine was when a call was still going at the app's time limit, written into
+// the log by faulthandler (python/stuck_stack.py; in-app report OE-354 said only that a
+// call never answered):
+//   Timeout (0:05:00)!
+//   Thread 0x000000016caab000 (most recent call first):
+//     File "…/ios_backup_core/text.py", line 120 in clean_message_text
+//     …
+// One block per thread. The last is the engine's main thread, which works on the calls;
+// any other is a backup's helper and is left out. Its innermost frames come first.
+const STACK_HEAD = /^Timeout \(\d+:\d\d:\d\d(?:\.\d+)?\)!$/;
+const STACK_THREAD = /^(?:Current thread|Thread) 0x[0-9a-f]+ /i;
+const MAX_STACK_FRAMES = 24;
 
 // The engine log is kept one file per time the app is opened: python_log.txt for this
 // time, python_log.previous.txt for the time before, and nothing older. Each starts with
@@ -285,18 +297,22 @@ export function extractLogExcerpt(logText: string): string {
   for (const line of logText.split(/\r?\n/)) {
     // The packaged engine's bootloader writes "[PYI-1234:ERROR] ..." to stderr, often
     // in the same chunk as the traceback before it, so it continues that [STDERR] entry.
-    if (line.startsWith('[') && !line.startsWith('[PYI-')) entries.push([line]);
+    if ((line.startsWith('[') && !line.startsWith('[PYI-')) || STACK_HEAD.test(line)) entries.push([line]);
     else if (entries.length && line.trim()) entries[entries.length - 1].push(line);
   }
 
   // `session` counts the "[START] …" lines so far: which time the app was opened. (Not the
   // line's text: two times in one second would read the same.)
-  const wanted: { lines: string[]; session: number }[] = [];
+  const wanted: { lines: string[]; session: number; stack?: boolean }[] = [];
   let session = 0;
   entries.forEach((entry, i) => {
     const head = entry[0];
     if (SESSION_MARK.test(head)) {
       session += 1;
+      return;
+    }
+    if (STACK_HEAD.test(head)) {
+      wanted.push({ lines: mainThreadStack(entry), session, stack: true });
       return;
     }
     if (head.startsWith('[RPC ERROR]') || head.startsWith('[ERROR STARTING]') || APP_ERROR.test(head)) {
@@ -319,13 +335,17 @@ export function extractLogExcerpt(logText: string): string {
     else wanted.push({ lines: entry, session });
   });
 
-  const kept = wanted.slice(-MAX_LOG_ENTRIES);
+  let kept = wanted.slice(-MAX_LOG_ENTRIES);
+  // The last stack is kept even with more errors after it than are sent: once the engine is
+  // stuck, what fails after it is only the result, and the stack is what says why.
+  const stack = wanted.filter(e => e.stack).pop();
+  if (stack && !kept.includes(stack)) kept = [stack, ...kept.slice(1)];
   // `session` is now the last time in the log: this time.
   const someFromBefore = kept.some(e => e.session !== session);
   let saidThisTime: boolean | null = null;
   return kept.map(({ lines, session: openedAt }) => {
     // Keep the header and the end of the traceback, where the actual error is.
-    const shown = lines.length <= MAX_LINES_PER_ENTRY
+    const shown = lines.length <= MAX_LINES_PER_ENTRY || STACK_HEAD.test(lines[0])
       ? lines
       : [lines[0], '  …', ...lines.slice(-(MAX_LINES_PER_ENTRY - 2))];
     const thisTime = openedAt === session;
@@ -333,6 +353,24 @@ export function extractLogExcerpt(logText: string): string {
     saidThisTime = thisTime;
     return [...above, ...shown].join('\n');
   }).join('\n\n');
+}
+
+/**
+ * A faulthandler stack (STACK_HEAD) cut to its "Timeout" line and the engine's main thread:
+ * the last thread in it. A very deep one keeps its innermost frames, where the engine was,
+ * and its outermost few, which say what call it was on.
+ */
+function mainThreadStack(entry: string[]): string[] {
+  let from = -1;
+  entry.forEach((line, i) => {
+    if (STACK_THREAD.test(line)) from = i;
+  });
+  if (from < 0) return entry.slice(0, MAX_STACK_FRAMES + 1);
+  const frames = entry.slice(from + 1);
+  const shown = frames.length <= MAX_STACK_FRAMES
+    ? frames
+    : [...frames.slice(0, MAX_STACK_FRAMES - 4), '  …', ...frames.slice(-4)];
+  return [entry[0], entry[from], ...shown];
 }
 
 /**
