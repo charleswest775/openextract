@@ -510,6 +510,21 @@ const KNOWN_FIXES = [
     match: /\b(?:put|move|copy|transfer|send|import|load|bring|get) (?:\w+ ){0,4}?back (?:on|onto|to|into) (?:my |the |a |an |another )?(?:new )?(?:iphone|phone|device)\b|\brestor\w* (?:only |just |selected |some |part of |individual )[^\n]{0,30}?\b(?:to|on|onto) (?:my |the |a )?(?:new )?(?:iphone|phone)\b|\bselective(?:ly)? restor/i,
     text: "OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup.",
   },
+  {
+    id: 'contacts-vcf-first-card-only',
+    title: 'Only one contact came out of my saved contacts',
+    area: 'data',
+    seen: ['Contact cards', 'Save contacts'],
+    // A contacts save is one Contacts.vcf with every card in it, or every card the top search box
+    // leaves showing (src/components/explore/ContactExplorer.tsx, contactsToVcard in
+    // src/lib/saveData.ts). Some programs that open a .vcf with many cards add only the first, so
+    // "only one contact" came out though the file has them all. Only on a line about a vCard, or
+    // about contacts being saved, exported or imported, and only when what "only" counts is a contact,
+    // card or vCard (or "one", or a verb like "came through"). Lines about Messages, chats or one
+    // card showing in the Address book are other problems ("saved messages only from one contact").
+    match: new RegExp(String.raw`^(?=[^\n]*(?:\bv ?cards?\b|\bvcf\b|\bcontact cards?\b|\b(?:contacts?|address(?:es)?)\b[^\n]*\b(?:sav|export|import|outlook)|\b(?:sav|export|import|outlook)\w*\b[^\n]*\b(?:contacts?|address(?:es)?)\b))(?=[^\n]*\b(?:v ?cards?|vcf)\b|(?![^\n]*\b(?:messages?|chats?|conversations?|texts?|whatsapp)\b))[^\n]*(?<!\b(?:for|from|with|to|by) )\bonly\b(?: (?:has|had|got|gets|imported|imports|exported|exports|saved|saves|added|adds|came|contains|contained|includes|included|kept|keeps|opened|opens|took|takes))? (?:one|1|a single|the first)(?: of(?: my| the| all)?(?: [\d,]+)?)?(?: (?:contacts?|cards?|v ?cards?|address(?:es)?|entr(?:y|ies)|names?|persons?|people|one)\b| (?:was|were|came|got|is|went|made|showed|appeared|imported|exported|saved|added|in)\b|[.,!?]|$)`, 'im'),
+    text: "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card.",
+  },
 ];
 
 module.exports = { KNOWN_FIXES };

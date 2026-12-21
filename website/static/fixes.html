@@ -329,6 +329,15 @@
           "@type": "Answer",
           "text": "OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Only one contact came out of my saved contacts",
+        "url": "https://www.openextract.app/fixes#contacts-vcf-first-card-only",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card."
+        }
       }
     ]
   }
@@ -524,6 +533,11 @@
       <div class="fix" id="put-back-on-iphone">
         <h3>Putting what you saved back on an iPhone</h3>
         <p>OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup.</p>
+      </div>
+      <div class="fix" id="contacts-vcf-first-card-only">
+        <h3>Only one contact came out of my saved contacts</h3>
+        <p class="fix__seen">What you see: <code>Contact cards</code> or <code>Save contacts</code></p>
+        <p>A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card.</p>
       </div>
 
       <h2 id="app">Starting OpenExtract</h2>
