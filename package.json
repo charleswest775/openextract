@@ -62,6 +62,10 @@
       {
         "from": "python/dist/openextract-engine",
         "to": "python"
+      },
+      {
+        "from": "build/ask-server",
+        "to": "ask-server"
       }
     ],
     "publish": {

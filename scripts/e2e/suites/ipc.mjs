@@ -278,9 +278,13 @@ export default {
       check('trashBackup moves nothing the engine refuses',
         notMoved.value?.status === 'refused' && !(await opened()).some(c => c[0] === 'trash') && fs.existsSync(path.join(notBackup, 'notes.txt')), notMoved);
 
-      // Ask: this build doesn't carry the ask server, so Ask says so and starts nothing.
+      // Ask shows exactly when the build carries the ask server: a release does once ask-server.json
+      // pins one (scripts/ask-server-pin.mjs); the development build and Linux never do. Without it,
+      // Ask says so and starts nothing. With it, nothing is started here: a start would ask openextract.app.
+      const resources = await app.app.evaluate(() => process.resourcesPath);
+      const askCarried = fs.existsSync(path.join(resources, 'ask-server', process.platform === 'win32' ? 'openextract-ask.exe' : 'openextract-ask'));
       const askAvailable = await app.api('ask.available');
-      const askStart = await app.api('ask.start', 'no-such-iphone', b.dir);
+      const askStart = askCarried ? null : await app.api('ask.start', 'no-such-iphone', b.dir);
       const askSend = await app.api('ask.send', 'no-such-conversation', 'Who do I talk to most?');
       const askStanding = await app.api('ask.standing', 'no-such-conversation');
       const askKey = await app.api('ask.addKey', 'no-such-conversation', 'OEAI1-not-a-key');
@@ -288,11 +292,13 @@ export default {
       const askCancel = await app.api('ask.cancel', 'no-such-conversation');
       const askStop = await app.api('ask.stop', 'no-such-conversation');
       const askEvents = await app.eval(() => typeof window.openextract.ask.onEvent(() => {}) === 'function');
-      check("ask: without the ask server it's unavailable, starts nothing and ends nothing",
-        askAvailable.value === false && /doesn't include Ask/.test(askStart.__error ?? '') && /has ended/.test(askSend.__error ?? '')
-          && /has ended/.test(askStanding.__error ?? '') && /has ended/.test(askKey.__error ?? '') && !askNotice.__error
+      check(askCarried ? 'ask: the build carries the ask server, so Ask is available, and an unknown conversation has ended'
+        : "ask: without the ask server it's unavailable, starts nothing and ends nothing",
+        askAvailable.value === askCarried && (askCarried || /doesn't include Ask/.test(askStart.__error ?? ''))
+          && /has ended/.test(askSend.__error ?? '') && /has ended/.test(askStanding.__error ?? '')
+          && /has ended/.test(askKey.__error ?? '') && !askNotice.__error
           && !askCancel.__error && !askStop.__error && askEvents === true,
-        { askAvailable, askStart, askSend, askStanding, askKey, askNotice, askCancel, askStop, askEvents });
+        { askCarried, askAvailable, askStart, askSend, askStanding, askKey, askNotice, askCancel, askStop, askEvents });
 
       // relaunch and updates.check/download/install restart or reach the network, so they are
       // only checked for existence above. The updater's logic is unit tested in scripts/updater.test.mjs.

@@ -21,6 +21,9 @@ about a new version if someone tells them. This file lists all of it in order.
       that onto the site before the release goes out, or Ask in the new version is refused:
       `node scripts/ask-allowed.mjs --server <openextract-ask> --backup <a synthetic test backup>`
       (`--check` only says whether they're listed). Keep the old hashes: older versions still ask.
+- [ ] Mac and Windows releases carry the ask server that `ask-server.json` pins, and Ask shows only
+      in a build that carries one. If this release should ship a new one, move the pin first:
+      [Ask's program](#asks-program), below.
 - [ ] Credentials that have broken releases before:
   - Apple: if notarization answers 403 "A required agreement is missing", accept the new
     agreement at developer.apple.com/account.
@@ -169,6 +172,38 @@ moves the pin by itself. To move it, in its own PR and not in the days just befo
       backup (`python/backup_beside.py`); any new call that takes a backup folder must not either.
 - [ ] Back up a real iPhone with the dev app, on a Mac and on Windows, once with encryption on.
 - [ ] Run **Pre-release check** by hand on the PR's branch for the packaged engine.
+
+## Ask's program
+
+Ask (the panel inside the app) starts `openextract-ask`, a program built from the private
+openextract-ai repository's `ask_server.py` with this app's engine built in. Mac and Windows
+releases carry the one `ask-server.json` pins: `scripts/ask-server-pin.mjs fetch` downloads it from
+openextract-ai-releases, checks its size and SHA-256 against the pin and unpacks it into
+`build/ask-server/`, and `package.json`'s `extraResources` puts that in the app as
+`resources/ask-server/`. electron-builder signs it with the rest of the app, notarizing included,
+and the release checks the app carries the pinned build. `{ "version": null }` pins none: the app
+carries no ask server and Ask stays hidden. Linux never carries one. To move the pin, in its own
+PR:
+
+- [ ] Build it on the Mac and on Windows (the add-on's **Build add-on** workflow, its
+      `ask-windows` job, with `app_ref` set to the branch or tag the release is made from), with
+      that app version's engine: in openextract-ai, `packaging/build_ask.py --smoke <a generated
+      backup> --package` (its docstring says which environment). The smoke test opens the backup
+      and checks the program refuses a search with no token from openextract.app. Each build
+      writes `openextract-ask-<version>-<platform>.tar.gz` and `ask-server-<platform>.json`, its
+      entry for the pin.
+- [ ] Publish both `.tar.gz` files on openextract-ai-releases under `v<version>`, the add-on's
+      version (the add-on's own release has the steps), and put both entries and the version in
+      `ask-server.json`.
+- [ ] Add the new program's tool list to the relay's allow list and get that onto openextract.app
+      before the release goes out ([1. Before the release](#1-before-the-release), the
+      `ask-allowed.mjs` step): openextract.app refuses tool lists it doesn't know.
+- [ ] `node scripts/ask-server-pin.mjs fetch` on a Mac, then `npm run build` and
+      `npx electron-builder --dir --publish never` and
+      `node scripts/ask-server-pin.mjs check release/mac-arm64/OpenExtract.app/Contents/Resources`.
+      The PR's **Installers** run does the same on Mac and Windows, and **Pre-release check** runs
+      every end-to-end suite on the packaged app; its Ask check expects Ask whenever the app
+      carries the program.
 
 ## Bumping Electron
 
