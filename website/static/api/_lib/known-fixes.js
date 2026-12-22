@@ -30,6 +30,8 @@
 const WHATSAPP = String.raw`\bwhats ?app?`;
 const WHATSAPP_MEDIA = String.raw`(?:photos?|pictures?|pics|images?|videos?|media|attachments?|documents?|docs|pdfs?|files?|audio|voice|stickers?|gifs?)`;
 const SPACE = String.raw`[^\S\n]+`;
+// For whatsapp-files-not-in-backup: what people say of a file that isn't there.
+const NOT_THERE = String.raw`(?:\bmissing\b|\bnot (?:all )?(?:there|showing|shown|appearing|in (?:the|this|my) backup)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in (?:the|this|my) backup)|\bnone of (?:them|these|it) (?:is|are) (?:there|in (?:the|this|my) backup))`;
 // For pictures-only-in-icloud and messages-start-later.
 const MEDIA = String.raw`(?:photos?|pictures?|pics|images?|videos?|attachments?)`;
 // A line the person wrote without WhatsApp in it: not one of the diagnostics' timed lines
@@ -418,6 +420,30 @@ const KNOWN_FIXES = [
     // (ios-backup-core extractors/whatsapp.py), so there's no text to recover.
     match: /\bdelet[^\n]*\bwhats ?app?|\bwhats ?app?[^\n]*\bdelet/i,
     text: "Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as \"This message was deleted\", and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one.",
+  },
+  {
+    id: 'whatsapp-files-not-in-backup',
+    title: "WhatsApp photos, videos or documents aren't in the backup",
+    area: 'data',
+    seen: ['Photo not in this backup', 'Document not in this backup', 'Voice message not in this backup', "of these aren't in this backup"],
+    // A backup has a WhatsApp file only if it was on the iPhone: WhatsApp shows a preview of one it
+    // hasn't downloaded. The app labels each one "… not in this backup" (python/whatsapp.py,
+    // src/lib/whatsapp.ts) and the Media view says how to get it (src/lib/chatMedia.ts). WhatsApp
+    // can't always download an old file, and never one deleted in its Manage storage ("You won't be
+    // able to redownload it from the chat it was in", faq.whatsapp.com/5503646096388294). Before
+    // 0.25.0 the app also missed files WhatsApp keeps in its other folders (fixed then). WhatsApp and
+    // one of its media words on one line, with the file missing or not showing; the chats themselves
+    // missing are whatsapp-chats-not-in-backup.
+    match: new RegExp([
+      // "WhatsApp photos are missing", "videos in the WhatsApp group aren't in the backup",
+      // "documents are missing in WhatsApp".
+      String.raw`${WHATSAPP}[^\n]*?\b${WHATSAPP_MEDIA}\b[^\n]*?${NOT_THERE}`,
+      String.raw`\b${WHATSAPP_MEDIA}\b[^\n]*?${WHATSAPP}[^\n]*?${NOT_THERE}`,
+      String.raw`\b${WHATSAPP_MEDIA}\b[^\n]*?${NOT_THERE}[^\n]{0,40}?${WHATSAPP}`,
+      // "can't find my old WhatsApp documents", "unable to open the videos from WhatsApp".
+      String.raw`\b(?:can['’]?t|cannot|could ?n['’]?t|unable to|not able to) (?:find|see|get|open|download|access)\b[^\n]{0,40}?(?:${WHATSAPP}[^\n]{0,30}?\b${WHATSAPP_MEDIA}\b|\b${WHATSAPP_MEDIA}\b[^\n]{0,30}?${WHATSAPP})`,
+    ].join('|'), 'i'),
+    text: "A backup has a WhatsApp photo, video, voice message or document only if it was on the iPhone when the backup was made. WhatsApp shows a preview of a file it hasn't downloaded, so that file isn't in the backup and OpenExtract says \"not in this backup\" in its place. To get one into a backup, open the chat in WhatsApp on the iPhone and tap the file to download it, then back up the iPhone again. WhatsApp can't always download an older file, and never one that was deleted in WhatsApp to free up space: then ask whoever sent it to send it again. If you use OpenExtract 0.24.0 or earlier, install the latest version first: later versions find WhatsApp files that earlier ones missed.",
   },
   {
     id: 'pictures-only-in-icloud',

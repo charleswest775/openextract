@@ -278,6 +278,15 @@
       },
       {
         "@type": "Question",
+        "name": "WhatsApp photos, videos or documents aren't in the backup",
+        "url": "https://www.openextract.app/fixes#whatsapp-files-not-in-backup",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A backup has a WhatsApp photo, video, voice message or document only if it was on the iPhone when the backup was made. WhatsApp shows a preview of a file it hasn't downloaded, so that file isn't in the backup and OpenExtract says \"not in this backup\" in its place. To get one into a backup, open the chat in WhatsApp on the iPhone and tap the file to download it, then back up the iPhone again. WhatsApp can't always download an older file, and never one that was deleted in WhatsApp to free up space: then ask whoever sent it to send it again. If you use OpenExtract 0.24.0 or earlier, install the latest version first: later versions find WhatsApp files that earlier ones missed."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "Older photos and videos aren't in the backup",
         "url": "https://www.openextract.app/fixes#pictures-only-in-icloud",
         "acceptedAnswer": {
@@ -510,6 +519,11 @@
         <h3>Deleted WhatsApp messages</h3>
         <p class="fix__seen">What you see: <code>Recover deleted messages</code> or <code>This message was deleted</code></p>
         <p>Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as &quot;This message was deleted&quot;, and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one.</p>
+      </div>
+      <div class="fix" id="whatsapp-files-not-in-backup">
+        <h3>WhatsApp photos, videos or documents aren't in the backup</h3>
+        <p class="fix__seen">What you see: <code>Photo not in this backup</code> or <code>Document not in this backup</code> or <code>Voice message not in this backup</code> or <code>of these aren't in this backup</code></p>
+        <p>A backup has a WhatsApp photo, video, voice message or document only if it was on the iPhone when the backup was made. WhatsApp shows a preview of a file it hasn't downloaded, so that file isn't in the backup and OpenExtract says &quot;not in this backup&quot; in its place. To get one into a backup, open the chat in WhatsApp on the iPhone and tap the file to download it, then back up the iPhone again. WhatsApp can't always download an older file, and never one that was deleted in WhatsApp to free up space: then ask whoever sent it to send it again. If you use OpenExtract 0.24.0 or earlier, install the latest version first: later versions find WhatsApp files that earlier ones missed.</p>
       </div>
       <div class="fix" id="pictures-only-in-icloud">
         <h3>Older photos and videos aren't in the backup</h3>

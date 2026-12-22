@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Photos: "How to get them" after the count of photos that are only in iCloud opens the steps to bring them into a backup (Download and Keep Originals on the iPhone, then a new backup), or to download them from iCloud.com. The count said they weren't in the backup but not what to do about it
+- Messages and WhatsApp: in a chat's Media view, "How to get them" after the count of files that aren't in the backup says why they're missing and how to get one in: tap it in the chat on the iPhone to download it, then back up again. For WhatsApp it also says that WhatsApp can't always download an old file, or one deleted to free up space, and to ask whoever sent it to send it again
+- Fixes for common problems: WhatsApp photos, videos or documents that aren't in the backup, and how to get them into one
+
 ### Changed
 - A problem report now shows where OpenExtract was stuck when something took longer than it waits for: the file, line and function it was in. These are names in OpenExtract's own code only, nothing from the backup (OE-354)
 - Back up my iPhone: the log a problem report sends now has the device's own storage figures (its total and free space, as the device reports them), the backup drive's size, free space and file system, whether the backup is encrypted, and, when the device asks for more room than the drive has, why OpenExtract did or didn't try again. It also says how much arrived and how much the drive's free space went down. These are sizes only: no names of the device, the drive or any file (OE-344)

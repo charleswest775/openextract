@@ -3,10 +3,13 @@
 // Run with: node --test scripts/photo-counts.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { loadTs } from './test-helpers/load-ts.mjs';
 import { enUS } from './test-helpers/time-zones.mjs';
 
-const { moreOnlyInIcloud, allOnlyInIcloud, photoExportSummary, moreMissingFromFolder, noPhotosHere } = loadTs('src/lib/photoCounts.ts');
+const { moreOnlyInIcloud, allOnlyInIcloud, photoExportSummary, moreMissingFromFolder, noPhotosHere, ICLOUD_PHOTOS_HOW_TO } = loadTs('src/lib/photoCounts.ts');
+const require = createRequire(import.meta.url);
+const { KNOWN_FIXES } = require('../website/static/api/_lib/known-fixes.js');
 
 const n = x => x.toLocaleString();
 
@@ -77,4 +80,14 @@ test('the export summary says how many were missing from the folder', () => {
     `0 exported · ${n(1200)} missing from the backup's folder`);
   assert.equal(photoExportSummary({ exported: 300, errors: 3, not_in_backup: 5700, missing_from_folder: 12 }),
     `300 exported · ${n(5700)} only in iCloud, not in this backup · 12 missing from the backup's folder · 3 couldn't be copied`);
+});
+
+test('how to get the ones only in iCloud: the setting the help answer names, then a new backup', () => {
+  const answer = KNOWN_FIXES.find(f => f.id === 'pictures-only-in-icloud').text;
+  for (const step of ['Download and Keep Originals', 'Settings > your name > iCloud > Photos', 'iPhone Storage', 'iCloud.com']) {
+    assert.ok(ICLOUD_PHOTOS_HOW_TO.includes(step), step);
+    assert.ok(answer.includes(step), `the help answer says it too: ${step}`);
+  }
+  assert.match(ICLOUD_PHOTOS_HOW_TO, /back up the iPhone again/);
+  assert.match(ICLOUD_PHOTOS_HOW_TO, /Shared Albums are never in a backup/);
 });

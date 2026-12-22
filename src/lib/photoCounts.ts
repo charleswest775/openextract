@@ -10,6 +10,16 @@ export function moreOnlyInIcloud(count: number): string {
     : `${count.toLocaleString()} more are only in iCloud, so this backup doesn't have them.`;
 }
 
+/**
+ * Behind "How to get them" after those lines: how they come into a backup. The help answer
+ * pictures-only-in-icloud (website/static/api/_lib/known-fixes.js) says the same at more
+ * length. On iOS 27 the setting is under iPhone Storage.
+ */
+export const ICLOUD_PHOTOS_HOW_TO =
+  'Turn on Download and Keep Originals on the iPhone: Settings > your name > iCloud > Photos (on iOS 27, under ' +
+  "iPhone Storage there). The iPhone needs room for all of them. Once they've downloaded, back up the iPhone " +
+  'again and open the new backup. You can also download them from iCloud.com. Photos in Shared Albums are never in a backup.';
+
 /** In place of the grid, when none of the photos in view are in the backup. */
 export function allOnlyInIcloud(count: number): string {
   return count === 1

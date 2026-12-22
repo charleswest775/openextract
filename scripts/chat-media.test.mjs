@@ -8,7 +8,7 @@ import { loadTs } from './test-helpers/load-ts.mjs';
 import { enUS } from './test-helpers/time-zones.mjs';
 
 const {
-  mediaKindOf, sortByKind, firstKind, groupByMonth, notInBackupLine, steppable, positionText,
+  mediaKindOf, sortByKind, firstKind, groupByMonth, notInBackupLine, notInBackupHowTo, steppable, positionText,
   mediaSaveSummary, mediaSaveProgress, saveShownLabel, mediaKindName, MEDIA_KINDS,
 } = loadTs('src/lib/chatMedia.ts');
 
@@ -68,6 +68,21 @@ test('the line about files the backup hasn\'t got', () => {
   assert.equal(notInBackupLine([here, gone, gone2]), "2 of these aren't in this backup.");
   assert.equal(notInBackupLine([gone]), "This file isn't in this backup.");
   assert.equal(notInBackupLine([gone, gone2]), 'None of these 2 files are in this backup.');
+});
+
+test('how to get a file that isn\'t in the backup: download it on the iPhone, then back up again', () => {
+  const whatsapp = notInBackupHowTo('whatsapp'), messages = notInBackupHowTo('messages');
+  for (const steps of [whatsapp, messages]) {
+    assert.match(steps, /^A backup has only the files that were on the iPhone\./);
+    assert.match(steps, /tap it in the (?:chat|conversation)[^.]* to download it, then back up the iPhone again\./);
+  }
+  // WhatsApp's own reason, and that it can't always download an old one, nor one deleted to free up
+  // space; Messages' is iCloud.
+  assert.match(whatsapp, /in WhatsApp on the iPhone/);
+  assert.match(whatsapp, /hasn't downloaded/);
+  assert.match(whatsapp, /can't download it any more, because it's old or was deleted to free up space, ask whoever sent it/);
+  assert.doesNotMatch(whatsapp, /iCloud/);
+  assert.match(messages, /Messages in iCloud/);
 });
 
 test('the viewer steps through the photos and videos the backup has', () => {
