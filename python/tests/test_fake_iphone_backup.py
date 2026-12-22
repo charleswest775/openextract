@@ -403,6 +403,25 @@ def test_windows_cant_find_the_backup_folders_drive(out, monkeypatch, winerror):
     assert run.exception.__cause__.winerror == winerror
 
 
+@pytest.mark.parametrize("winerror", [21, 433, 1167])
+def test_windows_cant_find_the_drive_even_to_resolve_the_folder(monkeypatch, winerror):
+    # On Windows, os.path.realpath raises these codes itself for a path on a drive that isn't
+    # there: its non-strict mode lets only a few other codes through. Checking whether the error
+    # is about the backup folder must not raise the raw WinError again (OE-336).
+    out = os.path.abspath("Backups")
+    inside = os.path.join(out, "00008030-001A2B3C4D5E", "Snapshot")
+
+    def realpath(path, *args, **kwargs):
+        raise _windows_drive_error(winerror, os.fspath(path))
+
+    monkeypatch.setattr(device_backup.os.path, "realpath", realpath)
+    error = _windows_drive_error(winerror, inside)
+
+    assert device_backup._backup_error_message(error, out) == device_backup._DRIVE_NOT_FOUND
+    elsewhere = _windows_drive_error(winerror, os.path.abspath(os.sep + "elsewhere"))
+    assert device_backup._backup_error_message(elsewhere, out) is None
+
+
 def test_drive_errors_outside_the_backup_folder_are_passed_on():
     # Only the backup folder's drive is ours to explain.
     for code in (errno.EIO, errno.ENXIO):
