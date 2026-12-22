@@ -32,7 +32,7 @@ export const BRIDGE = [
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
   // Ask about the open backup (AskPanel.tsx, electron/ask.ts): only in a build that carries the ask server
-  'ask.available', 'ask.panelOpen', 'ask.setPanelOpen', 'ask.intro', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.endSurvey', 'ask.cancel', 'ask.stop', 'ask.onEvent',
+  'ask.available', 'ask.panelOpen', 'ask.setPanelOpen', 'ask.intro', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.setModel', 'ask.endSurvey', 'ask.cancel', 'ask.stop', 'ask.onEvent',
 ];
 
 export default {

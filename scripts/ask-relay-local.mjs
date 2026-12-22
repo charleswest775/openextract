@@ -204,6 +204,7 @@ async function check({ server, python, backup, udid }) {
     // Free questions run out on a computer without keys
     const runner2 = new ask.AskRunner({ resourcesPath: '', isDev: true, aiHome: freshDir('ask-ai'), version: 'local',
       statePath: path.join(freshDir('settings'), 'ask.json') }, (id, e) => events.push(e), () => {});
+    runner2.readNotice();
     const s2 = await runner2.start({ backupDir: backup, password: null, udid: id0 });
     const before = events.length;
     for (let i = 0; i < 3; i++) {

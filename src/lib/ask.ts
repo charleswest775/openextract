@@ -3,6 +3,41 @@
  * server have Ask (available() is false in every other build).
  */
 
+/** Who answers (electron/ask.ts, AskWho): the model, who made it, and who gets the questions. */
+export interface AskWho {
+  id: string;
+  /** "Claude Opus 5.5" */
+  label: string;
+  maker: string;
+  /** The company whose computers run it. */
+  runs_on: string;
+  /** Who passes the question on to that company, besides openextract.app. */
+  through: string | null;
+  /** Every request asks that nothing be kept, or trained on. */
+  no_keeping?: boolean;
+  no_training?: boolean;
+  /** What the notice is read for: "Anthropic", "Baseten through Vercel". */
+  to: string;
+}
+
+/** Until the app has said who answers. */
+export const CLAUDE: AskWho = {
+  id: 'opus', label: 'Claude Opus 5.5', maker: 'Anthropic', runs_on: 'Anthropic', through: null, to: 'Anthropic',
+};
+
+/** Who answers, and whether the notice has been read on this computer for them. */
+export interface AskAnswering {
+  who: AskWho;
+  noticeRead: boolean;
+}
+
+/** How far the backup has been read for searching by meaning. */
+export interface AskMeaning {
+  state: 'reading' | 'ready' | 'off';
+  done: number;
+  total: number;
+}
+
 /** A key's place in openextract.app's count, or what's wrong with it. */
 export interface AskKeyStanding {
   id?: string;
@@ -41,6 +76,12 @@ export type AskEvent =
   | { type: 'standing'; standing: AskStanding }
   | { type: 'limit'; message: string; standing: AskStanding | null }
   | { type: 'fresh' }
+  /** Someone else answers now than the panel says. */
+  | { type: 'who'; who: AskWho }
+  /** The question wasn't sent: the notice about who gets it hasn't been read for this company. */
+  | { type: 'notice'; who: AskWho }
+  /** How far the backup has been read for searching by meaning. */
+  | ({ type: 'meaning' } & AskMeaning)
   /** Time to ask, once, whether Ask was useful. */
   | { type: 'survey' };
 
@@ -53,15 +94,18 @@ export interface AskSuggestion {
 }
 
 /** What the panel shows before it's used: nothing has been started or sent for it. */
-export interface AskIntro {
+export interface AskIntro extends AskAnswering {
   model: string;
   suggestions: AskSuggestion[];
-  noticeRead: boolean;
+  /** The models to choose from, when there's a choice. */
+  choices: AskWho[];
+  /** The questions don't pass through openextract.app (the test build's own relay). */
+  direct: boolean;
   /** Whether "Was Ask useful?" is still waiting from an earlier time: neither sent nor closed. */
   survey: boolean;
 }
 
-export interface AskStart {
+export interface AskStart extends AskAnswering {
   id: string;
   model: string;
   suggestions: AskSuggestion[];
@@ -69,8 +113,11 @@ export interface AskStart {
   phone: string;
   /** null when openextract.app couldn't be asked just now */
   standing: AskStanding | null;
-  /** Whether the notice about what goes to Anthropic has been read on this computer. */
-  noticeRead: boolean;
+  choices: AskWho[];
+  direct: boolean;
+  meaning: AskMeaning | null;
+  /** Something to put right before Ask can answer. */
+  problem: string | null;
 }
 
 export interface AskApi {
@@ -87,8 +134,10 @@ export interface AskApi {
   standing: (id: string) => Promise<AskStanding>;
   /** Checks a pasted key and keeps it on this computer if it's good. */
   addKey: (id: string, text: string) => Promise<{ standing?: AskStanding; problem?: string }>;
-  /** The notice about Anthropic has been read. */
-  readNotice: () => Promise<void>;
+  /** The notice has been read for whoever gets the questions (AskWho.to). */
+  readNotice: (to: string) => Promise<void>;
+  /** Another model was chosen: the conversation starts over. Without one (null), it's for the next. */
+  setModel: (id: string | null, model: string) => Promise<AskAnswering>;
   /** "Was Ask useful?" was sent or closed: it never shows again. */
   endSurvey: (how: 'sent' | 'dismissed') => Promise<void>;
   /** Stops the answer being written; the conversation goes on. */
@@ -100,6 +149,54 @@ export interface AskApi {
 
 export function askApi(): AskApi | null {
   return (window.openextract as any)?.ask ?? null;
+}
+
+// ── Who answers ────────────────────────────────────────────────────────────
+
+/** What a sentence calls whoever answers: "Claude", or the model's full name. */
+export function nameOf(who: AskWho): string {
+  return who.maker === 'Anthropic' ? 'Claude' : who.label;
+}
+
+/** " through openextract.app and Vercel": everyone who passes a question on. */
+function throughWords(who: AskWho, direct: boolean): string {
+  const by = [...(direct ? [] : ['openextract.app']), ...(who.through ? [who.through] : [])];
+  return by.length ? ` through ${by.join(' and ')}` : '';
+}
+
+/** What goes to whom, read once for each company before the first question is sent to it. */
+export function noticeWords(who: AskWho, direct = false): [string, string] {
+  const name = nameOf(who);
+  const model = name === 'Claude' ? `Claude, an AI made by ${who.maker},` : `${name}, an AI model made by ${who.maker},`;
+  const place = who.runs_on === who.maker ? who.runs_on : `${who.runs_on}, the company whose computers run it,`;
+  const asks = who.no_keeping && who.no_training ? ' Every request asks that none of it be kept or used for training.'
+    : who.no_keeping ? ' Every request asks that none of it be kept.' : who.no_training ? ' Every request asks that none of it be used for training.' : '';
+  return [
+    `${model} answers your questions. Each question, and the parts of this backup ${name === 'Claude' ? name : 'it'} reads to answer it `
+      + `(messages, notes, photos and the rest), goes to ${place}${throughWords(who, direct)}.`,
+    [
+      ...(direct ? [] : ['openextract.app passes them on and keeps nothing of them: it only counts questions.']),
+      ...(who.runs_on === 'Anthropic' ? ["Anthropic doesn't use them to train its models."] : []),
+      ...(asks ? [asks.trim()] : []),
+      ...(who.runs_on === who.maker ? [] : [`${who.maker} gets none of it.`]),
+      'Nothing else from your backup leaves this computer.',
+    ].join(' '),
+  ];
+}
+
+/** The line under the question box: the same, in short. */
+export function footerWords(who: AskWho, direct = false): string {
+  const start = `Your question and the parts of the backup ${nameOf(who)} reads to answer it go to ${who.runs_on}`;
+  if (direct) return `${start}${throughWords(who, true)}.`;
+  return who.through ? `${start} through ${who.through} and openextract.app, which keeps none of it.`
+    : `${start} through openextract.app, which keeps none of it.`;
+}
+
+/** "Learning what this backup's messages mean: 43%. Ask works meanwhile.", while it's being read. */
+export function meaningWords(m: AskMeaning | null): string | null {
+  if (m?.state !== 'reading') return null;
+  const percent = m.total > 0 ? Math.min(99, Math.floor(100 * m.done / m.total)) : 0;
+  return `Learning what this backup's messages mean: ${percent}%. Ask works meanwhile.`;
 }
 
 /** What's left, in a few words: "2 of 3 free questions left", "29 questions left on your key". */

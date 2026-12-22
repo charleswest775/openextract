@@ -110,7 +110,7 @@ function fakeServer({ overview = { content: [{ type: 'text', text: JSON.stringif
       end: exit,
     });
     proc.kill = exit;
-    spawned.push({ command, args, options, lines, proc });
+    spawned.push({ command, args, options, lines, proc, say: msg => proc.stdout.emit('data', JSON.stringify(msg) + '\n') });
     return proc;
   }
   return { spawn, spawned };
@@ -224,12 +224,12 @@ function fakeRelay({ standing = standingOf(), questions = [], unreachable = fals
 }
 
 /** A runner for a build that carries the ask server, with the events it sends to the window. */
-function runnerWith(module, { resourcesPath = resourcesWithServer().dir, relay = fakeRelay(), statePath } = {}) {
+function runnerWith(module, { resourcesPath = resourcesWithServer().dir, relay = fakeRelay(), statePath, testRelay } = {}) {
   const events = [];
   const log = [];
   const state = statePath ?? path.join(freshDir('settings'), 'ask.json');
   const runner = new module.AskRunner(
-    { resourcesPath, isDev: false, aiHome: freshDir('ask-ai'), version: '1.2.3', statePath: state, fetchFn: relay.fetchFn },
+    { resourcesPath, isDev: false, aiHome: freshDir('ask-ai'), version: '1.2.3', statePath: state, fetchFn: relay.fetchFn, testRelay },
     (id, event) => events.push({ id, ...event }),
     line => log.push(line),
   );
@@ -538,7 +538,7 @@ describe('a question, answered', () => {
     assert.equal(relay.sent[0].url, 'https://www.openextract.app/api/ask/status');
     const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
     assert.match(saved.install, /^[0-9a-f]{32}$/);
-    assert.deepEqual(relay.sent[0].body, { install: saved.install, phone: PHONE, keys: [] });
+    assert.deepEqual(relay.sent[0].body, { install: saved.install, phone: PHONE, keys: [], names_model: true });
     runner.stopAll();
     assert.ok(!fs.existsSync(options.cwd), "quitting deletes the server's folder at once");
   });
@@ -563,6 +563,7 @@ describe('a question, answered', () => {
   test("openextract.app out of reach: Ask still opens, and the question says what's wrong", async () => {
     const claude = fakeClaude();
     const { runner, events, log } = runnerWith(askWith({ claude }), { relay: fakeRelay({ unreachable: true }) });
+    runner.readNotice();
     const started = await runner.start(MAREN);
     assert.equal(started.standing, null);
     assert.ok(log.some(l => /Couldn't reach openextract\.app/.test(l)));
@@ -581,6 +582,7 @@ describe('a question, answered', () => {
     } });
     const claude = fakeClaude({ turns: lookUpTurns() });
     const { runner, events, relay } = runnerWith(askWith({ server, claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, '  When was my birthday?  ');
     await done(events);
@@ -630,6 +632,7 @@ describe('a question, answered', () => {
     const claude = fakeClaude({ turns: [{ content: [{ type: 'text', text: 'Hi.' }], stop_reason: 'end_turn', usage: {} }] });
     const relay = fakeRelay({ questions: [{ status: 402, body: { error: { type: 'free_used', message: used.message }, status: used } }] });
     const { runner, events } = runnerWith(askWith({ claude }), { relay });
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'One more?');
     await waitFor(() => events.some(e => e.type === 'limit'), { what: 'the limit' });
@@ -653,6 +656,7 @@ describe('a question, answered', () => {
       { content: [{ type: 'text', text: 'Short answer.' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } },
     ] });
     const { runner, events, relay } = runnerWith(askWith({ claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'A long one.');
     await waitFor(() => events.some(e => e.type === 'text_start'), { what: 'the answer to begin' });
@@ -675,6 +679,7 @@ describe('a question, answered', () => {
       { content: [{ type: 'text', text: 'Sure.' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } },
     ] });
     const { runner, events } = runnerWith(askWith({ claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'Something it will not answer.');
     await done(events);
@@ -689,6 +694,7 @@ describe('a question, answered', () => {
     const server = fakeServer({ onCall: () => { throw Object.assign(new Error('refused'), { rpc: { code: -32010, message: "Ask's token was refused: the question has ended." } }); } });
     const claude = fakeClaude({ turns: lookUpTurns() });
     const { runner, events } = runnerWith(askWith({ server, claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'When was my birthday?');
     await done(events);
@@ -701,6 +707,7 @@ describe('a question, answered', () => {
     const server = fakeServer({ onCall: () => ({ content: [{ type: 'image', mimeType: 'image/jpeg', data: 'A'.repeat(2_600_000) }] }) });
     const claude = fakeClaude({ turns: [...lookUpTurns(), { content: [{ type: 'text', text: 'Fine.' }], stop_reason: 'end_turn', usage: {} }] });
     const { runner, events } = runnerWith(askWith({ server, claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'Show me everything.');
     await done(events);
@@ -715,6 +722,7 @@ describe('a question, answered', () => {
     const server = fakeServer({ onCall: () => ({ content: [{ type: 'text', text: 'y'.repeat(500_000) }] }) });
     const claude = fakeClaude({ turns: lookUpTurns() });
     const { runner, events } = runnerWith(askWith({ server, claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'Everything?');
     await done(events);
@@ -737,6 +745,7 @@ describe('a question, answered', () => {
       { content: [{ type: 'text', text: 'Nothing found.' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } },
     ] });
     const { runner, events } = runnerWith(askWith({ server, claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'x?');
     await done(events);
@@ -749,11 +758,206 @@ describe('a question, answered', () => {
   test('an empty question is refused before anything is asked', async () => {
     const claude = fakeClaude();
     const { runner, relay } = runnerWith(askWith({ claude }));
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     assert.throws(() => runner.send(id, '   '), /Ask something/);
     assert.equal(claude.requests.length, 0);
     assert.equal(relay.sent.length, 1, 'no question started');
     runner.stopAll();
+  });
+});
+
+// ── Who answers, and who the person is told gets their questions ──────────
+
+const said = (id, label, maker, runs_on) => ({ id, label, maker, runs_on, through: 'Vercel', no_keeping: true, no_training: true });
+const DEEPSEEK = said('deepseek', 'DeepSeek V4.1 Flash', 'DeepSeek', 'Baseten');
+const MISTRAL = said('mistral', 'Mistral 5 Flash', 'Mistral', 'Mistral');
+const OPUS = { id: 'opus', label: 'Claude Opus 5.5', maker: 'Anthropic', runs_on: 'Anthropic', through: null };
+const CHOICE = { model: DEEPSEEK, models: [DEEPSEEK, MISTRAL] };
+const passFor = (model, n = 1) => ({ question: `pass-${n}-${'x'.repeat(40)}`, token: `OEAT1-token-${n}`, kind: 'free', left: { free: 2 }, ends: 1, model });
+const short = (text = 'Fine.') => ({ content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: {} });
+
+describe('who answers', () => {
+  test("a relay that doesn't say: Claude Opus 5.5, from Anthropic", async () => {
+    const { runner } = runnerWith(askWith());
+    const started = await runner.start(MAREN);
+    assert.deepEqual(started.who, { ...OPUS, to: 'Anthropic' });
+    assert.deepEqual([started.choices, started.direct, started.problem, started.meaning], [[], false, null, null]);
+    assert.deepEqual(runner.intro(MAREN).who, started.who);
+    runner.stopAll();
+  });
+
+  test("nothing is asked until the notice was read for the company that gets it, and Anthropic's doesn't count for another", async () => {
+    const statePath = path.join(freshDir('settings'), 'ask.json');
+    // Read before the app kept whom it was about: that was Anthropic
+    fs.writeFileSync(statePath, JSON.stringify({ install: 'ab'.repeat(16), keys: [], notice: '2026-12-22T09:00:00.000Z', answered: 0 }));
+    const claude = fakeClaude({ turns: [short()] });
+    const relay = fakeRelay({ standing: standingOf({ model: DEEPSEEK }), questions: [passFor(DEEPSEEK)] });
+    const { runner, events } = runnerWith(askWith({ claude }), { relay, statePath });
+    assert.equal(runner.intro(MAREN).noticeRead, true);
+    const started = await runner.start(MAREN);
+    assert.deepEqual([started.who.label, started.who.to, started.noticeRead], ['DeepSeek V4.1 Flash', 'Baseten through Vercel', false]);
+    runner.send(started.id, 'Who came?');
+    await waitFor(() => events.some(e => e.type === 'notice'), { what: 'the notice' });
+    assert.equal(events.find(e => e.type === 'notice').who.to, 'Baseten through Vercel');
+    assert.deepEqual([relay.sent.length, claude.requests.length], [1, 0], 'no question was even started');
+    runner.readNotice('Baseten through Vercel');
+    runner.send(started.id, 'Who came?');
+    await done(events);
+    assert.equal(claude.requests.length, 1);
+    runner.stopAll();
+    // Kept, with who answers, for the panel's first look next time
+    const later = runnerWith(askWith(), { statePath }).runner.intro(MAREN);
+    assert.deepEqual([later.who.to, later.noticeRead], ['Baseten through Vercel', true]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(statePath, 'utf8')).noticeFor, ['Anthropic', 'Baseten through Vercel']);
+  });
+
+  test('the relay changing models under an open conversation: the question goes back unsent until the new notice is read', async () => {
+    const claude = fakeClaude({ turns: [short()] });
+    const relay = fakeRelay({ standing: standingOf({ model: OPUS }), questions: [passFor(DEEPSEEK), passFor(DEEPSEEK, 2)] });
+    const { runner, events } = runnerWith(askWith({ claude }), { relay });
+    runner.readNotice();
+    const { id } = await runner.start(MAREN);
+    runner.send(id, 'Who came?');
+    await waitFor(() => events.some(e => e.type === 'notice') && relay.sent.some(r => r.body.unanswered), { what: 'the question to be given back' });
+    assert.equal(claude.requests.length, 0);
+    assert.equal(relay.sent.find(r => r.body.unanswered).body.unanswered, passFor(DEEPSEEK).question);
+    runner.readNotice('Baseten through Vercel');
+    runner.send(id, 'Who came?');
+    await done(events);
+    assert.equal(claude.requests.length, 1);
+    runner.stopAll();
+  });
+
+  test('a choice: kept on this computer, sent with each question, and a new one starts the conversation over', async () => {
+    const statePath = path.join(freshDir('settings'), 'ask.json');
+    const claude = fakeClaude({ turns: [short('One.'), short('Two.')] });
+    const server = fakeServer();
+    const relay = fakeRelay({ standing: standingOf(CHOICE), questions: [passFor(DEEPSEEK), passFor(MISTRAL, 2)] });
+    const { runner, events } = runnerWith(askWith({ claude, server }), { relay, statePath });
+    runner.readNotice('Baseten through Vercel');
+    const { id, choices } = await runner.start(MAREN);
+    assert.deepEqual(choices.map(c => c.id), ['deepseek', 'mistral']);
+    runner.send(id, 'First');
+    await done(events);
+    assert.equal('model' in relay.sent[1].body, false, "the relay's usual one, until another is chosen");
+    const now = await runner.setModel(id, 'mistral');
+    assert.deepEqual([now.who.label, now.noticeRead], ['Mistral 5 Flash', false]);
+    runner.readNotice(now.who.to);
+    runner.send(id, 'Second');
+    await done(events, 2);
+    assert.equal(relay.sent.at(-1).body.model, 'mistral');
+    assert.deepEqual(claude.requests[1].messages.map(m => m.content[0].text), ['Second'], "without the other model's conversation");
+    assert.equal(server.spawned.length, 1, 'the backup stays open');
+    await assert.rejects(runner.setModel(id, 'opus'), /isn't offered/);
+    runner.stopAll();
+    const again = runnerWith(askWith(), { statePath, relay: fakeRelay({ standing: standingOf(CHOICE) }) }).runner;
+    assert.equal((await again.start(MAREN)).who.id, 'mistral');
+    again.stopAll();
+    // No longer offered: whichever the relay uses
+    const gone = runnerWith(askWith(), { statePath }).runner;
+    assert.equal((await gone.start(MAREN)).who.id, 'opus');
+    gone.stopAll();
+  });
+
+  test('what goes wrong names who was asked', () => {
+    const { apiProblem, whoFrom } = askWith();
+    const err = (status, message) => Object.assign(new Error(message), { status, error: { error: { type: 'api_error', message } } });
+    assert.match(apiProblem(err(503, 'x'), whoFrom(DEEPSEEK)), /^DeepSeek V4\.1 Flash is busy/);
+    assert.match(apiProblem(err(400, 'x'), whoFrom(DEEPSEEK)), /^DeepSeek V4\.1 Flash couldn't answer: x/);
+    assert.equal(apiProblem(err(502, 'Couldn’t reach Mistral 5 Flash. Try again in a minute.')), 'Couldn’t reach Mistral 5 Flash. Try again in a minute.');
+    for (const bad of [null, {}, { ...DEEPSEEK, label: '' }, { ...DEEPSEEK, runs_on: 5 }]) assert.equal(whoFrom(bad), null);
+  });
+
+  test('the words: who made it, whose computers run it, who passes it on, and only what the relay asks for', () => {
+    const { noticeWords, footerWords, CLAUDE } = loadTs('src/lib/ask.ts');
+    const { whoFrom, CLAUDE: MAIN } = askWith();
+    assert.deepEqual(CLAUDE, MAIN, 'the window and the app fall back to the same one');
+    const claude = noticeWords(CLAUDE).join(' ');
+    assert.match(claude, /^Claude, an AI made by Anthropic, answers your questions\. .* goes to Anthropic through openextract\.app\./);
+    assert.match(claude, /only counts questions\. Anthropic doesn't use them to train its models\. Nothing else/);
+    assert.equal(footerWords(CLAUDE), 'Your question and the parts of the backup Claude reads to answer it go to Anthropic through openextract.app, which keeps none of it.');
+    const open = noticeWords(whoFrom(DEEPSEEK)).join(' ');
+    assert.match(open, /^DeepSeek V4\.1 Flash, an AI model made by DeepSeek, .* goes to Baseten, the company whose computers run it, through openextract\.app and Vercel\./);
+    assert.match(open, /Every request asks that none of it be kept or used for training\. DeepSeek gets none of it\./);
+    assert.doesNotMatch(open, /Anthropic|Claude/);
+    const { no_keeping, no_training, ...unsaid } = DEEPSEEK;
+    assert.doesNotMatch(noticeWords(whoFrom(unsaid)).join(' '), /kept or used|training/, 'no promise the relay did not make');
+    const direct = noticeWords(whoFrom(MISTRAL), true).join(' ');
+    assert.match(direct, /goes to Mistral through Vercel\./);
+    assert.doesNotMatch(direct + footerWords(whoFrom(MISTRAL), true), /openextract\.app/);
+  });
+});
+
+describe("the test build's own relay (OpenExtract Ask Preview)", () => {
+  test('a whole question: the real SDK, the relay as packaged, and the gateway; nothing goes to openextract.app', async t => {
+    const { writeRelay } = await import('./package-ask-preview.mjs');
+    const folder = path.join(freshDir('resources'), 'ask-relay');
+    writeRelay(folder, { seed: keyVector.seed });
+    // The stand-in ask server's own instructions and tools, as ask-allowed.mjs would list them
+    fs.writeFileSync(path.join(folder, 'api', 'ask-allowed.json'), JSON.stringify({ prompts: allowed.prompts,
+      instructions: [relayLib.sha256("The ask server's own instructions.")], tools: TOOLS.map(x => relayLib.toolHash(relayLib.toolForClaude(x))) }));
+    const asked = [];
+    const sse = events => events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+    const reply = (block, delta, stop) => sse([
+      { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'deepseek/deepseek-v4.1-flash-1214', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } },
+      { type: 'content_block_start', index: 0, content_block: block }, { type: 'content_block_delta', index: 0, delta }, { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 5 } }, { type: 'message_stop' }]);
+    const replies = [
+      reply({ type: 'tool_use', id: 'call_1', name: 'search', input: {} }, { type: 'input_json_delta', partial_json: '{"query":"party"}' }, 'tool_use'),
+      reply({ type: 'text', text: '' }, { type: 'text_delta', text: 'Theo came.' }, 'end_turn')];
+    const relay = createRequire(path.join(folder, 'x.js'))('./relay.js').createRelay({ findKey: () => 'vck-test', fetchFn: async (url, init) => {
+      asked.push({ url, key: init.headers['x-api-key'], body: JSON.parse(init.body) });
+      return new Response(replies.shift(), { status: 200 });
+    } });
+    t.after(relay.stop);
+    const calls = [];
+    const server = fakeServer({ onCall: params => { calls.push(params); return { content: [{ type: 'text', text: 'msg:1:2 Theo: On my way!' }] }; } });
+    const { module } = loadElectronModule('ask', { child_process: { spawn: server.spawn }, '@anthropic-ai/sdk': require('@anthropic-ai/sdk') });
+    const fetched = [];
+    const { runner, events } = runnerWith(module, { testRelay: relay, relay: { fetchFn: (url, init) => { fetched.push(url); return fetch(url, init); } } });
+    const intro = runner.intro(MAREN);
+    assert.deepEqual([intro.who.label, intro.choices.length, intro.direct, intro.noticeRead], ['DeepSeek V4.1 Flash', 2, true, false]);
+    runner.readNotice(intro.who.to);
+    const started = await runner.start(MAREN);
+    assert.deepEqual([started.who.id, started.standing.free.of], ['deepseek', 1000]);
+    runner.send(started.id, 'Who came to the party?');
+    await done(events);
+    assert.equal(events.find(e => e.type === 'error'), undefined);
+    assert.equal(textOf(events), 'Theo came.');
+    assert.match(calls[0]._meta['openextract/token'], /^OEAT1-/);
+    assert.deepEqual(asked.map(a => [a.url, a.key, a.body.model, a.body.providerOptions.gateway.only]),
+      Array(2).fill(['https://ai-gateway.vercel.sh/v1/messages', 'vck-test', 'deepseek/deepseek-v4.1-flash-1214', ['baseten']]));
+    assert.ok(fetched.length >= 2 && fetched.every(u => u.startsWith('http://127.0.0.1:')));
+    runner.stopAll();
+  });
+});
+
+describe('searching by meaning: how far the backup has been read', () => {
+  const meaning = params => ({ jsonrpc: '2.0', method: 'notifications/openextract/meaning', params });
+
+  test("the ask server's word reaches the panel; anything else it says unasked is left alone", async () => {
+    const server = fakeServer();
+    const { runner, events } = runnerWith(askWith({ server }));
+    const starting = runner.start(MAREN);
+    server.spawned[0].say(meaning({ state: 'reading', done: 5, total: 100 }));
+    const started = await starting;
+    assert.deepEqual(started.meaning, { state: 'reading', done: 5, total: 100 }, 'said while the backup was opening');
+    server.spawned[0].say({ jsonrpc: '2.0', method: 'notifications/progress', params: { state: 'reading' } });
+    server.spawned[0].say(meaning({ state: 'nonsense' }));
+    server.spawned[0].say(meaning({ state: 'reading', done: 43, total: 'many' }));
+    server.spawned[0].say(meaning({ state: 'ready', done: 100, total: 100 }));
+    assert.deepEqual(events.filter(e => e.type === 'meaning').slice(1).map(({ id, ...e }) => [id === started.id, e]), [
+      [true, { type: 'meaning', state: 'reading', done: 43, total: 0 }], [true, { type: 'meaning', state: 'ready', done: 100, total: 100 }]]);
+    runner.stopAll();
+  });
+
+  test('in words, only while it reads', () => {
+    const { meaningWords } = loadTs('src/lib/ask.ts');
+    assert.equal(meaningWords({ state: 'reading', done: 43, total: 100 }), "Learning what this backup's messages mean: 43%. Ask works meanwhile.");
+    assert.match(meaningWords({ state: 'reading', done: 0, total: 0 }), / 0%/);
+    assert.match(meaningWords({ state: 'reading', done: 100, total: 100 }), / 99%/, "not done until it says it's ready");
+    for (const m of [null, { state: 'ready', done: 1, total: 1 }, { state: 'off', done: 0, total: 0 }]) assert.equal(meaningWords(m), null);
   });
 });
 
@@ -765,6 +969,7 @@ describe('counting answers for "Was Ask useful?"', () => {
   test('due at the third answer, across restarts, and then nothing more is counted', async () => {
     const statePath = path.join(freshDir('settings'), 'ask.json');
     const first = runnerWith(askWith({ claude: fakeClaude({ turns: [fine(), fine()] }) }), { statePath });
+    first.runner.readNotice();
     const one = await first.runner.start(MAREN);
     for (const n of [1, 2]) {
       first.runner.send(one.id, `Question ${n}`);
@@ -812,7 +1017,7 @@ describe('counting answers for "Was Ask useful?"', () => {
 
   test("stopped, failed, refused and never-started questions don't count", async () => {
     const statePath = path.join(freshDir('settings'), 'ask.json');
-    fs.writeFileSync(statePath, JSON.stringify({ install: 'ab'.repeat(16), keys: [], notice: null, answered: 2 }));
+    fs.writeFileSync(statePath, JSON.stringify({ install: 'ab'.repeat(16), keys: [], notice: '2026-12-22T09:00:00.000Z', answered: 2 }));
     let release;
     const hold = new Promise(resolve => { release = resolve; });
     const claude = fakeClaude({ turns: [
@@ -823,6 +1028,7 @@ describe('counting answers for "Was Ask useful?"', () => {
     const used = standingOf({ free: { left: 0, of: 3 }, next: null, why: 'free_closed', message: 'The free questions for this first round are used up.' });
     const relay = fakeRelay({ questions: [undefined, undefined, undefined, { status: 402, body: { error: { type: 'free_closed', message: used.message }, status: used } }] });
     const { runner, events } = runnerWith(askWith({ claude }), { relay, statePath });
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
     runner.send(id, 'Refused');
     await done(events);
@@ -852,6 +1058,7 @@ describe('keys entered in Ask', () => {
     const theirs = keyFor('7KQK9EK1', 'zz9y8x');
     const relay = fakeRelay({ keyProblem: k => (k === theirs ? 'That key is for another iPhone. Each iPhone needs its own key.' : null) });
     const { runner, events, statePath } = runnerWith(askWith({ claude: fakeClaude({ turns: lookUpTurns().slice(1) }) }), { relay });
+    runner.readNotice();
     const { id } = await runner.start(MAREN);
 
     assert.deepEqual(await runner.addKey(id, 'hello'), { problem: "That isn't an OpenExtract AI key: those start with OEAI1-. Copy the whole key again." });

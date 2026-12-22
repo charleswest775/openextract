@@ -20,6 +20,7 @@ const os = require('os');
 const { nativeImage } = require('electron');
 import { handleLocalMedia, mediaThumbnail } from './localMedia';
 import { AskRunner, type AskBackup } from './ask';
+import { PREVIEW_FLAVOR, loadTestRelay } from './askPreview';
 
 // OpenExtract Ask Preview: a test build with Ask (questions about the open backup, answered by
 // Claude through openextract.app), installed beside the regular app. It has its own name (so its own
@@ -28,7 +29,7 @@ import { AskRunner, type AskBackup } from './ask';
 const ASK_PREVIEW: boolean = (() => {
   if (process.env.OPENEXTRACT_ASK_PREVIEW === '1') return true;
   try {
-    return require('../package.json').openextractFlavor === 'ask-preview';
+    return require('../package.json').openextractFlavor === PREVIEW_FLAVOR;
   } catch {
     return false;
   }
@@ -632,6 +633,9 @@ app.whenReady().then(async () => {
     aiHome: path.join(app.getPath('userData'), 'ask-ai'),
     version: app.getVersion(),
     statePath: path.join(app.getPath('userData'), 'ask.json'),
+    // OpenExtract Ask Preview answers through its own copy of the relay; every other build has none
+    testRelay: loadTestRelay({ flavor: packagedInfo?.openextractFlavor, isDev, resourcesPath: (process as any).resourcesPath ?? '' },
+      line => appendLog(logPath, line)),
   }, (id, event) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ask:event', id, event);
   }, (line) => appendLog(logPath, line));
@@ -651,7 +655,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('ask:send', (_e: any, id: string, text: string) => ask?.send(id, text));
   ipcMain.handle('ask:standing', (_e: any, id: string) => ask?.standing(id));
   ipcMain.handle('ask:add-key', (_e: any, id: string, text: string) => ask?.addKey(id, text));
-  ipcMain.handle('ask:read-notice', () => ask?.readNotice());
+  ipcMain.handle('ask:read-notice', (_e: any, to: unknown) => ask?.readNotice(to));
+  ipcMain.handle('ask:set-model', (_e: any, id: string | null, model: unknown) => ask?.setModel(id, model));
   ipcMain.handle('ask:end-survey', (_e: any, how: unknown) => ask?.endSurvey(how));
   ipcMain.handle('ask:cancel', (_e: any, id: string) => ask?.cancel(id));
   ipcMain.handle('ask:stop', (_e: any, id: string) => ask?.stop(id));

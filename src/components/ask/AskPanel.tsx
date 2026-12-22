@@ -3,7 +3,10 @@ import OrganicLoader from '../shared/OrganicLoader';
 import TimelineEntryCard from '../timeline/TimelineEntryCard';
 import { AskIcon, SendIcon, StopIcon } from './AskIcons';
 import SurveyCard from './SurveyCard';
-import { fairQuestion, forBackup, leftWords, noneLeft, notAnswered, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
+import {
+  CLAUDE, fairQuestion, footerWords, forBackup, leftWords, meaningWords, nameOf, noneLeft, notAnswered, noticeWords,
+  type AskAnswering, type AskApi, type AskEvent, type AskMeaning, type AskStanding, type AskSuggestion, type AskWho,
+} from '../../lib/ask';
 import type { TimelineEntry } from '../../types/timeline';
 import type { OpenOptions, Tab } from '../explore/sections';
 import { REF_PATTERN, findRefs, refsIn, type AskRef, type RefOpens } from './askRefs';
@@ -309,22 +312,23 @@ function Questions({ of, onAsk, disabled }: { of: AskSuggestion[]; onAsk: (s: As
   );
 }
 
-/** What goes to Anthropic, said once on each computer when the first question is asked, before it's sent. */
-function Notice({ question, onRead, onCancel }: { question: string; onRead: () => void; onCancel: () => void }) {
+/** Who gets the question and what's read to answer it, said before the first one is sent to them. */
+function Notice({ question, who, direct, onRead, onCancel }: {
+  question: string; who: AskWho; direct: boolean; onRead: () => void; onCancel: () => void;
+}) {
+  const [what, rest] = noticeWords(who, direct);
   return (
     <div className="my-3 rounded-xl border border-border-strong bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-text-secondary" data-ask-notice>
       <p className="mb-2 text-text-primary font-medium">Before Ask answers “{question}”</p>
-      <p className="mb-2">
-        Claude, an AI made by Anthropic, answers your questions. Each question, and the parts of this backup Claude
-        reads to answer it (messages, notes, photos and the rest), goes to Anthropic through openextract.app.
-      </p>
+      <p className="mb-2">{what}</p>
       <p className="mb-3">
-        openextract.app passes them on and keeps nothing of them: it only counts questions. Anthropic doesn't use them
-        to train its models. Nothing else from your backup leaves this computer.{' '}
-        <button type="button" className="text-accent hover:underline"
-          onClick={() => window.openextract.openExternal('https://www.openextract.app/privacy#ask')}>
-          Privacy
-        </button>
+        {rest}{' '}
+        {!direct && (
+          <button type="button" className="text-accent hover:underline"
+            onClick={() => window.openextract.openExternal('https://www.openextract.app/privacy#ask')}>
+            Privacy
+          </button>
+        )}
       </p>
       <div className="flex gap-2">
         <button type="button" onClick={onRead} autoFocus
@@ -392,8 +396,8 @@ function KeyBox({ onAdd, onClose }: { onAdd: (text: string) => Promise<string | 
 }
 
 /**
- * Ask about the open backup: Claude, through openextract.app, with the backup's tools (OpenExtract
- * AI's, reading only this backup) and nothing else.
+ * Ask about the open backup: Claude, or whichever model openextract.app says answers, with the backup's
+ * tools (OpenExtract AI's, reading only this backup) and nothing else.
  *
  * `quiet`: the panel opened by itself beside the backup. It offers its questions, and that's all: Ask's
  * program doesn't start and openextract.app isn't asked anything until the person uses it (a question, the
@@ -413,8 +417,14 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   /** Shows the items an answer cites as cards (without it, refs are just labels). */
   items?: AskItems | null;
 }) {
-  // The model answering, as the conversation's start says (Opus 5.5 unless the build chose another).
+  // Who answers, as the app says: Claude, or another model openextract.app uses or offers
+  const [who, setWho] = useState<AskWho>(CLAUDE);
+  const [choices, setChoices] = useState<AskWho[]>([]);
+  // The Claude that wrote the last answer (openextract.app's fallback may be another than usual)
   const [model, setModel] = useState<string>('claude-opus-5-5');
+  // The test build's questions don't pass through openextract.app
+  const [direct, setDirect] = useState(false);
+  const [meaning, setMeaning] = useState<AskMeaning | null>(null);
   const [suggestions, setSuggestions] = useState<AskSuggestion[]>([]);
   const [starting, setStarting] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -422,8 +432,10 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   const [problem, setProblem] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [standing, setStanding] = useState<AskStanding | null>(null);
-  // Not read until the app says it was: a question asked before that shows the notice
-  const [noticeRead, setNoticeRead] = useState(false);
+  // Who the notice has been read for (AskWho.to). Not read until the app says it was: a question asked
+  // before that shows the notice
+  const [readFor, setReadFor] = useState<string[]>([]);
+  const noticeRead = readFor.includes(who.to);
   /** The first question, waiting for the notice to be read. */
   const [held, setHeld] = useState<{ text: string; suggestion?: string } | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
@@ -434,11 +446,19 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   const lastId = useRef<string | null>(null);
   // The question last sent: one refused for want of questions goes back in the box, to send with a key
   const asked = useRef('');
+  const askedAs = useRef<string | undefined>(undefined);
   // Counts questions sent or stopped, so one stopped while the backup was still opening is never sent
   const run = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const cardBox = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const whoRef = useRef(who);
+  whoRef.current = who;
+  const answering = (now?: Partial<AskAnswering>) => {
+    const next = now?.who ?? CLAUDE;
+    setWho(next);
+    if (now?.noticeRead) setReadFor(prev => (prev.includes(next.to) ? prev : [...prev, next.to]));
+  };
 
   useEffect(() => {
     return api.onEvent((id: string, event: AskEvent) => {
@@ -446,9 +466,27 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         setStanding(event.standing);
         return;
       }
+      if (event.type === 'meaning' && id === lastId.current) {
+        setMeaning({ state: event.state, done: event.done, total: event.total });
+        return;
+      }
       if (id !== idRef.current) return;
       if (event.type === 'survey') {
         setSurvey('due');
+        return;
+      }
+      if (event.type === 'who') {
+        setWho(event.who);
+        return;
+      }
+      if (event.type === 'notice') {
+        // Not sent: whoever answers now isn't who the notice was read for. The question waits for it.
+        setWho(event.who);
+        setReadFor(prev => prev.filter(to => to !== event.who.to));
+        setBusy(false);
+        setTurns(prev => (prev[prev.length - 1]?.role === 'assistant' && !prev[prev.length - 1].done ? prev.slice(0, -2) : prev));
+        if (asked.current) setHeld({ text: asked.current, suggestion: askedAs.current });
+        setText(cur => cur || asked.current); // still in the box if they choose "Not now"
         return;
       }
       if (event.type === 'fresh') {
@@ -489,7 +527,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
           t.seconds = event.seconds;
           t.tools = event.tools;
           if (event.model) setModel(event.model);
-          if (event.isError && !t.text) t.error = "Claude couldn't answer that.";
+          if (event.isError && !t.text) t.error = `${nameOf(whoRef.current)} couldn't answer that.`;
         } else if (event.type === 'error') {
           t.done = true;
           t.activity = undefined;
@@ -542,7 +580,11 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         if (opened.model) setModel(opened.model);
         if (opened.suggestions?.length) setSuggestions(opened.suggestions);
         setStanding(opened.standing ?? null);
-        setNoticeRead(read => read || !!opened.noticeRead);
+        answering(opened);
+        setChoices(opened.choices ?? []);
+        setDirect(!!opened.direct);
+        setMeaning(opened.meaning ?? null);
+        if (opened.problem) setProblem(opened.problem);
         idRef.current = opened.id;
         lastId.current = opened.id;
         return opened.id;
@@ -567,7 +609,9 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
       if (!live || !intro || idRef.current) return;
       setModel(intro.model);
       setSuggestions(intro.suggestions);
-      setNoticeRead(read => read || intro.noticeRead);
+      answering(intro);
+      setChoices(intro.choices ?? []);
+      setDirect(!!intro.direct);
     }).catch(() => {});
     if (!quiet) ensureConversation();
     return () => { live = false; };
@@ -608,6 +652,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
     setHeld(null);
     setText('');
     asked.current = q;
+    askedAs.current = suggestion;
     setKeyAdded(false);
     setSurvey(cur => cur === 'sent' ? false : cur);
     const mine = ++run.current;
@@ -649,9 +694,26 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   };
 
   const readNotice = () => {
-    setNoticeRead(true);
-    api.readNotice().catch(() => {});
+    setReadFor(prev => [...prev, who.to]);
+    api.readNotice(who.to).catch(() => {});
     if (held) send(held.text, held.suggestion, true);
+  };
+
+  // Another model starts the conversation over: it shouldn't be sent the last one's answers, and its own can
+  // then be told apart
+  const pick = async (id: string) => {
+    if (id === who.id) return;
+    run.current++;
+    setBusy(false);
+    setHeld(null);
+    setTurns([]);
+    setProblem(null);
+    if (startingRef.current) await startingRef.current;
+    try {
+      answering(await api.setModel(idRef.current, id));
+    } catch (err: any) {
+      setProblem(String(err?.message ?? err));
+    }
   };
 
   const stop = () => {
@@ -673,6 +735,8 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   // After an answer: the next few ready-made questions, featured ones first
   const next = notAnswered([...featured, ...more], turns).slice(0, 3);
   const left = leftWords(standing);
+  const label = who.maker === 'Anthropic' && /^claude-/.test(model) && who.id === CLAUDE.id ? modelLabel(model) : who.label;
+  const learning = meaningWords(meaning);
   const lastTurn = turns[turns.length - 1];
   // The limit card after the last answer, unless the last question just showed it
   const showLimit = blocked && !(lastTurn?.limit) && !busy;
@@ -684,7 +748,13 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         <div className="flex-1 min-w-0">
           <div className="text-[15px] font-medium text-text-primary">Ask about {deviceName}</div>
           <div className="text-xs text-text-tertiary" data-ask-left>
-            {modelLabel(model)}{left ? ` · ${left}` : ''}
+            {choices.length > 1 ? (
+              <select value={who.id} onChange={e => pick(e.target.value)} aria-label="Which AI model answers" data-ask-model
+                title="Choosing another model starts a new conversation"
+                className="-ml-1 bg-transparent text-text-secondary rounded border border-border-strong px-1 py-0.5 focus:outline-none focus:ring-2 focus:ring-accent">
+                {choices.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            ) : label}{left ? ` · ${left}` : ''}
           </div>
         </div>
         <button onClick={onClose} className="text-text-tertiary hover:text-text-primary text-xl leading-none" aria-label="Close Ask">×</button>
@@ -693,7 +763,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
       <div ref={list} className="flex-1 overflow-y-auto px-5 py-4 text-sm text-text-primary">
         {turns.length === 0 && (
           <div className="text-text-secondary">
-            <p className="mb-3">Ask anything about this backup in plain words. Claude looks through the messages, calls, notes, calendar and photos, and says where it found each thing.</p>
+            <p className="mb-3">Ask anything about this backup in plain words. {nameOf(who)} looks through the messages, calls, notes, calendar and photos, and says where it found each thing.</p>
             <Questions of={featured} onAsk={ask} disabled={busy || blocked} />
             {more.length > 0 && (
               <>
@@ -741,7 +811,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
             <Questions of={next} onAsk={ask} disabled={false} />
           </div>
         )}
-        {held && !noticeRead && <Notice question={held.text} onRead={readNotice} onCancel={() => setHeld(null)} />}
+        {held && !noticeRead && <Notice question={held.text} who={who} direct={direct} onRead={readNotice} onCancel={() => setHeld(null)} />}
         {starting && !busy && <div className="flex items-center gap-2 text-text-tertiary text-xs my-2"><OrganicLoader size={16} /> Getting your backup ready…</div>}
         {problem && <div className="text-sm text-apple-error my-2">{problem}</div>}
         {showLimit && standing?.message && <Limit message={standing.message} standing={standing} onKey={() => setKeyOpen(true)} />}
@@ -758,6 +828,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
       </div>
 
       <form className="border-t border-rule p-3" onSubmit={e => { e.preventDefault(); send(text); }}>
+        {learning && <p className="text-[11px] text-text-tertiary mb-2 px-1" data-ask-meaning>{learning}</p>}
         {keyOpen && <KeyBox onAdd={addKey} onClose={() => setKeyOpen(false)} />}
         <div className="flex items-end gap-2 rounded-xl border border-border-strong bg-base px-3 py-2 focus-within:ring-2 focus-within:ring-accent">
           <textarea ref={input} value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Ask about this backup…"
@@ -775,9 +846,8 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
           )}
         </div>
         <p className="text-[11px] text-text-tertiary mt-2 px-1">
-          Your question and the parts of the backup Claude reads to answer it go to Anthropic through openextract.app,
-          which keeps none of it.{' '}
-          {!keyOpen && (
+          {footerWords(who, direct)}{' '}
+          {!keyOpen && !direct && (
             <button type="button" onClick={() => { setKeyOpen(true); ensureConversation(); }} className="text-accent hover:underline">Have a key?</button>
           )}
         </p>

@@ -1,5 +1,5 @@
 /**
- * Ask: questions about the open backup, answered by Claude through openextract.app.
+ * Ask: questions about the open backup, answered by Claude, or another model, through openextract.app.
  *
  * Only a build that carries OpenExtract AI's ask server shows Ask (available() below).
  *
@@ -15,10 +15,13 @@
  * for that question's turns, and a token the ask server checks on every tool call. A question Claude
  * never answered is given back (/status, `unanswered`).
  *
+ * The relay says who answers (AskWho), and may offer a choice. Whoever gets the questions is named to the
+ * person first, in a notice they read once for each company: nothing of theirs is sent before that.
+ *
  * What this computer keeps (ask.json in the app's settings folder): a random id for the computer, the
- * keys entered here, when the notice about Anthropic was read, and for the one "Was Ask useful?" card,
- * how many questions were answered (up to 3, then it stops counting) and whether the card was sent or
- * closed. Nothing of the conversation is written to disk or logged: the ask server works in a temporary
+ * keys entered here, when the notice about who gets the questions was read and for which companies, the
+ * model chosen and who answered last, and for the one "Was Ask useful?" card, how many questions were
+ * answered (up to 3, then it stops counting) and whether the card was sent or closed. Nothing of the conversation is written to disk or logged: the ask server works in a temporary
  * folder that is deleted when the conversation ends, and the relay keeps only counts.
  */
 const fs = require('fs');
@@ -79,6 +82,61 @@ const TOOL_LABELS: Record<string, string> = {
   list_photos: 'Looking at photos', view_photos: 'Looking at photos', view_photo: 'Looking at a photo',
 };
 
+/** Who answers, as the relay says it (MODELS in website/static/api/_lib/ask.js). */
+export interface AskWho {
+  /** The relay's short name for the model ("opus"), which a choice sends back. */
+  id: string;
+  /** "Claude Opus 5.5" */
+  label: string;
+  /** Who made the model. */
+  maker: string;
+  /** The company whose computers run it: it gets the question. */
+  runs_on: string;
+  /** Who passes the question on to that company, besides openextract.app. */
+  through: string | null;
+  /** Every request asks that nothing be kept, or trained on. Only said when the relay says so. */
+  no_keeping?: boolean;
+  no_training?: boolean;
+  /** Who gets the questions, in a word or two: what the notice is read for. */
+  to: string;
+}
+
+/** Whoever answers when the relay doesn't say (one from before it could): it's Claude. */
+export const CLAUDE: AskWho = {
+  id: 'opus', label: 'Claude Opus 5.5', maker: 'Anthropic', runs_on: 'Anthropic', through: null, to: 'Anthropic',
+};
+
+/** A model as the relay describes it, with who gets its questions; null if it isn't one. */
+export function whoFrom(said: any): AskWho | null {
+  const word = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 80;
+  if (!said || !['id', 'label', 'maker', 'runs_on'].every(k => word(said[k]))) return null;
+  const through = word(said.through) ? said.through : null;
+  return {
+    id: said.id, label: said.label, maker: said.maker, runs_on: said.runs_on, through,
+    ...(said.no_keeping === true ? { no_keeping: true } : {}), ...(said.no_training === true ? { no_training: true } : {}),
+    to: through ? `${said.runs_on} through ${through}` : said.runs_on,
+  };
+}
+
+/** What a sentence calls whoever answers: "Claude", or the model's full name. */
+function nameOf(who: AskWho): string {
+  return who.maker === 'Anthropic' ? 'Claude' : who.label;
+}
+
+/** The relay inside OpenExtract Ask Preview, in openextract.app's place (askPreview.ts). */
+export interface TestRelay {
+  who: { model: any; models?: any[] };
+  /** Starts it, once, and gives its address. */
+  start: () => Promise<string>;
+}
+
+/** How far the ask server has read the backup for searching by meaning. */
+export interface AskMeaning {
+  state: 'reading' | 'ready' | 'off';
+  done: number;
+  total: number;
+}
+
 /** A key's place in openextract.app's count, or what's wrong with it. */
 export interface AskKeyStanding {
   id?: string;
@@ -105,6 +163,10 @@ export interface AskStanding {
   buy: string;
   price: string;
   key_questions: number;
+  /** Who answers, unless another was chosen (as the relay says it; missing from an older one). */
+  model?: Omit<AskWho, 'to'>;
+  /** The choice, when there is one. */
+  models?: Omit<AskWho, 'to'>[];
 }
 
 export type AskEvent =
@@ -119,6 +181,12 @@ export type AskEvent =
   | { type: 'limit'; message: string; standing: AskStanding | null }
   /** The conversation got too long to send: this question starts it afresh. */
   | { type: 'fresh' }
+  /** Someone else answers now than the panel says. */
+  | { type: 'who'; who: AskWho }
+  /** The question wasn't sent: the notice about who gets it hasn't been read for this company. */
+  | { type: 'notice'; who: AskWho }
+  /** How far the backup has been read for searching by meaning. */
+  | ({ type: 'meaning' } & AskMeaning)
   /** The answer that just ended makes it time to ask, once, whether Ask was useful. */
   | { type: 'survey' };
 
@@ -181,15 +249,27 @@ export function keyPhone(key: string): string | null | undefined {
 export const SURVEY_AFTER = 3;
 
 /** What this computer keeps for Ask: a random id for the computer, the keys entered here, when the
- *  notice about Anthropic was read, and what the "Was Ask useful?" card needs. */
+ *  notice was read and for whom, who answers, and what the "Was Ask useful?" card needs. */
 interface AskState {
   install: string;
   keys: string[];
   notice: string | null;
+  /** Who the notice was read for (AskWho.to). One read before this was kept was about Anthropic. */
+  noticeFor: string[];
+  /** The model chosen (AskWho.id), when there was a choice. */
+  choice: string | null;
+  /** Who answered last, when it wasn't Claude Opus 5.5: what the panel says before the relay is asked. */
+  who: AskWho | null;
   /** Questions answered here, up to SURVEY_AFTER: nothing is counted past that. */
   answered: number;
   /** How the card ended, or null while it hasn't. */
   survey: 'sent' | 'dismissed' | null;
+}
+
+/** Who the notice was read for, from what's kept. */
+function readFor(saved: any): string[] {
+  if (typeof saved?.notice !== 'string') return [];
+  return Array.isArray(saved.noticeFor) ? saved.noticeFor.filter((c: unknown) => typeof c === 'string') : [CLAUDE.to];
 }
 
 class AskAccount {
@@ -213,6 +293,9 @@ class AskAccount {
       install: good ? saved.install : crypto.randomBytes(16).toString('hex'),
       keys: Array.isArray(saved?.keys) ? saved.keys.filter((k: unknown) => typeof k === 'string' && keyIn(k) === k) : [],
       notice: typeof saved?.notice === 'string' ? saved.notice : null,
+      noticeFor: readFor(saved),
+      choice: typeof saved?.choice === 'string' ? saved.choice : null,
+      who: whoFrom(saved?.who),
       answered: Number.isInteger(saved?.answered) && saved.answered > 0 ? Math.min(saved.answered, SURVEY_AFTER) : 0,
       survey: saved?.survey === 'sent' || saved?.survey === 'dismissed' ? saved.survey : null,
     };
@@ -226,6 +309,7 @@ class AskAccount {
     this.state = null;
     const disk = this.read(false);
     this.state = { ...kept, keys: [...new Set([...kept.keys, ...disk.keys])], notice: kept.notice ?? disk.notice,
+      noticeFor: [...new Set([...kept.noticeFor, ...disk.noticeFor])],
       answered: Math.max(kept.answered, disk.answered), survey: kept.survey ?? disk.survey };
     change(this.state);
     this.save();
@@ -242,9 +326,25 @@ class AskAccount {
     }
   }
 
-  /** Whether the notice was read on this computer. */
-  noticeRead(): boolean {
-    return typeof this.peek()?.notice === 'string';
+  /** Whether the notice was read on this computer for whoever gets the questions (AskWho.to). */
+  noticeRead(to: string): boolean {
+    return readFor(this.peek()).includes(to);
+  }
+
+  /** The model chosen here, if one was. */
+  choice(): string | null {
+    const kept = this.peek()?.choice;
+    return typeof kept === 'string' ? kept : null;
+  }
+
+  /** Who answered last on this computer. */
+  lastWho(): AskWho {
+    return whoFrom(this.peek()?.who) ?? CLAUDE;
+  }
+
+  /** Keeps who answers now, if that changed. */
+  keepWho(who: AskWho) {
+    if (JSON.stringify(who) !== JSON.stringify(this.lastWho())) this.update(state => { state.who = who.id === CLAUDE.id ? null : who; });
   }
 
   /** Whether "Was Ask useful?" is waiting for an answer: enough questions answered, and not sent or closed. */
@@ -273,7 +373,10 @@ class AskAccount {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify(this.state, null, 2));
+      // What says nothing new is left out: a notice read only for Anthropic, no choice, the usual model
+      const { noticeFor, choice, who, ...rest } = this.state!;
+      const plain = !noticeFor.length || (noticeFor.length === 1 && noticeFor[0] === CLAUDE.to);
+      fs.writeFileSync(temp, JSON.stringify({ ...rest, ...(plain ? {} : { noticeFor }), ...(choice ? { choice } : {}), ...(who ? { who } : {}) }, null, 2));
       fs.renameSync(temp, this.file);
     } catch {
       // kept for this run only
@@ -298,17 +401,24 @@ const UNREACHABLE = "Couldn't reach openextract.app. Check the internet connecti
 interface Begun {
   question: string;
   token: string;
+  /** Who gets this question. */
+  who: AskWho;
+}
+
+function whosFrom(models: unknown): AskWho[] {
+  const whos = (Array.isArray(models) ? models : []).map(whoFrom).filter((w): w is AskWho => !!w);
+  return whos.length > 1 ? whos : [];
 }
 
 /** The relay's two questions about counting, for one iPhone on this computer. */
 class Relay {
-  private base: string;
+  private base: () => Promise<string>;
   private fetchFn: typeof fetch;
   private account: AskAccount;
   /** The last standing per iPhone, kept current as questions start. */
   private last = new Map<string, AskStanding>();
 
-  constructor(base: string, fetchFn: typeof fetch, account: AskAccount) {
+  constructor(base: () => Promise<string>, fetchFn: typeof fetch, account: AskAccount) {
     this.base = base;
     this.fetchFn = fetchFn;
     this.account = account;
@@ -317,10 +427,11 @@ class Relay {
   private async post(what: 'status' | 'question', body: any): Promise<{ status: number; body: any }> {
     let res: Response;
     try {
-      res = await this.fetchFn(`${this.base}/${what}`, {
+      res = await this.fetchFn(`${await this.base()}/${what}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        // names_model: this app says who gets the questions, whoever that is, so the relay may use any model
+        body: JSON.stringify({ ...body, names_model: true }),
         signal: AbortSignal.timeout(30_000),
       });
     } catch {
@@ -337,7 +448,8 @@ class Relay {
 
   private fail(out: { status: number; body: any }): Error {
     const said = out.body?.error?.message;
-    return new Error(typeof said === 'string' && said ? said : `openextract.app couldn't answer (${out.status}). Try again in a minute.`);
+    return Object.assign(new Error(typeof said === 'string' && said ? said : `openextract.app couldn't answer (${out.status}). Try again in a minute.`),
+      { type: String(out.body?.error?.type ?? '') });
   }
 
   /** Where this iPhone stands on this computer; `keys` in place of the ones kept here, `unanswered` to give one back. */
@@ -350,10 +462,17 @@ class Relay {
     return out.body;
   }
 
-  /** Starts a question: its pass and token, or null when none can be asked now (`limit` says why). */
-  async begin(phone: string, limit: (message: string, standing: AskStanding | null) => void,
+  /** The models this iPhone's questions can be answered by, when there's a choice. */
+  choices(phone: string): AskWho[] {
+    return whosFrom(this.last.get(phone)?.models);
+  }
+
+  /** Starts a question, for the model chosen if one was: its pass and token, or null when none can be asked now
+   *  (`limit` says why). */
+  async begin(phone: string, model: string | null, limit: (message: string, standing: AskStanding | null) => void,
     left: (standing: AskStanding) => void): Promise<Begun | null> {
-    const out = await this.post('question', { install: this.account.read().install, phone, keys: this.account.keysFor(phone) });
+    const out = await this.post('question', { install: this.account.read().install, phone, keys: this.account.keysFor(phone),
+      ...(model ? { model } : {}) });
     if (out.status === 402) {
       const standing = out.body?.status?.free ? out.body.status as AskStanding : null;
       if (standing) this.last.set(phone, standing);
@@ -371,7 +490,7 @@ class Relay {
       this.last.set(phone, now);
       left(now);
     }
-    return { question: q.question, token: q.token };
+    return { question: q.question, token: q.token, who: whoFrom(q.model) ?? CLAUDE };
   }
 
   /** Gives back a question Claude never answered (openextract.app checks that it wasn't). */
@@ -500,6 +619,9 @@ export function askServerCommand(resourcesPath: string, isDev: boolean): { comma
   }
 }
 
+/** The ask server's word, now and then, of how far it has read the backup for searching by meaning. */
+const MEANING = 'notifications/openextract/meaning';
+
 class AskServer {
   private proc: any;
   private partial = '';
@@ -507,6 +629,8 @@ class AskServer {
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: any }>();
   private stderrTail = '';
   private dir: string;
+  /** Told how far the backup has been read for searching by meaning, whenever the server says. */
+  onMeaning: ((meaning: AskMeaning) => void) | null = null;
   exited = false;
 
   constructor(command: { command: string; args: string[] }, aiHome: string, backup: AskBackup) {
@@ -559,6 +683,12 @@ class AskServer {
       try {
         msg = JSON.parse(line);
       } catch {
+        continue;
+      }
+      if (msg?.method === MEANING) {
+        const m = msg.params ?? {};
+        const count = (n: unknown) => (Number.isFinite(n) && (n as number) > 0 ? n as number : 0);
+        if (['reading', 'ready', 'off'].includes(m.state)) this.onMeaning?.({ state: m.state, done: count(m.done), total: count(m.total) });
         continue;
       }
       const waiting = typeof msg?.id === 'number' ? this.pending.get(msg.id) : undefined;
@@ -624,8 +754,8 @@ class AskServer {
 const TOKEN_REFUSED = -32010;
 const ENDED = 'This question took too long and has ended. Ask it again.';
 
-/** What went wrong reaching Claude through openextract.app, in words for the person. */
-export function apiProblem(err: any): string {
+/** What went wrong reaching whoever answers through openextract.app, in words for the person. */
+export function apiProblem(err: any, who: AskWho = CLAUDE): string {
   const status = err?.status;
   const type = String(err?.error?.error?.type ?? '');
   const text = String(err?.error?.error?.message ?? err?.message ?? err ?? '');
@@ -637,12 +767,13 @@ export function apiProblem(err: any): string {
   if (status === 413) return 'This question gathered more than Ask can send at once (too many pictures). Ask about fewer photos at a time.';
   if (status === 401) return ENDED;
   if (status === 429) return 'Ask is getting too many questions right now. Wait a minute and ask again.';
-  if (status === 529 || status >= 500) return 'Claude is busy right now. Wait a minute and ask again.';
+  if (/^Couldn’t reach /.test(text)) return text; // the relay's words for the model's own service
+  if (status === 529 || status >= 500) return `${nameOf(who)} is busy right now. Wait a minute and ask again.`;
   // The SDK is loaded by the time the API can have failed.
   if ((sdk && err instanceof sdk.APIConnectionError) || /fetch failed|ENOTFOUND|ECONNREFUSED|network/i.test(text)) {
     return UNREACHABLE;
   }
-  return `Claude couldn't answer: ${text.slice(0, 300)}`;
+  return `${nameOf(who)} couldn't answer: ${text.slice(0, 300)}`;
 }
 
 /** The Claude SDK for one question: openextract.app's relay, with the question's pass in place of an API
@@ -654,7 +785,7 @@ function questionClient(base: string, pass: string): Anthropic {
 
 /** What a conversation needs from the runner to start a question and give one back. */
 interface Questions {
-  base: string;
+  base: () => Promise<string>;
   begin: () => Promise<Begun | null>;
   giveBack: (pass: string) => void;
 }
@@ -674,6 +805,11 @@ class Conversation {
   private emit: (event: AskEvent) => void;
   busy = false;
   last = Date.now();
+  /** Who answers, and the model chosen (null: whichever the relay uses). */
+  who: AskWho = CLAUDE;
+  choice: string | null = null;
+  /** The ask server's last word on reading the backup for searching by meaning. */
+  meaning: AskMeaning | null = null;
 
   /** The ask server stopped: nothing more can be asked in this conversation. */
   get ended(): boolean {
@@ -684,6 +820,17 @@ class Conversation {
     this.server = server;
     this.questions = questions;
     this.emit = (event) => emit(this.id, event);
+    server.onMeaning = (meaning) => {
+      this.meaning = meaning;
+      this.emit({ type: 'meaning', ...meaning });
+    };
+  }
+
+  /** Starts the conversation over, with the backup still open: another model shouldn't be sent the last one's answers. */
+  async restart() {
+    this.abort?.abort();
+    await this.running?.catch(() => {});
+    this.messages = [];
   }
 
   /** Opens the backup in the ask server and reads its overview: what the first question needs. */
@@ -753,7 +900,7 @@ class Conversation {
       if (!begun) return; // none can be asked now: the panel says why
       if (abort.signal.aborted) return;
       this.token = begun.token;
-      const client = questionClient(this.questions.base, begun.question);
+      const client = questionClient(await this.questions.base(), begun.question);
       this.messages.push({ role: 'user', content: [{ type: 'text', text: question }] });
       for (;;) {
         if (turns >= MAX_TURNS) {
@@ -792,7 +939,7 @@ class Conversation {
         if (message.stop_reason === 'refusal') {
           this.messages.length = before;
           this.emit({ type: 'text_start' });
-          this.emit({ type: 'text', text: "(Claude won't answer that one. Try asking it another way.)" });
+          this.emit({ type: 'text', text: `(${nameOf(this.who)} won't answer that one. Try asking it another way.)` });
           finish({ isError: true });
           return;
         }
@@ -816,7 +963,7 @@ class Conversation {
     } catch (err: any) {
       this.messages.length = before; // the next question starts from before this one
       if (abort.signal.aborted) return; // stopped: the panel says so
-      this.emit({ type: 'error', message: sdk && err instanceof sdk.AnthropicError ? apiProblem(err)
+      this.emit({ type: 'error', message: sdk && err instanceof sdk.AnthropicError ? apiProblem(err, this.who)
         : String(err?.message ?? err) });
     } finally {
       // A question that didn't get its answer: openextract.app gives it back if Claude never answered
@@ -870,20 +1017,31 @@ export interface AskRunnerOptions {
   statePath: string;
   /** For tests: in place of the global fetch, for openextract.app. */
   fetchFn?: typeof fetch;
+  /** OpenExtract Ask Preview's own relay, in openextract.app's place. No other build has one. */
+  testRelay?: TestRelay | null;
+}
+
+/** Who answers, for the panel. */
+export interface AskAnswering {
+  who: AskWho;
+  /** Whether the notice about who gets the questions has been read on this computer for `who`. */
+  noticeRead: boolean;
 }
 
 /** What the panel shows before it's used: nothing has been started or sent for it. */
-export interface AskIntro {
+export interface AskIntro extends AskAnswering {
   model: string;
   suggestions: AskSuggestion[];
-  /** Whether the notice about what goes to Anthropic has been read on this computer. */
-  noticeRead: boolean;
+  /** The models to choose from, when there's a choice. */
+  choices: AskWho[];
+  /** The questions don't pass through openextract.app (the test build's own relay). */
+  direct: boolean;
   /** Whether "Was Ask useful?" is still waiting from an earlier time: neither sent nor closed. */
   survey: boolean;
 }
 
 /** What the panel shows when a conversation starts. */
-export interface AskStart {
+export interface AskStart extends AskAnswering {
   id: string;
   model: string;
   suggestions: AskSuggestion[];
@@ -891,8 +1049,12 @@ export interface AskStart {
   phone: string;
   /** Where this computer stands, or null when openextract.app couldn't be asked just now. */
   standing: AskStanding | null;
-  /** Whether the notice about what goes to Anthropic has been read on this computer. */
-  noticeRead: boolean;
+  choices: AskWho[];
+  direct: boolean;
+  /** How far the backup has been read for searching by meaning, if the ask server said. */
+  meaning: AskMeaning | null;
+  /** Something to put right before Ask can answer. */
+  problem: string | null;
 }
 
 export class AskRunner {
@@ -903,6 +1065,8 @@ export class AskRunner {
   private opts: AskRunnerOptions;
   private account: AskAccount;
   private relay: Relay;
+  /** Where the questions go: openextract.app, or the test build's own relay (which starts when it's first needed). */
+  private base: () => Promise<string>;
 
   constructor(opts: AskRunnerOptions, emit: (id: string, event: AskEvent) => void, log: (line: string) => void) {
     this.opts = opts;
@@ -913,7 +1077,9 @@ export class AskRunner {
       // Only an answer that finished counts: a stopped question sends no "done", a failed one an error
       if (event.type === 'done' && !event.isError && this.account.countAnswer()) emit(id, { type: 'survey' });
     };
-    this.relay = new Relay(relayUrl(opts.isDev), opts.fetchFn ?? fetch, this.account);
+    const test = opts.testRelay;
+    this.base = test ? () => test.start() : async () => relayUrl(opts.isDev);
+    this.relay = new Relay(this.base, opts.fetchFn ?? fetch, this.account);
     // Work folders an earlier run left behind (it quit before its servers ended)
     try {
       for (const name of fs.readdirSync(os.tmpdir())) {
@@ -947,8 +1113,17 @@ export class AskRunner {
    * than the backup, so its date stands in for the last message's.
    */
   intro(backup: AskBackup | null, now: Date = new Date()): AskIntro {
+    const choices = whosFrom(this.opts.testRelay?.who.models);
+    const who = choices.find(w => w.id === this.account.choice()) ?? whoFrom(this.opts.testRelay?.who.model) ?? this.account.lastWho();
     return { model: ASK_MODEL, suggestions: suggestionsFor({ messages_to: backup?.made }, now),
-      noticeRead: this.account.noticeRead(), survey: this.account.surveyDue() };
+      who, noticeRead: this.account.noticeRead(who.to), choices, direct: !!this.opts.testRelay, survey: this.account.surveyDue() };
+  }
+
+  /** Emits who gets a conversation's question when the notice hasn't been read for them: true if it has. */
+  private mayAsk(conversation: Conversation, who: AskWho): boolean {
+    if (this.account.noticeRead(who.to)) return true;
+    this.emit(conversation.id, { type: 'notice', who });
+    return false;
   }
 
   async start(backup: AskBackup): Promise<AskStart> {
@@ -959,17 +1134,32 @@ export class AskRunner {
     if (!phone) throw new Error("Ask can't tell which iPhone this backup is from. Open the backup again, then ask.");
     fs.mkdirSync(this.opts.aiHome, { recursive: true });
     const server = new AskServer(command, this.opts.aiHome, backup);
-    const base = relayUrl(this.opts.isDev);
-    const conversation = new Conversation(server, {
-      base,
-      begin: () => this.relay.begin(phone,
-        (message, standing) => this.emit(conversation.id, { type: 'limit', message, standing }),
-        (standing) => this.emit(conversation.id, { type: 'standing', standing })),
-      giveBack: (pass) => {
-        this.relay.giveBack(phone, pass).then((standing) => {
-          if (standing) this.emit(conversation.id, { type: 'standing', standing });
-        });
+    const giveBack = (pass: string) => {
+      this.relay.giveBack(phone, pass).then((standing) => {
+        if (standing) this.emit(conversation.id, { type: 'standing', standing });
+      });
+    };
+    const conversation: Conversation = new Conversation(server, {
+      base: this.base,
+      begin: async () => {
+        if (!this.mayAsk(conversation, conversation.who)) return null;
+        const begun = await this.relay.begin(phone, conversation.choice,
+          (message, standing) => this.emit(conversation.id, { type: 'limit', message, standing }),
+          (standing) => this.emit(conversation.id, { type: 'standing', standing }));
+        if (!begun) return null;
+        if (begun.who.id !== conversation.who.id || begun.who.to !== conversation.who.to) {
+          // The relay uses another model than it did when this conversation started
+          conversation.who = begun.who;
+          this.account.keepWho(begun.who);
+          if (!this.mayAsk(conversation, begun.who)) {
+            giveBack(begun.question); // nothing of it was sent
+            return null;
+          }
+          this.emit(conversation.id, { type: 'who', who: begun.who });
+        }
+        return begun;
       },
+      giveBack,
     }, this.emit);
     let overview: any;
     try {
@@ -981,22 +1171,53 @@ export class AskRunner {
       throw new Error(String(err?.message ?? err));
     }
     let standing: AskStanding | null = null;
+    let problem: string | null = null;
     try {
       standing = await this.relay.standing(phone);
     } catch (err: any) {
       // Not a reason to stop: the first question tries again, and says what's wrong
       this.log(`[Ask] openextract.app's count: ${String(err?.message ?? err).slice(0, 200)}`);
+      if (err?.type === 'no_gateway_key') problem = err.message; // the test build's: say it before a question is typed
     }
+    // Who answers: the one chosen, if it's still offered, or whichever the relay uses
+    const choices = standing ? whosFrom(standing.models) : whosFrom(this.opts.testRelay?.who.models);
+    const chosen = choices.find(w => w.id === this.account.choice());
+    conversation.choice = chosen?.id ?? null;
+    conversation.who = chosen ?? (standing ? whoFrom(standing.model) ?? CLAUDE : whoFrom(this.opts.testRelay?.who.model) ?? this.account.lastWho());
+    if (standing) this.account.keepWho(conversation.who);
     this.conversations.set(conversation.id, conversation);
     this.phones.set(conversation.id, phone);
     this.log('[Ask] conversation started');
     return { id: conversation.id, model: ASK_MODEL, suggestions: suggestionsFor(overview), phone: showCode(phone),
-      standing, noticeRead: !!this.account.read().notice };
+      standing, who: conversation.who, noticeRead: this.account.noticeRead(conversation.who.to), choices,
+      direct: !!this.opts.testRelay, meaning: conversation.meaning, problem };
   }
 
-  /** The notice about what goes to Anthropic has been read: it isn't shown again on this computer. */
-  readNotice() {
-    this.account.update(state => { state.notice = new Date().toISOString(); });
+  /** The notice about who gets the questions has been read for them (AskWho.to): it isn't shown again on this
+   *  computer unless someone else gets them. */
+  readNotice(to: unknown = CLAUDE.to) {
+    const who = typeof to === 'string' && to ? to.slice(0, 200) : CLAUDE.to;
+    this.account.update(state => {
+      state.notice = new Date().toISOString();
+      if (!state.noticeFor.includes(who)) state.noticeFor.push(who);
+    });
+  }
+
+  /** Another model was chosen, for this conversation (which starts over) or, without one, for the next. */
+  async setModel(id: string | null, model: unknown): Promise<AskAnswering> {
+    const conversation = id ? this.conversations.get(id) : undefined;
+    if (id && !conversation) throw new Error('That conversation has ended.');
+    const choices = id ? this.relay.choices(this.phones.get(id)!) : [];
+    const who = (choices.length ? choices : whosFrom(this.opts.testRelay?.who.models)).find(w => w.id === model);
+    if (!who) throw new Error("That AI model isn't offered any more.");
+    if (conversation) {
+      conversation.choice = who.id;
+      conversation.who = who;
+      await conversation.restart();
+    }
+    this.account.update(state => { state.choice = who.id; });
+    this.account.keepWho(who);
+    return { who, noticeRead: this.account.noticeRead(who.to) };
   }
 
   /** "Was Ask useful?" was sent or closed: it never shows again on this computer. */
