@@ -4,14 +4,16 @@
 // .tar.gz's name, size and SHA-256, as published on github.com/charleswest775/openextract-ai-releases
 // beside the add-on of the same version. It's built in the private openextract-ai repository
 // (packaging/build_ask.py --package); only the published files are used here. A pin with no version
-// means releases carry no ask server, so Ask stays hidden in them.
+// means releases carry no ask server, so Ask stays hidden in them. That's how regular releases are now:
+// the Ask edition, a separate download, is the same code with ask-edition.json's pin instead (--pin).
 //
-//   node scripts/ask-server-pin.mjs fetch [--platform mac-arm64|win-x64] [--from <a local .tar.gz>]
+//   node scripts/ask-server-pin.mjs fetch [--pin <file>] [--platform mac-arm64|win-x64] [--from <a local .tar.gz>]
 //     Unpacks this computer's pinned program into build/ask-server/ (emptied first), after checking the
 //     download against the pin, and prints the program's path (nothing when nothing is pinned). With
-//     --from, a local copy, checked the same way, instead of the download.
+//     --from, a local copy, checked the same way, instead of the download. With --pin, that pin
+//     (ask-edition.json) instead of ask-server.json.
 //
-//   node scripts/ask-server-pin.mjs check <the packaged app's resources folder>
+//   node scripts/ask-server-pin.mjs check <the packaged app's resources folder> [--pin <file>]
 //     After electron-builder: the app carries the pinned program (or, with nothing pinned, none).
 //
 // package.json's build.extraResources copies build/ask-server/ into the app's resources/ask-server/;
@@ -28,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PIN_FILE = path.join(root, 'ask-server.json');
+export const EDITION_PIN_FILE = path.join(root, 'ask-edition.json');
 export const STAGE_DIR = path.join(root, 'build', 'ask-server');
 export const PLATFORMS = ['mac-arm64', 'win-x64'];
 export const EXE = { 'mac-arm64': 'openextract-ask', 'win-x64': 'openextract-ask.exe' };
@@ -138,7 +141,7 @@ export async function fetchPinned({ platform = hostKey(), from = null, pin = rea
 export function checkCarried(resourcesDir, { pin = readPin(), platform = hostKey() } = {}) {
   const dir = path.join(resourcesDir, 'ask-server');
   if (!pin.version) {
-    if (fs.existsSync(dir)) throw new Error(`Nothing is pinned in ask-server.json, but the app carries ${dir}`);
+    if (fs.existsSync(dir)) throw new Error(`Nothing is pinned, but the app carries ${dir}`);
     return null;
   }
   const entry = pin.files[platform];
@@ -164,15 +167,17 @@ function option(argv, name) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, ...rest] = process.argv.slice(2);
   try {
+    const pinFile = option(rest, '--pin') ?? PIN_FILE;
+    const pinName = path.basename(pinFile);
     if (command === 'fetch') {
-      const exe = await fetchPinned({ platform: option(rest, '--platform') ?? hostKey(), from: option(rest, '--from') });
+      const exe = await fetchPinned({ platform: option(rest, '--platform') ?? hostKey(), from: option(rest, '--from'), pin: readPin(pinFile) });
       if (exe) console.log(exe);
-      else console.error('ask-server.json pins no ask server: this build has no Ask.');
-    } else if (command === 'check' && rest[0]) {
-      const entry = checkCarried(rest[0]);
-      console.log(entry ? `The app carries ${entry.file} (sha256 ${entry.sha256})` : 'The app carries no ask server, as ask-server.json says.');
+      else console.error(`${pinName} pins no ask server: this build has no Ask.`);
+    } else if (command === 'check' && rest[0] && !rest[0].startsWith('--')) {
+      const entry = checkCarried(rest[0], { pin: readPin(pinFile) });
+      console.log(entry ? `The app carries ${entry.file} (sha256 ${entry.sha256})` : `The app carries no ask server, as ${pinName} says.`);
     } else {
-      throw new Error('Usage: ask-server-pin.mjs fetch [--platform mac-arm64|win-x64] [--from <file>] | check <resources folder>');
+      throw new Error('Usage: ask-server-pin.mjs fetch [--pin <file>] [--platform mac-arm64|win-x64] [--from <file>] | check <resources folder> [--pin <file>]');
     }
   } catch (err) {
     console.error(err.message);
