@@ -643,6 +643,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('ask:standing', (_e: any, id: string) => ask?.standing(id));
   ipcMain.handle('ask:add-key', (_e: any, id: string, text: string) => ask?.addKey(id, text));
   ipcMain.handle('ask:read-notice', () => ask?.readNotice());
+  ipcMain.handle('ask:end-survey', (_e: any, how: unknown) => ask?.endSurvey(how));
   ipcMain.handle('ask:cancel', (_e: any, id: string) => ask?.cancel(id));
   ipcMain.handle('ask:stop', (_e: any, id: string) => ask?.stop(id));
 
