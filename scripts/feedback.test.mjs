@@ -1240,6 +1240,12 @@ const REAL_ERRORS = [
     details: 'How can I open my encrypted WhatsApp messages?',
   },
   {
+    fix: 'whatsapp-files-not-in-backup',
+    os: WINDOWS,
+    area: 'whatsapp',
+    details: 'Most pictures in our WhatsApp group say Photo not in this backup',
+  },
+  {
     fix: 'deleted-whatsapp-messages',
     os: MAC,
     area: 'record_recovery',
@@ -1513,16 +1519,25 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
   // An encrypted iPhone backup mentioned beside WhatsApp is the backup's own password, and WhatsApp's
   // photos, videos or documents that aren't in the backup are another problem than its chats left out.
   for (const details of [
-    'Every picture in the book club WhatsApp group says it isn\'t in the backup, and the iPhone backup is encrypted.',
     'I opened an encrypted iPhone backup and the WhatsApp chats have odd names',
+    'My iPhone backup is encrypted\nWhatsApp chats have odd names',
+  ]) {
+    assert.deepEqual(fixes(details), [], details);
+  }
+  for (const details of [
+    'Every picture in the book club WhatsApp group says it isn\'t in the backup, and the iPhone backup is encrypted.',
     'WhatsApp photos and videos are missing from my encrypted backup',
     "Voice notes and PDFs from WhatsApp don't appear anywhere; the backup is encrypted.",
     'WhatsApp documents are marked missing',
     'videos in WhatsApp are missing',
     'The backup is encrypted with a password.\nWhatsApp photos are not showing',
-    'My iPhone backup is encrypted\nWhatsApp chats have odd names',
+    'Every picture in the WhatsApp group is missing',
+    'Dozens of voice notes from the WhatsApp choir group and none of these is in the backup',
+    "I can't find the old spreadsheets and PDF files from our WhatsApp chat",
+    'Photo not in this backup, on every picture in WhatsApp',
+    'The documents are missing in WhatsApp',
   ]) {
-    assert.deepEqual(fixes(details), [], details);
+    assert.deepEqual(fixes(details), ['whatsapp-files-not-in-backup'], details);
   }
   for (const details of ['recover deleted whatsapp messages', 'WhatsApp chat I deleted last week']) {
     assert.deepEqual(fixes(details), ['deleted-whatsapp-messages'], details);
@@ -1533,14 +1548,13 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
 
 test('fixes for what isn\'t in a backup show only for that, and stand aside for a known cause', async () => {
   // Things that sound alike but have other causes: a viewer that won't show, part of one day missing
-  // (not a cut-off date), voice memos, a choice of dates to save, WhatsApp's media, a weak signal, an
+  // (not a cut-off date), voice memos, a choice of dates to save, a weak signal, an
   // encrypted backup that opened fine, and getting things back from a backup (not onto the iPhone).
   for (const details of [
     'I am unable to view the photos',
     'A few texts from last Tuesday are missing in one chat',
     'Voice memos are missing',
     'I want to save the conversation only from last week',
-    'Every picture in the WhatsApp group is missing',
     'The USB signal keeps dropping',
     'The backup is encrypted with a password and opened fine',
     'How do I get back my photos from the backup?',

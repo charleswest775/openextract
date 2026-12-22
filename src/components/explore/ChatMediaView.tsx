@@ -3,12 +3,14 @@ import { createPortal } from 'react-dom';
 import { sidecarCall } from '../../lib/ipc';
 import { formatDate, formatDateTime } from '../../lib/dates';
 import {
-  groupByMonth, inBackup, itemKind, MEDIA_KINDS, mediaKindName, notInBackupLine, positionText, sortByKind, steppable,
+  groupByMonth, inBackup, itemKind, MEDIA_KINDS, mediaKindName, notInBackupHowTo, notInBackupLine, positionText, sortByKind,
+  steppable,
   type ChatMediaItem, type ChatMediaResult, type MediaKind,
 } from '../../lib/chatMedia';
 import { kindLabel, type MediaSource } from '../../lib/whatsapp';
 import { useNearScreen } from '../../hooks/useNearScreen';
 import EmptyState from '../shared/EmptyState';
+import MissingFilesNote from '../shared/MissingFilesNote';
 import { ReportProblemButton } from '../shared/Feedback';
 import MediaAttachment, { VideoViewer, Viewer } from './MediaAttachment';
 import type { BubbleAttachment } from './ChatBubble';
@@ -190,7 +192,7 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, s
             </button>
           ))}
         </div>
-        {missingLine && <span className="text-xs text-text-tertiary ml-1">{missingLine}</span>}
+        {missingLine && <MissingFilesNote className="text-xs text-text-tertiary ml-1" openClassName="basis-full" line={missingLine} steps={notInBackupHowTo(source)} one={shown.filter(i => !inBackup(i)).length === 1} />}
       </div>
 
       <div ref={scrollRef} data-scroll-root="" className="flex-1 overflow-y-auto px-5 py-3">
