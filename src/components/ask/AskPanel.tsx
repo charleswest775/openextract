@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import OrganicLoader from '../shared/OrganicLoader';
 import TimelineEntryCard from '../timeline/TimelineEntryCard';
 import { AskIcon, SendIcon, StopIcon } from './AskIcons';
-import { forBackup, leftWords, noneLeft, notAnswered, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
+import SurveyCard from './SurveyCard';
+import { fairQuestion, forBackup, leftWords, noneLeft, notAnswered, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
 import type { TimelineEntry } from '../../types/timeline';
 import type { OpenOptions, Tab } from '../explore/sections';
 import { REF_PATTERN, findRefs, refsIn, type AskRef, type RefOpens } from './askRefs';
@@ -279,7 +280,7 @@ function AssistantTurn({ turn, text, done, items, children }: {
   return (
     <div className="my-3">
       <RefContext.Provider value={ctx}>
-        {text && <div className="leading-relaxed"><Answer text={text} /></div>}
+        {text && <div className="leading-relaxed break-words"><Answer text={text} /></div>}
       </RefContext.Provider>
       {done && items && withCards.length > 0 && <AnswerItems refs={withCards} items={items} turn={turn} />}
       {children}
@@ -427,19 +428,27 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   const [held, setHeld] = useState<{ text: string; suggestion?: string } | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
   const [keyAdded, setKeyAdded] = useState(false);
+  // "Was Ask useful?": due after the third answer on this computer, and kept until it's sent or closed
+  const [survey, setSurvey] = useState<false | 'due' | 'sent'>(false);
   const idRef = useRef<string | null>(null);
+  const lastId = useRef<string | null>(null);
   // The question last sent: one refused for want of questions goes back in the box, to send with a key
   const asked = useRef('');
   // Counts questions sent or stopped, so one stopped while the backup was still opening is never sent
   const run = useRef(0);
   const list = useRef<HTMLDivElement>(null);
+  const cardBox = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     return api.onEvent((id: string, event: AskEvent) => {
-      if (id !== idRef.current) return;
-      if (event.type === 'standing') {
+      if (event.type === 'standing' && id === lastId.current) {
         setStanding(event.standing);
+        return;
+      }
+      if (id !== idRef.current) return;
+      if (event.type === 'survey') {
+        setSurvey('due');
         return;
       }
       if (event.type === 'fresh') {
@@ -495,8 +504,12 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   }, [api]);
 
   useEffect(() => {
-    if (turns.length || held) list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [turns, held, standing?.next]);
+    const box = list.current;
+    if (!box || !(turns.length || held)) return;
+    // A card left open is tall: stop at its first question, so the answer above it stays in view
+    const card = cardBox.current?.getBoundingClientRect();
+    box.scrollTo({ top: card && card.height > 200 ? box.scrollTop + card.top + 90 - box.getBoundingClientRect().bottom : box.scrollHeight });
+  }, [turns, held, standing?.next, survey]);
 
   // The last question left has been answered: openextract.app says what comes next (a key), so the panel
   // shows that rather than offering questions it can't ask.
@@ -531,6 +544,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         setStanding(opened.standing ?? null);
         setNoticeRead(read => read || !!opened.noticeRead);
         idRef.current = opened.id;
+        lastId.current = opened.id;
         return opened.id;
       } catch (err: any) {
         setProblem(String(err?.message ?? err));
@@ -549,6 +563,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   useEffect(() => {
     let live = true;
     api.intro(udid, backupDir).then(intro => {
+      if (live && intro?.survey) setSurvey(cur => cur || 'due');
       if (!live || !intro || idRef.current) return;
       setModel(intro.model);
       setSuggestions(intro.suggestions);
@@ -573,6 +588,13 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
     }
   };
 
+  const endSurvey = (how: 'sent' | 'dismissed') => {
+    api.endSurvey(how).catch(() => {});
+    setSurvey(how === 'sent' ? 'sent' : false);
+    // The card's gone, so the keyboard goes back to the question box (which starts Ask, if it hasn't been used)
+    if (how === 'dismissed' && idRef.current) input.current?.focus();
+  };
+
   // A network's count frees up by itself, so that question can be tried again; the others need a key
   const blocked = standing?.next === null && standing.why !== 'free_network';
 
@@ -587,6 +609,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
     setText('');
     asked.current = q;
     setKeyAdded(false);
+    setSurvey(cur => cur === 'sent' ? false : cur);
     const mine = ++run.current;
     const ready = !!idRef.current;
     setTurns(prev => [...prev, { role: 'user', text: q, suggestion },
@@ -693,7 +716,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
           <Limit key={i} message={t.error || ''} standing={standing} onKey={() => setKeyOpen(true)} />
         ) : t.role === 'user' ? (
           <div key={i} className="flex justify-end my-3">
-            <div className="max-w-[85%] px-3.5 py-2 rounded-2xl bg-accent text-white whitespace-pre-wrap">{t.text}</div>
+            <div className="max-w-[85%] px-3.5 py-2 rounded-2xl bg-accent text-white whitespace-pre-wrap break-words">{t.text}</div>
           </div>
         ) : (
           <AssistantTurn key={i} turn={i} text={t.text} done={!!t.done} items={items ?? null}>
@@ -724,6 +747,13 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         {showLimit && standing?.message && <Limit message={standing.message} standing={standing} onKey={() => setKeyOpen(true)} />}
         {keyAdded && (
           <div className="my-3 text-[13px] text-text-secondary" role="status">Your key is saved on this computer.{left ? ` ${left}.` : ''}</div>
+        )}
+        {/* Last, so it never comes between an answer and what can be asked or bought next. Out of the way
+            while an answer is written, with what's been filled in kept. */}
+        {survey && (
+          <div ref={cardBox} hidden={busy}>
+            <SurveyCard fairWords={fairQuestion(standing)} onEnd={endSurvey} />
+          </div>
         )}
       </div>
 

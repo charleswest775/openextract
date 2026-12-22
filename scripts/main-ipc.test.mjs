@@ -143,7 +143,7 @@ function fakeModules() {
     },
     // appErrorLine as in feedback.ts: one line per error.
     './feedback': { FeedbackRecorder, appErrorLine: (where, message) => `[APP ERROR] ${where}: ${String(message).replace(/\s+/g, ' ').trim()}` },
-    './feedbackReports': { FeedbackReports },
+    './feedbackReports': { FeedbackReports, fixesUpTo: version => version },
   };
   return f;
 }

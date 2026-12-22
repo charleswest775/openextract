@@ -151,20 +151,23 @@ function issueLabels(report) {
   return [...labels];
 }
 
-/** -1, 0 or 1, comparing dotted version numbers ("0.9.10" is newer than "0.9.2"), as the app does (electron/feedbackReports.ts). */
+/**
+ * -1, 0 or 1, comparing dotted version numbers ("0.9.10" is newer than "0.9.2"), as the app does
+ * (electron/feedbackReports.ts): the Ask edition's 0.28.0-ask.1 is newer than 0.27.4 and older than 0.28.0.
+ */
 function compareVersions(a, b) {
-  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
-  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  const pa = String(a).split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b).split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0);
     if (d) return d > 0 ? 1 : -1;
   }
-  return 0;
+  return Number(String(b).includes('-')) - Number(String(a).includes('-'));
 }
 
 /** The version of the app a report came from ("App: OpenExtract 0.17.0 on …" in its diagnostics), or null if it doesn't say. */
 function reportAppVersion(report) {
-  const m = String(report.diagnostics || '').match(/^App: OpenExtract (\d+(?:\.\d+)*)/m);
+  const m = String(report.diagnostics || '').match(/^App: OpenExtract (\d+(?:\.\d+)*(?:-[\w.]+)?)/m);
   return m ? m[1] : null;
 }
 

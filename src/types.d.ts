@@ -227,6 +227,8 @@ export interface FeedbackSendInput {
   quote?: boolean;
   /** Thank-yous only: what OpenExtract was used for, from the activity log, when the sender included it. */
   activity?: string;
+  /** False for answers with nothing to fix ("Was Ask useful?"): the app doesn't check on them afterwards. */
+  followUp?: boolean;
 }
 
 export interface KnownFix {
