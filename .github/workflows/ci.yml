@@ -7,6 +7,8 @@ name: CI
 #   python  the engine's tests, its JSON-RPC contract (every method), and the generated corpus
 #   e2e     the real app driven end to end: every screen, every export, the IPC bridge,
 #           performance budgets, and no network traffic
+# A pull request that changes only website/ skips python and e2e, which read nothing there: js covers
+# the site (scope, below, and scripts/ci-scope.mjs). Pushes to main run everything.
 # js, python and e2e run in a time zone other than UTC, a different one on each OS
 # (.github/actions/time-zone): in UTC, a date never converted to local time looks right.
 # Installers are tested by installers.yml, release candidates by prerelease-check.yml.
@@ -32,6 +34,32 @@ permissions:
   contents: read
 
 jobs:
+  # Whether python and e2e are needed. If this fails, they run.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      website_only: ${{ steps.files.outputs.website_only }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Look at the changed files
+        id: files
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --paginate \
+            --jq '.[] | .filename, (.previous_filename // empty)' \
+            | node scripts/ci-scope.mjs --files "$COUNT" | tee -a "$GITHUB_OUTPUT"
+
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,6 +140,8 @@ jobs:
   # differently on each OS, so its tests run on all three we ship for.
   python:
     name: python (${{ matrix.os }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.website_only != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -176,6 +206,8 @@ jobs:
 
   e2e:
     name: e2e (${{ matrix.os }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.website_only != 'true' }}
     strategy:
       fail-fast: false
       matrix:
