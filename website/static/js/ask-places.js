@@ -6,6 +6,10 @@
   var API = '/api/ask/places';
   // This browser's place ({ place, number, of, platform }), so downloading again doesn't take another
   var KEPT = 'openextract-ask-place';
+  // The code this browser asks for a place with, made and kept before it asks: if the answer gets lost on
+  // the way, asking again gives the place already taken, not another
+  var CODE = 'openextract-ask-code';
+  var CODE_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
   function whole(n) { return typeof n === 'number' && n >= 0 && Math.floor(n) === n; }
 
@@ -31,6 +35,14 @@
   function placeOf(body, platform) {
     if (!body || typeof body.place !== 'string' || !body.place || !whole(body.number) || !whole(body.of)) return null;
     return { place: body.place, number: body.number, of: body.of, platform: platform };
+  }
+
+  /** 32 random bytes as base64url, or '' where the browser has none to give (the server makes one then). */
+  function newCode() {
+    try {
+      var bytes = crypto.getRandomValues(new Uint8Array(32));
+      return btoa(String.fromCharCode.apply(null, bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    } catch (e) { return ''; }
   }
 
   /** A download address to send the browser to: https, or a path on this site. */
@@ -68,6 +80,7 @@
     var parts = root.querySelectorAll('[data-ask-view]');
     var kept = readKept();
     var busy = false;
+    var code = '';
 
     function readKept() {
       try {
@@ -81,6 +94,20 @@
         if (place) localStorage.setItem(KEPT, JSON.stringify(place));
         else localStorage.removeItem(KEPT);
       } catch (e) { /* storage is off: the place lasts as long as this page */ }
+    }
+
+    function myCode() {
+      try { code = localStorage.getItem(CODE) || code; } catch (e) { /* storage is off */ }
+      if (!CODE_SHAPE.test(code)) {
+        code = newCode();
+        try { localStorage.setItem(CODE, code); } catch (e) { /* this page still has it */ }
+      }
+      return code;
+    }
+    function forget() {
+      keep(null);
+      code = '';
+      try { localStorage.removeItem(CODE); } catch (e) { /* storage is off */ }
     }
 
     function show(v) {
@@ -112,11 +139,12 @@
       if (busy) return;
       var platform = button.getAttribute('data-ask-take');
       var sent = { platform: platform };
-      var had = kept;
+      var had = kept || (kept = readKept()); // another tab may have taken one since
       say('');
       email.removeAttribute('aria-invalid');
-      if (had) sent.place = had.place;
-      else if (email.value.trim()) {
+      var mine = had ? had.place : myCode();
+      if (mine) sent.place = mine;
+      if (!had && email.value.trim()) {
         if (!email.checkValidity()) {
           email.setAttribute('aria-invalid', 'true');
           say('That email address doesn’t look right. Fix it, or leave it empty.');
@@ -146,7 +174,7 @@
           return;
         }
         // The server doesn't know this browser's place: let go of it, so another can be taken
-        if (answer.status === 400 && had) { keep(null); load(); }
+        if (answer.status === 400 && had) { forget(); load(); }
         say(typeof reason.message === 'string' && reason.message ? reason.message
           : 'That didn’t go through. Please try again in a few minutes.');
       });
@@ -186,7 +214,7 @@
     if (line) startCard(line);
   }
 
-  if (typeof module !== 'undefined') module.exports = { viewOf: viewOf, countWords: countWords, placeOf: placeOf, goodUrl: goodUrl };
+  if (typeof module !== 'undefined') module.exports = { newCode: newCode, viewOf: viewOf, countWords: countWords, placeOf: placeOf, goodUrl: goodUrl };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();

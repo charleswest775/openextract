@@ -11,8 +11,10 @@
 //                          true, false (it couldn't be saved; the download still works), or "earlier" (this place
 //                          already has one, and keeps it). With the `place` from before, the same number and a url
 //                          for either platform, without using another place, even when all are taken.
+//                          `place` is a code the page makes and keeps before it asks, so when an answer gets lost
+//                          on the way, asking again gives the place already taken. Without one, one is made here.
 //   Refused: { error: { type, message } }. 400 bad_request; 409 full or soon (with of and left); 429
-//   rate_limited or network_limit; 503 unavailable.
+//   rate_limited, network_limit or busy (the same code twice at once); 503 unavailable.
 //
 // The download itself is ask-edition.json: { "version": null, "files": {} } until it's released ("soon"), then
 //   { "version": "0.28.0-ask.1", "files": { "mac": { "file", "size", "sha256", "url" }, "windows": { … } } }
@@ -52,11 +54,18 @@ const EMAIL_MS = 8000;
 const CACHE_SECONDS = 5;
 
 const PLACE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-const K = {
-  taken: 'ask:places:taken',
-  place: hash => `ask:place:${hash}`,
-  network: (net, date) => `ask:places:net:${net}:${date}`,
-};
+/** How long one request may be busy taking a place for a code (seconds). */
+const BUSY_SECONDS = 30;
+/** Where the counts are. A preview of the site has its own, so trying one never uses a real place. */
+function keysFor(env) {
+  const at = env.VERCEL_ENV && env.VERCEL_ENV !== 'production' ? `${env.VERCEL_ENV}:` : '';
+  return {
+    taken: `${at}ask:places:taken`,
+    place: hash => `${at}ask:place:${hash}`,
+    busy: hash => `${at}ask:place:busy:${hash}`,
+    network: (net, date) => `${at}ask:places:net:${net}:${date}`,
+  };
+}
 
 const NOT_SET_UP = error(503, 'unavailable', 'Places can’t be taken right now. Please try again later.');
 const bad = message => error(400, 'bad_request', message);
@@ -96,8 +105,12 @@ function ready(env, deps) {
   const fetchFn = deps.fetchFn || fetch;
   const store = deps.store || storeFrom(env, fetchFn);
   if (!seed || !store) return null;
-  return { seed, store, fetchFn, of: Math.floor(number(env, 'ASK_EDITION_PLACES', PLACES)),
-    edition: editionNow(deps.edition || EDITION), now: deps.now ?? Date.now() };
+  return { seed, store, fetchFn, K: keysFor(env), now: deps.now ?? Date.now() };
+}
+
+/** How many places there are. */
+function placesIn(env) {
+  return Math.floor(number(env, 'ASK_EDITION_PLACES', PLACES));
 }
 
 /** Places left. The counter can pass ``of`` for a moment, while someone too late gives theirs back. */
@@ -107,18 +120,21 @@ function leftOf(of, taken) {
 
 /** GET /api/ask/places: how many are left. */
 async function countPlaces(env, deps) {
+  const of = placesIn(env);
+  if (!editionNow(deps.edition || EDITION)) return { status: 200, body: { state: 'soon', of } };
   const at = ready(env, deps);
   if (!at) return NOT_SET_UP;
-  const [taken] = await at.store.run([['GET', K.taken]]);
-  const left = leftOf(at.of, taken);
-  return { status: 200, body: { state: !at.edition ? 'soon' : left ? 'open' : 'full', of: at.of, left } };
+  const [taken] = await at.store.run([['GET', at.K.taken]]);
+  const left = leftOf(of, taken);
+  return { status: 200, body: { state: left ? 'open' : 'full', of, left } };
 }
 
 /** The request's platform, place code and email, or what's wrong with it. */
 function readTake(req) {
   const body = req.body;
-  if (!String(req.headers?.['content-type'] || '').toLowerCase().includes('application/json')
-    || !body || typeof body !== 'object') return { fail: bad('Send JSON.') };
+  // JSON and nothing else: another site's page can't send that here
+  const type = String(req.headers?.['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json' || !body || typeof body !== 'object') return { fail: bad('Send JSON.') };
   if (typeof body.platform !== 'string' || !Object.hasOwn(PLATFORMS, body.platform)) return { fail: bad('Choose Mac or Windows.') };
   const place = body.place ?? '';
   if (place !== '' && !(typeof place === 'string' && PLACE_PATTERN.test(place))) return { fail: bad('That isn’t a place’s code.') };
@@ -134,7 +150,7 @@ const full = of => error(409, 'full', `All ${of} places have been taken.`, { of,
  * Takes the next place: { number } or { fail }. The network's count comes first, and only someone past the last
  * place ever gives one back, so no number is given twice and nobody is told "full" while a place is left.
  */
-async function nextPlace({ store, of }, net, date) {
+async function nextPlace({ store, K }, of, net, date) {
   const network = K.network(net, date);
   const [mine] = await store.run([['INCR', network], ['EXPIRE', network, KEEP_NETWORK]]);
   if (Number(mine) > PER_NETWORK) {
@@ -142,7 +158,13 @@ async function nextPlace({ store, of }, net, date) {
     return { fail: error(429, 'network_limit',
       'Several places have been taken from this internet connection today. Try again tomorrow, or from another connection.') };
   }
-  const [taken] = await store.run([['INCR', K.taken]]);
+  let taken;
+  try {
+    [taken] = await store.run([['INCR', K.taken]]);
+  } catch (err) {
+    await store.run([['DECR', network]]).catch(() => {});
+    throw err;
+  }
   if (Number(taken) > of) {
     await store.run([['DECR', K.taken], ['DECR', network]]);
     return { fail: full(of) };
@@ -163,7 +185,7 @@ async function keepPlace(store, key, placeNumber) {
 }
 
 /** Files a place's email in the private feedback repo, once per place: true, false or "earlier" (see the top). */
-async function saveEmail({ store, fetchFn, edition }, env, key, placeNumber, { email, platform }) {
+async function saveEmail({ store, fetchFn }, env, edition, key, placeNumber, { email, platform }) {
   if (!env.GITHUB_FEEDBACK_TOKEN) return false;
   let held = false;
   try {
@@ -185,34 +207,51 @@ async function saveEmail({ store, fetchFn, edition }, env, key, placeNumber, { e
   return false;
 }
 
+/** A new place for a code: { number }, or { fail }. One request at a time for each code, so a click sent twice
+ *  takes one place. */
+async function placeFor(at, of, hash, net, date) {
+  const { store, K } = at;
+  const [mine, known] = await store.run([['SET', K.busy(hash), '1', 'NX', 'EX', BUSY_SECONDS], ['HGET', K.place(hash), 'n']]);
+  if (mine !== 'OK' && !Number(known)) return { fail: error(429, 'busy', 'Your place is still being taken. Try again in a few seconds.') };
+  try {
+    if (Number(known)) return { number: Number(known), known: true };
+    const next = await nextPlace(at, of, net, date);
+    if (!next.fail) await keepPlace(store, K.place(hash), next.number);
+    return next;
+  } finally {
+    if (mine === 'OK') await store.run([['DEL', K.busy(hash)]]).catch(() => {});
+  }
+}
+
 /** POST /api/ask/places: takes a place, or comes back to one. */
 async function takePlace(req, env, deps) {
-  const at = ready(env, deps);
-  if (!at) return NOT_SET_UP;
   const ask = readTake(req);
   if (ask.fail) return ask.fail;
-  const { store, of, edition } = at;
+  const of = placesIn(env);
+  const edition = editionNow(deps.edition || EDITION);
+  if (!edition) return error(409, 'soon', 'The Ask edition isn’t out yet.', { of });
+  const at = ready(env, deps);
+  if (!at) return NOT_SET_UP;
+  const { store, K } = at;
   const date = today(at.now);
   const net = networkOf(req.headers, at.seed, date);
   if (!(await rateOk(store, 'places', net, RATE, at.now))) {
     return error(429, 'rate_limited', 'Too many requests. Wait a few minutes and try again.');
   }
-  let place = ask.place;
-  const [taken, known] = await store.run([['GET', K.taken], ...(place ? [['HGET', K.place(sha256(place)), 'n']] : [])]);
+  const place = ask.place || b64url(crypto.randomBytes(32));
+  const hash = sha256(place);
+  const [taken, known] = await store.run([['GET', K.taken], ['HGET', K.place(hash), 'n']]);
   let left = leftOf(of, taken);
-  if (!edition) return error(409, 'soon', 'The Ask edition isn’t out yet.', { of, left });
   let placeNumber = Number(known) || 0;
   if (!placeNumber) {
     if (!left) return full(of);
-    const next = await nextPlace(at, net, date);
+    const next = await placeFor(at, of, hash, net, date);
     if (next.fail) return next.fail;
     placeNumber = next.number;
-    left = leftOf(of, placeNumber);
-    place = b64url(crypto.randomBytes(32));
-    await keepPlace(store, K.place(sha256(place)), placeNumber);
+    if (!next.known) left = leftOf(of, placeNumber);
   }
   const body = { place, number: placeNumber, of, left, url: edition.files[ask.platform].url };
-  if (ask.email) body.email_saved = await saveEmail(at, env, K.place(sha256(place)), placeNumber, ask);
+  if (ask.email) body.email_saved = await saveEmail(at, env, edition, K.place(hash), placeNumber, ask);
   return { status: 200, body };
 }
 

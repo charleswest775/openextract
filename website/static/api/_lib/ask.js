@@ -32,7 +32,7 @@
 //   ASK_FREE_COMPUTERS      75    how many computers get free questions at all, while Ask is only in the
 //                                 limited Ask edition (its places are in ask-places.js): the first ones to
 //                                 start a free question. A computer already counted keeps its own, and keys
-//                                 always work. 0 is no limit
+//                                 always work. 0 is no limit: set it when a regular release has Ask
 // And the relay's own limits, also settings:
 //   ASK_FREE_QUESTION_CAP   0.75  dollars one free question may cost; ASK_KEY_QUESTION_CAP 1.50 one on a key
 //   ASK_FREE_TURNS 25, ASK_KEY_TURNS 40   Claude calls in one question
@@ -93,6 +93,9 @@ const RATE = {
 /** Free questions one network may have in a day (a few computers' worth), so that making up computer ids
  *  doesn't give one person free questions without end. */
 const FREE_PER_NETWORK = 9;
+/** While only the first ASK_FREE_COMPUTERS get free questions: new computers one network may add to them in a
+ *  day. Unlike the count above, a question given back doesn't lower it, or one person could fill them all. */
+const NEW_PER_NETWORK = 3;
 
 /** Dollars per million tokens: input, output, cache write (5 minutes), cache read. A model not listed (a
  *  server-side fallback to a newer one) is counted at the dearest. As in electron/ask.ts. */
@@ -284,11 +287,13 @@ function hashOf(list) {
 
 const K = {
   free: install => `ask:free:${install}`,
-  computers: 'ask:free:computers',
+  computers: 'ask:free:computers', // which computers
+  computerCount: 'ask:free:computers:count', // how many
   key: hash => `ask:key:${hash}`,
   question: id => `ask:q:${id}`,
   day: date => `ask:day:${date}`,
   network: (net, date) => `ask:net:${net}:${date}`,
+  newcomers: (net, date) => `ask:netnew:${net}:${date}`,
   rate: (what, who, window) => `ask:rl:${what}:${who}:${window}`,
 };
 /** How long a computer's or a key's count, and a day's totals, are kept (seconds). */
@@ -367,12 +372,13 @@ async function standing(store, s, seed, { install, phone, keys }, now, handKeys)
     if (!good.some(g => g.hash === k.hash)) good.push(k);
   }
   const [freeUsedRaw, countedRaw, computers, ...keyUsed] = await store.run([
-    ['GET', K.free(install)], ['SISMEMBER', K.computers, install], ['SCARD', K.computers],
+    ['GET', K.free(install)], ['SISMEMBER', K.computers, install], ['GET', K.computerCount],
     ...good.map(k => ['HGET', K.key(k.hash), 'used']),
   ]);
   const freeUsed = Math.max(0, Number(freeUsedRaw) || 0);
   const free = { left: Math.max(0, s.ASK_FREE_QUESTIONS - freeUsed), of: s.ASK_FREE_QUESTIONS };
-  const counted = Number(countedRaw) === 1;
+  // (one that asked before computers were counted is no newcomer)
+  const counted = Number(countedRaw) === 1 || freeUsed > 0;
   const closed = free.left > 0 && !counted && s.ASK_FREE_COMPUTERS > 0 && Number(computers) >= s.ASK_FREE_COMPUTERS;
   if (closed) free.left = 0; // so the app doesn't say it has questions it can't ask
   const withLeft = good.map((k, i) => {
@@ -453,15 +459,22 @@ function makeToken(seed, { phone, expires, question }) {
   return TOKEN_PREFIX + b64url(Buffer.concat([payload, signature]));
 }
 
-/** Counts a computer about to have its first free question, unless enough others have (ASK_FREE_COMPUTERS). Two
- *  at once for the last place may both be turned away, and get it when they ask again; one too many never stays. */
-async function countComputer(store, s, install) {
-  const [added, computers] = await store.run([
-    ['SADD', K.computers, install], ['SCARD', K.computers], ['EXPIRE', K.computers, KEEP_COUNTS],
-  ]);
-  if (!Number(added) || !s.ASK_FREE_COMPUTERS || Number(computers) <= s.ASK_FREE_COMPUTERS) return true;
-  await store.run([['SREM', K.computers, install]]);
-  return false;
+/** Counts a computer about to have its first free question (ASK_FREE_COMPUTERS): null, or why it can't have one. */
+async function countComputer(store, s, install, net, date) {
+  if (s.ASK_FREE_COMPUTERS) {
+    const [fromNetwork] = await store.run([['INCR', K.newcomers(net, date)], ['EXPIRE', K.newcomers(net, date), KEEP_NETWORK]]);
+    if (Number(fromNetwork) > NEW_PER_NETWORK) return 'free_network';
+  }
+  const [added] = await store.run([['SADD', K.computers, install]]);
+  if (!Number(added)) return null;
+  // One counter, so each newcomer has a number of its own: however many ask at once, exactly the first
+  // ASK_FREE_COMPUTERS get in
+  const [computers] = await store.run([['INCR', K.computerCount]]);
+  // Set once, so no computer's code is kept longer because others came after it
+  if (Number(computers) === 1) await store.run([['EXPIRE', K.computers, KEEP_COUNTS], ['EXPIRE', K.computerCount, KEEP_COUNTS]]);
+  if (!s.ASK_FREE_COMPUTERS || Number(computers) <= s.ASK_FREE_COMPUTERS) return null;
+  await store.run([['DECR', K.computerCount], ['SREM', K.computers, install]]);
+  return 'free_closed';
 }
 
 /** Holds one free question for this computer, if it and its network have one: true, or why not. ``counted``: the
@@ -474,9 +487,17 @@ async function holdFree(store, s, install, net, date, counted) {
   let why = null;
   if (Number(used) > s.ASK_FREE_QUESTIONS) why = 'free_used';
   else if (Number(fromNetwork) > FREE_PER_NETWORK) why = 'free_network';
-  else if (!counted && !(await countComputer(store, s, install))) why = 'free_closed';
+  const undo = () => store.run([['DECR', K.free(install)], ['DECR', K.network(net, date)]]);
+  if (!why && !counted) {
+    try {
+      why = await countComputer(store, s, install, net, date);
+    } catch (err) {
+      await undo().catch(() => {}); // the store failed, not the person: the question is theirs again
+      throw err;
+    }
+  }
   if (!why) return true;
-  await store.run([['DECR', K.free(install)], ['DECR', K.network(net, date)]]);
+  await undo();
   return why;
 }
 
@@ -485,7 +506,7 @@ async function holdKey(store, keys) {
   for (const k of keys) {
     const at = K.key(k.hash);
     const [used] = await store.run([
-      ['HINCRBY', at, 'used', 1], ['HSET', at, 'id', k.id, 'kind', k.kind, 'phone', k.phone || ''], ['EXPIRE', at, KEEP_COUNTS],
+      ['HINCRBY', at, 'used', 1], ['HSET', at, 'id', k.id, 'kind', k.kind], ['EXPIRE', at, KEEP_COUNTS],
     ]);
     if (Number(used) <= k.of) return { ...k, left: k.of - Number(used) };
     await store.run([['HINCRBY', at, 'used', -1]]);
@@ -883,6 +904,7 @@ module.exports = {
   TOKEN_PREFIX,
   TOKEN_CONTEXT,
   FREE_PER_NETWORK,
+  NEW_PER_NETWORK,
   canonical,
   toolForClaude,
   toolHash,

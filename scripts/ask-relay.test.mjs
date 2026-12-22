@@ -218,6 +218,51 @@ describe('free questions for the first computers only', () => {
     assert.deepEqual([used.body.next, used.body.why, used.body.free.left], [null, 'key_used', 0]);
   });
 
+  test('one network can’t fill them, not even by giving every question back', async () => {
+    const store = fakeRedis();
+    const e = env(75);
+    const from = '203.0.113.50';
+    const outs = [];
+    for (let i = 0; i < 20; i++) {
+      const id = install();
+      const q = await relay.startQuestion(post({ phone: PHONE, install: id }, from), e, deps(store));
+      outs.push(q.status === 200 ? 'free' : q.body.error.type);
+      if (q.status === 200) await relay.status(post({ phone: PHONE, install: id, unanswered: q.body.question }, from), e, deps(store));
+    }
+    assert.deepEqual(outs, [...Array(relay.NEW_PER_NETWORK).fill('free'), ...Array(20 - relay.NEW_PER_NETWORK).fill('free_network')]);
+    assert.equal(store.data.get('ask:free:computers').size, relay.NEW_PER_NETWORK);
+    assert.equal((await on(store, e).start({ install: install() })).status, 200, 'everyone else’s are still there');
+  });
+
+  test('a computer that asked before computers were counted keeps what it has left', async () => {
+    const store = fakeRedis();
+    const old = install();
+    await store.run([['INCR', `ask:free:${old}`]]);
+    await on(store, env(1)).start({ install: install() });
+    const ask = on(store, env(1));
+    assert.deepEqual([(await ask.status({ install: old })).body.free.left, (await ask.start({ install: old })).status], [2, 200]);
+  });
+
+  test('a store that fails while counting a computer gives its question back', async () => {
+    const inner = fakeRedis();
+    const store = { ...inner, run: async (c) => {
+      if (c[0][0] === 'SADD') throw new Error('the store answered 500');
+      return inner.run(c);
+    } };
+    const id = install();
+    await assert.rejects(on(store, env(5)).start({ install: id }));
+    assert.equal((await on(inner, env(5)).status({ install: id })).body.free.left, 3);
+  });
+
+  test('the list of computers is kept 400 days from the first, not from the last', async () => {
+    const store = fakeRedis();
+    await on(store, env(5)).start({ install: install() });
+    assert.equal(store.ttl.get('ask:free:computers'), 400 * 86400);
+    store.ttl.set('ask:free:computers', 1000);
+    await on(store, env(5)).start({ install: install() });
+    assert.equal(store.ttl.get('ask:free:computers'), 1000);
+  });
+
   test('0 is no limit', async () => {
     const ask = on(fakeRedis(), env(0));
     for (let i = 0; i < 90; i++) assert.equal((await ask.start({ install: install() })).status, 200);
@@ -227,23 +272,22 @@ describe('free questions for the first computers only', () => {
     const store = fakeRedis();
     for (let i = 0; i < relay.FREE_PER_NETWORK; i++) await start(store, { install: install(), phone: PHONE });
     assert.equal((await start(store, { install: install(), phone: PHONE })).body.error.type, 'free_network');
-    assert.equal(store.data.get('ask:free:computers').size, relay.FREE_PER_NETWORK);
+    assert.ok(store.data.get('ask:free:computers').size <= relay.NEW_PER_NETWORK);
   });
 
-  test('many computers at once: never more than the limit, and nobody refused loses a question', async () => {
+  test('many computers at once: exactly the limit get in, and nobody refused loses a question', async () => {
     const store = fakeRedis();
     const ask = on(slowStore(store), env(10));
     const ids = Array.from({ length: 60 }, install);
     const outs = await Promise.all(ids.map(id => ask.start({ install: id })));
     const got = outs.filter(o => o.status === 200).length;
-    assert.ok(got <= 10, `${got} got in`);
+    assert.equal(got, 10);
+    assert.equal(store.data.get('ask:free:computers:count'), '10');
     assert.equal(store.data.get('ask:free:computers').size, got);
     outs.forEach((o, i) => {
       if (o.status !== 200) assert.equal(o.body.error.type, 'free_closed');
       assert.equal(Number(store.data.get(`ask:free:${ids[i]}`) || 0), o.status === 200 ? 1 : 0);
     });
-    // Places two of them were both turned away from are still there to take
-    for (let i = got; i < 10; i++) assert.equal((await ask.start({ install: install() })).status, 200);
     assert.equal((await ask.start({ install: install() })).status, 402);
   });
 });

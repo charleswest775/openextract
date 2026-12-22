@@ -29,8 +29,10 @@ export function fakeRedis() {
   };
   const ops = {
     GET: key => (data.has(key) && !(data.get(key) instanceof Map) ? data.get(key) : null),
-    SET: (key, value) => {
+    SET: (key, value, ...how) => {
+      if (how.includes('NX') && data.has(key)) return null;
       data.set(key, String(value));
+      if (how.includes('EX')) ttl.set(key, Number(how[how.indexOf('EX') + 1]));
       return 'OK';
     },
     INCR: key => count(key, 1),

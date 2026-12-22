@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../website/static');
 const read = rel => fs.readFileSync(path.join(site, rel), 'utf8');
-const { viewOf, countWords, placeOf, goodUrl } = createRequire(import.meta.url)(path.join(site, 'js/ask-places.js'));
+const { viewOf, countWords, placeOf, goodUrl, newCode } = createRequire(import.meta.url)(path.join(site, 'js/ask-places.js'));
 
 test('the count is the server\'s number, in words', () => {
   assert.equal(countWords(viewOf({ state: 'open', of: 50, left: 33 })), '33 of the first 50 places left');
@@ -55,4 +55,10 @@ test('the page says what goes where, what it costs, and the refund', () => {
     /\$29 key/, /can get things wrong/, /full \$29 back/]) assert.match(html, words);
   assert.match(read('ai/buy.html'), /all \$29 back/);
   assert.match(read('privacy.html'), /only in <a href="\/ask">the Ask edition<\/a>/);
+});
+
+test('the code the browser asks with is one the server takes', () => {
+  const codes = Array.from({ length: 50 }, newCode);
+  for (const c of codes) assert.match(c, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(new Set(codes).size, 50);
 });

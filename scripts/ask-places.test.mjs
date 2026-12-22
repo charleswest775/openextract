@@ -132,13 +132,50 @@ describe('coming back to a place', () => {
     }
   });
 
-  test('a code nobody was given takes a new place; the stored one is only a hash', async () => {
-    const { take, store } = setup();
+  test('the page’s own code takes a place, and asking again after a lost answer gives that one', async () => {
+    const { take, store, count } = setup();
     const made = 'A'.repeat(43);
-    const { body } = await take({ place: made });
-    assert.equal(body.number, 1);
-    assert.notEqual(body.place, made);
-    assert.ok(![...store.data.keys()].some(k => k.includes(body.place)));
+    const ip = '203.0.113.7';
+    // The page never hears back from the first; it asks again with the code it kept
+    await take({ place: made }, { ip });
+    for (let i = 0; i < 4; i++) {
+      const { status, body } = await take({ place: made }, { ip });
+      assert.deepEqual([status, body.place, body.number, body.left], [200, made, 1, 49]);
+    }
+    assert.equal((await count()).body.left, 49);
+    assert.ok(![...store.data.keys()].some(k => k.includes(made)), 'the stored one is only a hash');
+  });
+
+  test('the same code twice at the same moment takes one place', async () => {
+    for (let round = 0; round < 20; round++) {
+      const store = slowStore(fakeRedis());
+      const { take, count } = setup({ store });
+      const outs = await Promise.all([1, 2, 3].map(() => take({ place: 'B'.repeat(43) }, { ip: '203.0.113.7' })));
+      for (const o of outs) assert.ok(o.status === 200 ? o.body.number === 1 : o.body.error.type === 'busy', JSON.stringify(o));
+      assert.ok(outs.some(o => o.status === 200));
+      assert.equal((await count()).body.left, 49);
+      assert.equal((await take({ place: 'B'.repeat(43) })).body.number, 1);
+    }
+  });
+
+  test('a store that fails partway doesn’t use up the network’s 3', async () => {
+    const inner = fakeRedis();
+    let failing = 5;
+    const store = { ...inner, run: async (c) => {
+      if (c[0][0] === 'INCR' && c[0][1] === 'ask:places:taken' && failing-- > 0) throw new Error('the store answered 500');
+      return inner.run(c);
+    } };
+    const { take } = setup({ store });
+    const ip = '203.0.113.7';
+    for (let i = 0; i < 5; i++) await assert.rejects(take({ place: 'C'.repeat(43) }, { ip }));
+    assert.equal((await take({ place: 'C'.repeat(43) }, { ip })).body.number, 1);
+  });
+
+  test('a preview of the site has its own count', async () => {
+    const store = fakeRedis();
+    await setup({ store, env: { VERCEL_ENV: 'preview' } }).take();
+    assert.equal((await setup({ store, env: { VERCEL_ENV: 'production' } }).count()).body.left, 50);
+    assert.equal((await setup({ store, env: { VERCEL_ENV: 'preview' } }).count()).body.left, 49);
   });
 
   test('if its code can’t be kept, the person still gets the place and the download', async () => {
@@ -168,9 +205,11 @@ describe('when there’s no place to take', () => {
   test('not out yet, or an edition file that’s wrong: no place is used', async () => {
     for (const edition of [SOON, { version: '0.28.0-ask.1', files: { mac: EDITION.files.mac } }]) {
       const { take, count, store } = setup({ edition });
-      assert.deepEqual((await count()).body, { state: 'soon', of: 50, left: 50 });
+      assert.deepEqual((await count()).body, { state: 'soon', of: 50 });
       const { status, body } = await take({ email: EMAIL });
-      assert.deepEqual([status, body.error.type, body.of, body.left], [409, 'soon', 50, 50]);
+      assert.deepEqual([status, body.error.type, body.of], [409, 'soon', 50]);
+      // and with nothing set up either, it's still only not out yet
+      assert.deepEqual((await places({ method: 'GET', headers: {} }, {}, { edition })).body, { state: 'soon', of: 50 });
       assert.equal(store.data.has('ask:places:taken'), false);
     }
   });
@@ -191,6 +230,7 @@ describe('when there’s no place to take', () => {
     const wrong = [
       [{ platform: 'linux' }], [{ platform: 'constructor' }], [{ platform: null }], [{ place: 'short' }], [{ place: 7 }],
       [{ email: 'not an address' }], [{ email: ['a@b.co'] }], [{}, { type: 'text/plain' }],
+      [{}, { type: 'application/x-www-form-urlencoded; a=application/json' }],
     ];
     for (const [body, how] of wrong) {
       const out = await take(body, how);
@@ -365,7 +405,7 @@ describe('the endpoint', () => {
     assert.deepEqual([cacheFor('GET', 503), cacheFor('POST', 200), cacheFor('POST', 409)], ['no-store', 'no-store', 'no-store']);
   });
 
-  test('Vercel’s handler: not set up here, so 503, and a body that isn’t JSON doesn’t break it', async () => {
+  test('Vercel’s handler: a body that isn’t JSON is refused and doesn’t break it', async () => {
     const handler = require(path.join(api, 'ask/places.js'));
     const saved = ['AI_KEY_SIGNING_SEED', 'UPSTASH_REDIS_REST_URL', 'KV_REST_API_URL'].map(k => [k, process.env[k]]);
     for (const [k] of saved) delete process.env[k];
@@ -373,7 +413,7 @@ describe('the endpoint', () => {
       const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(n) { this.code = n; return this; }, json(b) { this.body = b; } };
       const req = { method: 'POST', headers: { 'content-type': 'application/json' }, get body() { throw new Error('Invalid JSON'); } };
       await handler(req, res);
-      assert.deepEqual([res.code, res.body.error.type, res.headers['Cache-Control']], [503, 'unavailable', 'no-store']);
+      assert.deepEqual([res.code, res.body.error.type, res.headers['Cache-Control']], [400, 'bad_request', 'no-store']);
     } finally {
       for (const [k, v] of saved) if (v !== undefined) process.env[k] = v;
     }
