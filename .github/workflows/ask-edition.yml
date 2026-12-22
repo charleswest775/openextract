@@ -67,7 +67,9 @@ jobs:
       matrix:
         include:
           - platform: mac-arm64
-            os: macos-latest
+            # Not macos-latest: its machines were all taken for hours on 2026-12-22, and a job that gets none
+            # in 15 minutes is cancelled. This is Apple silicon too, from another pool.
+            os: macos-15
             # build/notarize.js waits up to 45 minutes for Apple's verdict before the dmg is built.
             timeout: 120
             built: OpenExtract-${{ needs.version.outputs.version }}-arm64.dmg
