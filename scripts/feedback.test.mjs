@@ -1671,6 +1671,20 @@ test("the Ask edition's version (0.28.0-ask.1) comes after 0.27.x and before 0.2
   assert.deepEqual(site.matchKnownFixes(report, [fix('has-it', '0.27.4'), fix('not-yet', '0.28.0')]).map(f => f.id), ['not-yet']);
 });
 
+test("the Ask edition says a fix is in it only up to the regular release it was made from", () => {
+  const { fixesUpTo } = reports;
+  assert.equal(fixesUpTo('0.27.4', { version: '0.27.4' }), '0.27.4');
+  assert.equal(fixesUpTo('0.27.4', null), '0.27.4');
+  assert.equal(fixesUpTo('0.28.0-ask.1', { openextractFixesUpTo: 'soon' }), '0.28.0-ask.1');
+  const made = fixesUpTo('0.28.0-ask.1', { openextractFixesUpTo: '0.27.4' });
+  for (const [fixedIn, inThisVersion] of [['0.27.4', true], ['0.27.5', false], ['0.28.0', false]]) {
+    const store = memoryStore();
+    store.set('feedbackReports', [{ number: 1, reference: 'OE-1', token: 'a', summary: 's', sentAt: 't', status: 'fixed', fixedIn }]);
+    const app = new reports.FeedbackReports(store, async () => { throw new Error('not asked'); }, made);
+    assert.equal(app.fixedToAnnounce()[0].inThisVersion, inThisVersion, `fixed in ${fixedIn}`);
+  }
+});
+
 test('the app turns failures into plain messages and keeps nothing', async () => {
   const offline = new reports.FeedbackReports(memoryStore(), async () => { throw new Error('ENOTFOUND'); }, '0.9.1');
   assert.match((await offline.send(goodReport())).error, /internet connection/);

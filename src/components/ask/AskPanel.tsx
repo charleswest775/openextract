@@ -431,20 +431,22 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   // "Was Ask useful?": due after the third answer on this computer, and kept until it's sent or closed
   const [survey, setSurvey] = useState<false | 'due' | 'sent'>(false);
   const idRef = useRef<string | null>(null);
+  const lastId = useRef<string | null>(null);
   // The question last sent: one refused for want of questions goes back in the box, to send with a key
   const asked = useRef('');
   // Counts questions sent or stopped, so one stopped while the backup was still opening is never sent
   const run = useRef(0);
   const list = useRef<HTMLDivElement>(null);
+  const cardBox = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     return api.onEvent((id: string, event: AskEvent) => {
-      if (id !== idRef.current) return;
-      if (event.type === 'standing') {
+      if (event.type === 'standing' && id === lastId.current) {
         setStanding(event.standing);
         return;
       }
+      if (id !== idRef.current) return;
       if (event.type === 'survey') {
         setSurvey('due');
         return;
@@ -502,7 +504,11 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
   }, [api]);
 
   useEffect(() => {
-    if (turns.length || held) list.current?.scrollTo({ top: list.current.scrollHeight });
+    const box = list.current;
+    if (!box || !(turns.length || held)) return;
+    // A card left open is tall: stop at its first question, so the answer above it stays in view
+    const card = cardBox.current?.getBoundingClientRect();
+    box.scrollTo({ top: card && card.height > 200 ? box.scrollTop + card.top + 90 - box.getBoundingClientRect().bottom : box.scrollHeight });
   }, [turns, held, standing?.next, survey]);
 
   // The last question left has been answered: openextract.app says what comes next (a key), so the panel
@@ -538,6 +544,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         setStanding(opened.standing ?? null);
         setNoticeRead(read => read || !!opened.noticeRead);
         idRef.current = opened.id;
+        lastId.current = opened.id;
         return opened.id;
       } catch (err: any) {
         setProblem(String(err?.message ?? err));
@@ -744,7 +751,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         {/* Last, so it never comes between an answer and what can be asked or bought next. Out of the way
             while an answer is written, with what's been filled in kept. */}
         {survey && (
-          <div hidden={busy}>
+          <div ref={cardBox} hidden={busy}>
             <SurveyCard fairWords={fairQuestion(standing)} onEnd={endSurvey} />
           </div>
         )}

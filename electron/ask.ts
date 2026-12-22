@@ -199,7 +199,7 @@ class AskAccount {
     this.file = file;
   }
 
-  read(): AskState {
+  read(keep = true): AskState {
     if (this.state) return this.state;
     let saved: any = null;
     try {
@@ -215,12 +215,18 @@ class AskAccount {
       answered: Number.isInteger(saved?.answered) && saved.answered > 0 ? Math.min(saved.answered, SURVEY_AFTER) : 0,
       survey: saved?.survey === 'sent' || saved?.survey === 'dismissed' ? saved.survey : null,
     };
-    if (!good) this.save();
+    if (!good && keep) this.save();
     return this.state;
   }
 
   update(change: (state: AskState) => void) {
-    change(this.read());
+    const kept = this.read();
+    // Another copy of the app may have written since this one read it: never lose a key it added
+    this.state = null;
+    const disk = this.read(false);
+    this.state = { ...kept, keys: [...new Set([...kept.keys, ...disk.keys])], notice: kept.notice ?? disk.notice,
+      answered: Math.max(kept.answered, disk.answered), survey: kept.survey ?? disk.survey };
+    change(this.state);
     this.save();
   }
 

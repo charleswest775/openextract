@@ -52,6 +52,7 @@ export default function SurveyCard({ fairWords, onEnd }: {
   const card = useRef<HTMLElement>(null);
   const thanks = useRef<HTMLParagraphElement>(null);
   const open = useful !== null;
+  const follow = useRef(false);
 
   // The address typed in the feedback form last time, as that form fills it in
   useEffect(() => {
@@ -63,7 +64,7 @@ export default function SurveyCard({ fairWords, onEnd }: {
 
   // The Send button is gone, so the keyboard and a screen reader go to the thanks
   useEffect(() => {
-    if (sent) thanks.current?.focus();
+    if (sent && follow.current) thanks.current?.focus();
   }, [sent]);
 
   const emailOk = !email.trim() || usableEmail(email);
@@ -81,6 +82,8 @@ export default function SurveyCard({ fairWords, onEnd }: {
     try {
       const result = await window.openextract.feedback.send({ ...report, token });
       if (result.ok) {
+        const at = card.current?.ownerDocument.activeElement;
+        follow.current = !at || at.tagName === 'BODY' || !!card.current?.contains(at);
         setSent(true);
         onEnd('sent');
       } else setProblem(result.error);

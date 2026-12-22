@@ -8,7 +8,7 @@ import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStaging
 import { replaceFile, safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
 import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
-import { FeedbackReports } from './feedbackReports';
+import { FeedbackReports, fixesUpTo } from './feedbackReports';
 import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } from './installFolder';
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
 import { CHECK_OLDER_TIMEOUT_MS, takeMoveLock, trashBackup, trashOlderBackup } from './olderBackups';
@@ -31,6 +31,15 @@ const ASK_PREVIEW: boolean = (() => {
     return require('../package.json').openextractFlavor === 'ask-preview';
   } catch {
     return false;
+  }
+})();
+
+// What electron-builder wrote into the packaged app's package.json
+const packagedInfo: any = (() => {
+  try {
+    return require('../package.json');
+  } catch {
+    return null;
   }
 })();
 
@@ -1058,7 +1067,7 @@ app.whenReady().then(async () => {
 
   // Development builds can point the form at a local copy of the site's API.
   const feedbackSite = isDev && process.env.OPENEXTRACT_FEEDBACK_SITE ? process.env.OPENEXTRACT_FEEDBACK_SITE : undefined;
-  const reports = new FeedbackReports(store, (url: string, init: any) => net.fetch(url, init), app.getVersion(), feedbackSite);
+  const reports = new FeedbackReports(store, (url: string, init: any) => net.fetch(url, init), fixesUpTo(app.getVersion(), packagedInfo), feedbackSite);
 
   ipcMain.handle('feedback:send', (_event: any, input: any) => reports.send(input ?? {}));
   ipcMain.handle('feedback:saved-email', () => store.get('feedbackEmail', ''));

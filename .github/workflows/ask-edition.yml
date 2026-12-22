@@ -23,6 +23,11 @@ on:
         required: true
         default: '0.28.0-ask.1'
         type: string
+      fixes_up_to:
+        description: 'The newest regular release whose fixes this has (X.Y.Z), for "fixed in a version you have"'
+        required: true
+        default: '0.27.4'
+        type: string
 
 concurrency:
   group: ask-edition-${{ github.ref }}
@@ -37,6 +42,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
+      fixes_up_to: ${{ steps.v.outputs.fixes_up_to }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -46,9 +52,14 @@ jobs:
         id: v
         env:
           VERSION: ${{ inputs.version || '0.28.0-ask.1' }}
+          FIXES_UP_TO: ${{ inputs.fixes_up_to || '0.27.4' }}
         run: |
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-ask\.[0-9]+$ ]]; then
             echo "::error::Bad version '$VERSION'. Expected X.Y.Z-ask.N, for example 0.28.0-ask.1"
+            exit 1
+          fi
+          if ! [[ "$FIXES_UP_TO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Bad fixes_up_to '$FIXES_UP_TO'. Expected X.Y.Z, for example 0.27.4"
             exit 1
           fi
           PINNED=$(node -p "require('./ask-edition.json').version ?? ''")
@@ -57,6 +68,7 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "fixes_up_to=$FIXES_UP_TO" >> "$GITHUB_OUTPUT"
           echo "Ask edition \`$VERSION\` with openextract-ask \`$PINNED\`, from \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
 
   build:
@@ -67,7 +79,7 @@ jobs:
       matrix:
         include:
           - platform: mac-arm64
-            # Not macos-latest: its machines were all taken for hours on 2026-12-22, and a job that gets none
+            # Not macos-latest: on 2026-12-22 it had no machine free for half an hour, and a job that gets none
             # in 15 minutes is cancelled. This is Apple silicon too, from another pool.
             os: macos-15
             # build/notarize.js waits up to 45 minutes for Apple's verdict before the dmg is built.
@@ -90,6 +102,7 @@ jobs:
         shell: bash
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      FIXES_UP_TO: ${{ needs.version.outputs.fixes_up_to }}
       FILE: ${{ matrix.file }}
     steps:
       - name: Checkout
@@ -165,7 +178,7 @@ jobs:
       # As release.yml signs and notarizes, but never published.
       - name: Package for the Mac (signed and notarized, not published)
         if: runner.os == 'macOS'
-        run: npx electron-builder --publish never "-c.extraMetadata.version=$VERSION"
+        run: npx electron-builder --publish never "-c.extraMetadata.version=$VERSION" "-c.extraMetadata.openextractFixesUpTo=$FIXES_UP_TO"
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -174,7 +187,7 @@ jobs:
       # In bash (this job's shell): PowerShell splits "-c.extraMetadata.version=..." at the first dot.
       - name: Package for Windows (signed, not published)
         if: runner.os == 'Windows'
-        run: npx electron-builder --publish never "-c.extraMetadata.version=$VERSION"
+        run: npx electron-builder --publish never "-c.extraMetadata.version=$VERSION" "-c.extraMetadata.openextractFixesUpTo=$FIXES_UP_TO"
         env:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}

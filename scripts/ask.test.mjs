@@ -469,6 +469,21 @@ describe('the panel open beside a backup, not used yet', () => {
     assert.ok(!fs.existsSync(statePath), "the computer gets no id until Ask is used");
     runner.stopAll();
   });
+  test('two copies of the app open: neither loses a key, the notice or the card the other wrote', () => {
+    const statePath = path.join(freshDir('settings'), 'ask.json');
+    const one = runnerWith(askWith(), { statePath }).runner;
+    const two = runnerWith(askWith(), { statePath }).runner;
+    one.readNotice(); // the first copy has read the file, and keeps what it said
+    const saved = () => JSON.parse(fs.readFileSync(statePath, 'utf-8'));
+    const { install } = saved();
+    const key = `OEAI1-${'A'.repeat(100)}`;
+    fs.writeFileSync(statePath, JSON.stringify({ ...saved(), keys: [key], answered: 2 })); // a third added a key
+    two.endSurvey('dismissed');
+    one.readNotice();
+    assert.deepEqual([saved().install, saved().keys, saved().answered, saved().survey], [install, [key], 2, 'dismissed']);
+    assert.equal(typeof saved().notice, 'string');
+  });
+
 
   test('knows when the notice was read on this computer, in an earlier run too', () => {
     const statePath = path.join(freshDir('settings'), 'ask.json');

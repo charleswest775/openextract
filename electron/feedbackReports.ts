@@ -102,6 +102,16 @@ export function compareVersions(a: string, b: string): number {
   return Number(b.includes('-')) - Number(a.includes('-'));
 }
 
+/**
+ * The newest regular release whose fixes this build has: its own version, except in the Ask edition. Its
+ * 0.28.0-ask.1 sorts after 0.27.5, but was made from 0.27.4 and never gets the 0.27.x updates, so a fix in
+ * 0.27.5 isn't in it. ask-edition.yml puts that release in the packaged app's package.json.
+ */
+export function fixesUpTo(version: string, packaged: { openextractFixesUpTo?: unknown } | null): string {
+  const from = packaged?.openextractFixesUpTo;
+  return typeof from === 'string' && /^\d+\.\d+\.\d+$/.test(from) ? from : version;
+}
+
 function summaryOf(details: string): string {
   const first = details.trim().split('\n')[0].replace(/\s+/g, ' ');
   return first.length > 80 ? `${first.slice(0, 77).trimEnd()}…` : first;
