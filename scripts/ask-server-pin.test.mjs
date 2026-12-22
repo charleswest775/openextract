@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parsePin, readPin, checkBytes, fetchPinned, checkCarried, hostKey, EXE, PINNED_NAME } from './ask-server-pin.mjs';
+import { parsePin, readPin, checkBytes, fetchPinned, checkCarried, hostKey, EXE, PINNED_NAME, EDITION_PIN_FILE } from './ask-server-pin.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-ask-pin-test-'));
@@ -42,13 +42,25 @@ function pinFor(bytesByPlatform, version = '0.3.0') {
 }
 
 describe('ask-server.json', () => {
-  test("the repository's pin reads, and a pinned ask server needs Ask through openextract.app", () => {
-    const pin = readPin();
-    if (pin.version) {
-      // Ask before the relay asked Claude on the user's own Console account: never in a release
-      assert.match(fs.readFileSync(path.join(root, 'electron/ask.ts'), 'utf-8'), /RELAY_URL/,
-        'a release may carry the ask server only once Ask goes through openextract.app (electron/ask.ts RELAY_URL)');
-    }
+  test('regular releases pin no ask server; the Ask edition pins one, which asks through openextract.app', () => {
+    // Ask is a separate, limited download (RELEASING.md, "The Ask edition"): a regular release that
+    // carried it would give Ask to everyone
+    assert.equal(readPin().version, null, 'ask-server.json must pin nothing while Ask is only in the Ask edition');
+    const edition = readPin(EDITION_PIN_FILE);
+    assert.ok(edition.version, 'ask-edition.json pins the ask server');
+    assert.ok(edition.files['mac-arm64'] && edition.files['win-x64']);
+    assert.match(fs.readFileSync(path.join(root, 'electron/ask.ts'), 'utf-8'), /RELAY_URL/);
+  });
+
+  test('--pin chooses the pin the command line uses', () => {
+    const run = (...args) => spawnSync(process.execPath, [path.join(root, 'scripts/ask-server-pin.mjs'), ...args], { encoding: 'utf-8' });
+    const resources = fresh('resources');
+    const regular = run('check', resources);
+    assert.equal(regular.status, 0, regular.stderr);
+    assert.match(regular.stdout, /carries no ask server, as ask-server\.json says/);
+    const edition = run('check', resources, '--pin', EDITION_PIN_FILE);
+    assert.equal(edition.status, 1);
+    assert.match(edition.stderr, /doesn't carry|No ask server is made for/);
   });
 
   test('null pins nothing; a pin names each computer\'s file with its size and hash', () => {

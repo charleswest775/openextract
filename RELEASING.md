@@ -21,9 +21,9 @@ about a new version if someone tells them. This file lists all of it in order.
       that onto the site before the release goes out, or Ask in the new version is refused:
       `node scripts/ask-allowed.mjs --server <openextract-ask> --backup <a synthetic test backup>`
       (`--check` only says whether they're listed). Keep the old hashes: older versions still ask.
-- [ ] Mac and Windows releases carry the ask server that `ask-server.json` pins, and Ask shows only
-      in a build that carries one. If this release should ship a new one, move the pin first:
-      [Ask's program](#asks-program), below.
+- [ ] Regular releases carry no ask server (`ask-server.json` pins none), so they have no Ask: it's
+      only in [the Ask edition](#the-ask-edition), a separate download. `CHANGELOG.md` shouldn't
+      mention Ask in a release that doesn't have it.
 - [ ] Credentials that have broken releases before:
   - Apple: if notarization answers 403 "A required agreement is missing", accept the new
     agreement at developer.apple.com/account.
@@ -177,7 +177,7 @@ moves the pin by itself. To move it, in its own PR and not in the days just befo
 
 Ask (the panel inside the app) starts `openextract-ask`, a program built from the private
 openextract-ai repository's `ask_server.py` with this app's engine built in. Mac and Windows
-releases carry the one `ask-server.json` pins: `scripts/ask-server-pin.mjs fetch` downloads it from
+releases carry the one `ask-server.json` pins (none now: see [The Ask edition](#the-ask-edition)): `scripts/ask-server-pin.mjs fetch` downloads it from
 openextract-ai-releases, checks its size and SHA-256 against the pin and unpacks it into
 `build/ask-server/`, and `package.json`'s `extraResources` puts that in the app as
 `resources/ask-server/`. electron-builder signs it with the rest of the app, notarizing included,
@@ -204,6 +204,21 @@ PR:
       The PR's **Installers** run does the same on Mac and Windows, and **Pre-release check** runs
       every end-to-end suite on the packaged app; its Ask check expects Ask whenever the app
       carries the program.
+
+## The Ask edition
+
+Since 0.27.4, Ask ships only in the Ask edition: a separate, limited download for Mac and Windows,
+offered on openextract.app beside the regular one. It's the same code with one difference, the pin:
+`ask-edition.json` names the ask server it carries, and regular releases use `ask-server.json`, which
+pins none. Every `ask-server-pin.mjs` step takes `--pin ask-edition.json` for it.
+
+- Its version is the next minor version with `-ask.N` on the end: `0.28.0-ask.1`. That puts it above
+  every 0.27.x, so its updater doesn't offer it a regular release without Ask, and below 0.28.0, which
+  it is offered. **So 0.28.0 must have Ask.** If a 0.28.0 went out without it, people who bought a key
+  would lose what they paid for when they update.
+- To put Ask in regular releases: copy `ask-edition.json`'s pin into `ask-server.json`, change the test
+  that says regular releases pin none (`scripts/ask-server-pin.test.mjs`), and put Ask's entry back in
+  `CHANGELOG.md` (it was under Unreleased until 0.27.4: `git log -S'- Ask (Mac and Windows)' -- CHANGELOG.md`).
 
 ## Bumping Electron
 
