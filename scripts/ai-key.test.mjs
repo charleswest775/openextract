@@ -218,6 +218,15 @@ test('people never see the phone code: the pages say the key is for one iPhone a
   assert.equal(lost.button.attrs['aria-disabled'], 'true');
 });
 
+test('the thank-you page starts with Ask, where most people come from, then an AI app', () => {
+  const html = fs.readFileSync(path.join(root, 'website/static/ai/thanks.html'), 'utf-8');
+  const steps = [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1]);
+  assert.match(steps[0], /Ask in OpenExtract, click “I have a key” and paste it\. You have 30 questions/);
+  assert.match(steps[1], /AI app .*unlimited there/);
+  assert.match(html, /<button class="btn btn--primary" type="button" data-copy="key">/, 'the main button copies the key alone');
+  assert.match(html, /data-copy="message"/);
+});
+
 test('the thank-you page says what the key covers and copies a message the AI app understands', () => {
   assert.equal(thanks.describe({ phone: '7F3K-Q9M2', kind: 'phone', until: null }),
     'This key is for the iPhone you bought it for, and that iPhone only.');

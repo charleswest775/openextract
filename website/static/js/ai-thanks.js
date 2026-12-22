@@ -8,7 +8,7 @@
     return got.kind === 'week' ? only + ' It works through ' + got.until + '.' : only;
   }
 
-  /** The text "Copy it for your AI app" puts on the clipboard: the key, with a line saying what it is. */
+  /** The text "Copy it for an AI app" puts on the clipboard: the key, with a line saying what it is. */
   function message(key) {
     return 'Here is my OpenExtract AI key: ' + key;
   }
