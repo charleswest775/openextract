@@ -265,6 +265,19 @@ jobs:
           path: release/ask-edition-files.json
           if-no-files-found: error
 
+      # What openextract.app/ask says to people who already have OpenExtract: this takes its place, settings
+      # carry over, and the regular one goes back over it. (On the Mac it's one app dragged over another.)
+      - name: Install over the latest regular release, and back
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern 'OpenExtract-Setup-*.exe' --dir regular
+          if ($LASTEXITCODE) { exit 1 }
+          $regular = @(Get-ChildItem regular -Filter 'OpenExtract-Setup-*.exe')[0].FullName
+          ./scripts/installers/ask-over-regular.ps1 -Regular $regular -Ask "release/$($env:FILE)"
+
       # From here on as prerelease-check.yml does, on the signed app: every end-to-end suite. The ipc
       # suite expects Ask because the app carries its program.
       - name: Time zone (not UTC)
