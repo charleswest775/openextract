@@ -3,7 +3,7 @@ import { sidecarCall, exportFolder } from '../../lib/ipc';
 import { CameraIcon, CheckIcon, ChevronRightIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
 import {
-  moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoExportSummary, photoSaveFailures, photoSaveProgress,
+  ICLOUD_PHOTOS_HOW_TO, moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoExportSummary, photoSaveFailures, photoSaveProgress,
   PhotoExportResult, VIDEO_GETTING_READY, videoProblem,
 } from '../../lib/photoCounts';
 import { CopiedFile, handOver } from '../../lib/openFile';
@@ -11,6 +11,7 @@ import { useNotice } from '../shared/Notices';
 import { percentDone } from '../../lib/exportProgress';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
+import MissingFilesNote from '../shared/MissingFilesNote';
 import DateRange from '../shared/DateRange';
 import { SaveButtons, SaveProgress, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
@@ -645,7 +646,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
         <p className="px-6 py-2 text-sm text-text-secondary border-b border-rule">{moreMissingFromFolder(missingFromFolder)}</p>
       )}
       {notInBackup > 0 && shownCount > 0 && (
-        <p className="px-6 py-2 text-sm text-text-secondary border-b border-rule">{moreOnlyInIcloud(notInBackup)}</p>
+        <MissingFilesNote className="px-6 py-2 text-sm text-text-secondary border-b border-rule" line={moreOnlyInIcloud(notInBackup)} steps={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
       )}
       {pickedPersons.length > 0 && (
         <div role="group" aria-label="People picked" className="px-6 py-2 border-b border-rule flex items-center gap-2 flex-wrap text-sm">
@@ -802,7 +803,9 @@ export default function PhotoExplorer({ udid, open }: Props) {
             <EmptyState
               icon={CameraIcon}
               title={kindFilter !== 'all' ? 'None of this type here' : dated ? 'Nothing from these dates' : 'No photos in this backup'}
-              detail={shownCount === 0 ? noPhotosHere(missingFromFolder, notInBackup) : undefined}
+              detail={shownCount !== 0 ? undefined
+                : notInBackup > 0 ? <MissingFilesNote line={noPhotosHere(missingFromFolder, notInBackup) ?? ''} steps={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
+                : noPhotosHere(missingFromFolder, notInBackup)}
               action={dated ? <button onClick={() => handleRange(ANY_DATE)} className="hearth-ghost-btn">Any date</button> : undefined}
             />
           )}

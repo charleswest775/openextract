@@ -140,6 +140,20 @@ export function notInBackupLine(items: ChatMediaItem[]): string | null {
   return gone === 1 ? "1 of these isn't in this backup." : `${gone.toLocaleString()} of these aren't in this backup.`;
 }
 
+/**
+ * Behind "How to get them" after notInBackupLine: why a chat's files can be missing, and what
+ * can bring one into a backup. A backup has only what was on the iPhone: WhatsApp shows a
+ * preview of a file it hasn't downloaded, and Messages in iCloud can keep older ones only in
+ * iCloud (the help answers whatsapp-files-not-in-backup and pictures-only-in-icloud). WhatsApp
+ * can't always download an old one, and never one deleted in its Manage storage ("You won't be
+ * able to redownload it from the chat it was in", faq.whatsapp.com/5503646096388294).
+ */
+export function notInBackupHowTo(source: MediaSource): string {
+  return source === 'whatsapp'
+    ? "A backup has only the files that were on the iPhone. WhatsApp shows a preview of a photo, video or document it hasn't downloaded. To get one into a backup, tap it in the chat in WhatsApp on the iPhone to download it, then back up the iPhone again. If WhatsApp can't download it any more, because it's old or was deleted to free up space, ask whoever sent it to send it again."
+    : 'A backup has only the files that were on the iPhone. With Messages in iCloud turned on, the iPhone can keep older pictures and files only in iCloud. To get one into a backup, tap it in the conversation on the iPhone to download it, then back up the iPhone again.';
+}
+
 /** The photos and videos the viewer steps through: the ones in the backup, in the order shown. */
 export function steppable(items: ChatMediaItem[], source: MediaSource): ChatMediaItem[] {
   return items.filter(i => inBackup(i) && mediaKindOf(i, source) === 'photos');

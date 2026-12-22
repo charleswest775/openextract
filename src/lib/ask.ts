@@ -42,9 +42,18 @@ export type AskEvent =
   | { type: 'fresh' };
 
 export interface AskSuggestion {
+  /** Which question it is, whatever dates its text has. */
+  id: string;
   text: string;
   /** One of the few shown first. */
   featured?: boolean;
+}
+
+/** What the panel shows before it's used: nothing has been started or sent for it. */
+export interface AskIntro {
+  model: string;
+  suggestions: AskSuggestion[];
+  noticeRead: boolean;
 }
 
 export interface AskStart {
@@ -61,6 +70,11 @@ export interface AskStart {
 
 export interface AskApi {
   available: () => Promise<boolean>;
+  /** Whether the panel opens by itself beside a backup: yes, until someone closes it. */
+  panelOpen: () => Promise<boolean>;
+  setPanelOpen: (open: boolean) => Promise<void>;
+  /** The questions to offer before Ask is used. Starts nothing and sends nothing. */
+  intro: (udid: string, backupDir?: string) => Promise<AskIntro>;
   /** Opens the backup for Ask (the same one open here) and asks openextract.app what's left. */
   start: (udid: string, backupDir?: string) => Promise<AskStart>;
   send: (id: string, text: string) => Promise<void>;
@@ -90,4 +104,24 @@ export function leftWords(s: AskStanding | null): string | null {
   if (s.free.left > 0) return `${s.free.left} of ${s.free.of} free question${s.free.of === 1 ? '' : 's'} left`;
   if (keys.length) return 'No questions left on your key';
   return 'Free questions used';
+}
+
+/** No free question and none on a key, as far as this computer has counted. */
+export function noneLeft(s: AskStanding): boolean {
+  return s.free.left <= 0 && !s.keys.some(k => !k.problem && (k.left ?? 0) > 0);
+}
+
+/**
+ * The ready-made questions to offer next, given the conversation so far: the ones not answered in it. One
+ * that failed, was stopped or was refused is offered again.
+ */
+export function notAnswered(suggestions: AskSuggestion[], turns: {
+  role: string; suggestion?: string; error?: string; stopped?: boolean; limit?: boolean;
+}[]): AskSuggestion[] {
+  const answered = new Set<string>();
+  turns.forEach((t, i) => {
+    const answer = turns[i + 1];
+    if (t.suggestion && answer?.role === 'assistant' && !answer.error && !answer.stopped && !answer.limit) answered.add(t.suggestion);
+  });
+  return suggestions.filter(s => !answered.has(s.id));
 }

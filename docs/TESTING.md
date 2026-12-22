@@ -4,6 +4,10 @@ Every pull request is tested on Linux, macOS and Windows, from small unit tests 
 app driven end to end. The packages people download are tested by installing them. This page
 says what each layer covers, how to run it, and how the suite keeps itself up to date.
 
+The exception is a pull request that changes only the website (`website/`). The engine's tests and the
+end-to-end tests read nothing there, so it runs the JavaScript tests, which cover the site, and skips
+those two (`scripts/ci-scope.mjs`). `main` always runs everything.
+
 All test data is fictional or public. The generated backups come from ios-backup-core's
 `backupgen`: **maren** has every kind of data, **einstein** has only messages and contacts (for
 empty states), and encrypted ones use the password `test`. Never test with a real person's

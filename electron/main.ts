@@ -627,6 +627,11 @@ app.whenReady().then(async () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ask:event', id, event);
   }, (line) => appendLog(logPath, line));
   ipcMain.handle('ask:available', () => !!ask?.available());
+  // Ask opens by itself beside a backup until someone closes it; then it stays closed until they open it
+  ipcMain.handle('ask:panel-open', () => store.get('askPanelClosed', false) !== true);
+  ipcMain.handle('ask:set-panel-open', (_e: any, open: unknown) => { store.set('askPanelClosed', open !== true); });
+  ipcMain.handle('ask:intro', (_e: any, udid: string, backupDir?: string) =>
+    ask?.intro(askBackups.get(udid) ?? (backupDir ? askBackups.get(resolveReal(backupDir)) : undefined) ?? null));
   ipcMain.handle('ask:start', async (_e: any, udid: string, backupDir?: string) => {
     if (!ask) throw new Error('Ask is not available.');
     const known = askBackups.get(udid) ?? (backupDir ? askBackups.get(resolveReal(backupDir)) : undefined);
@@ -676,7 +681,8 @@ app.whenReady().then(async () => {
         const dir = params?.backup_dir || (result as any)?.info?.backup_dir;
         if (typeof dir === 'string' && dir) {
           const opened: AskBackup = { backupDir: dir, password: typeof params?.password === 'string' && params.password ? params.password : null,
-            udid: typeof id === 'string' && id.trim() ? id : null };
+            udid: typeof id === 'string' && id.trim() ? id : null,
+            made: typeof (result as any)?.info?.last_backup === 'string' ? (result as any).info.last_backup : null };
           for (const key of [params?.udid, (result as any)?.info?.udid, resolveReal(dir)]) {
             if (typeof key === 'string' && key) askBackups.set(key, opened);
           }

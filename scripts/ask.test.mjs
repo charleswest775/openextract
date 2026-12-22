@@ -266,23 +266,48 @@ describe('suggestions', () => {
   const { suggestionsFor } = askWith();
   const now = new Date(2026, 11, 21, 9, 30); // Monday 21 December 2026
 
-  test("three featured questions first, last weekend's with its dates", () => {
+  const weekend = (overview, at = now) => suggestionsFor(overview, at).find(q => q.id === 'weekend').text;
+  const year = (overview, at = now) => suggestionsFor(overview, at).find(q => q.id === 'year').text;
+
+  test("three featured questions first, a year in review among them, and last weekend's with its dates", () => {
     const s = suggestionsFor(OVERVIEW, now);
-    assert.equal(s.length, 8);
-    assert.deepEqual(s.map(q => !!q.featured), [true, true, true, false, false, false, false, false]);
-    assert.equal(s[2].text, 'What was I up to last weekend (Saturday 19 and Sunday 20 December 2026)?');
+    assert.deepEqual(s.filter(q => q.featured).map(q => q.id), ['nicest', 'year', 'most']);
+    assert.deepEqual(s.slice(0, 3).map(q => q.id), ['nicest', 'year', 'most']);
+    assert.equal(new Set(s.map(q => q.id)).size, s.length, 'each has its own id');
+    assert.equal(weekend(OVERVIEW), 'What was I up to last weekend (Saturday 19 and Sunday 20 December 2026)?');
     assert.ok(s.some(q => q.text === "Show me all the addresses I've lived at."));
   });
 
   test("a backup whose messages end before last weekend gets its own last weekend", () => {
     const ended = { ...OVERVIEW, messages_to: '2026-06-30T18:00:00' }; // a Tuesday
-    assert.equal(suggestionsFor(ended, now)[2].text, 'What was I up to on the weekend of Saturday 27 and Sunday 28 June 2026?');
+    assert.equal(weekend(ended), 'What was I up to on the weekend of Saturday 27 and Sunday 28 June 2026?');
     const endedSunday = { ...OVERVIEW, messages_to: '2026-06-28T21:00:00' };
-    assert.equal(suggestionsFor(endedSunday, now)[2].text, 'What was I up to on the weekend of Saturday 27 and Sunday 28 June 2026?');
+    assert.equal(weekend(endedSunday), 'What was I up to on the weekend of Saturday 27 and Sunday 28 June 2026?');
   });
 
   test('no message dates: last weekend', () => {
-    assert.match(suggestionsFor({}, now)[2].text, /^What was I up to last weekend \(Saturday 19 and Sunday 20 December 2026\)\?$/);
+    assert.match(weekend({}), /^What was I up to last weekend \(Saturday 19 and Sunday 20 December 2026\)\?$/);
+  });
+
+  test("the year in review is the year up to today, or up to an older backup's last message", () => {
+    assert.match(year(OVERVIEW), /last year in review: the highlights and happy moments, December 2025 to December 2026\.$/);
+    assert.match(year({}), /December 2025 to December 2026\.$/);
+    assert.match(year({ messages_to: '2021-03-08T12:00:00' }), /March 2020 to March 2021\.$/);
+    assert.match(year({ messages_to: '2027-05-01T12:00:00' }), /December 2025 to December 2026\.$/, 'a clock set wrong on the iPhone');
+  });
+
+  test('after an answer, the ones not answered yet; one that failed, was stopped or was refused comes back', () => {
+    const { notAnswered } = loadTs('src/lib/ask.ts');
+    const s = suggestionsFor(OVERVIEW, now);
+    const ids = turns => notAnswered(s, turns).slice(0, 3).map(q => q.id);
+    const asked = suggestion => ({ role: 'user', suggestion });
+    assert.deepEqual(ids([]), ['nicest', 'year', 'most']);
+    assert.deepEqual(ids([asked('nicest'), { role: 'assistant' }]), ['year', 'most', 'weekend']);
+    assert.deepEqual(ids([{ role: 'user' }, { role: 'assistant' }]), ['nicest', 'year', 'most'], 'a typed question uses none up');
+    for (const how of [{ error: 'no' }, { stopped: true }, { limit: true }]) {
+      assert.deepEqual(ids([asked('nicest'), { role: 'assistant', ...how }]), ['nicest', 'year', 'most'], JSON.stringify(how));
+    }
+    assert.deepEqual(ids(s.flatMap(q => [asked(q.id), { role: 'assistant' }])), []);
   });
 });
 
@@ -418,6 +443,46 @@ const lookUpTurns = () => [
     usage: { input_tokens: 2000, output_tokens: 50, cache_read_input_tokens: 1000 } },
 ];
 
+describe('the panel open beside a backup, not used yet', () => {
+  test("offers its questions from the backup's date, and starts, sends and writes nothing", async () => {
+    const server = fakeServer();
+    const claude = fakeClaude();
+    const { runner, relay, statePath } = runnerWith(askWith({ server, claude }));
+    const intro = runner.intro({ ...MAREN, made: '2026-06-30T10:00:00+00:00' }, new Date(2026, 11, 21, 9, 30));
+    assert.equal(intro.model, 'claude-opus-5-5');
+    assert.equal(intro.noticeRead, false);
+    assert.match(intro.suggestions.find(q => q.id === 'year').text, /June 2025 to June 2026\.$/);
+    assert.ok(runner.intro(null).suggestions.length > 3, 'a backup the app has no date for still gets questions');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(server.spawned.length, 0, "Ask's program isn't started");
+    assert.equal(relay.sent.length, 0, "openextract.app isn't asked anything");
+    assert.equal(claude.clients.length, 0);
+    assert.ok(!fs.existsSync(statePath), "the computer gets no id until Ask is used");
+    runner.stopAll();
+  });
+
+  test('knows when the notice was read on this computer, in an earlier run too', () => {
+    const statePath = path.join(freshDir('settings'), 'ask.json');
+    const first = runnerWith(askWith(), { statePath }).runner;
+    assert.equal(first.intro(MAREN).noticeRead, false);
+    first.readNotice();
+    assert.equal(first.intro(MAREN).noticeRead, true);
+    assert.equal(runnerWith(askWith(), { statePath }).runner.intro(MAREN).noticeRead, true);
+    fs.writeFileSync(statePath, '{ damaged');
+    assert.equal(runnerWith(askWith(), { statePath }).runner.intro(MAREN).noticeRead, false);
+  });
+
+  test('knows when no question is left on this computer', () => {
+    const { noneLeft } = loadTs('src/lib/ask.ts');
+    const of = (left, keys = []) => noneLeft({ free: { left, of: 3 }, keys });
+    assert.equal(of(1), false);
+    assert.equal(of(0), true);
+    assert.equal(of(0, [{ left: 4, of: 30 }]), false);
+    assert.equal(of(0, [{ left: 0, of: 30 }]), true);
+    assert.equal(of(0, [{ problem: 'That key has ended.', left: 4 }]), true);
+  });
+});
+
 describe('a question, answered', () => {
   test('the backup opens in the ask server with its password on the first line, and nothing of Claude reaches it', async () => {
     const server = fakeServer();
@@ -431,7 +496,7 @@ describe('a question, answered', () => {
       delete process.env.ANTHROPIC_API_KEY;
     }
     assert.equal(started.model, 'claude-opus-5-5');
-    assert.equal(started.suggestions.length, 8);
+    assert.equal(started.suggestions.length, 9);
     assert.equal(started.phone, 'JN35-Q4HN');
     assert.deepEqual(started.standing.free, { left: 3, of: 3 });
     assert.equal(started.noticeRead, false);
@@ -675,7 +740,7 @@ describe('keys entered in Ask', () => {
   test("a good key is kept on this computer and sent with this iPhone's questions; another iPhone's isn't", async () => {
     const mine = keyFor(PHONE);
     const theirs = keyFor('7KQK9EK1', 'zz9y8x');
-    const relay = fakeRelay({ keyProblem: k => (k === theirs ? 'That key is for another iPhone (phone code 7KQK-9EK1). Each iPhone needs its own key.' : null) });
+    const relay = fakeRelay({ keyProblem: k => (k === theirs ? 'That key is for another iPhone. Each iPhone needs its own key.' : null) });
     const { runner, events, statePath } = runnerWith(askWith({ claude: fakeClaude({ turns: lookUpTurns().slice(1) }) }), { relay });
     const { id } = await runner.start(MAREN);
 
