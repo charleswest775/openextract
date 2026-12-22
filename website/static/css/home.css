@@ -495,6 +495,9 @@ html.has-lightbox { overflow: hidden; }
 .askbeta__act { grid-area: act; align-self: start; }
 .askbeta__h { margin-top: 16px; font: 700 38px/1.12 var(--sans); letter-spacing: -0.025em; text-wrap: balance; }
 .askbeta__sub { margin-top: 18px; font-size: 18px; line-height: 1.5; color: var(--ink-2); }
+.askbeta__all { margin-top: 20px; display: flex; align-items: flex-start; gap: 12px; font-size: 18px; line-height: 1.4; font-weight: 600; }
+.askbeta__all b { font-weight: 800; }
+.askbeta__all svg { flex: none; width: 26px; height: 26px; padding: 5px; border-radius: 50%; background: #1f7a45; fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
 .askbeta__count { margin-top: 24px; font: 700 24px/1.2 var(--sans); letter-spacing: -0.01em; }
 .askbeta__count[hidden] { display: none; }
 .askbeta__go { margin-top: 16px; }

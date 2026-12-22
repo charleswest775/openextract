@@ -62,3 +62,8 @@
   .ask-demo__shots { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .ask-fact { padding: 22px 0; }
 }
+
+/* Under the opening: the free app is all there */
+.ask-all { margin: 24px 0 0; max-width: 640px; display: flex; align-items: flex-start; gap: 12px; font-size: 17px; line-height: 1.5; }
+.ask-all b { font-weight: 600; }
+.ask-all svg { flex: none; width: 26px; height: 26px; padding: 5px; border-radius: 50%; background: #1f7a45; fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }

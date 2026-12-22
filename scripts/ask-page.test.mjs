@@ -49,6 +49,7 @@ test('the home page mentions Ask and AI only in its chip, panel and card, and th
   assert.match(panel[0], /href="\/ask"/);
   assert.match(panel[0], /sent to Anthropic/, 'the panel says where questions go');
   assert.match(panel[0], /\$29 for 30 more/, 'and what it costs');
+  assert.match(panel[0], /Everything in the free version is included/, 'and that the free app is all in it');
   assert.match(panel[0], /<video controls muted playsinline preload="none"/, 'the film loads only when played');
   const chip = home.match(/<a class="chip chip--beta" href="#ask-beta"[\s\S]*?<\/a>/);
   assert.ok(chip, 'the chip leads to the panel');
