@@ -3,7 +3,7 @@ import { sidecarCall, exportFolder } from '../../lib/ipc';
 import { CameraIcon, CheckIcon, ChevronRightIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
 import {
-  ICLOUD_PHOTOS_HOW_TO, moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoExportSummary, photoSaveFailures, photoSaveProgress,
+  ICLOUD_PHOTOS_HOW_TO, moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoSaveDetail, photoSaveFailures, photoSavePath, photoSaveProgress,
   PhotoExportResult, VIDEO_GETTING_READY, videoProblem,
 } from '../../lib/photoCounts';
 import { CopiedFile, handOver } from '../../lib/openFile';
@@ -397,7 +397,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
         : whose.length > 0 ? peopleSavedTitle(whose, match) + datesWords(from, to)
         : hasDates(dates) || kind !== 'all' ? savedNarrowedTitle(albumTitle(selectedAlbum, albums), kind, from, to)
         : savedTitle(selectedAlbum, albums);
-      return { title, detail: photoExportSummary(result), path: outputDir };
+      return { title, detail: photoSaveDetail(result), path: photoSavePath(outputDir, result) };
     });
   }
 
@@ -421,7 +421,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
           album_id: '__library__',
         },
       }));
-      return { title: 'Saved all photos and videos', detail: photoExportSummary(result), path: outputDir };
+      return { title: 'Saved all photos and videos', detail: photoSaveDetail(result), path: photoSavePath(outputDir, result) };
     });
   }
 

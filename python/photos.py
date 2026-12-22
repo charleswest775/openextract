@@ -1381,6 +1381,7 @@ class PhotoExtractor:
         No photo or .json is written over another file: see save_names.py.
         ``exported`` counts the photos now in the folder, ``already_there`` the ones
         among them an earlier save had put there, which weren't copied again.
+        ``folders`` lists the subfolders they're in ("2026/12", "Unknown Date").
         """
         if options is None:
             options = {}
@@ -1428,6 +1429,9 @@ class PhotoExtractor:
 
         exported = 0
         already_there = 0
+        # The subfolders the saved photos are in ("2026/12", "Unknown Date"), so the
+        # app can say where they went: by_date puts none in the folder chosen (OE-359).
+        folders: set = set()
         names = SaveNames()
         # Picked photos it couldn't find count as failed from the start, so they're in the total too.
         progress = ExportProgress(on_progress, errors + sum(
@@ -1492,6 +1496,8 @@ class PhotoExtractor:
                         already_there += 1
 
                     exported += 1
+                    if subfolder:
+                        folders.add(subfolder.replace(os.sep, "/"))
 
                     if include_sidecar:
                         meta = {k: v for k, v in photo.items() if k != "file_hash"}
@@ -1523,6 +1529,8 @@ class PhotoExtractor:
             # Left out because the backup lists them but its folder doesn't have them (OE-102).
             "missing_from_folder": result.get("missing_from_folder", 0),
             "output_dir": output_dir,
+            # Relative to output_dir, with "/" on every computer; empty for a flat save.
+            "folders": sorted(folders),
         }
 
     # ── Private helpers ──────────────────────────────────────────────────────
