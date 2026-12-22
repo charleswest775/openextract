@@ -3,13 +3,13 @@
   "files": {
     "mac-arm64": {
       "file": "openextract-ask-0.3.0-mac-arm64.tar.gz",
-      "size": 26327899,
-      "sha256": "1abc9e99e684ad922462e80fe1e7bcd19e3fd4a14509443f8b94998963208c74"
+      "size": 26329524,
+      "sha256": "516f3812b08cfd908689137e2aa60cbf9503b84eae3c3175f06e16a128807387"
     },
     "win-x64": {
       "file": "openextract-ask-0.3.0-win-x64.tar.gz",
-      "size": 30859288,
-      "sha256": "9e1281bc7ede92ce7e5175a2be5a78a995441a5788e95a3d9263e426c9237325"
+      "size": 30860273,
+      "sha256": "035fb207f8823c9a47cf5c08942890bc6714d1c9b9541113aa7ce4612cf21620"
     }
   }
 }
