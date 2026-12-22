@@ -49,9 +49,10 @@
 //
 // What's kept, in Redis: per computer id, its free questions used, and the ids of the computers counted for
 // ASK_FREE_COMPUTERS; per key (by a hash of it), its questions used; per question, for two hours, its cost so
-// far and turns; per day (UTC), free and paid spend, questions and turns (for the dashboard to read later; they
-// limit nothing); per network, its rate-limit counts and free questions that day, under a keyed hash of its
-// address that changes every day. Never a question, an answer or anything from a backup.
+// far and turns; per day (UTC), free and paid spend, questions and turns (they limit nothing; Charles's private
+// dashboard reads the totals through ask-stats.js); per network, its rate-limit counts and free questions that
+// day, under a keyed hash of its address that changes every day. Never a question, an answer or anything from a
+// backup.
 
 const crypto = require('node:crypto');
 const aiKey = require('./ai-key');
@@ -867,12 +868,12 @@ async function relayMessages(req, res, env, deps = {}) {
 
 // ── Vercel's Node handlers ───────────────────────────────────────────────────
 
-/** For status and question: JSON in, JSON out. */
+/** For status, question and stats: JSON out, and JSON in for the first two. */
 function handler(action) {
   return async (req, res) => {
     let out;
     try {
-      out = await action({ method: req.method, headers: req.headers, body: req.body }, process.env, {});
+      out = await action({ method: req.method, headers: req.headers, query: req.query, body: req.body }, process.env, {});
     } catch (err) {
       console.error('[ask] failed:', err && err.message);
       out = error(500, 'server_error', 'Something went wrong. Please try again.');
@@ -914,10 +915,13 @@ module.exports = {
   number,
   error,
   settings,
+  publicKeyObject,
   cleanKey,
   readKey,
   makeToken,
   storeFrom,
+  hashOf,
+  K,
   rateOk,
   networkOf,
   standing,
