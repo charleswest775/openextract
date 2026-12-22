@@ -186,6 +186,10 @@ test('the buy page says the prices and that each iPhone needs its own key', () =
   assert.match(html, /Everything else in OpenExtract stays free/);
   assert.match(html, /goes to that AI company/);
   assert.match(html, /30 questions in Ask inside OpenExtract/, "what a key gives in the app's own Ask");
+  // Most people come from Ask, where a key is 30 questions: "unlimited", in an AI app, never comes first
+  const words = html.slice(html.indexOf('<body>')).replace(/<!--[\s\S]*?-->/g, '');
+  assert.ok(words.indexOf('30 questions in Ask') < words.indexOf('unlimited'), 'the 30 questions come first');
+  assert.match(words, /\$29 <span>once<\/span><\/div>\s*<p>30 questions in Ask/, 'beside the price too');
 });
 
 test('people never see the phone code: the pages say the key is for one iPhone and that iPhone only', () => {
