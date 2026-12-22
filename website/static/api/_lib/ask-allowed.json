@@ -1,6 +1,7 @@
 {
   "about": "What Ask's relay (ask.js) lets through, as sha256 hashes: the ask server's instructions, Ask's prompt (electron/ask.ts) and the ask server's tools as the Ask panel sends them. Made by scripts/ask-allowed.mjs; a release whose ask server or prompt changes must add its hashes before it ships.",
   "instructions": [
+    "07b0d8fbe2971e25e65c9a89753988e26028ccd6942d1321b6892695599f8f07",
     "e12f40b75d697b09839dbea678c9a1052cf0425ef30983b7ec748625e6b8479c"
   ],
   "prompts": [
@@ -15,6 +16,7 @@
     "47bd629d7ed8bb3d0da40bb2c40c53480046b2d51bbe07a5cce51f2b44814ddc",
     "4f793e2faa0b80a038f67589c3abe27bb74d31c2dc66b6db9e5f56bfd0e9b9be",
     "59c21528cdc9cc9d28ae1fc2d8c1ad676c5a37f4b84cc7b6212d1b6b353caf79",
+    "5e8374b87f84b1b192c28e9a8fae7cf28c994cca06184c795300d281b78705bf",
     "61786e2e394cea02aedf1c896faa1f7f6d9fee5c5b1ada7323b4d3cc78fd0346",
     "6c01cf9d58f0ee60a383190d725b10d643b0bfc3cda57eb125dc8fad6090194a",
     "711a2b307f9af3b319c37d79e8daa42b308ad3768b4e62a6b65728b2e543d1fa",

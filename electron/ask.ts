@@ -70,8 +70,9 @@ export const ASK_PROMPT = [
 const HIDDEN_TOOLS = new Set(['list_backups', 'open_backup', 'save_person', 'save_photos', 'show_photos', 'activate']);
 
 const TOOL_LABELS: Record<string, string> = {
-  backup_overview: "Checking what's in the backup", find_people: 'Looking up people', rank_people: 'Ranking people',
-  contact_history: 'Looking at your history with someone', search: 'Searching', read_conversation: 'Reading a conversation',
+  backup_overview: "Checking what's in the backup", timeline: 'Looking at those days', find_people: 'Looking up people',
+  rank_people: 'Ranking people', contact_history: 'Looking at your history with someone', search: 'Searching',
+  read_conversation: 'Reading a conversation',
   open_ref: 'Opening an item', list_calls: 'Looking at calls', list_voicemails: 'Checking voicemail',
   list_notes: 'Looking at notes', read_note: 'Reading a note', list_events: 'Looking at the calendar',
   list_photos: 'Looking at photos', view_photos: 'Looking at photos', view_photo: 'Looking at a photo',
