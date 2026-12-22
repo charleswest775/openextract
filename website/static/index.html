@@ -337,6 +337,17 @@
           <a class="os__card" href="/download/linux" data-dl="linux"><span class="os__name">Linux</span><span class="os__meta">Ubuntu, Debian · 147 MB</span><span class="os__go">Download</span></a>
         </div>
         <p class="final__alt"><span class="latest-version">v0.27.3</span> · Free to use. You decide what it was worth · Other Linux: <a href="/download/linux-appimage">AppImage</a> (<a href="/use-cases/iphone-backup-extractor-linux">Linux guide</a>) · <a href="https://github.com/charleswest775/openextract/releases/latest">All files and release notes</a></p>
+        <!-- The Ask edition: a separate, limited download with its own page. This card is the only place
+             the home page mentions it, or AI. js/ask-places.js fills in how many places are left. -->
+        <a class="ask-card" href="/ask">
+          <span class="ask-card__text">
+            <span class="ask-card__name">The Ask edition</span>
+            <span class="ask-card__line">A separate version that uses AI to answer questions about your backup.</span>
+            <span class="ask-card__count" data-ask-card-count hidden></span>
+            <noscript><span class="ask-card__count">Turn on JavaScript to see how many places are left.</span></noscript>
+          </span>
+          <span class="ask-card__go">See what it does <span aria-hidden="true">&rarr;</span></span>
+        </a>
       </div>
     </section>
   </main>
@@ -441,5 +452,6 @@
     })();
   </script>
   <script src="/js/home.js" defer></script>
+  <script src="/js/ask-places.js" defer></script>
 </body>
 </html>

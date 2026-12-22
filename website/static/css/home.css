@@ -351,6 +351,15 @@ html.has-lightbox { overflow: hidden; }
 .os__card.is-mine .os__go { color: var(--accent-ink); }
 .final__alt { margin-top: 26px; font-size: 14px; color: var(--dark-dim); }
 .final__alt a { color: #d6d8dc; }
+/* The Ask edition: outlined and lower than the three downloads, so nobody takes it for one of them. */
+.ask-card { margin-top: 56px; width: 100%; max-width: 640px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 18px 22px; border: 1px dashed #5a6068; border-radius: 14px; text-align: left; text-decoration: none; transition: border-color 0.15s; }
+.ask-card:hover { border-color: #a9aeb6; }
+.ask-card__text { display: flex; flex-direction: column; gap: 4px; }
+.ask-card__name { font: 600 17px/1.3 var(--sans); }
+.ask-card__line { font-size: 15px; line-height: 1.45; color: #c9ccd1; }
+.ask-card__count { font-size: 14px; color: #c9ccd1; font-weight: 600; }
+.ask-card__count[hidden] { display: none; }
+.ask-card__go { flex: none; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
 /* Footer */
 
@@ -465,6 +474,7 @@ html.has-lightbox { overflow: hidden; }
   .final__h { font-size: 32px; }
   .os { grid-template-columns: minmax(0, 1fr); margin-top: 36px; gap: 12px; }
   .os__card { padding: 20px; }
+  .ask-card { flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 40px; padding: 18px 20px; }
 }
 /* "Click Save" steps: the screen with its Save button ringed, and a close-up as the thumbnail. */
 .lb-ring { position: absolute; border-radius: 10px; box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(28, 24, 20, 0.28); animation: save-dim 0.3s ease-out; }

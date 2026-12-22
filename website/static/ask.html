@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#faf6f1" />
+  <title>The Ask edition: ask your iPhone backup a question — OpenExtract</title>
+  <meta name="description" content="OpenExtract with Ask: type a question about your own iPhone backup, and an AI answers it and shows the messages it came from. 50 places to start, Mac and Windows." />
+  <link rel="canonical" href="https://www.openextract.app/ask" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.openextract.app/ask" />
+  <meta property="og:title" content="OpenExtract, the Ask edition" />
+  <meta property="og:description" content="Type a question about your own iPhone backup and see the messages, photos and voicemails behind the answer." />
+  <meta property="og:image" content="https://www.openextract.app/img/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="/img/logo.svg" />
+  <script defer src="/_vercel/insights/script.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/site.css" />
+  <link rel="stylesheet" href="/css/ask.css" />
+</head>
+<body>
+  <nav class="nav" aria-label="Primary">
+    <a href="/" class="nav__brand">
+      <div class="nav__logo" aria-hidden="true">o</div>
+      <span class="nav__wordmark">OpenExtract</span>
+    </a>
+    <div class="nav__links">
+      <a href="/how-it-works">How it works</a>
+      <a href="/vs-imazing">vs iMazing</a>
+      <a href="/blog">Blog</a>
+      <a href="/about">About</a>
+    </div>
+    <div class="nav__right">
+      <a class="nav__pay" href="/support" aria-label="Pay what it's worth"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.4C1 8.4 2.9 4.5 6.6 4.5c2.2 0 3.7 1.2 4.4 2.5h2c.7-1.3 2.2-2.5 4.4-2.5 3.7 0 5.6 3.9 4.2 7.1C19.5 16.4 12 21 12 21z"/></svg><span class="nav__pay-label">Pay what it's worth</span></a>
+      <a class="nav__gh" href="https://github.com/charleswest775/openextract">GitHub ↗</a>
+      <a class="nav__cta" href="/#download">Get it free</a>
+    </div>
+  </nav>
+
+  <header class="page-head">
+    <div class="page-head__eyebrow">The Ask edition · Mac and Windows</div>
+    <h1>Ask your backup<br /><span class="it">a question.</span></h1>
+    <p class="page-head__lede">This is OpenExtract with one thing added: type a question about your own iPhone backup, and Claude, an AI made by Anthropic, answers it and shows the messages, photos and voicemails the answer came from.</p>
+  </header>
+
+  <!--
+    The places. js/ask-places.js asks /api/ask/places how many are left and shows the parts whose
+    data-ask-view names that answer: open, soon, full, down (no answer) or taken (this browser has a
+    place). Without JavaScript they all stay hidden and the noscript text shows instead.
+  -->
+  <section class="ask-get" id="places" data-ask-places aria-label="Places and download">
+    <div class="ask-get__inner">
+      <div class="ask-get__text">
+        <div aria-live="polite"><h2 class="ask-get__count" data-ask-count tabindex="-1" hidden>Places</h2></div>
+        <noscript>
+          <h2 class="ask-get__count">The count needs JavaScript</h2>
+          <p>Turn JavaScript on in your browser to see how many places are left and take one. The <a href="/#download">regular OpenExtract</a> downloads without it.</p>
+        </noscript>
+        <div data-ask-view="open" hidden>
+          <p>A place is free, and taking one starts the download. Do it on the computer that has your backup, or the one you'll plug your iPhone into.</p>
+          <p>Looking for the regular app, without AI? <a href="/#download">It's over here</a>.</p>
+        </div>
+        <div data-ask-view="soon" hidden>
+          <p>The first places aren't open yet. When they are, you'll be able to take one here.</p>
+        </div>
+        <div data-ask-view="full" hidden>
+          <p>If more open, you'll find them on this page. Until then, the regular OpenExtract does everything except Ask, for free.</p>
+        </div>
+        <div data-ask-view="down" hidden>
+          <p>openextract.app didn't answer, so there's no number to show. Please try again shortly.</p>
+        </div>
+        <div data-ask-view="taken" hidden>
+          <p data-ask-new>Your download is starting. If it doesn't, click Download again.</p>
+          <p data-ask-back>Need the file again? Downloading it here doesn't use up another place.</p>
+        </div>
+      </div>
+
+      <div class="ask-get__card" data-ask-view="open soon full down taken" hidden>
+        <div data-ask-view="open" hidden>
+          <label class="ask-get__label" for="ask-email">Your email <span>(optional)</span></label>
+          <input class="ask-get__email" id="ask-email" type="email" autocomplete="email" maxlength="254" data-ask-email aria-describedby="ask-email-hint ask-error" />
+          <p class="ask-get__hint" id="ask-email-hint">Charles may write once to ask how it went.</p>
+          <button type="button" class="dl-row" data-ask-take="mac"><span class="dl-row__os" data-ask-label>Get it for Mac</span> <span class="dl-row__meta">Apple Silicon</span></button>
+          <button type="button" class="dl-row" data-ask-take="windows"><span class="dl-row__os" data-ask-label>Get it for Windows</span> <span class="dl-row__meta">10 &amp; 11</span></button>
+        </div>
+        <div data-ask-view="soon full" hidden>
+          <a class="dl-row" href="/#download"><span class="dl-row__os">Get the regular OpenExtract</span> <span class="dl-row__meta">Free</span></a>
+        </div>
+        <div data-ask-view="down" hidden>
+          <button type="button" class="dl-row" data-ask-retry><span class="dl-row__os">Try again</span></button>
+        </div>
+        <div data-ask-view="taken" hidden>
+          <h3>What to do next</h3>
+          <ol class="ask-get__steps">
+            <li data-ask-steps="mac">Double-click the file you downloaded. In the window that opens, drag OpenExtract onto the Applications folder.</li>
+            <li data-ask-steps="windows">Double-click the file you downloaded and follow the steps. If Windows says it doesn't know the app, click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+            <li>Open OpenExtract and choose your backup. If you don't have one, plug in your iPhone and the app can make it.</li>
+            <li>Ask opens beside your backup, with questions to try.</li>
+          </ol>
+          <button type="button" class="dl-row" data-ask-take="mac"><span class="dl-row__os" data-ask-label>Download again for Mac</span></button>
+          <button type="button" class="dl-row" data-ask-take="windows"><span class="dl-row__os" data-ask-label>Download again for Windows</span></button>
+        </div>
+        <p class="ask-get__error" id="ask-error" data-ask-error role="alert" hidden></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="ask-demo" id="demo">
+    <h2>See it answer.</h2>
+    <p class="ask-demo__lede">Claude can get things wrong, or miss something. That's why an answer shows what it came from: look there before you rely on it.</p>
+    <p class="ask-demo__tag">Made-up sample backup. No real person's messages are shown.</p>
+    <figure class="screen">
+      <div class="screen__frame">
+        <video controls muted playsinline preload="none" poster="/img/ask/demo-poster.webp" width="1600" height="1000" aria-label="Ask answering questions about a made-up sample backup. No sound.">
+          <source src="/img/ask/demo.mp4" type="video/mp4" />
+          <a href="/img/ask/demo.mp4">Watch the video</a>
+        </video>
+      </div>
+      <figcaption><strong>From question to answer</strong>A short video, with no sound.</figcaption>
+    </figure>
+    <div class="ask-demo__shots">
+      <figure class="screen">
+        <a class="screen__frame" href="/img/ask/ask-1.webp"><img src="/img/ask/ask-1.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="The Ask panel open beside a sample backup, with a list of ready-made questions and a box to type your own." /></a>
+        <figcaption><strong>Start with a ready-made question</strong>Or type one of your own, the way you'd ask a friend.</figcaption>
+      </figure>
+      <figure class="screen">
+        <a class="screen__frame" href="/img/ask/ask-2.webp"><img src="/img/ask/ask-2.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="An answer in the Ask panel, with the messages it came from shown under it." /></a>
+        <figcaption><strong>See where it came from</strong>The messages behind the answer are right there with it.</figcaption>
+      </figure>
+      <figure class="screen">
+        <a class="screen__frame" href="/img/ask/ask-3.webp"><img src="/img/ask/ask-3.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="A year in review in the Ask panel, written from the sample backup." /></a>
+        <figcaption><strong>Look back on a year</strong>Ask for your last year in review, and Claude puts it together from what's in the backup.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="ask-facts" id="details">
+    <h2>Good to know first.</h2>
+    <div class="ask-fact">
+      <h3>What stays the same</h3>
+      <div>
+        <p>Every feature of the regular OpenExtract is here, and still free: reading a backup, searching it, and saving the messages, photos, voicemails and everything else. Ask is a panel beside your backup. Close it, and you have the app as it was.</p>
+      </div>
+    </div>
+    <div class="ask-fact">
+      <h3>What goes where</h3>
+      <div>
+        <p><strong>Nothing is sent until you use Ask.</strong> Then your question, and the parts of the backup Claude reads to answer it, go to Anthropic through openextract.app, which keeps none of them.</p>
+        <p>The rest of the backup stays on your computer. The <a href="/privacy#ask">privacy policy</a> has the details.</p>
+      </div>
+    </div>
+    <div class="ask-fact">
+      <h3>What it costs</h3>
+      <div>
+        <p><strong>3 questions are free on each computer.</strong> It stops there because each answer costs money to make.</p>
+        <p><strong>A $29 key then gives you 30 questions</strong> about one iPhone. You pay once, and nothing else in the app costs anything.</p>
+      </div>
+    </div>
+    <div class="ask-fact">
+      <h3>Why only 50 to start</h3>
+      <div>
+        <p>OpenExtract is made by Charles West, an independent developer, and he pays for each answer. Before going further, he wants to hear from the first people to use Ask. More places may open later.</p>
+        <p>Good or bad, tell him how it went with the Help button in the app.</p>
+      </div>
+    </div>
+    <div class="ask-fact">
+      <h3>What you need</h3>
+      <div>
+        <ul>
+          <li>An iPhone backup on your computer, or the time to make one. Plug in the iPhone and the app does it.</li>
+          <li>A Mac with Apple Silicon (M1 or later), or a PC with Windows 10 or 11.</li>
+          <li>An internet connection when you ask something.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="ask-fact">
+      <h3>If Ask ends</h3>
+      <div>
+        <p>This is an experiment, so that could happen. If it does, anyone with questions left on a key gets their money back, and the app itself keeps working.</p>
+      </div>
+    </div>
+    <div class="ask-fact">
+      <h3>How it updates</h3>
+      <div>
+        <p>It stays on this version until the next version with Ask. Updates to the regular OpenExtract in between don't come to this one.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta-strip">
+    <div class="cta-strip__inner">
+      <div>
+        <div class="cta-strip__label">Want to try it?</div>
+        <div class="cta-strip__sub">The count and the download are at the top of this page.</div>
+      </div>
+      <a class="cta-strip__btn" href="#places">Back to the download ↑</a>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div>
+      <div class="footer__brand">
+        <div class="footer__logo" aria-hidden="true">o</div>
+        <span class="footer__wordmark">OpenExtract</span>
+      </div>
+      <p class="footer__blurb">An open-source iPhone backup extractor. MIT licensed. Made because no one else would.</p>
+    </div>
+    <div>
+      <div class="footer__col-head">Product</div>
+      <ul class="footer__list">
+        <li><a href="/how-it-works">How it works</a></li>
+        <li><a href="/screenshots">Screenshots</a></li>
+        <li><a href="/#download">Download</a></li>
+      </ul>
+    </div>
+    <div>
+      <div class="footer__col-head">Use cases</div>
+      <ul class="footer__list">
+        <li><a href="/use-cases/export-iphone-messages">Get texts off iPhone</a></li>
+        <li><a href="/use-cases/export-iphone-data">Export iPhone data</a></li>
+        <li><a href="/use-cases/free-imazing-alternative">Free iMazing alternative</a></li>
+        <li><a href="/use-cases/free-iphone-backup-viewer">iPhone backup viewer</a></li>
+        <li><a href="/use-cases/iphone-backup-extractor-linux">iPhone backups on Linux</a></li>
+      </ul>
+    </div>
+    <div>
+      <div class="footer__col-head">Guides</div>
+      <ul class="footer__list">
+        <li><a href="/use-cases/print-text-messages-for-court">Print texts for court</a></li>
+        <li><a href="/use-cases/export-imessage-to-pdf">iMessage to PDF</a></li>
+        <li><a href="/use-cases/save-iphone-texts-to-windows-pc">Texts to a Windows PC</a></li>
+        <li><a href="/use-cases/view-iphone-backup-on-windows">View a backup on Windows</a></li>
+        <li><a href="/use-cases/save-voicemails-from-iphone-backup">Save voicemails</a></li>
+        <li><a href="/use-cases/recover-deleted-text-messages-iphone">Recover deleted texts</a></li>
+        <li><a href="/use-cases/keep-messages-iphone-to-android">iPhone to Android</a></li>
+        <li><a href="/guides">All guides</a></li>
+        <li><a href="/fixes">Fixes for common problems</a></li>
+      </ul>
+    </div>
+    <div>
+      <div class="footer__col-head">Compare</div>
+      <ul class="footer__list">
+        <li><a href="/vs-imazing">vs iMazing</a></li>
+        <li><a href="/vs-iexplorer">vs iExplorer</a></li>
+        <li><a href="/vs-ibackup-viewer">vs iBackup Viewer</a></li>
+        <li><a href="/vs-reincubate">vs Reincubate</a></li>
+        <li><a href="/imazing-alternatives">All iMazing alternatives</a></li>
+      </ul>
+    </div>
+    <div>
+      <div class="footer__col-head">Project</div>
+      <ul class="footer__list">
+        <li><a href="/about">About</a></li>
+        <li><a href="/support">Pay what it's worth</a></li>
+        <li><a href="/what-people-say">What people say</a></li>
+        <li><a href="/blog">Blog</a></li>
+        <li><a href="/privacy">Privacy</a></li>
+        <li><a href="https://github.com/charleswest775/openextract">GitHub</a></li>
+        <li><a href="https://github.com/charleswest775/openextract/blob/main/LICENSE">License (MIT)</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <script src="/js/ask-places.js"></script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+// The Ask edition's places: the live count on /ask and on the home page's card, and the buttons on /ask
+// that take a place and start the download. The number is always the one /api/ask/places just gave.
+// When it can't be had, the page says so and shows no number.
+(function () {
+  'use strict';
+  var API = '/api/ask/places';
+  // This browser's place ({ place, number, of, platform }), so downloading again doesn't take another
+  var KEPT = 'openextract-ask-place';
+
+  function whole(n) { return typeof n === 'number' && n >= 0 && Math.floor(n) === n; }
+
+  /** What to show for the server's answer. Anything it didn't clearly say is 'down'. */
+  function viewOf(body) {
+    if (body && body.state === 'soon') return { view: 'soon' };
+    if (!body || !whole(body.of) || body.of < 1) return { view: 'down' };
+    if (body.state === 'full' || (body.state === 'open' && body.left === 0)) return { view: 'full', of: body.of };
+    if (body.state === 'open' && whole(body.left) && body.left <= body.of) return { view: 'open', of: body.of, left: body.left };
+    return { view: 'down' };
+  }
+
+  /** The count in words. */
+  function countWords(v) {
+    if (v.view === 'open') return v.left + ' of the first ' + v.of + ' places left';
+    if (v.view === 'full') return 'All ' + v.of + ' places are taken';
+    if (v.view === 'soon') return 'Opens soon';
+    if (v.view === 'taken') return 'You have place ' + v.number + ' of ' + v.of;
+    return 'The places can’t be checked right now';
+  }
+
+  /** A place the server gave, or null if any part of it is missing. */
+  function placeOf(body, platform) {
+    if (!body || typeof body.place !== 'string' || !body.place || !whole(body.number) || !whole(body.of)) return null;
+    return { place: body.place, number: body.number, of: body.of, platform: platform };
+  }
+
+  /** A download address to send the browser to: https, or a path on this site. */
+  function goodUrl(url) { return typeof url === 'string' && /^(https:\/\/|\/(?!\/))/.test(url); }
+
+  /** The answer as { status, body }; status 0 when there was none. */
+  function ask(options, wait) {
+    var stop = new AbortController();
+    var timer = setTimeout(function () { stop.abort(); }, wait);
+    options.signal = stop.signal;
+    options.cache = 'no-store';
+    return fetch(API, options)
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (body) { return { status: res.status, body: body }; });
+      })
+      .catch(function () { return { status: 0, body: null }; })
+      .then(function (answer) { clearTimeout(timer); return answer; });
+  }
+
+  function getCount() {
+    return ask({}, 10000).then(function (answer) { return viewOf(answer.status === 200 ? answer.body : null); });
+  }
+
+  /** The home page's card: only the count. */
+  function startCard(line) {
+    getCount().then(function (v) { line.textContent = countWords(v); line.hidden = false; });
+  }
+
+  /** /ask: the count, the buttons and what comes after. */
+  function startPage(root) {
+    var count = root.querySelector('[data-ask-count]');
+    var error = root.querySelector('[data-ask-error]');
+    var email = root.querySelector('[data-ask-email]');
+    var takeButtons = root.querySelectorAll('[data-ask-take]');
+    var parts = root.querySelectorAll('[data-ask-view]');
+    var kept = readKept();
+    var busy = false;
+
+    function readKept() {
+      try {
+        var saved = JSON.parse(localStorage.getItem(KEPT));
+        return placeOf(saved, saved && saved.platform);
+      } catch (e) { return null; }
+    }
+    function keep(place) {
+      kept = place;
+      try {
+        if (place) localStorage.setItem(KEPT, JSON.stringify(place));
+        else localStorage.removeItem(KEPT);
+      } catch (e) { /* storage is off: the place lasts as long as this page */ }
+    }
+
+    function show(v) {
+      count.textContent = countWords(v);
+      count.hidden = false;
+      root.setAttribute('data-now', v.view);
+      for (var i = 0; i < parts.length; i++) {
+        parts[i].hidden = parts[i].getAttribute('data-ask-view').split(' ').indexOf(v.view) < 0;
+      }
+    }
+    function showTaken(justNow) {
+      show({ view: 'taken', number: kept.number, of: kept.of });
+      root.querySelector('[data-ask-new]').hidden = !justNow;
+      root.querySelector('[data-ask-back]').hidden = justNow;
+      var steps = root.querySelectorAll('[data-ask-steps]');
+      for (var i = 0; i < steps.length; i++) steps[i].hidden = steps[i].getAttribute('data-ask-steps') !== kept.platform;
+    }
+    function say(words) { error.textContent = words || ''; error.hidden = !words; }
+
+    function load() {
+      say('');
+      if (kept) { showTaken(false); return; }
+      count.textContent = 'Checking how many places are left…';
+      count.hidden = false;
+      getCount().then(function (v) { if (!kept) show(v); });
+    }
+
+    function take(button) {
+      if (busy) return;
+      var platform = button.getAttribute('data-ask-take');
+      var sent = { platform: platform };
+      var had = kept;
+      say('');
+      email.removeAttribute('aria-invalid');
+      if (had) sent.place = had.place;
+      else if (email.value.trim()) {
+        if (!email.checkValidity()) {
+          email.setAttribute('aria-invalid', 'true');
+          say('That email address doesn’t look right. Fix it, or leave it empty.');
+          email.focus();
+          return;
+        }
+        sent.email = email.value.trim();
+      }
+      setBusy(button, true);
+      ask({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) }, 20000).then(function (answer) {
+        var body = answer.body || {};
+        var place = answer.status === 200 ? placeOf(body, platform) : null;
+        setBusy(button, false);
+        if (place && goodUrl(body.url)) {
+          keep(place);
+          email.value = '';
+          showTaken(true);
+          count.focus();
+          location.assign(body.url);
+          return;
+        }
+        var reason = body.error || {};
+        if (answer.status === 409 && !had) {
+          show(viewOf({ state: reason.type, of: body.of, left: body.left }));
+          count.focus();
+          return;
+        }
+        // The server doesn't know this browser's place: let go of it, so another can be taken
+        if (answer.status === 400 && had) { keep(null); load(); }
+        say(typeof reason.message === 'string' && reason.message ? reason.message
+          : 'That didn’t go through. Please try again in a few minutes.');
+      });
+    }
+    function setBusy(button, on) {
+      busy = on;
+      for (var i = 0; i < takeButtons.length; i++) {
+        if (on) takeButtons[i].setAttribute('aria-disabled', 'true');
+        else takeButtons[i].removeAttribute('aria-disabled');
+      }
+      var label = button.querySelector('[data-ask-label]');
+      if (on) { label.setAttribute('data-was', label.textContent); label.textContent = 'One moment…'; }
+      else label.textContent = label.getAttribute('data-was');
+    }
+
+    root.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-ask-take]');
+      if (button) take(button);
+      else if (event.target.closest('[data-ask-retry]')) load();
+    });
+    // Coming back with the Back button shows the page as it was: ask for the count again
+    window.addEventListener('pageshow', function (event) { if (event.persisted) load(); });
+    // This computer's button first, and filled in
+    var mine = /win/i.test(navigator.platform || navigator.userAgent) ? 'windows' : 'mac';
+    for (var i = 0; i < takeButtons.length; i++) {
+      var own = takeButtons[i].getAttribute('data-ask-take') === mine;
+      takeButtons[i].classList.toggle('dl-row--primary', own);
+      if (own) takeButtons[i].parentNode.insertBefore(takeButtons[i], takeButtons[i].parentNode.querySelector('[data-ask-take]'));
+    }
+    load();
+  }
+
+  function start() {
+    var root = document.querySelector('[data-ask-places]');
+    var line = document.querySelector('[data-ask-card-count]');
+    if (root) startPage(root);
+    if (line) startCard(line);
+  }
+
+  if (typeof module !== 'undefined') module.exports = { viewOf: viewOf, countWords: countWords, placeOf: placeOf, goodUrl: goodUrl };
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+  }
+})();
