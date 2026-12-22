@@ -116,8 +116,8 @@ test('what can go wrong, said plainly', async () => {
   const cases = [
     [get({ session_id: SESSION }), paid({ payment_status: 'unpaid' }), 200, 402, /isn’t paid yet/],
     [get({ session_id: SESSION }), paid({ status: 'open' }), 200, 402, /isn’t paid yet/],
-    [get({ session_id: SESSION }), paid({ client_reference_id: null }), 200, 422, /no phone code/],
-    [get({ session_id: SESSION }), paid({ client_reference_id: 'not a phone code' }), 200, 422, /no phone code/],
+    [get({ session_id: SESSION }), paid({ client_reference_id: null }), 200, 422, /isn’t linked to an iPhone/],
+    [get({ session_id: SESSION }), paid({ client_reference_id: 'not a phone code' }), 200, 422, /isn’t linked to an iPhone/],
     [get({ session_id: SESSION }), paid({ line_items: { data: [{ price: { id: 'price_other' } }] } }), 200, 422, /isn’t for OpenExtract AI/],
     [get({ session_id: SESSION }), {}, 404, 404, /no purchase/],
     [get({ session_id: SESSION }), {}, 500, 502, /Stripe didn’t answer/],
@@ -186,12 +186,51 @@ test('the buy page says the prices and that each iPhone needs its own key', () =
   assert.match(html, /Everything else in OpenExtract stays free/);
   assert.match(html, /goes to that AI company/);
   assert.match(html, /30 questions in Ask inside OpenExtract/, "what a key gives in the app's own Ask");
+  // Most people come from Ask, where a key is 30 questions: "unlimited", in an AI app, never comes first
+  const words = html.slice(html.indexOf('<body>')).replace(/<!--[\s\S]*?-->/g, '');
+  assert.ok(words.indexOf('30 questions in Ask') < words.indexOf('unlimited'), 'the 30 questions come first');
+  assert.match(words, /\$29 <span>once<\/span><\/div>\s*<p>30 questions in Ask/, 'beside the price too');
+});
+
+test('people never see the phone code: the pages say the key is for one iPhone and that iPhone only', () => {
+  // The code is only in the address and the payment link (Charles, 2026-12-21: it confused people)
+  for (const page of ['ai/buy.html', 'ai/thanks.html']) {
+    const html = fs.readFileSync(path.join(root, 'website/static', page), 'utf-8').replace(/<!--[\s\S]*?-->/g, '');
+    assert.doesNotMatch(html, /phone code/i, page);
+  }
+  assert.match(fs.readFileSync(path.join(root, 'website/static/ai/buy.html'), 'utf-8'),
+    /This purchase is for one iPhone’s backups, and that iPhone only/);
+  // With the code in the address the page sells a key for it; without one it says where to start
+  const part = () => ({ hidden: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return this.attrs[k]; } });
+  const page = () => {
+    const parts = { '[data-for-phone]': part(), '[data-no-phone]': part(), '[data-closed]': part() };
+    const button = part();
+    button.attrs['data-buy'] = 'phone';
+    return { parts, button, root: { getAttribute: () => 'https://buy.stripe.com/abc123', querySelector: q => parts[q], querySelectorAll: () => [button] } };
+  };
+  const sold = page();
+  buy.show(sold.root, '7F3KQ9M2');
+  assert.deepEqual([sold.parts['[data-for-phone]'].hidden, sold.parts['[data-no-phone]'].hidden], [false, true]);
+  assert.equal(sold.button.attrs.href, 'https://buy.stripe.com/abc123?client_reference_id=7F3KQ9M2');
+  const lost = page();
+  buy.show(lost.root, null);
+  assert.deepEqual([lost.parts['[data-for-phone]'].hidden, lost.parts['[data-no-phone]'].hidden], [true, false]);
+  assert.equal(lost.button.attrs['aria-disabled'], 'true');
+});
+
+test('the thank-you page starts with Ask, where most people come from, then an AI app', () => {
+  const html = fs.readFileSync(path.join(root, 'website/static/ai/thanks.html'), 'utf-8');
+  const steps = [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1]);
+  assert.match(steps[0], /Ask in OpenExtract, click “I have a key” and paste it\. You have 30 questions/);
+  assert.match(steps[1], /AI app .*unlimited there/);
+  assert.match(html, /<button class="btn btn--primary" type="button" data-copy="key">/, 'the main button copies the key alone');
+  assert.match(html, /data-copy="message"/);
 });
 
 test('the thank-you page says what the key covers and copies a message the AI app understands', () => {
   assert.equal(thanks.describe({ phone: '7F3K-Q9M2', kind: 'phone', until: null }),
-    'For the iPhone with phone code 7F3K-Q9M2, for good.');
+    'This key is for the iPhone you bought it for, and that iPhone only.');
   assert.equal(thanks.describe({ phone: '7F3K-Q9M2', kind: 'week', until: '2026-12-03' }),
-    'For the iPhone with phone code 7F3K-Q9M2, through 2026-12-03.');
+    'This key is for the iPhone you bought it for, and that iPhone only. It works through 2026-12-03.');
   assert.equal(thanks.message('OEAI1-abc'), 'Here is my OpenExtract AI key: OEAI1-abc');
 });

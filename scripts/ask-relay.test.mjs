@@ -192,7 +192,7 @@ describe('keys', () => {
     const st = await status(store, { install: install(), phone: PHONE, keys: [phoneKey(OTHER_PHONE)] });
     assert.equal(st.body.next, 'free');
     assert.deepEqual(st.body.keys, [{ id: 'k3f9x2', phone: '7KQK-9EK1',
-      problem: 'That key is for another iPhone (phone code 7KQK-9EK1). Each iPhone needs its own key.' }]);
+      problem: 'That key is for another iPhone. Each iPhone needs its own key.' }]);
   });
 
   test('a week key while it lasts; after its last day it has ended', async () => {

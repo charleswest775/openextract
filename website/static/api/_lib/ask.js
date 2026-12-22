@@ -354,7 +354,7 @@ async function standing(store, s, seed, { install, phone, keys }, now, handKeys)
     const k = r.key;
     if (k.phone !== null && k.phone !== phone) {
       shown.push({ id: k.id, phone: aiKey.showCode(k.phone),
-        problem: `That key is for another iPhone (phone code ${aiKey.showCode(k.phone)}). Each iPhone needs its own key.` });
+        problem: 'That key is for another iPhone. Each iPhone needs its own key.' });
       continue;
     }
     if (!good.some(g => g.hash === k.hash)) good.push(k);
