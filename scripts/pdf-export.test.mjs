@@ -1361,10 +1361,11 @@ describe('a "Save all" with the real engine client (sidecar.ts) and an engine st
   });
 
   test('the engine finishes the one given up on: the next conversations are saved', async t => {
-    const { pdf, sidecar } = await realEngine(t, 300);
+    const { pdf, sidecar } = await realEngine(t, 1000);
     const outputDir = freshDir('pdf-out');
-    // Given up on at 300 ms; the engine is done at 450, before the next call would stop waiting (600)
-    const result = await pdf.exportMessagesPdf(sidecar, 'export_conversations', params(outputDir, { 2: 450 }));
+    // Given up on at 1000 ms; the engine is done at 1300, well before the next call would stop waiting (2000):
+    // with 150 ms to spare, a busy CI Mac missed it
+    const result = await pdf.exportMessagesPdf(sidecar, 'export_conversations', params(outputDir, { 2: 1300 }));
     assert.deepEqual(fs.readdirSync(outputDir).sort(), ['Ann.pdf', 'Cal.pdf']);
     assert.deepEqual(result.not_saved, ['Bea']);
     assert.equal(result.not_saved_why, undefined);
