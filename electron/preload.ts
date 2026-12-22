@@ -173,6 +173,7 @@ contextBridge.exposeInMainWorld('openextract', {
     standing: (id: string) => ipcRenderer.invoke('ask:standing', id).catch(handlerSaid),
     addKey: (id: string, text: string) => ipcRenderer.invoke('ask:add-key', id, text).catch(handlerSaid),
     readNotice: () => ipcRenderer.invoke('ask:read-notice'),
+    endSurvey: (how: 'sent' | 'dismissed') => ipcRenderer.invoke('ask:end-survey', how),
     cancel: (id: string) => ipcRenderer.invoke('ask:cancel', id),
     stop: (id: string) => ipcRenderer.invoke('ask:stop', id),
     onEvent: (callback: (id: string, event: any) => void) => {

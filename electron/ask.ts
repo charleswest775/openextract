@@ -16,9 +16,10 @@
  * never answered is given back (/status, `unanswered`).
  *
  * What this computer keeps (ask.json in the app's settings folder): a random id for the computer, the
- * keys entered here, and when the notice about Anthropic was read. Nothing of the conversation is
- * written to disk or logged: the ask server works in a temporary folder that is deleted when the
- * conversation ends, and the relay keeps only counts.
+ * keys entered here, when the notice about Anthropic was read, and for the one "Was Ask useful?" card,
+ * how many questions were answered (up to 3, then it stops counting) and whether the card was sent or
+ * closed. Nothing of the conversation is written to disk or logged: the ask server works in a temporary
+ * folder that is deleted when the conversation ends, and the relay keeps only counts.
  */
 const fs = require('fs');
 const os = require('os');
@@ -96,6 +97,7 @@ export interface AskStanding {
   keys: AskKeyStanding[];
   /** What the next question would use: a key's, a free one, or none (`message` says why). */
   next: 'key' | 'free' | null;
+  /** "key_used", "free_used", "free_network", or "free_closed" (this round's free questions are gone, on every computer) */
   why: string | null;
   message: string | null;
   /** Where to buy a key for this iPhone, with its phone code filled in. */
@@ -115,7 +117,9 @@ export type AskEvent =
   /** No question can be asked now: why, and how to get more. */
   | { type: 'limit'; message: string; standing: AskStanding | null }
   /** The conversation got too long to send: this question starts it afresh. */
-  | { type: 'fresh' };
+  | { type: 'fresh' }
+  /** The answer that just ended makes it time to ask, once, whether Ask was useful. */
+  | { type: 'survey' };
 
 export interface AskSuggestion {
   /** Which question it is, whatever dates its text has. */
@@ -172,12 +176,19 @@ export function keyPhone(key: string): string | null | undefined {
   }
 }
 
-/** What this computer keeps for Ask: a random id for the computer, the keys entered here, and when
- *  the notice about Anthropic was read. */
+/** The panel asks "Was Ask useful?" once, after this many answers on this computer. */
+export const SURVEY_AFTER = 3;
+
+/** What this computer keeps for Ask: a random id for the computer, the keys entered here, when the
+ *  notice about Anthropic was read, and what the "Was Ask useful?" card needs. */
 interface AskState {
   install: string;
   keys: string[];
   notice: string | null;
+  /** Questions answered here, up to SURVEY_AFTER: nothing is counted past that. */
+  answered: number;
+  /** How the card ended, or null while it hasn't. */
+  survey: 'sent' | 'dismissed' | null;
 }
 
 class AskAccount {
@@ -201,6 +212,8 @@ class AskAccount {
       install: good ? saved.install : crypto.randomBytes(16).toString('hex'),
       keys: Array.isArray(saved?.keys) ? saved.keys.filter((k: unknown) => typeof k === 'string' && keyIn(k) === k) : [],
       notice: typeof saved?.notice === 'string' ? saved.notice : null,
+      answered: Number.isInteger(saved?.answered) && saved.answered > 0 ? Math.min(saved.answered, SURVEY_AFTER) : 0,
+      survey: saved?.survey === 'sent' || saved?.survey === 'dismissed' ? saved.survey : null,
     };
     if (!good) this.save();
     return this.state;
@@ -211,15 +224,34 @@ class AskAccount {
     this.save();
   }
 
-  /** Whether the notice was read on this computer. Unlike read(), this never makes the computer's id: the
-   *  panel opens by itself beside a backup, and someone who never uses Ask shouldn't get one. */
-  noticeRead(): boolean {
-    if (this.state) return !!this.state.notice;
+  /** What's kept, if anything. Unlike read(), this never makes the computer's id: the panel opens by
+   *  itself beside a backup, and someone who never uses Ask shouldn't get one. */
+  private peek(): Partial<AskState> | null {
+    if (this.state) return this.state;
     try {
-      return typeof JSON.parse(fs.readFileSync(this.file, 'utf8'))?.notice === 'string';
+      return JSON.parse(fs.readFileSync(this.file, 'utf8'));
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  /** Whether the notice was read on this computer. */
+  noticeRead(): boolean {
+    return typeof this.peek()?.notice === 'string';
+  }
+
+  /** Whether "Was Ask useful?" is waiting for an answer: enough questions answered, and not sent or closed. */
+  surveyDue(): boolean {
+    const kept = this.peek();
+    return !kept?.survey && Number(kept?.answered) >= SURVEY_AFTER;
+  }
+
+  /** Counts an answered question. True for the one that makes the card due. */
+  countAnswer(): boolean {
+    const { survey, answered } = this.read();
+    if (survey || answered >= SURVEY_AFTER) return false;
+    this.update(state => { state.answered++; });
+    return this.surveyDue();
   }
 
   /** The keys to send for this iPhone: its own, and those for any iPhone. */
@@ -827,7 +859,7 @@ export interface AskRunnerOptions {
   isDev: boolean;
   aiHome: string;
   version: string;
-  /** ask.json: this computer's id for Ask, its keys, and when the notice was read. */
+  /** ask.json: what this computer keeps for Ask (AskState). */
   statePath: string;
   /** For tests: in place of the global fetch, for openextract.app. */
   fetchFn?: typeof fetch;
@@ -839,6 +871,8 @@ export interface AskIntro {
   suggestions: AskSuggestion[];
   /** Whether the notice about what goes to Anthropic has been read on this computer. */
   noticeRead: boolean;
+  /** Whether "Was Ask useful?" is still waiting from an earlier time: neither sent nor closed. */
+  survey: boolean;
 }
 
 /** What the panel shows when a conversation starts. */
@@ -865,9 +899,13 @@ export class AskRunner {
 
   constructor(opts: AskRunnerOptions, emit: (id: string, event: AskEvent) => void, log: (line: string) => void) {
     this.opts = opts;
-    this.emit = emit;
     this.log = log;
     this.account = new AskAccount(opts.statePath);
+    this.emit = (id, event) => {
+      emit(id, event);
+      // Only an answer that finished counts: a stopped question sends no "done", a failed one an error
+      if (event.type === 'done' && !event.isError && this.account.countAnswer()) emit(id, { type: 'survey' });
+    };
     this.relay = new Relay(relayUrl(opts.isDev), opts.fetchFn ?? fetch, this.account);
     // Work folders an earlier run left behind (it quit before its servers ended)
     try {
@@ -902,7 +940,8 @@ export class AskRunner {
    * than the backup, so its date stands in for the last message's.
    */
   intro(backup: AskBackup | null, now: Date = new Date()): AskIntro {
-    return { model: ASK_MODEL, suggestions: suggestionsFor({ messages_to: backup?.made }, now), noticeRead: this.account.noticeRead() };
+    return { model: ASK_MODEL, suggestions: suggestionsFor({ messages_to: backup?.made }, now),
+      noticeRead: this.account.noticeRead(), survey: this.account.surveyDue() };
   }
 
   async start(backup: AskBackup): Promise<AskStart> {
@@ -951,6 +990,11 @@ export class AskRunner {
   /** The notice about what goes to Anthropic has been read: it isn't shown again on this computer. */
   readNotice() {
     this.account.update(state => { state.notice = new Date().toISOString(); });
+  }
+
+  /** "Was Ask useful?" was sent or closed: it never shows again on this computer. */
+  endSurvey(how: unknown) {
+    this.account.update(state => { state.survey = how === 'sent' ? 'sent' : 'dismissed'; });
   }
 
   /** Where the conversation's iPhone stands now. */

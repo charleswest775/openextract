@@ -742,6 +742,92 @@ describe('a question, answered', () => {
   });
 });
 
+describe('counting answers for "Was Ask useful?"', () => {
+  const fine = () => ({ content: [{ type: 'text', text: 'Fine.' }], stop_reason: 'end_turn', usage: {} });
+  const surveys = events => events.filter(e => e.type === 'survey').length;
+  const kept = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+  test('due at the third answer, across restarts, and then nothing more is counted', async () => {
+    const statePath = path.join(freshDir('settings'), 'ask.json');
+    const first = runnerWith(askWith({ claude: fakeClaude({ turns: [fine(), fine()] }) }), { statePath });
+    const one = await first.runner.start(MAREN);
+    for (const n of [1, 2]) {
+      first.runner.send(one.id, `Question ${n}`);
+      await done(first.events, n);
+    }
+    assert.equal(surveys(first.events), 0);
+    assert.equal(first.runner.intro(MAREN).survey, false);
+    assert.equal(kept(statePath).answered, 2);
+    first.runner.stopAll();
+
+    const again = runnerWith(askWith({ claude: fakeClaude({ turns: [fine(), fine()] }) }), { statePath });
+    assert.equal(again.runner.intro(MAREN).survey, false);
+    const two = await again.runner.start(MAREN);
+    again.runner.send(two.id, 'Question 3');
+    await done(again.events);
+    assert.deepEqual(again.events.slice(-2).map(e => e.type), ['done', 'survey'], 'after the answer has ended');
+    again.runner.send(two.id, 'Question 4');
+    await done(again.events, 2);
+    assert.equal(surveys(again.events), 1);
+    assert.equal(kept(statePath).answered, 3);
+    again.runner.stopAll();
+    // Neither sent nor closed: still waiting next time
+    assert.equal(runnerWith(askWith(), { statePath }).runner.intro(MAREN).survey, true);
+  });
+
+  for (const how of ['sent', 'dismissed']) {
+    test(`${how}: it never comes back, and the keys and notice kept here stay`, async () => {
+      const statePath = path.join(freshDir('settings'), 'ask.json');
+      const install = 'ab'.repeat(16);
+      fs.writeFileSync(statePath, JSON.stringify({ install, keys: [keyVector.cases[0].key], notice: '2026-12-22T09:00:00.000Z', answered: 3 }));
+      const { runner } = runnerWith(askWith(), { statePath });
+      assert.equal(runner.intro(MAREN).survey, true);
+      runner.endSurvey(how);
+      assert.equal(runner.intro(MAREN).survey, false);
+      const later = runnerWith(askWith({ claude: fakeClaude({ turns: [fine()] }) }), { statePath });
+      assert.equal(later.runner.intro(MAREN).survey, false);
+      const { id } = await later.runner.start(MAREN);
+      later.runner.send(id, 'One more');
+      await done(later.events);
+      assert.equal(surveys(later.events), 0);
+      later.runner.stopAll();
+      assert.deepEqual(kept(statePath), { install, keys: [keyVector.cases[0].key], notice: '2026-12-22T09:00:00.000Z', answered: 3, survey: how });
+    });
+  }
+
+  test("stopped, failed, refused and never-started questions don't count", async () => {
+    const statePath = path.join(freshDir('settings'), 'ask.json');
+    fs.writeFileSync(statePath, JSON.stringify({ install: 'ab'.repeat(16), keys: [], notice: null, answered: 2 }));
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    const claude = fakeClaude({ turns: [
+      { content: [], stop_reason: 'refusal', usage: {} },
+      { ...fine(), hold },
+      // then none left: the stand-in Claude fails
+    ] });
+    const used = standingOf({ free: { left: 0, of: 3 }, next: null, why: 'free_closed', message: 'The free questions for this first round are used up.' });
+    const relay = fakeRelay({ questions: [undefined, undefined, undefined, { status: 402, body: { error: { type: 'free_closed', message: used.message }, status: used } }] });
+    const { runner, events } = runnerWith(askWith({ claude }), { relay, statePath });
+    const { id } = await runner.start(MAREN);
+    runner.send(id, 'Refused');
+    await done(events);
+    runner.send(id, 'Stopped');
+    await waitFor(() => events.filter(e => e.type === 'text_start').length >= 2, { what: 'the answer to begin' });
+    runner.cancel(id);
+    release();
+    runner.send(id, 'Failed');
+    await waitFor(() => events.some(e => e.type === 'error'), { what: 'the failure' });
+    runner.send(id, 'None left');
+    await waitFor(() => events.some(e => e.type === 'limit'), { what: 'the limit' });
+    const limit = events.find(e => e.type === 'limit');
+    assert.equal(limit.message, used.message);
+    assert.equal(limit.standing.why, 'free_closed', 'a reason newer than the app reaches the panel as it came');
+    assert.equal(surveys(events), 0);
+    assert.equal(kept(statePath).answered, 2);
+    runner.stopAll();
+  });
+});
+
 describe('keys entered in Ask', () => {
   const seed = aiKey.seedFrom(keyVector.seed);
   const keyFor = (phone, id = 'k3f9x2') => aiKey.makeKey(seed, { name: 'Sarah Jones', kind: 'phone', issued: '2026-12-21', until: null, id, phone });

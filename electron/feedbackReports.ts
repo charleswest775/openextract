@@ -14,6 +14,7 @@ export {};
  *    one), plus what they used OpenExtract for if they ticked the box that
  *    shows it (the activity log, added up). It's never checked on afterwards;
  *    the app only remembers that one was sent, so it stops asking.
+ *  - The answers to "Was Ask useful?" (SurveyCard.tsx) aren't checked on or kept either.
  */
 
 const SITE = 'https://www.openextract.app';
@@ -35,6 +36,8 @@ export interface ReportInput {
   quote?: boolean;
   /** Thank-yous only: what OpenExtract was used for, as the form showed it, when the sender ticked the box. */
   activity?: string;
+  /** False for answers with nothing to fix ("Was Ask useful?"): not kept here, and never checked on. */
+  followUp?: boolean;
 }
 
 export interface KnownFix {
@@ -81,6 +84,8 @@ const UNAVAILABLE = "The report couldn't be sent right now. Try again later, cop
 // A thank-you has no Copy or GitHub fallback in the form.
 const OFFLINE_THANKS = "Couldn't reach openextract.app. Check your internet connection and try again.";
 const UNAVAILABLE_THANKS = "Your thanks couldn't be sent right now. Please try again later.";
+// Nor has the card in Ask.
+const UNAVAILABLE_ANSWERS = "Your answers couldn't be sent right now. Please try again later.";
 
 /** -1, 0 or 1, comparing dotted version numbers ("0.9.10" is newer than "0.9.2"). */
 export function compareVersions(a: string, b: string): number {
@@ -144,6 +149,7 @@ export class FeedbackReports {
   async send(input: ReportInput): Promise<SendResult> {
     const email = String(input.email ?? '').trim();
     const thanks = input.kind === 'thanks';
+    const answers = input.followUp === false;
     const payload = {
       kind: String(input.kind ?? ''),
       area: String(input.area ?? ''),
@@ -159,14 +165,14 @@ export class FeedbackReports {
     try {
       res = await this.post('/api/feedback', payload);
     } catch {
-      return { ok: false, error: thanks ? OFFLINE_THANKS : OFFLINE };
+      return { ok: false, error: thanks || answers ? OFFLINE_THANKS : OFFLINE };
     }
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !Number.isInteger(body?.number)) {
       // The site's own messages (a bad email, too long, too many reports) are written for users.
       const message = typeof body?.error === 'string' && [400, 429].includes(res.status)
         ? body.error.slice(0, 300)
-        : thanks ? UNAVAILABLE_THANKS : UNAVAILABLE;
+        : thanks ? UNAVAILABLE_THANKS : answers ? UNAVAILABLE_ANSWERS : UNAVAILABLE;
       return { ok: false, error: message };
     }
 
@@ -178,6 +184,7 @@ export class FeedbackReports {
       this.store.set('thanksSent', true);
       return { ok: true, reference, knownFixes: [] };
     }
+    if (answers) return { ok: true, reference, knownFixes: [] };
 
     const now = new Date().toISOString();
     const kept = this.reports().filter(r => r.number !== body.number);
