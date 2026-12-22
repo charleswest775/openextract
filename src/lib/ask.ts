@@ -125,3 +125,8 @@ export function notAnswered(suggestions: AskSuggestion[], turns: {
   });
   return suggestions.filter(s => !answered.has(s.id));
 }
+
+/** The ready-made questions this backup can answer: the calendar's only once it's known to have events. */
+export function forBackup(suggestions: AskSuggestion[], { calendar }: { calendar: boolean }): AskSuggestion[] {
+  return suggestions.filter(s => calendar || s.id !== 'calendar');
+}

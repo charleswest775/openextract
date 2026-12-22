@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import OrganicLoader from '../shared/OrganicLoader';
 import TimelineEntryCard from '../timeline/TimelineEntryCard';
 import { AskIcon, SendIcon, StopIcon } from './AskIcons';
-import { leftWords, noneLeft, notAnswered, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
+import { forBackup, leftWords, noneLeft, notAnswered, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
 import type { TimelineEntry } from '../../types/timeline';
 import type { OpenOptions, Tab } from '../explore/sections';
 import { REF_PATTERN, findRefs, refsIn, type AskRef, type RefOpens } from './askRefs';
@@ -398,11 +398,13 @@ function KeyBox({ onAdd, onClose }: { onAdd: (text: string) => Promise<string | 
  * program doesn't start and openextract.app isn't asked anything until the person uses it (a question, the
  * text box or a key). Opened by the person, it gets the backup ready at once, so the first answer is quicker.
  */
-export default function AskPanel({ api, udid, backupDir, quiet = false, onStart, onClose, deviceName, items }: {
+export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalendar = false, onStart, onClose, deviceName, items }: {
   api: AskApi;
   udid: string;
   backupDir?: string;
   quiet?: boolean;
+  /** The backup has calendar events, so the question about them can be offered. */
+  hasCalendar?: boolean;
   /** Ask is being used: its answers will need the backup's records. */
   onStart?: () => void;
   onClose: () => void;
@@ -642,8 +644,9 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, onStart,
   };
 
   const ask = (s: AskSuggestion) => { send(s.text, s.id); };
-  const featured = suggestions.filter(s => s.featured);
-  const more = suggestions.filter(s => !s.featured);
+  const offered = forBackup(suggestions, { calendar: hasCalendar });
+  const featured = offered.filter(s => s.featured);
+  const more = offered.filter(s => !s.featured);
   // After an answer: the next few ready-made questions, featured ones first
   const next = notAnswered([...featured, ...more], turns).slice(0, 3);
   const left = leftWords(standing);

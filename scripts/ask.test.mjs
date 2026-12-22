@@ -247,18 +247,18 @@ describe('the weekend in a suggestion', () => {
   const words = date => weekendWords(lastWeekend(date));
 
   test('on a weekday, the weekend just past', () => {
-    assert.equal(words(day(2026, 12, 21)), 'Saturday 19 and Sunday 20 December 2026'); // a Monday
-    assert.equal(words(day(2026, 12, 18)), 'Saturday 12 and Sunday 13 December 2026'); // a Friday
+    assert.equal(words(day(2026, 12, 21)), 'December 19–20, 2026'); // a Monday
+    assert.equal(words(day(2026, 12, 18)), 'December 12–13, 2026'); // a Friday
   });
 
   test('on a Saturday or Sunday, the weekend before', () => {
-    assert.equal(words(day(2026, 12, 19)), 'Saturday 12 and Sunday 13 December 2026');
-    assert.equal(words(day(2026, 12, 20)), 'Saturday 12 and Sunday 13 December 2026');
+    assert.equal(words(day(2026, 12, 19)), 'December 12–13, 2026');
+    assert.equal(words(day(2026, 12, 20)), 'December 12–13, 2026');
   });
 
   test('a weekend across two months or two years names both', () => {
-    assert.equal(words(day(2026, 11, 2)), 'Saturday 31 October and Sunday 1 November 2026');
-    assert.equal(words(day(2023, 1, 3)), 'Saturday 31 December 2022 and Sunday 1 January 2023');
+    assert.equal(words(day(2026, 11, 2)), 'October 31 to November 1, 2026');
+    assert.equal(words(day(2023, 1, 3)), 'December 31, 2022 to January 1, 2023');
   });
 });
 
@@ -274,19 +274,19 @@ describe('suggestions', () => {
     assert.deepEqual(s.filter(q => q.featured).map(q => q.id), ['nicest', 'year', 'most']);
     assert.deepEqual(s.slice(0, 3).map(q => q.id), ['nicest', 'year', 'most']);
     assert.equal(new Set(s.map(q => q.id)).size, s.length, 'each has its own id');
-    assert.equal(weekend(OVERVIEW), 'What was I up to last weekend (Saturday 19 and Sunday 20 December 2026)?');
+    assert.equal(weekend(OVERVIEW), 'What was I up to last weekend (December 19–20, 2026)?');
     assert.ok(s.some(q => q.text === "Show me all the addresses I've lived at."));
   });
 
   test("a backup whose messages end before last weekend gets its own last weekend", () => {
     const ended = { ...OVERVIEW, messages_to: '2026-06-30T18:00:00' }; // a Tuesday
-    assert.equal(weekend(ended), 'What was I up to on the weekend of Saturday 27 and Sunday 28 June 2026?');
+    assert.equal(weekend(ended), 'What was I up to on the weekend of June 27–28, 2026?');
     const endedSunday = { ...OVERVIEW, messages_to: '2026-06-28T21:00:00' };
-    assert.equal(weekend(endedSunday), 'What was I up to on the weekend of Saturday 27 and Sunday 28 June 2026?');
+    assert.equal(weekend(endedSunday), 'What was I up to on the weekend of June 27–28, 2026?');
   });
 
   test('no message dates: last weekend', () => {
-    assert.match(weekend({}), /^What was I up to last weekend \(Saturday 19 and Sunday 20 December 2026\)\?$/);
+    assert.match(weekend({}), /^What was I up to last weekend \(December 19–20, 2026\)\?$/);
   });
 
   test("the year in review is the year up to today, or up to an older backup's last message", () => {
@@ -294,6 +294,15 @@ describe('suggestions', () => {
     assert.match(year({}), /December 2025 to December 2026\.$/);
     assert.match(year({ messages_to: '2021-03-08T12:00:00' }), /March 2020 to March 2021\.$/);
     assert.match(year({ messages_to: '2027-05-01T12:00:00' }), /December 2025 to December 2026\.$/, 'a clock set wrong on the iPhone');
+  });
+
+  test("the calendar's question only for a backup with events in its calendar", () => {
+    const { forBackup } = loadTs('src/lib/ask.ts');
+    const all = suggestionsFor(OVERVIEW, now);
+    assert.deepEqual(forBackup(all, { calendar: true }), all);
+    const without = forBackup(all, { calendar: false });
+    assert.deepEqual(without.map(q => q.id), all.map(q => q.id).filter(id => id !== 'calendar'));
+    assert.equal(without.length, all.length - 1);
   });
 
   test('after an answer, the ones not answered yet; one that failed, was stopped or was refused comes back', () => {

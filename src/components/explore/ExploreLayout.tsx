@@ -410,6 +410,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
         </div>
         {askOpen && canAsk && ask && (
           <AskPanel key={udid} api={ask} udid={udid} backupDir={session?.backupDir} deviceName={deviceName}
+            hasCalendar={(overview?.total_calendar_events ?? 0) > 0}
             quiet={askOpen === 'quiet'} onStart={() => setAskUsed(true)}
             items={askItems} onClose={() => showAskPanel(false)} />
         )}
