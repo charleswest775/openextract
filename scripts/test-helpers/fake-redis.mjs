@@ -21,8 +21,10 @@ export function fakeRedis() {
   };
   const ops = {
     GET: key => (data.has(key) && !(data.get(key) instanceof Map) ? data.get(key) : null),
-    SET: (key, value) => {
+    SET: (key, value, ...options) => {
+      if (options.includes('NX') && data.has(key)) return null;
       data.set(key, String(value));
+      if (options.includes('EX')) ttl.set(key, Number(options[options.indexOf('EX') + 1]));
       return 'OK';
     },
     INCR: key => count(key, 1),
@@ -40,6 +42,10 @@ export function fakeRedis() {
     HGET: (key, field) => {
       const h = data.get(key);
       return h instanceof Map && h.has(field) ? h.get(field) : null;
+    },
+    HDEL: (key, field) => {
+      const h = data.get(key);
+      return h instanceof Map && h.delete(field) ? 1 : 0;
     },
     HSET: (key, ...pairs) => {
       const h = hashAt(key);

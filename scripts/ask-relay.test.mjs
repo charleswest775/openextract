@@ -1,7 +1,8 @@
 // Tests for Ask's relay on openextract.app (website/static/api/_lib/ask.js): free questions per computer
 // and per network, no limit on a day's questions or spending, keys and their 30 questions, holding a question
 // and giving back one Claude never answered, the ask server's token (a vector the add-on tests too), what
-// it lets through to Claude, and Claude's answer streamed back and costed. A stand-in Redis and a stand-in
+// it lets through to Claude, and Claude's answer streamed back and costed; limits that hold against a changed
+// app, which Claude account pays for what, and the places Claude isn't offered. A stand-in Redis and a stand-in
 // Claude: no network. One test runs the real Claude SDK against the relay, as the app does.
 // Run with: node --test scripts/ask-relay.test.mjs
 import { test, describe } from 'node:test';
@@ -382,7 +383,12 @@ function answer({ model = 'claude-opus-5-5', text = 'Your sister, 214 messages.'
 /** A stand-in for the Claude API: answers each call with the next of ``replies`` (a stream, or {status, body}). */
 function claude(...replies) {
   const calls = [];
+  const issues = []; // what the relay files on GitHub, never sent
   const fetchFn = async (url, init) => {
+    if (url.startsWith('https://api.github.com/')) {
+      issues.push({ url, ...JSON.parse(init.body) });
+      return { ok: true, status: 201 };
+    }
     calls.push({ url, init, body: JSON.parse(init.body) });
     const reply = replies[Math.min(calls.length - 1, replies.length - 1)] ?? answer();
     if (typeof reply === 'object' && reply.status) {
@@ -396,7 +402,7 @@ function claude(...replies) {
       }()),
     };
   };
-  return { fetchFn, calls };
+  return { fetchFn, calls, issues };
 }
 
 /** Node's response, as much as the relay uses. */
@@ -581,7 +587,7 @@ describe('Claude, through the relay', () => {
     ]) {
       const { res } = await turn(store, pass, { upstream: claude(reply) });
       assert.equal(res.statusCode, 503);
-      assert.deepEqual(res.json(), { type: 'error', error: { type: 'openextract_unavailable', message: 'Ask isn’t available right now. Please try again later.' } });
+      assert.deepEqual(res.json(), { type: 'error', error: { type: 'openextract_unavailable', message: 'Ask isn’t available right now, so this question won’t be counted. Please try again later.' } });
       assert.equal(res.headers['x-should-retry'], 'false');
     }
     const back = await status(store, { install: Object.fromEntries(store.data.get(`ask:q:${relay.sha256(pass)}`)).install, phone: PHONE, unanswered: pass });
@@ -595,6 +601,228 @@ describe('Claude, through the relay', () => {
     assert.equal(res.statusCode, 529);
     assert.equal(res.headers['x-should-retry'], 'true');
     assert.equal(res.json().error.type, 'overloaded_error');
+  });
+});
+
+// ── Limits that hold against a changed app ───────────────────────────────
+
+/** A stand-in for Claude that waits before it answers, so calls can overlap. */
+function slowClaude(ms = 30) {
+  const quick = claude();
+  return { ...quick, fetchFn: async (url, init) => {
+    await new Promise((resolve) => { setTimeout(resolve, ms); });
+    if (init.signal?.aborted) throw new Error('aborted');
+    return quick.fetchFn(url, init);
+  } };
+}
+
+describe('limits that don’t count on the app being ours', () => {
+  const installOf = (store, pass) => Object.fromEntries(store.data.get(`ask:q:${relay.sha256(pass)}`)).install;
+
+  test('one question gets one Claude call at a time', async () => {
+    const store = fakeRedis();
+    const pass = await freeQuestion(store);
+    const upstream = slowClaude();
+    const out = await Promise.all(Array.from({ length: 40 }, () => turn(store, pass, { upstream })));
+    assert.equal(upstream.calls.length, 1);
+    const refused = out.filter(o => o.res.statusCode === 409);
+    assert.equal(refused.length, 39);
+    assert.equal(refused[0].res.headers['x-should-retry'], 'true');
+    assert.equal((await turn(store, pass)).res.statusCode, 200, 'and the next once that one is done');
+  });
+
+  test('a question can’t be given back while Claude is answering it', async () => {
+    const store = fakeRedis();
+    const pass = await freeQuestion(store);
+    const id = installOf(store, pass);
+    const answering = turn(store, pass, { upstream: slowClaude(60) });
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+    const back = await status(store, { install: id, phone: PHONE, unanswered: pass });
+    assert.equal((await answering).res.statusCode, 200);
+    assert.equal(back.body.gave_back, false);
+    assert.equal(back.body.free.left, 2);
+  });
+
+  test('one stopped before Claude’s first word is given back, a few times a day', async () => {
+    const store = fakeRedis();
+    const gave = [];
+    for (let i = 0; i <= relay.STOPPED_PER_NETWORK; i++) {
+      const pass = await freeQuestion(store);
+      const id = installOf(store, pass);
+      const res = response();
+      const answering = relay.relayMessages({ method: 'POST', headers: { authorization: `Bearer ${pass}`, ...headers() }, body: body() }, res, ENV,
+        { store, now: NOW, fetchFn: slowClaude().fetchFn, allowed: ALLOWED });
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      res.emit('close');
+      await answering;
+      const q = Object.fromEntries(store.data.get(`ask:q:${relay.sha256(pass)}`));
+      assert.deepEqual([q.turns, Number(q.spent) > 0, q.answered], ['1', true, undefined], 'its turn and a guess at its cost still count');
+      gave.push((await status(store, { install: id, phone: PHONE, unanswered: pass })).body.gave_back);
+    }
+    assert.deepEqual(gave, [true, true, true, true, true, false]);
+  });
+
+  test('one Claude call reads only so much, whatever its blocks say they are', async () => {
+    const store = fakeRedis();
+    const looked = content => body({ messages: [
+      ...body().messages,
+      { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'search', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content }] },
+    ] });
+    const long = 'word '.repeat(70_000);
+    const texts = looked([{ type: 'text', text: long }, { type: 'text', text: long }]);
+    const free = await freeQuestion(store);
+    const { res, upstream } = await turn(store, free, { request: texts });
+    assert.deepEqual([res.statusCode, res.json().error.type, upstream.calls.length], [402, 'openextract_too_long', 0]);
+    assert.equal((await status(store, { install: installOf(store, free), phone: PHONE, unanswered: free })).body.gave_back, true);
+    // A key's question may read more
+    assert.equal((await turn(store, await freeQuestion(store, { keys: [phoneKey()] }), { request: texts })).res.statusCode, 200);
+    // Text dressed up as a picture or a signature inside a look-up's input is still text
+    for (const input of [{ type: 'image', source: long + long }, { type: 'thinking', signature: long + long }]) {
+      const dressed = body();
+      dressed.messages = [...dressed.messages, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'search', input }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'x' }] }] }];
+      assert.equal((await turn(store, await freeQuestion(store), { request: dressed })).res.json().error.type, 'openextract_too_long');
+    }
+    // Pictures count as pictures, not as the length of their data
+    const picture = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'A'.repeat(1_000_000) } };
+    assert.equal((await turn(store, await freeQuestion(store), { request: looked([picture, picture]) })).res.statusCode, 200);
+  });
+
+  test('a turn’s cost replaces the guess, and one that failed costs nothing', async () => {
+    const store = fakeRedis();
+    const pass = await freeQuestion(store);
+    const q = () => Object.fromEntries(store.data.get(`ask:q:${relay.sha256(pass)}`));
+    await turn(store, pass, { upstream: claude({ status: 529, body: {} }) });
+    assert.deepEqual([q().spent, q().turns], ['0', '0']);
+    await turn(store, pass);
+    assert.deepEqual([q().spent, q().turns], ['24000', '1']);
+  });
+
+  test('an IPv6 network is its first half, however an address is written', () => {
+    assert.equal(relay.networkPart('2001:db8:1:2:3:4:5:6'), relay.networkPart('2001:0DB8:0001:0002::9'));
+    assert.notEqual(relay.networkPart('2001:db8:1:2::1'), relay.networkPart('2001:db8:1:3::1'));
+    assert.equal(relay.networkPart('2001:db8::1'), '2001:db8:0:0');
+    assert.equal(relay.networkPart('::1'), '0:0:0:0');
+    assert.equal(relay.networkPart('203.0.113.7'), '203.0.113.7');
+    assert.equal(relay.networkPart('::ffff:203.0.113.7'), '::ffff:203.0.113.7');
+  });
+});
+
+// ── Who pays ──────────────────────────────────────────────────────────────
+
+describe('free and paid questions on their own Claude accounts', () => {
+  const PAID = { ...ENV, ANTHROPIC_API_KEY_PAID: 'sk-ant-test-paid', ANTHROPIC_API_KEY_PAID_BACKUP: 'sk-ant-test-backup', GITHUB_FEEDBACK_TOKEN: 'test' };
+  const broke = { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.' } } };
+  const noCredit = { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Claude API.' } } };
+  const tierCap = { status: 429, body: { type: 'error', error: { type: 'rate_limit_error', message: 'You have reached your API usage limits', details: { error_code: 'enforced_spend_limit_reached' } } } };
+  const tooFast = { status: 429, body: { type: 'error', error: { type: 'rate_limit_error', message: 'This request would exceed your rate limit' } } };
+  const paidBy = upstream => upstream.calls.map(c => c.init.headers['x-api-key'].replace('sk-ant-test-', ''));
+  const onKey = store => freeQuestion(store, { keys: [phoneKey()] });
+
+  test('each kind is billed to its own', async () => {
+    const store = fakeRedis();
+    assert.deepEqual(paidBy((await turn(store, await freeQuestion(store), { env: PAID })).upstream), ['relay']);
+    assert.deepEqual(paidBy((await turn(store, await onKey(store), { env: PAID })).upstream), ['paid']);
+  });
+
+  test('free questions running out never touches the paid account, and paid questions go on', async () => {
+    for (const reply of [broke, noCredit, tierCap]) {
+      const store = fakeRedis();
+      const pass = await freeQuestion(store);
+      const { res, upstream } = await turn(store, pass, { env: PAID, upstream: claude(reply) });
+      assert.deepEqual(paidBy(upstream), ['relay']);
+      assert.equal(res.statusCode, 503);
+      assert.equal(res.headers['x-should-retry'], 'false');
+      assert.equal(res.json().error.message, 'Free questions aren’t available right now, so this one won’t be counted. Questions on a key still work.');
+      assert.equal((await turn(store, await onKey(store), { env: PAID })).res.statusCode, 200);
+    }
+  });
+
+  test('when the paid account can’t pay, its backup does, and Charles is told once a day', async () => {
+    const store = fakeRedis();
+    for (const reply of [noCredit, broke, tierCap, { status: 401, body: {} }]) {
+      const upstream = claude(reply, answer());
+      const { res } = await turn(store, await onKey(store), { env: PAID, upstream });
+      assert.deepEqual([res.statusCode, paidBy(upstream)], [200, ['paid', 'backup']]);
+      assert.equal(upstream.issues.length, reply === noCredit ? 1 : 0, 'the first of the day only');
+      if (upstream.issues.length) {
+        assert.equal(upstream.issues[0].url, 'https://api.github.com/repos/charleswest775/openextract-feedback/issues');
+        assert.match(upstream.issues[0].title, /paid Claude account can’t pay/);
+        assert.ok(!JSON.stringify(upstream.issues).includes(PHONE));
+      }
+    }
+  });
+
+  test('a paid account that’s only being asked too fast hands over too, without a word to Charles', async () => {
+    const store = fakeRedis();
+    const upstream = claude(tooFast, answer());
+    const { res } = await turn(store, await onKey(store), { env: PAID, upstream });
+    assert.deepEqual([res.statusCode, paidBy(upstream), upstream.issues.length], [200, ['paid', 'backup'], 0]);
+    // With no account left to try, it's worth trying again: one of them can pay in a moment
+    const all = claude(tooFast, noCredit, broke);
+    const later = await turn(store, await onKey(store), { env: PAID, upstream: all });
+    assert.deepEqual([later.res.statusCode, later.res.headers['x-should-retry'], all.calls.length], [429, 'true', 3]);
+  });
+
+  test('a problem with the question itself isn’t tried on every account', async () => {
+    const store = fakeRedis();
+    for (const [reply, code] of [[{ status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'messages: bad' } } }, 400], [{ status: 529, body: {} }, 529]]) {
+      const upstream = claude(reply);
+      const { res } = await turn(store, await onKey(store), { env: PAID, upstream });
+      assert.deepEqual([res.statusCode, upstream.calls.length], [code, 1]);
+    }
+  });
+
+  test('if no account can pay, a question already half answered is still given back', async () => {
+    const store = fakeRedis();
+    const id = install();
+    const keys = [phoneKey()];
+    const pass = (await start(store, { install: id, phone: PHONE, keys })).body.question;
+    assert.equal((await turn(store, pass, { env: PAID })).res.statusCode, 200);
+    const upstream = claude(noCredit);
+    const { res } = await turn(store, pass, { env: PAID, upstream });
+    assert.deepEqual([res.statusCode, paidBy(upstream)], [503, ['paid', 'backup', 'relay']]);
+    assert.equal(res.json().error.message, 'Ask isn’t available right now, so this question won’t be counted. Please try again later.');
+    assert.deepEqual(upstream.issues.map(i => /HAVE STOPPED/.test(i.title)), [false, true]);
+    const back = await status(store, { install: id, phone: PHONE, keys, unanswered: pass });
+    assert.deepEqual([back.body.gave_back, back.body.keys[0].left], [true, 30]);
+    assert.equal(store.data.get('ask:day:2026-12-21').get('key_questions'), '0');
+  });
+
+  test('with one key set, it pays for both; with only the paid one, keys work and free questions don’t', async () => {
+    const store = fakeRedis();
+    assert.deepEqual(paidBy((await turn(store, await onKey(store))).upstream), ['relay']);
+    const env = { AI_KEY_SIGNING_SEED: ENV.AI_KEY_SIGNING_SEED, ANTHROPIC_API_KEY_PAID: 'sk-ant-test-paid' };
+    const free = await relay.startQuestion(post({ install: install(), phone: PHONE }), env, deps(store));
+    assert.deepEqual([free.status, free.body.error.message], [503, 'Free questions aren’t available right now, so this one won’t be counted. Questions on a key still work.']);
+    const keyed = await relay.startQuestion(post({ install: install(), phone: PHONE, keys: [phoneKey()] }), env, deps(store));
+    assert.equal(keyed.status, 200);
+  });
+});
+
+// ── Where Claude isn't offered ────────────────────────────────────────────
+
+describe('places Anthropic doesn’t offer Claude', () => {
+  const from = (country, region) => ({ method: 'POST', body: { install: install(), phone: PHONE, keys: [phoneKey()] },
+    headers: { ...headers(), ...(country ? { 'x-vercel-ip-country': country } : {}), ...(region ? { 'x-vercel-ip-country-region': region } : {}) } });
+
+  test('no question starts there, free or on a key, and none is used up', async () => {
+    for (const [country, region] of [['CN'], ['RU'], ['HK'], ['IR'], ['UA', '43'], ['UA', '14']]) {
+      const store = fakeRedis();
+      for (const ask of [relay.status, relay.startQuestion]) {
+        const out = await ask(from(country, region), ENV, deps(store));
+        assert.deepEqual([out.status, out.body.error.type], [451, 'not_offered'], country);
+        assert.match(out.body.error.message, /^Ask isn’t available where you are/);
+      }
+      assert.equal(store.data.size, 0);
+    }
+  });
+
+  test('everywhere else it does, and where Vercel can’t tell', async () => {
+    for (const [country, region] of [['US'], ['PR'], ['TW'], ['TR'], ['UA', '30'], ['GB'], ['CG'], []]) {
+      assert.equal((await relay.startQuestion(from(country, region), ENV, deps(fakeRedis()))).status, 200, country);
+    }
   });
 });
 

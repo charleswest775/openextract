@@ -23,6 +23,13 @@
 // can't both have the last one. If Claude never starts answering it (the app couldn't reach Claude, or Claude
 // was busy), the app sends its pass back with its next status call and gets the question back.
 //
+// This code is public, so nothing here counts on the app being ours or honest. A question is answered one
+// Claude call at a time, its call and a guess at its cost are counted before Claude is asked, and it can't be
+// given back while Claude is answering. What's left is what the Claude accounts below can spend.
+//
+// Who pays: free questions and questions on a key can be billed to different Claude accounts, so free ones
+// can never use up what people have paid for (see apiKeys and Setup).
+//
 // The rules (Charles, 2026-12-21): only the number of questions is limited, with no limit by the day.
 // Each is a Vercel setting, so it can change without a release:
 //   ASK_FREE_QUESTIONS      3     free questions per computer (the app makes the computer's random id)
@@ -32,12 +39,21 @@
 // And the relay's own limits, also settings:
 //   ASK_FREE_QUESTION_CAP   0.75  dollars one free question may cost; ASK_KEY_QUESTION_CAP 1.50 one on a key
 //   ASK_FREE_TURNS 25, ASK_KEY_TURNS 40   Claude calls in one question
+//   ASK_FREE_TURN_TOKENS 150000, ASK_KEY_TURN_TOKENS 500000   how much one Claude call may read, about
 //   ASK_MODEL claude-opus-5-5, ASK_EFFORT medium
 //
 // Setup (Vercel project settings → Environment Variables):
-//   ANTHROPIC_API_KEY       the Claude API key Ask is billed to, in its own Console workspace. Set a monthly
-//                           spend limit there before Ask goes live: nothing here limits what Ask spends
-//                           in all, only what each question may cost
+//   ANTHROPIC_API_KEY       the Claude API key free questions are billed to, in its own Console workspace.
+//                           Set a monthly spend limit on that workspace: nothing here limits what free
+//                           questions spend in all, only what each may cost
+//   ANTHROPIC_API_KEY_PAID  the one questions on a key are billed to. It must be in a different Claude Console
+//                           organization: workspaces in one organization share its credits and its limit, so
+//                           a second workspace alone wouldn't keep free questions from using up both. Turn on
+//                           auto-reload there, and set no low spend limit. Without it, ANTHROPIC_API_KEY pays
+//   ANTHROPIC_API_KEY_PAID_BACKUP   optional: one more for questions on a key, tried when the paid account
+//                           can't pay (a declined card, say). Not in the free questions' workspace
+//   GITHUB_FEEDBACK_TOKEN   which /api/feedback already has: files an issue, once a day, when an account
+//                           can't pay
 //   AI_KEY_SIGNING_SEED     the store's signing seed, which /api/ai-key already has: it signs the tokens
 //   UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or the KV_REST_API_URL and KV_REST_API_TOKEN that
 //                           Vercel's Upstash integration makes): where the counts are kept
@@ -63,6 +79,8 @@ const DEFAULTS = {
   ASK_KEY_QUESTION_CAP: 1.5,
   ASK_FREE_TURNS: 25,
   ASK_KEY_TURNS: 40,
+  ASK_FREE_TURN_TOKENS: 150_000,
+  ASK_KEY_TURN_TOKENS: 500_000,
 };
 
 const MODEL = 'claude-opus-5-5';
@@ -88,6 +106,18 @@ const RATE = {
 /** Free questions one network may have in a day (a few computers' worth), so that making up computer ids
  *  doesn't give one person free questions without end. */
 const FREE_PER_NETWORK = 9;
+/** Questions one network may stop before Claude's first word and still get back, in a day: Claude may already
+ *  have been paid to read them. */
+const STOPPED_PER_NETWORK = 5;
+/** How long one Claude call may hold its question: a little longer than Vercel lets it run (vercel.json). */
+const BUSY_SECONDS = 330;
+
+/** Where Anthropic doesn't offer Claude, so its terms don't let Ask answer there either: the countries missing
+ *  from platform.claude.com/docs/en/api/supported-regions (read 2026-12-22), and the parts of Ukraine it leaves
+ *  out (Crimea, Sevastopol, Donetsk and Luhansk, as ISO 3166-2 has them). */
+const NOT_OFFERED = new Set(['AF', 'BY', 'CD', 'CF', 'CN', 'CU', 'ER', 'ET', 'HK', 'IR', 'KP', 'LY', 'ML', 'MM', 'MO', 'NI', 'RU',
+  'SD', 'SO', 'SS', 'SY', 'VE', 'XK', 'YE']);
+const NOT_OFFERED_UKRAINE = new Set(['43', '40', '14', '09']);
 
 /** Dollars per million tokens: input, output, cache write (5 minutes), cache read. A model not listed (a
  *  server-side fallback to a newer one) is counted at the dearest. As in electron/ask.ts. */
@@ -281,6 +311,8 @@ const K = {
   free: install => `ask:free:${install}`,
   key: hash => `ask:key:${hash}`,
   question: id => `ask:q:${id}`,
+  busy: id => `ask:busy:${id}`,
+  told: (what, date) => `ask:told:${what}:${date}`,
   day: date => `ask:day:${date}`,
   network: (net, date) => `ask:net:${net}:${date}`,
   rate: (what, who, window) => `ask:rl:${what}:${who}:${window}`,
@@ -298,12 +330,25 @@ async function rateOk(store, what, who, [limit, seconds], now) {
   return Number(count) <= limit;
 }
 
+/** An address as rate limits see it: IPv4 whole, IPv6 by its first half (one home or phone has the rest to
+ *  itself, more addresses than could ever be counted). */
+function networkPart(ip) {
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [head, tail] = ip.split('::');
+  const groups = head ? head.split(':') : [];
+  if (tail !== undefined) {
+    const end = tail ? tail.split(':') : [];
+    while (groups.length + end.length < 8) groups.push('0');
+  }
+  return groups.slice(0, 4).map(g => g.toLowerCase().replace(/^0+(?=.)/, '')).join(':');
+}
+
 /** The network a request came from, as a keyed hash that changes every day: enough to rate-limit it,
  *  nothing to find it by. */
 function networkOf(headers, seed, date) {
   const forwarded = String(headers?.['x-forwarded-for'] || '').split(',')[0].trim();
   const ip = forwarded || String(headers?.['x-real-ip'] || '') || 'unknown';
-  return crypto.createHmac('sha256', seed).update(`openextract-ask network ${date} ${ip}`).digest('hex').slice(0, 24);
+  return crypto.createHmac('sha256', seed).update(`openextract-ask network ${date} ${networkPart(ip)}`).digest('hex').slice(0, 24);
 }
 
 // ── What a computer and its keys may ask ─────────────────────────────────────
@@ -318,9 +363,33 @@ function error(status, type, message, extra = {}) {
 
 const NOT_SET_UP = error(503, 'unavailable', 'Ask isn’t available right now. Please try again later.');
 
+/** The Claude API keys that may pay for a question, in the order they're tried. A free question has only its
+ *  own; one on a key has the paid account's, its backup's, and the free one's last. */
+function apiKeys(env, kind) {
+  const names = kind === 'free' ? ['ANTHROPIC_API_KEY']
+    : ['ANTHROPIC_API_KEY_PAID', 'ANTHROPIC_API_KEY_PAID_BACKUP', 'ANTHROPIC_API_KEY'];
+  return [...new Set(names.map(name => String(env[name] || '').trim()).filter(Boolean))];
+}
+
 function setUp(env) {
   const seed = aiKey.seedFrom(env.AI_KEY_SIGNING_SEED);
-  return seed && env.ANTHROPIC_API_KEY ? seed : null;
+  return seed && apiKeys(env, 'key').length ? seed : null;
+}
+
+const CANT_PAY = 'Ask isn’t available right now, so this question won’t be counted. Please try again later.';
+const FREE_CANT_PAY = 'Free questions aren’t available right now, so this one won’t be counted. Questions on a key still work.';
+
+/** In words, why a question of this kind can't be paid for now. */
+function cantPayWords(env, kind) {
+  return kind === 'free' && apiKeys(env, 'key').length > apiKeys(env, 'free').length ? FREE_CANT_PAY : CANT_PAY;
+}
+
+/** An error for a request from somewhere Claude isn't offered, or null. Vercel says where, from the address. */
+function notOffered(headers) {
+  const country = String(headers?.['x-vercel-ip-country'] || '').toUpperCase();
+  const region = String(headers?.['x-vercel-ip-country-region'] || '').toUpperCase();
+  if (!NOT_OFFERED.has(country) && !(country === 'UA' && NOT_OFFERED_UKRAINE.has(region))) return null;
+  return error(451, 'not_offered', 'Ask isn’t available where you are: Anthropic, whose AI answers it, doesn’t offer it there. Everything else in OpenExtract works as usual.');
 }
 
 /** The request's computer id, phone code and keys, or an error to send. */
@@ -396,18 +465,48 @@ function publicStanding(st, s) {
     buy: st.buy, price: KEY_PRICE, key_questions: s.ASK_KEY_QUESTIONS };
 }
 
-/** Gives back a question Claude never answered: once, and only to the computer that asked it. */
-async function giveBack(store, secret, install) {
+/** Holds a question for one Claude call, or for giving it back: never two at once. */
+async function hold(store, id, tries = 1) {
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((resolve) => { setTimeout(resolve, 250); });
+    const [held] = await store.run([['SET', K.busy(id), 1, 'NX', 'EX', BUSY_SECONDS]]);
+    if (held === 'OK') return true;
+  }
+  return false;
+}
+
+async function letGo(store, id) {
+  try {
+    await store.run([['DEL', K.busy(id)]]);
+  } catch (err) {
+    console.error('[ask] couldn’t let go of a question:', err && err.message);
+  }
+}
+
+/** Gives back a question Claude never answered: once, only to the computer that asked it, and not while
+ *  Claude is answering it. */
+async function giveBack(store, secret, install, now) {
   const id = sha256(secret);
-  const [raw] = await store.run([['HGETALL', K.question(id)]]);
-  const q = hashOf(raw);
-  if (!q.kind || q.answered || q.install !== install) return false;
-  const [gone] = await store.run([['DEL', K.question(id)]]);
-  if (Number(gone) !== 1) return false;
-  await store.run(q.kind === 'free'
-    ? [['DECR', K.free(q.install)], ['DECR', K.network(q.net, q.date)]]
-    : [['HINCRBY', K.key(q.key), 'used', -1]]);
-  return true;
+  const read = async () => {
+    const [raw] = await store.run([['HGETALL', K.question(id)]]);
+    const q = hashOf(raw);
+    return q.kind && !q.answered && q.install === install ? q : null;
+  };
+  // A call that was just stopped lets go in a moment
+  if (!(await read()) || !(await hold(store, id, 7))) return false;
+  try {
+    const q = await read();
+    if (!q) return false;
+    if (q.stopped && !(await rateOk(store, 'stopped', q.net, [STOPPED_PER_NETWORK, 86400], now))) return false;
+    const [gone] = await store.run([['DEL', K.question(id)]]);
+    if (Number(gone) !== 1) return false;
+    await store.run(q.kind === 'free'
+      ? [['DECR', K.free(q.install)], ['DECR', K.network(q.net, q.date)]]
+      : [['HINCRBY', K.key(q.key), 'used', -1]]);
+    return true;
+  } finally {
+    await letGo(store, id);
+  }
 }
 
 /** POST /api/ask/status: where this computer and its keys stand. */
@@ -416,6 +515,8 @@ async function status(req, env, deps = {}) {
   const seed = setUp(env);
   const store = deps.store || storeFrom(env, deps.fetchFn || fetch);
   if (!seed || !store) return NOT_SET_UP;
+  const place = notOffered(req.headers);
+  if (place) return place;
   const ask = readAsk(req.body);
   if (ask.fail) return ask.fail;
   const now = deps.now ?? Date.now();
@@ -423,7 +524,7 @@ async function status(req, env, deps = {}) {
   if (!(await rateOk(store, 'status', networkOf(req.headers, seed, today(now)), RATE.status, now))) {
     return error(429, 'rate_limited', 'Too many requests. Wait a minute and try again.');
   }
-  const gaveBack = ask.unanswered ? await giveBack(store, ask.unanswered, ask.install) : false;
+  const gaveBack = ask.unanswered ? await giveBack(store, ask.unanswered, ask.install, now) : false;
   const st = await standing(store, s, seed, ask, now, deps.handKeys || HAND_PUBLIC_KEYS);
   return { status: 200, body: { ...publicStanding(st, s), gave_back: gaveBack } };
 }
@@ -469,6 +570,8 @@ async function startQuestion(req, env, deps = {}) {
   const seed = setUp(env);
   const store = deps.store || storeFrom(env, deps.fetchFn || fetch);
   if (!seed || !store) return NOT_SET_UP;
+  const place = notOffered(req.headers);
+  if (place) return place;
   const ask = readAsk(req.body);
   if (ask.fail) return ask.fail;
   if (!ask.phone) return error(400, 'bad_request', UPDATE);
@@ -481,6 +584,7 @@ async function startQuestion(req, env, deps = {}) {
     return error(429, 'rate_limited', 'Too many questions at once. Wait a minute and ask again.');
   }
   const st = await standing(store, s, seed, ask, now, deps.handKeys || HAND_PUBLIC_KEYS);
+  if (st.next && !apiKeys(env, st.next).length) return error(503, 'unavailable', cantPayWords(env, st.next));
   let held = null;
   let why = st.why;
   if (st.next === 'key') {
@@ -508,6 +612,7 @@ async function startQuestion(req, env, deps = {}) {
     ends,
     cap: micros(isFree ? s.ASK_FREE_QUESTION_CAP : s.ASK_KEY_QUESTION_CAP),
     turns_max: isFree ? s.ASK_FREE_TURNS : s.ASK_KEY_TURNS,
+    tokens_max: isFree ? s.ASK_FREE_TURN_TOKENS : s.ASK_KEY_TURN_TOKENS,
     spent: 0,
     turns: 0,
   };
@@ -576,6 +681,32 @@ function upstreamRequest(body, s, { lastTurn, allowed = ALLOWED }) {
   // The question's last allowed turn: Claude answers from what it has found, with no more look-ups
   if (lastTurn) request.tool_choice = { type: 'none' };
   return { request };
+}
+
+/** About how many tokens a request has: its text at four bytes each, and a picture as Claude counts a large
+ *  one. Only what checkMessages knows to be a picture, or Claude's own signature on its thinking (which it
+ *  checks), is left out of the text. */
+function tokensIn(request) {
+  let pictures = 0;
+  let bytes = 0;
+  const count = (value) => { bytes += Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8'); };
+  count(request.system);
+  count(request.tools);
+  for (const m of request.messages) {
+    for (const block of m.content) {
+      if (m.role === 'user' && block.type === 'tool_result') {
+        for (const part of block.content) {
+          if (part.type === 'image') pictures++;
+          else count(part);
+        }
+      } else if (m.role === 'assistant' && block.type === 'thinking') {
+        count(block.thinking);
+      } else {
+        count(block);
+      }
+    }
+  }
+  return Math.ceil(bytes / 4) + pictures * 1600;
 }
 
 /** What's wrong with the conversation the app sent, or null. It must look like Ask's: questions, Claude's
@@ -658,6 +789,10 @@ function meter() {
         buffer = buffer.slice(at + 2);
       }
     },
+    /** Whether Claude said what it had read: before that, there's no count to go by. */
+    get counted() {
+      return models.size > 0;
+    },
     /** Dollars. An answer cut off before its last count is counted from what it had written. */
     cost(fallbackModel) {
       const rates = [...(models.size ? models : [fallbackModel])].map(m => PRICES[m] || DEAREST);
@@ -686,18 +821,77 @@ async function answered(store, id, q) {
   await store.run([['HINCRBY', day, q.kind === 'free' ? 'free_questions' : 'key_questions', 1], ['EXPIRE', day, KEEP_COUNTS]]);
 }
 
-/** After a turn: what it cost, on the question and on the day. */
-async function charge(store, id, q, cost) {
-  const spend = micros(cost);
+/** Undoes that, for a question no account can pay to finish: it can be given back. */
+async function unanswer(store, id, q) {
+  await store.run([['HDEL', K.question(id), 'answered'],
+    ['HINCRBY', K.day(q.date), q.kind === 'free' ? 'free_questions' : 'key_questions', -1]]);
+}
+
+/** Before a turn: counts it, and a guess at its cost, on the question. A turn that then costs nothing is taken
+ *  back with ``by`` -1. */
+async function reserve(store, id, guess, by = 1) {
+  await store.run([
+    ['HINCRBY', K.question(id), 'spent', by * micros(guess)],
+    ['HINCRBY', K.question(id), 'turns', by],
+    ['EXPIRE', K.question(id), KEEP_QUESTION],
+  ]);
+}
+
+/** After a turn: what it cost, on the question (in place of the guess) and on the day. */
+async function charge(store, id, q, cost, guess) {
   const day = K.day(q.date);
   await store.run([
-    ['HINCRBY', K.question(id), 'spent', spend],
-    ['HINCRBY', K.question(id), 'turns', 1],
+    ['HINCRBY', K.question(id), 'spent', micros(cost) - micros(guess)],
     ['EXPIRE', K.question(id), KEEP_QUESTION],
-    ['HINCRBY', day, q.kind === 'free' ? 'free_spend' : 'key_spend', spend],
+    ['HINCRBY', day, q.kind === 'free' ? 'free_spend' : 'key_spend', micros(cost)],
     ['HINCRBY', day, 'turns', 1],
     ['EXPIRE', day, KEEP_COUNTS],
   ]);
+}
+
+/** Whether Claude refused because of the account: its key, its credits or a spend limit. Another account can
+ *  still answer. */
+function accountCantPay(status, text) {
+  if (status === 401 || status === 402 || status === 403) return true;
+  return (status === 400 || status === 429) && /credit balance|API usage limits|enforced_spend_limit_reached/i.test(text);
+}
+
+const REPO = 'charleswest775/openextract-feedback';
+
+/** Tells Charles, once a day, that an account can't pay: an issue where the app's reports go. It says nothing
+ *  about who asked or what. */
+async function tellCharles(store, env, fetchFn, what, status, text, now) {
+  try {
+    const [first] = await store.run([['SET', K.told(what, today(now)), 1, 'NX', 'EX', KEEP_NETWORK]]);
+    if (first !== 'OK' || !env.GITHUB_FEEDBACK_TOKEN) return;
+    const title = {
+      free: 'Ask: free questions have stopped, their Claude account can’t pay',
+      paid: 'Ask: the paid Claude account can’t pay, so paid questions are using a backup',
+      all: 'Ask: PAID QUESTIONS HAVE STOPPED, no Claude account can pay for them',
+    }[what];
+    let said = '';
+    try {
+      said = String(JSON.parse(text)?.error?.message || '').slice(0, 300);
+    } catch {
+      said = '';
+    }
+    const res = await fetchFn(`https://api.github.com/repos/${env.FEEDBACK_REPO || REPO}/issues`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${env.GITHUB_FEEDBACK_TOKEN}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'openextract-ask',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ title,
+        body: `Claude's API answered ${status}: ${said || '(no message)'}\n\nAdd credits, or raise the limit, in that account's Claude Console. Filed by openextract.app's Ask relay, at most once a day.` }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) console.error(`[ask] GitHub answered ${res.status} to the notice that an account can’t pay`);
+  } catch (err) {
+    console.error('[ask] couldn’t file the notice that an account can’t pay:', err && err.message);
+  }
 }
 
 /** Claude's answer to a failed request, in a form the app can show: never anything about the relay's key. */
@@ -709,10 +903,6 @@ function upstreamFailure(status, text) {
     body = null;
   }
   const message = String(body?.error?.message || '');
-  if (status === 401 || status === 403 || /credit balance/i.test(message)) {
-    console.error(`[ask] Claude refused the relay's key (${status}): ${message.slice(0, 200)}`);
-    return apiError(503, 'openextract_unavailable', 'Ask isn’t available right now. Please try again later.');
-  }
   if (status === 429 || status === 529 || status >= 500) {
     return { status, body: body || { type: 'error', error: { type: 'api_error', message: 'Claude is busy right now.' } }, retry: true };
   }
@@ -743,50 +933,106 @@ async function relayMessages(req, res, env, deps = {}) {
   const secret = passOf(req.headers);
   if (!secret) return send(ENDED);
   const id = sha256(secret);
-  const [raw] = await store.run([['HGETALL', K.question(id)]]);
-  const q = hashOf(raw);
-  if (!q.kind) return send(ENDED);
-  if (Number(q.ends) * 1000 < now) {
+  const read = async () => hashOf((await store.run([['HGETALL', K.question(id)]]))[0]);
+  const asked = await read();
+  if (!asked.kind) return send(ENDED);
+  if (Number(asked.ends) * 1000 < now) {
     return send(apiError(401, 'openextract_question_ended', 'This question took too long and has ended. Ask it again.'));
   }
-  if (!(await rateOk(store, 'turn', q.net, RATE.turn, now))) {
+  if (!(await rateOk(store, 'turn', asked.net, RATE.turn, now))) {
     return send(apiError(429, 'rate_limit_error', 'Too many questions at once. Wait a minute and ask again.', true));
   }
+  // One call at a time: only then do the question's limits hold
+  if (!(await hold(store, id))) {
+    return send(apiError(409, 'conflict_error', 'This question is still being answered.', true));
+  }
+  let out;
+  try {
+    out = await answerTurn({ req, res, env, store, fetchFn, now, s, id, q: await read(), allowed: deps.allowed });
+  } finally {
+    await letGo(store, id);
+  }
+  if (out) return send(out);
+  if (res.headersSent && !res.writableEnded) res.end();
+  return undefined;
+}
+
+/** One Claude call for a question that relayMessages holds: streams the answer to ``res``, or returns the
+ *  apiError to send. */
+async function answerTurn({ req, res, env, store, fetchFn, now, s, id, q, allowed }) {
+  if (!q.kind) return ENDED; // given back a moment ago
   const turns = Number(q.turns) || 0;
   const spent = Number(q.spent) || 0;
   const cap = Number(q.cap) || 0;
   const turnsMax = Number(q.turns_max) || 0;
   if (turns >= turnsMax || spent >= cap) {
-    return send(apiError(402, 'openextract_question_limit', 'This question reached its limit.'));
+    return apiError(402, 'openextract_question_limit', 'This question reached its limit.');
   }
-  const built = upstreamRequest(req.body, s, { lastTurn: turns + 1 >= turnsMax || spent >= cap * 0.8, allowed: deps.allowed });
-  if (!built.request) return send(built);
+  const built = upstreamRequest(req.body, s, { lastTurn: turns + 1 >= turnsMax || spent >= cap * 0.8, allowed });
+  if (!built.request) return built;
+  const tokens = tokensIn(built.request);
+  if (tokens > Number(q.tokens_max)) {
+    return apiError(402, 'openextract_too_long', 'This conversation got too long for Ask to read again, so your next question starts a new one.');
+  }
+  const guess = (tokens * (PRICES[s.model] || DEAREST)[2]) / MICRO;
+  await reserve(store, id, guess);
 
   const abort = new AbortController();
   res.on('close', () => {
     if (!res.writableFinished) abort.abort();
   });
+  const keys = apiKeys(env, q.kind);
   let upstream;
-  try {
-    upstream = await fetchFn(s.apiUrl, {
-      method: 'POST',
-      headers: {
-        'x-api-key': env.ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01',
-        'anthropic-beta': API_BETAS,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(built.request),
-      signal: abort.signal,
-    });
-  } catch (err) {
-    if (abort.signal.aborted) return undefined;
-    console.error('[ask] couldn’t reach Claude:', err && err.message);
-    return send(apiError(502, 'api_error', 'Couldn’t reach Claude. Try again in a minute.', true));
-  }
-  if (!upstream.ok) {
+  let failed = null;
+  let busy = null;
+  for (let i = 0; i < keys.length; i++) {
+    try {
+      upstream = await fetchFn(s.apiUrl, {
+        method: 'POST',
+        headers: {
+          'x-api-key': keys[i],
+          'anthropic-version': '2023-06-01',
+          'anthropic-beta': API_BETAS,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(built.request),
+        signal: abort.signal,
+      });
+    } catch (err) {
+      if (abort.signal.aborted) {
+        // Stopped before Claude's first word, which may have been paid for: the turn still counts
+        await store.run([['HSET', K.question(id), 'stopped', 1]]);
+        return undefined;
+      }
+      console.error('[ask] couldn’t reach Claude:', err && err.message);
+      await reserve(store, id, guess, -1);
+      return apiError(502, 'api_error', 'Couldn’t reach Claude. Try again in a minute.', true);
+    }
+    if (upstream.ok) break;
     const text = await upstream.text().catch(() => '');
-    return send(upstreamFailure(upstream.status, text));
+    failed = { status: upstream.status, text, cantPay: accountCantPay(upstream.status, text) };
+    // Another account helps only with this one's money or its limits
+    if (!failed.cantPay && failed.status !== 429) break;
+    if (!failed.cantPay) {
+      busy = failed;
+    } else {
+      console.error(`[ask] a Claude account (${q.kind} questions, number ${i + 1}) can't pay (${failed.status}): ${text.slice(0, 300)}`);
+      const last = i === keys.length - 1 && !busy;
+      if (last || (i === 0 && q.kind === 'key')) {
+        await tellCharles(store, env, fetchFn, q.kind === 'free' ? 'free' : last ? 'all' : 'paid', failed.status, text, now);
+      }
+    }
+  }
+  if (!upstream?.ok) {
+    await reserve(store, id, guess, -1);
+    // An account that was only busy can pay in a moment
+    if (failed?.cantPay && busy) failed = busy;
+    if (!failed || failed.cantPay) {
+      // Nobody should lose a question to this, even one that was half answered
+      if (q.answered) await unanswer(store, id, q);
+      return apiError(503, 'openextract_unavailable', cantPayWords(env, q.kind));
+    }
+    return upstreamFailure(failed.status, failed.text);
   }
   await answered(store, id, q);
   const m = meter();
@@ -804,11 +1050,10 @@ async function relayMessages(req, res, env, deps = {}) {
     if (!abort.signal.aborted) console.error('[ask] the answer stopped:', err && err.message);
   } finally {
     try {
-      await charge(store, id, q, m.cost(s.model));
+      await charge(store, id, q, m.counted ? m.cost(s.model) : guess, guess);
     } catch (err) {
       console.error('[ask] couldn’t count a turn:', err && err.message);
     }
-    if (!res.writableEnded) res.end();
   }
   return undefined;
 }
@@ -852,6 +1097,11 @@ module.exports = {
   TOKEN_PREFIX,
   TOKEN_CONTEXT,
   FREE_PER_NETWORK,
+  STOPPED_PER_NETWORK,
+  NOT_OFFERED,
+  networkPart,
+  apiKeys,
+  tokensIn,
   canonical,
   toolForClaude,
   toolHash,
