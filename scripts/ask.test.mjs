@@ -675,7 +675,7 @@ describe('keys entered in Ask', () => {
   test("a good key is kept on this computer and sent with this iPhone's questions; another iPhone's isn't", async () => {
     const mine = keyFor(PHONE);
     const theirs = keyFor('7KQK9EK1', 'zz9y8x');
-    const relay = fakeRelay({ keyProblem: k => (k === theirs ? 'That key is for another iPhone (phone code 7KQK-9EK1). Each iPhone needs its own key.' : null) });
+    const relay = fakeRelay({ keyProblem: k => (k === theirs ? 'That key is for another iPhone. Each iPhone needs its own key.' : null) });
     const { runner, events, statePath } = runnerWith(askWith({ claude: fakeClaude({ turns: lookUpTurns().slice(1) }) }), { relay });
     const { id } = await runner.start(MAREN);
 

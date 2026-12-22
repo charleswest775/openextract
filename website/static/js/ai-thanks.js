@@ -2,11 +2,10 @@
 (function () {
   'use strict';
 
-  /** What to say about a key: which iPhone, and until when. */
+  /** What to say about a key: that it's for one iPhone, and until when. */
   function describe(got) {
-    var phone = 'the iPhone with phone code ' + got.phone;
-    if (got.kind === 'week') return 'For ' + phone + ', through ' + got.until + '.';
-    return 'For ' + phone + ', for good.';
+    var only = 'This key is for the iPhone you bought it for, and that iPhone only.';
+    return got.kind === 'week' ? only + ' It works through ' + got.until + '.' : only;
   }
 
   /** The text "Copy it for your AI app" puts on the clipboard: the key, with a line saying what it is. */

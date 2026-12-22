@@ -340,7 +340,7 @@ function Limit({ message, standing, onKey }: { message: string; standing: AskSta
 }
 
 /** Where a key is pasted: openextract.app checks it, and a good one is kept on this computer. */
-function KeyBox({ phone, onAdd, onClose }: { phone: string; onAdd: (text: string) => Promise<string | null>; onClose: () => void }) {
+function KeyBox({ onAdd, onClose }: { onAdd: (text: string) => Promise<string | null>; onClose: () => void }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -355,7 +355,7 @@ function KeyBox({ phone, onAdd, onClose }: { phone: string; onAdd: (text: string
   return (
     <div className="mb-2 rounded-xl border border-border-strong px-3 py-2.5 text-[13px]" data-ask-key>
       <label htmlFor="ask-key" className="block text-text-primary mb-1.5">
-        Paste your OpenExtract AI key for this iPhone{phone ? ` (phone code ${phone})` : ''}
+        Paste your OpenExtract AI key for this iPhone
       </label>
       <textarea id="ask-key" value={text} onChange={e => setText(e.target.value)} rows={2} spellCheck={false} autoFocus
         placeholder="OEAI1-…" className="w-full resize-none rounded-lg border border-border-strong bg-base px-2 py-1.5 font-mono text-[12px] text-text-primary focus:outline-none focus:ring-2 focus:ring-accent" />
@@ -392,7 +392,6 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [text, setText] = useState('');
-  const [phone, setPhone] = useState('');
   const [standing, setStanding] = useState<AskStanding | null>(null);
   // Until the conversation starts, the notice isn't known to be read
   const [noticeRead, setNoticeRead] = useState(true);
@@ -489,7 +488,6 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
         const opened = await api.start(udid, backupDir);
         if (opened.model) setModel(opened.model);
         if (opened.suggestions?.length) setSuggestions(opened.suggestions);
-        setPhone(opened.phone || '');
         setStanding(opened.standing ?? null);
         setNoticeRead(!!opened.noticeRead);
         idRef.current = opened.id;
@@ -656,7 +654,7 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
       </div>
 
       <form className="border-t border-rule p-3" onSubmit={e => { e.preventDefault(); send(text); }}>
-        {keyOpen && <KeyBox phone={phone} onAdd={addKey} onClose={() => setKeyOpen(false)} />}
+        {keyOpen && <KeyBox onAdd={addKey} onClose={() => setKeyOpen(false)} />}
         <div className="flex items-end gap-2 rounded-xl border border-border-strong bg-base px-3 py-2 focus-within:ring-2 focus-within:ring-accent">
           <textarea ref={input} value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Ask about this backup…"
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }}
