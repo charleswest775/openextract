@@ -1,3 +1,15 @@
 {
-  "version": null
+  "version": "0.3.0",
+  "files": {
+    "mac-arm64": {
+      "file": "openextract-ask-0.3.0-mac-arm64.tar.gz",
+      "size": 26329524,
+      "sha256": "516f3812b08cfd908689137e2aa60cbf9503b84eae3c3175f06e16a128807387"
+    },
+    "win-x64": {
+      "file": "openextract-ask-0.3.0-win-x64.tar.gz",
+      "size": 30860273,
+      "sha256": "035fb207f8823c9a47cf5c08942890bc6714d1c9b9541113aa7ce4612cf21620"
+    }
+  }
 }
