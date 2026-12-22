@@ -1,5 +1,5 @@
 // Tests for Ask's relay on openextract.app (website/static/api/_lib/ask.js): free questions per computer
-// and per network, no limit on a day's questions or spending, keys and their 30 questions, holding a question
+// and per network, how many computers get any, no limit on a day's questions or spending, keys and their 30 questions, holding a question
 // and giving back one Claude never answered, the ask server's token (a vector the add-on tests too), what
 // it lets through to Claude, and Claude's answer streamed back and costed. A stand-in Redis and a stand-in
 // Claude: no network. One test runs the real Claude SDK against the relay, as the app does.
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { fakeRedis, upstashFetch } from './test-helpers/fake-redis.mjs';
+import { fakeRedis, slowStore, upstashFetch } from './test-helpers/fake-redis.mjs';
 import { loadElectronModule } from './test-helpers/electron-env.mjs';
 
 const require = createRequire(import.meta.url);
@@ -141,6 +141,154 @@ describe('free questions', () => {
     const env = { ...ENV, ASK_FREE_QUESTIONS: '5' };
     const st = await relay.status(post({ install: install(), phone: PHONE }), env, deps(fakeRedis()));
     assert.deepEqual(st.body.free, { left: 5, of: 5 });
+  });
+});
+
+// ── How many computers get free questions ─────────────────────────────────
+
+describe('free questions for the first computers only', () => {
+  const env = (n, extra = {}) => ({ ...ENV, ASK_FREE_COMPUTERS: String(n), ...extra });
+  let ips = 0;
+  // Each computer on its own network, so only this limit is in play
+  const on = (store, e, extra) => ({
+    start: body => relay.startQuestion(post({ phone: PHONE, ...body }, `192.0.2.${++ips % 250}`), e, deps(store, extra)),
+    status: body => relay.status(post({ phone: PHONE, ...body }, `192.0.2.${++ips % 250}`), e, deps(store, extra)),
+  });
+  const CLOSED = 'The free questions for this first round have been used up. A key for this iPhone ($29) gives 30 questions.';
+
+  test('75 unless it’s set; asking what’s left doesn’t count a computer', async () => {
+    assert.equal(relay.DEFAULTS.ASK_FREE_COMPUTERS, 75);
+    const store = fakeRedis();
+    const ask = on(store, ENV);
+    for (let i = 0; i < 80; i++) assert.equal((await ask.status({ install: install() })).body.next, 'free');
+    for (let i = 0; i < 75; i++) assert.equal((await ask.start({ install: install() })).status, 200, `computer ${i + 1}`);
+    assert.equal((await ask.start({ install: install() })).body.error.type, 'free_closed');
+  });
+
+  test('a new computer after that is told so, and shown no free questions it can’t ask', async () => {
+    const store = fakeRedis();
+    const ask = on(store, env(1));
+    await ask.start({ install: install() });
+    const late = install();
+    const st = await ask.status({ install: late });
+    assert.equal(st.status, 200);
+    assert.deepEqual([st.body.free, st.body.next, st.body.why, st.body.message], [{ left: 0, of: 3 }, null, 'free_closed', CLOSED]);
+    assert.equal(st.body.buy, 'https://www.openextract.app/ai/buy?phone=JN35-Q4HN');
+    const q = await ask.start({ install: late });
+    assert.deepEqual([q.status, q.body.error.type, q.body.error.message], [402, 'free_closed', CLOSED]);
+    assert.deepEqual([q.body.status.free.left, q.body.status.next, q.body.status.why], [0, null, 'free_closed']);
+    // It used nothing: with the limit raised, all 3 are there
+    assert.deepEqual((await on(store, env(2)).status({ install: late })).body.free, { left: 3, of: 3 });
+  });
+
+  test('a computer already counted keeps its free questions, whatever the limit becomes', async () => {
+    const store = fakeRedis();
+    const first = install();
+    const second = install();
+    await on(store, env(2)).start({ install: first });
+    await on(store, env(2)).start({ install: second });
+    for (const n of [2, 1]) {
+      const ask = on(store, env(n));
+      assert.equal((await ask.status({ install: first })).body.next, 'free');
+      assert.equal((await ask.start({ install: first })).status, 200);
+    }
+    assert.equal((await on(store, env(1)).start({ install: first })).body.error.type, 'free_used');
+    assert.equal((await on(store, env(1)).start({ install: second })).status, 200);
+  });
+
+  test('so does one whose question Claude never answered', async () => {
+    const store = fakeRedis();
+    const ask = on(store, env(1));
+    const id = install();
+    const q = await ask.start({ install: id });
+    const back = await ask.status({ install: id, unanswered: q.body.question });
+    assert.deepEqual([back.body.gave_back, back.body.free.left, back.body.next], [true, 3, 'free']);
+  });
+
+  test('keys work all the same, and don’t count a computer', async () => {
+    const store = fakeRedis();
+    const ask = on(store, env(1));
+    const buyer = install();
+    assert.equal((await ask.start({ install: buyer, keys: [phoneKey()] })).body.kind, 'key');
+    assert.equal((await ask.start({ install: install() })).body.kind, 'free', 'the key’s question left the place free');
+    const late = await ask.start({ install: buyer, keys: [phoneKey()] });
+    assert.deepEqual([late.body.kind, late.body.left.key], ['key', 28]);
+    await store.run([['HSET', [...store.data.keys()].find(k => k.startsWith('ask:key:')), 'used', 30]]);
+    const used = await ask.status({ install: buyer, keys: [phoneKey()] });
+    assert.deepEqual([used.body.next, used.body.why, used.body.free.left], [null, 'key_used', 0]);
+  });
+
+  test('one network can’t fill them, not even by giving every question back', async () => {
+    const store = fakeRedis();
+    const e = env(75);
+    const from = '203.0.113.50';
+    const outs = [];
+    for (let i = 0; i < 20; i++) {
+      const id = install();
+      const q = await relay.startQuestion(post({ phone: PHONE, install: id }, from), e, deps(store));
+      outs.push(q.status === 200 ? 'free' : q.body.error.type);
+      if (q.status === 200) await relay.status(post({ phone: PHONE, install: id, unanswered: q.body.question }, from), e, deps(store));
+    }
+    assert.deepEqual(outs, [...Array(relay.NEW_PER_NETWORK).fill('free'), ...Array(20 - relay.NEW_PER_NETWORK).fill('free_network')]);
+    assert.equal(store.data.get('ask:free:computers').size, relay.NEW_PER_NETWORK);
+    assert.equal((await on(store, e).start({ install: install() })).status, 200, 'everyone else’s are still there');
+  });
+
+  test('a computer that asked before computers were counted keeps what it has left', async () => {
+    const store = fakeRedis();
+    const old = install();
+    await store.run([['INCR', `ask:free:${old}`]]);
+    await on(store, env(1)).start({ install: install() });
+    const ask = on(store, env(1));
+    assert.deepEqual([(await ask.status({ install: old })).body.free.left, (await ask.start({ install: old })).status], [2, 200]);
+  });
+
+  test('a store that fails while counting a computer gives its question back', async () => {
+    const inner = fakeRedis();
+    const store = { ...inner, run: async (c) => {
+      if (c[0][0] === 'SADD') throw new Error('the store answered 500');
+      return inner.run(c);
+    } };
+    const id = install();
+    await assert.rejects(on(store, env(5)).start({ install: id }));
+    assert.equal((await on(inner, env(5)).status({ install: id })).body.free.left, 3);
+  });
+
+  test('the list of computers is kept 400 days from the first, not from the last', async () => {
+    const store = fakeRedis();
+    await on(store, env(5)).start({ install: install() });
+    assert.equal(store.ttl.get('ask:free:computers'), 400 * 86400);
+    store.ttl.set('ask:free:computers', 1000);
+    await on(store, env(5)).start({ install: install() });
+    assert.equal(store.ttl.get('ask:free:computers'), 1000);
+  });
+
+  test('0 is no limit', async () => {
+    const ask = on(fakeRedis(), env(0));
+    for (let i = 0; i < 90; i++) assert.equal((await ask.start({ install: install() })).status, 200);
+  });
+
+  test('a computer refused for its network isn’t counted', async () => {
+    const store = fakeRedis();
+    for (let i = 0; i < relay.FREE_PER_NETWORK; i++) await start(store, { install: install(), phone: PHONE });
+    assert.equal((await start(store, { install: install(), phone: PHONE })).body.error.type, 'free_network');
+    assert.ok(store.data.get('ask:free:computers').size <= relay.NEW_PER_NETWORK);
+  });
+
+  test('many computers at once: exactly the limit get in, and nobody refused loses a question', async () => {
+    const store = fakeRedis();
+    const ask = on(slowStore(store), env(10));
+    const ids = Array.from({ length: 60 }, install);
+    const outs = await Promise.all(ids.map(id => ask.start({ install: id })));
+    const got = outs.filter(o => o.status === 200).length;
+    assert.equal(got, 10);
+    assert.equal(store.data.get('ask:free:computers:count'), '10');
+    assert.equal(store.data.get('ask:free:computers').size, got);
+    outs.forEach((o, i) => {
+      if (o.status !== 200) assert.equal(o.body.error.type, 'free_closed');
+      assert.equal(Number(store.data.get(`ask:free:${ids[i]}`) || 0), o.status === 200 ? 1 : 0);
+    });
+    assert.equal((await ask.start({ install: install() })).status, 402);
   });
 });
 
