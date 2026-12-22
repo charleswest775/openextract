@@ -376,14 +376,14 @@ export function lastWeekend(today: Date): [Date, Date] {
   return [saturday, addDays(saturday, 1)];
 }
 
+/** "December 19–20, 2026", with the month first as on the app's screens (longDate is for Claude's context). */
 export function weekendWords([saturday, sunday]: [Date, Date]): string {
+  const day = (d: Date) => `${MONTHS[d.getMonth()]} ${d.getDate()}`;
   if (saturday.getFullYear() !== sunday.getFullYear()) {
-    return `Saturday ${longDate(saturday)} and Sunday ${longDate(sunday)}`;
+    return `${day(saturday)}, ${saturday.getFullYear()} to ${day(sunday)}, ${sunday.getFullYear()}`;
   }
-  if (saturday.getMonth() !== sunday.getMonth()) {
-    return `Saturday ${longDate(saturday, { year: false })} and Sunday ${longDate(sunday)}`;
-  }
-  return `Saturday ${saturday.getDate()} and Sunday ${sunday.getDate()} ${MONTHS[sunday.getMonth()]} ${sunday.getFullYear()}`;
+  if (saturday.getMonth() !== sunday.getMonth()) return `${day(saturday)} to ${day(sunday)}, ${sunday.getFullYear()}`;
+  return `${day(saturday)}–${sunday.getDate()}, ${sunday.getFullYear()}`;
 }
 
 function dateOf(iso: unknown): Date | null {
