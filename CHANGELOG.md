@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.4] - 2026-12-22
+
 ### Added
 - Photos: "How to get them" after the count of photos that are only in iCloud opens the steps to bring them into a backup (Download and Keep Originals on the iPhone, then a new backup), or to download them from iCloud.com. The count said they weren't in the backup but not what to do about it
 - Messages and WhatsApp: in a chat's Media view, "How to get them" after the count of files that aren't in the backup says why they're missing and how to get one in: tap it in the chat on the iPhone to download it, then back up again. For WhatsApp it also says that WhatsApp can't always download an old file, or one deleted to free up space, and to ask whoever sent it to send it again
