@@ -82,15 +82,19 @@ const UNAVAILABLE = "The report couldn't be sent right now. Try again later, cop
 const OFFLINE_THANKS = "Couldn't reach openextract.app. Check your internet connection and try again.";
 const UNAVAILABLE_THANKS = "Your thanks couldn't be sent right now. Please try again later.";
 
-/** -1, 0 or 1, comparing dotted version numbers ("0.9.10" is newer than "0.9.2"). */
+/**
+ * -1, 0 or 1, comparing dotted version numbers ("0.9.10" is newer than "0.9.2"). A version with a
+ * suffix comes before the release it's named for, as the updater has it: the Ask edition's
+ * 0.28.0-ask.1 is newer than 0.27.4 and older than 0.28.0.
+ */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(n => parseInt(n, 10) || 0);
-  const pb = b.split('.').map(n => parseInt(n, 10) || 0);
+  const pa = a.split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+  const pb = b.split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0);
     if (d) return d > 0 ? 1 : -1;
   }
-  return 0;
+  return Number(b.includes('-')) - Number(a.includes('-'));
 }
 
 function summaryOf(details: string): string {
