@@ -885,6 +885,25 @@ app.whenReady().then(async () => {
     shell.openExternal(parsed.href);
   });
 
+  // An invite (src/lib/invite.ts) opened as a draft: an email in the person's email app or their
+  // webmail's compose page, or on a Mac a text in Messages. Nothing is sent. Says whether it opened,
+  // and never logs the link, which holds a friend's address (a log can go with a report).
+  const DRAFTS = [
+    'mailto:', 'https://mail.google.com/mail/?view=cm&', 'https://outlook.live.com/mail/0/deeplink/compose?mailtouri=mailto%3A',
+    'https://compose.mail.yahoo.com/?to=',
+  ];
+  ipcMain.handle('shell:openDraft', async (_event: any, url: string): Promise<boolean> => {
+    const allowed = typeof url === 'string' && (DRAFTS.some(start => url.startsWith(start))
+      || (process.platform === 'darwin' && /^sms:\+?\d{7,15}&body=[^&]*$/.test(url)));
+    if (!allowed) return false;
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   // Used after the user grants macOS Full Disk Access, which only takes effect
   // for newly launched processes (#84).
   ipcMain.handle('app:relaunch', () => {

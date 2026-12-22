@@ -32,6 +32,8 @@ import TitleBar from './TitleBar';
 import HomeCrumb from './HomeCrumb';
 import BackupHome from './BackupHome';
 import BackupBanner from './BackupBanner';
+import InviteDialog from './InviteDialog';
+import { setInviteHost } from '../../lib/invite';
 import { UNFINISHED_MESSAGE } from '../../lib/foundBackups';
 import AskPanel, { type AskItems } from '../ask/AskPanel';
 import { askApi } from '../../lib/ask';
@@ -96,6 +98,9 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
   const [yearSelection, setYearSelection] = useState<YearSelection>(DEFAULT_YEAR_SELECTION);
   const { openFeedback } = useFeedback();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  // The thank-you note's last screen offers it too, while a backup is open to pick people from
+  useEffect(() => setInviteHost(() => setInviteOpen(true)), []);
   const backupStats = useBackupStats(udid);
   const overview = backupStats.stats?.overview ?? null;
   const [hasBrowserHistory, setHasBrowserHistory] = useState(false);
@@ -223,6 +228,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
     openTab,
     onBack,
     openSettings: () => setSettingsOpen(true),
+    openInvite: () => setInviteOpen(true),
     unfinished,
   };
 
@@ -416,6 +422,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
         )}
       </div>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {inviteOpen && <InviteDialog index={index} onClose={() => setInviteOpen(false)} />}
     </div>
   );
 }

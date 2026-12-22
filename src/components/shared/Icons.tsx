@@ -2,7 +2,7 @@ import {
   ArchiveRestore, ArrowLeft, AudioWaveform, BookUser, Briefcase, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Download, Ellipsis, FolderOpen,
   Globe, House, Image, LayoutGrid, LifeBuoy, Lock, MessageCircle, MessagesSquare, NotebookPen, PackageOpen, Phone, Play, Plus,
   Podcast, Search,
-  Settings, Smartphone, Users, Voicemail,
+  Settings, Smartphone, UserPlus, Users, Voicemail,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -52,6 +52,7 @@ export const HomeIcon = icon(House); // the backup's home page
 export const ArrowLeftIcon = icon(ArrowLeft);
 export const ChevronRightIcon = icon(ChevronRight);
 export const PlayIcon = icon(Play);
+export const InviteIcon = icon(UserPlus); // invite friends and family
 export const CheckIcon = icon(Check); // a photo picked on the Photos screen
 
 // Things

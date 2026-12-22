@@ -28,6 +28,8 @@ declare global {
       /** Never replaces a file: resolves to the path written, "<baseName> (2).<extension>" if the name was taken. */
       writeNewFile: (folder: string, baseName: string, extension: string, content: string) => Promise<string>;
       openExternal: (url: string) => void;
+      /** Open an invite as a draft in their email app or webmail, or in Messages on a Mac (lib/invite.ts); false if it didn't open. */
+      openDraft: (url: string) => Promise<boolean>;
       openPath: (filePath: string) => Promise<string>;
       /** Reveal a file or folder in Finder / Explorer. */
       showInFolder: (filePath: string) => Promise<void>;
