@@ -4,7 +4,7 @@
 // key and needs no Claude account, and OpenExtract can give each computer a few free questions and sell more.
 // The app's copy of OpenExtract AI's tools (the ask server) reads the backup on the person's computer; only
 // the question, and the parts of the backup Claude reads to answer it, pass through here on their way to
-// Anthropic. None of that is kept.
+// Anthropic. None of that is kept. (Other models can answer in Claude's place: "Who answers", below.)
 //
 // Three endpoints (api/ask/*.js are thin wrappers around these):
 //   POST /api/ask/status        how many questions this computer, and the keys it has, have left; also takes
@@ -36,12 +36,23 @@
 // And the relay's own limits, also settings:
 //   ASK_FREE_QUESTION_CAP   0.75  dollars one free question may cost; ASK_KEY_QUESTION_CAP 1.50 one on a key
 //   ASK_FREE_TURNS 25, ASK_KEY_TURNS 40   Claude calls in one question
-//   ASK_MODEL claude-opus-5-5, ASK_EFFORT medium
+//   ASK_FREE_PER_NETWORK 9  free questions one internet connection may have in a day
+//   ASK_MODEL claude-opus-5-5, ASK_EFFORT medium (the effort is Claude's; the others have their own in MODELS)
+//
+// Who answers: Claude, unless ASK_MODEL says otherwise. It takes one of MODELS' short names (opus, deepseek,
+// mistral) or any Claude model's own. The open-weight models run at the one host MODELS names for each, through
+// Vercel's AI Gateway, which is told on every request to use only that host, to keep nothing and to train on
+// nothing. ASK_MODELS ("deepseek,mistral") lets the app offer a choice of them. /status and /question say who
+// answers, because the app must name whoever gets the question before it's sent; a question stays with the
+// model it started with, whatever these settings become meanwhile. An app that can name them says so
+// (names_model). An older one says "Anthropic" whatever happens, so its questions only ever go to Claude.
 //
 // Setup (Vercel project settings → Environment Variables):
 //   ANTHROPIC_API_KEY       the Claude API key Ask is billed to, in its own Console workspace. Set a monthly
 //                           spend limit there before Ask goes live: nothing here limits what Ask spends
 //                           in all, only what each question may cost
+//   AI_GATEWAY_API_KEY      only for the open-weight models: the Vercel AI Gateway key they're billed to
+//                           (ANTHROPIC_API_KEY is then only needed if Claude is offered too)
 //   AI_KEY_SIGNING_SEED     the store's signing seed, which /api/ai-key already has: it signs the tokens
 //   UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or the KV_REST_API_URL and KV_REST_API_TOKEN that
 //                           Vercel's Upstash integration makes): where the counts are kept
@@ -68,6 +79,7 @@ const DEFAULTS = {
   ASK_KEY_QUESTION_CAP: 1.5,
   ASK_FREE_TURNS: 25,
   ASK_KEY_TURNS: 40,
+  ASK_FREE_PER_NETWORK: 9,
 };
 
 const MODEL = 'claude-opus-5-5';
@@ -75,6 +87,8 @@ const EFFORT = 'medium';
 const MAX_TOKENS = 16000;
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_BETAS = 'server-side-fallback-2026-07-01';
+/** Vercel's AI Gateway takes the same Messages API for other makers' models. */
+const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v1/messages';
 const KEY_PRICE = '$29';
 const BUY_URL = 'https://www.openextract.app/ai/buy';
 
@@ -92,7 +106,7 @@ const RATE = {
 };
 /** Free questions one network may have in a day (a few computers' worth), so that making up computer ids
  *  doesn't give one person free questions without end. */
-const FREE_PER_NETWORK = 9;
+const FREE_PER_NETWORK = DEFAULTS.ASK_FREE_PER_NETWORK;
 /** While only the first ASK_FREE_COMPUTERS get free questions: new computers one network may add to them in a
  *  day. Unlike the count above, a question given back doesn't lower it, or one person could fill them all. */
 const NEW_PER_NETWORK = 3;
@@ -106,6 +120,21 @@ const PRICES = {
   'claude-sonnet-5-5': [2, 10, 2.5, 0.1],
 };
 const DEAREST = [5, 25, 6.25, 0.5];
+
+/**
+ * The models Ask can use, by the short names ASK_MODEL and ASK_MODELS take. ``label``, ``maker``, ``runs_on``
+ * and ``through`` are what the app shows people: who made the model, the company whose computers run it (and so
+ * get the question), and who passes it on. Without ``only``, it's Claude, straight from Anthropic. With it, it's
+ * asked through Vercel's AI Gateway, which may use only that host; ``price`` is that host's (dollars per million
+ * tokens, in PRICES' order, read 2026-12-22 from the gateway's catalog).
+ */
+const MODELS = {
+  opus: { model: MODEL, label: 'Claude Opus 5.5', maker: 'Anthropic', runs_on: 'Anthropic', through: null },
+  deepseek: { model: 'deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash', maker: 'DeepSeek', runs_on: 'Baseten', through: 'Vercel',
+    only: ['baseten'], effort: 'high', price: [0.25, 1, 0.25, 0.005] },
+  mistral: { model: 'mistral/mistral-5-flash', label: 'Mistral 5 Flash', maker: 'Mistral', runs_on: 'Mistral', through: 'Vercel',
+    only: ['mistral'], effort: 'high', price: [0.21, 0.6, 0.21, 0.025] },
+};
 
 /** Who may sign a key: Charles (friends-and-family and development keys, made by hand) and the store (keys
  *  for one iPhone, which /api/ai-key makes). As the add-on's PUBLIC_KEYS. */
@@ -131,7 +160,46 @@ function settings(env) {
   s.model = String(env.ASK_MODEL || MODEL);
   s.effort = String(env.ASK_EFFORT || EFFORT);
   s.apiUrl = String(env.ASK_API_URL || API_URL);
+  s.gatewayUrl = String(env.ASK_GATEWAY_URL || GATEWAY_URL);
+  s.answering = modelNamed(s.model);
+  // The choice, if there is one: each model named that this relay has a key for. The usual one is always in it
+  const named = String(env.ASK_MODELS || '').split(',').map(n => n.trim()).filter(n => MODELS[n]).map(modelNamed);
+  s.offered = (named.some(m => m.id === s.answering.id) ? named : [s.answering, ...named])
+    .filter((m, i, all) => (m.id === s.answering.id || !!keyFor(m, env)) && all.findIndex(x => x.id === m.id) === i);
   return s;
+}
+
+/** "claude-opus-5-5" -> "Claude Opus 5.5". */
+function claudeLabel(model) {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(model);
+  return m ? `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}` : model;
+}
+
+/** The model a setting names: one of MODELS, by its short name or its own, or another Claude model. */
+function modelNamed(name) {
+  const id = MODELS[name] ? name : Object.keys(MODELS).find(k => MODELS[k].model === name);
+  return id ? { id, ...MODELS[id] } : { id: name, ...MODELS.opus, model: name, label: claudeLabel(name) };
+}
+
+/** The key a model is billed to, if this relay has it. */
+function keyFor(m, env) {
+  return (m.only ? env.AI_GATEWAY_API_KEY : env.ANTHROPIC_API_KEY) || null;
+}
+
+/** What the app is told of a model. no_keeping and no_training are there when every request for it asks for them. */
+function shownModel(m) {
+  return { id: m.id, label: m.label, maker: m.maker, runs_on: m.runs_on, through: m.through,
+    ...(m.only ? { no_keeping: true, no_training: true } : {}) };
+}
+
+/** Who answers, for the app: ``model``, and ``models`` when there's a choice. */
+function whoAnswers(s) {
+  return { model: shownModel(s.answering), ...(s.offered.length > 1 ? { models: s.offered.map(shownModel) } : {}) };
+}
+
+/** What a sentence calls it: "Claude", or the other models' full names. */
+function nameOf(m) {
+  return m.only ? m.label : 'Claude';
 }
 
 // ── Small things ─────────────────────────────────────────────────────────────
@@ -331,7 +399,7 @@ const NOT_SET_UP = error(503, 'unavailable', 'Ask isn’t available right now. P
 
 function setUp(env) {
   const seed = aiKey.seedFrom(env.AI_KEY_SIGNING_SEED);
-  return seed && env.ANTHROPIC_API_KEY ? seed : null;
+  return seed && keyFor(settings(env).answering, env) ? seed : null;
 }
 
 /** The request's computer id, phone code and keys, or an error to send. */
@@ -343,7 +411,21 @@ function readAsk(body) {
   if (body.phone && !phone) return { fail: error(400, 'bad_request', UPDATE) };
   const keys = Array.isArray(body.keys) ? body.keys.filter(k => typeof k === 'string' && k.length < 2000).slice(0, 8) : [];
   const unanswered = typeof body.unanswered === 'string' && PASS_PATTERN.test(body.unanswered) ? body.unanswered : null;
-  return { install, phone, keys, unanswered };
+  const model = typeof body.model === 'string' && body.model ? body.model : null;
+  return { install, phone, keys, unanswered, model, namesModel: body.names_model === true };
+}
+
+/** The settings for this app's request, or null if it can't be answered. Apps from before there was a choice
+ *  tell people their questions go to Anthropic, so whatever ASK_MODEL says, theirs only ever go to Claude. */
+function settingsFor(ask, env) {
+  const s = settings(env);
+  if (ask.namesModel) return s;
+  if (s.answering.only) {
+    if (!env.ANTHROPIC_API_KEY) return null;
+    s.answering = modelNamed('opus');
+  }
+  s.offered = [s.answering];
+  return s;
 }
 
 /**
@@ -413,7 +495,7 @@ function whyWords(why, s) {
 
 function publicStanding(st, s) {
   return { free: st.free, keys: st.keys, next: st.next, why: st.why, message: st.next ? null : whyWords(st.why, s),
-    buy: st.buy, price: KEY_PRICE, key_questions: s.ASK_KEY_QUESTIONS };
+    buy: st.buy, price: KEY_PRICE, key_questions: s.ASK_KEY_QUESTIONS, ...whoAnswers(s) };
 }
 
 /** Gives back a question Claude never answered: once, and only to the computer that asked it. */
@@ -439,7 +521,8 @@ async function status(req, env, deps = {}) {
   const ask = readAsk(req.body);
   if (ask.fail) return ask.fail;
   const now = deps.now ?? Date.now();
-  const s = settings(env);
+  const s = settingsFor(ask, env);
+  if (!s) return error(400, 'bad_request', UPDATE);
   if (!(await rateOk(store, 'status', networkOf(req.headers, seed, today(now)), RATE.status, now))) {
     return error(429, 'rate_limited', 'Too many requests. Wait a minute and try again.');
   }
@@ -486,7 +569,7 @@ async function holdFree(store, s, install, net, date, counted) {
   ]);
   let why = null;
   if (Number(used) > s.ASK_FREE_QUESTIONS) why = 'free_used';
-  else if (Number(fromNetwork) > FREE_PER_NETWORK) why = 'free_network';
+  else if (Number(fromNetwork) > s.ASK_FREE_PER_NETWORK) why = 'free_network';
   const undo = () => store.run([['DECR', K.free(install)], ['DECR', K.network(net, date)]]);
   if (!why && !counted) {
     try {
@@ -524,7 +607,8 @@ async function startQuestion(req, env, deps = {}) {
   if (ask.fail) return ask.fail;
   if (!ask.phone) return error(400, 'bad_request', UPDATE);
   const now = deps.now ?? Date.now();
-  const s = settings(env);
+  const s = settingsFor(ask, env);
+  if (!s) return error(400, 'bad_request', UPDATE);
   const date = today(now);
   const net = networkOf(req.headers, seed, date);
   if (!(await rateOk(store, 'question', net, RATE.question, now))
@@ -532,6 +616,10 @@ async function startQuestion(req, env, deps = {}) {
     return error(429, 'rate_limited', 'Too many questions at once. Wait a minute and ask again.');
   }
   const st = await standing(store, s, seed, ask, now, deps.handKeys || HAND_PUBLIC_KEYS);
+  const model = ask.model ? s.offered.find(m => m.id === ask.model) : s.answering;
+  if (!model) {
+    return error(409, 'model_gone', 'That AI model isn’t offered any more. Ask again to use another.', { status: publicStanding(st, s) });
+  }
   let held = null;
   let why = st.why;
   if (st.next === 'key') {
@@ -555,6 +643,7 @@ async function startQuestion(req, env, deps = {}) {
     key: isFree ? '' : held.hash,
     install: ask.install,
     phone: ask.phone,
+    model: model.id,
     net,
     date,
     ends,
@@ -574,6 +663,8 @@ async function startQuestion(req, env, deps = {}) {
       // What's left with this one asked
       left: isFree ? { free: Math.max(0, st.free.left - 1) } : { key: held.left, key_id: held.id },
       ends,
+      // Who gets it. The app checks it has told the person so before it sends anything of theirs
+      model: shownModel(model),
     },
   };
 }
@@ -590,7 +681,7 @@ function apiError(status, type, message, retry = false) {
 
 /** The Messages API request to send for the app's, or an apiError. Only the conversation is the app's:
  *  the system prompt and tools must be OpenExtract's own, and the rest is the relay's. */
-function upstreamRequest(body, s, { lastTurn, allowed = ALLOWED }) {
+function upstreamRequest(body, s, { lastTurn, allowed = ALLOWED, answering = s.answering }) {
   if (!body || typeof body !== 'object') return apiError(400, 'invalid_request_error', 'The request was empty.');
   const { system, tools, messages } = body;
   if (!Array.isArray(system) || system.length !== 3 || !system.every(b => b && b.type === 'text' && typeof b.text === 'string')) {
@@ -609,8 +700,19 @@ function upstreamRequest(body, s, { lastTurn, allowed = ALLOWED }) {
   }
   const problem = checkMessages(messages);
   if (problem) return apiError(400, 'invalid_request_error', problem);
-  const request = {
-    model: s.model,
+  // The other makers' models get the same without what only Claude takes (cache marks and the fallback)
+  const request = answering.only ? {
+    model: answering.model,
+    max_tokens: MAX_TOKENS,
+    system: [instructions, prompt, context].map(text => ({ type: 'text', text })),
+    tools,
+    messages,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: answering.effort },
+    providerOptions: { gateway: { only: answering.only, disallowPromptTraining: true, zeroDataRetention: true } },
+    stream: true,
+  } : {
+    model: answering.model,
     max_tokens: MAX_TOKENS,
     system: [
       { type: 'text', text: instructions },
@@ -710,9 +812,10 @@ function meter() {
         buffer = buffer.slice(at + 2);
       }
     },
-    /** Dollars. An answer cut off before its last count is counted from what it had written. */
-    cost(fallbackModel) {
-      const rates = [...(models.size ? models : [fallbackModel])].map(m => PRICES[m] || DEAREST);
+    /** Dollars. An answer cut off before its last count is counted from what it had written. ``price``: the
+     *  one host's that could have answered (the gateway's models), whatever it calls the model. */
+    cost(fallbackModel, price = null) {
+      const rates = price ? [price] : [...(models.size ? models : [fallbackModel])].map(m => PRICES[m] || DEAREST);
       const [inp, out, write, read] = rates.reduce((a, b) => (b[1] > a[1] ? b : a));
       const n = x => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
       const output = stopped ? n(usage.output_tokens) : Math.max(n(usage.output_tokens), Math.ceil(written / 3));
@@ -752,8 +855,9 @@ async function charge(store, id, q, cost) {
   ]);
 }
 
-/** Claude's answer to a failed request, in a form the app can show: never anything about the relay's key. */
-function upstreamFailure(status, text) {
+/** Claude's (or another model's) answer to a failed request, in a form the app can show: never anything about
+ *  the relay's key. ``name``: what to call it. */
+function upstreamFailure(status, text, name = 'Claude') {
   let body = null;
   try {
     body = JSON.parse(text);
@@ -761,15 +865,15 @@ function upstreamFailure(status, text) {
     body = null;
   }
   const message = String(body?.error?.message || '');
-  if (status === 401 || status === 403 || /credit balance/i.test(message)) {
-    console.error(`[ask] Claude refused the relay's key (${status}): ${message.slice(0, 200)}`);
+  if (status === 401 || status === 403 || (status === 402 && name !== 'Claude') || /credit balance/i.test(message)) {
+    console.error(`[ask] ${name} refused the relay's key (${status}): ${message.slice(0, 200)}`);
     return apiError(503, 'openextract_unavailable', 'Ask isn’t available right now. Please try again later.');
   }
   if (status === 429 || status === 529 || status >= 500) {
-    return { status, body: body || { type: 'error', error: { type: 'api_error', message: 'Claude is busy right now.' } }, retry: true };
+    return { status, body: body || { type: 'error', error: { type: 'api_error', message: `${name} is busy right now.` } }, retry: true };
   }
-  console.error(`[ask] Claude refused a request (${status}): ${message.slice(0, 300)}`);
-  return { status, body: body || { type: 'error', error: { type: 'api_error', message: 'Claude couldn’t answer.' } } };
+  console.error(`[ask] ${name} refused a request (${status}): ${message.slice(0, 300)}`);
+  return { status, body: body || { type: 'error', error: { type: 'api_error', message: `${name} couldn’t answer.` } } };
 }
 
 /**
@@ -811,7 +915,12 @@ async function relayMessages(req, res, env, deps = {}) {
   if (turns >= turnsMax || spent >= cap) {
     return send(apiError(402, 'openextract_question_limit', 'This question reached its limit.'));
   }
-  const built = upstreamRequest(req.body, s, { lastTurn: turns + 1 >= turnsMax || spent >= cap * 0.8, allowed: deps.allowed });
+  // The model this question started with: the person was told who gets it, so a setting changed since can't move it
+  const answering = q.model ? modelNamed(q.model) : s.answering;
+  const name = nameOf(answering);
+  const apiKey = keyFor(answering, env);
+  if (!apiKey) return send(apiError(503, 'openextract_unavailable', 'Ask isn’t available right now. Please try again later.'));
+  const built = upstreamRequest(req.body, s, { lastTurn: turns + 1 >= turnsMax || spent >= cap * 0.8, allowed: deps.allowed, answering });
   if (!built.request) return send(built);
 
   const abort = new AbortController();
@@ -820,12 +929,12 @@ async function relayMessages(req, res, env, deps = {}) {
   });
   let upstream;
   try {
-    upstream = await fetchFn(s.apiUrl, {
+    upstream = await fetchFn(answering.only ? s.gatewayUrl : s.apiUrl, {
       method: 'POST',
       headers: {
-        'x-api-key': env.ANTHROPIC_API_KEY,
+        'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
-        'anthropic-beta': API_BETAS,
+        ...(answering.only ? {} : { 'anthropic-beta': API_BETAS }),
         'content-type': 'application/json',
       },
       body: JSON.stringify(built.request),
@@ -833,12 +942,12 @@ async function relayMessages(req, res, env, deps = {}) {
     });
   } catch (err) {
     if (abort.signal.aborted) return undefined;
-    console.error('[ask] couldn’t reach Claude:', err && err.message);
-    return send(apiError(502, 'api_error', 'Couldn’t reach Claude. Try again in a minute.', true));
+    console.error(`[ask] couldn’t reach ${name}:`, err && err.message);
+    return send(apiError(502, 'api_error', `Couldn’t reach ${name}. Try again in a minute.`, true));
   }
   if (!upstream.ok) {
     const text = await upstream.text().catch(() => '');
-    return send(upstreamFailure(upstream.status, text));
+    return send(upstreamFailure(upstream.status, text, name));
   }
   await answered(store, id, q);
   const m = meter();
@@ -856,7 +965,7 @@ async function relayMessages(req, res, env, deps = {}) {
     if (!abort.signal.aborted) console.error('[ask] the answer stopped:', err && err.message);
   } finally {
     try {
-      await charge(store, id, q, m.cost(s.model));
+      await charge(store, id, q, m.cost(answering.model, answering.price));
     } catch (err) {
       console.error('[ask] couldn’t count a turn:', err && err.message);
     }
@@ -900,6 +1009,7 @@ async function messagesHandler(req, res) {
 module.exports = {
   DEFAULTS,
   PRICES,
+  MODELS,
   HAND_PUBLIC_KEYS,
   TOKEN_PREFIX,
   TOKEN_CONTEXT,
@@ -914,6 +1024,7 @@ module.exports = {
   number,
   error,
   settings,
+  whoAnswers,
   cleanKey,
   readKey,
   makeToken,

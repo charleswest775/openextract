@@ -774,6 +774,120 @@ describe('what a turn costs', () => {
   });
 });
 
+// ── Open-weight models, through Vercel's AI Gateway ───────────────────────
+
+describe('who answers', () => {
+  const GATEWAY = { AI_KEY_SIGNING_SEED: keyVector.seed, AI_GATEWAY_API_KEY: 'vck-test-gateway' };
+  const OPEN = { ...GATEWAY, ASK_MODEL: 'deepseek', ASK_MODELS: 'deepseek,mistral' };
+  const CLAUDE = { id: 'opus', label: 'Claude Opus 5.5', maker: 'Anthropic', runs_on: 'Anthropic', through: null };
+  const DEEPSEEK = { id: 'deepseek', label: 'DeepSeek V4.1 Flash', maker: 'DeepSeek', runs_on: 'Baseten', through: 'Vercel', no_keeping: true, no_training: true };
+  const MISTRAL = { id: 'mistral', label: 'Mistral 5 Flash', maker: 'Mistral', runs_on: 'Mistral', through: 'Vercel', no_keeping: true, no_training: true };
+  const asks = (env, extra = {}) => [post({ install: install(), phone: PHONE, names_model: true, ...extra }), env, deps(fakeRedis())];
+
+  /** A question started under ``env``, then one turn of it under ``turnEnv``. */
+  async function asked(env, { model, turnEnv = env, upstream = claude(), names = true } = {}) {
+    const store = fakeRedis();
+    const q = await relay.startQuestion(post({ install: install(), phone: PHONE, ...(names ? { names_model: true } : {}), ...(model ? { model } : {}) }), env, deps(store));
+    assert.equal(q.status, 200, JSON.stringify(q.body));
+    const { res } = await turn(store, q.body.question, { upstream, env: turnEnv });
+    return { store, q: q.body, res, upstream };
+  }
+
+  test('Claude, unless a setting says otherwise, and there is no choice', async () => {
+    const st = await relay.status(...asks(ENV));
+    assert.deepEqual(st.body.model, CLAUDE);
+    assert.equal('models' in st.body, false);
+    assert.deepEqual((await relay.startQuestion(...asks(ENV))).body.model, CLAUDE);
+    // The gateway's key alone changes nothing
+    const { q, upstream } = await asked({ ...ENV, ...GATEWAY });
+    assert.deepEqual(q.model, CLAUDE);
+    assert.equal(upstream.calls[0].url, 'https://api.anthropic.com/v1/messages');
+  });
+
+  test('ASK_MODEL still takes any Claude model by its own name', async () => {
+    const env = { ...ENV, ASK_MODEL: 'claude-sonnet-5-5', ASK_EFFORT: 'low' };
+    assert.deepEqual((await relay.status(...asks(env))).body.model, { ...CLAUDE, id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' });
+    const { upstream } = await asked(env);
+    assert.equal(upstream.calls[0].body.model, 'claude-sonnet-5-5');
+    assert.deepEqual(upstream.calls[0].body.output_config, { effort: 'low' });
+    assert.equal((await relay.status(...asks({ ...ENV, ASK_MODEL: 'claude-opus-5-5' }))).body.model.id, 'opus');
+  });
+
+  test('an open-weight model: the gateway, its own key, one host, nothing kept or trained on, and nothing only Claude takes', async () => {
+    const { upstream, res, store } = await asked({ ...OPEN, ASK_EFFORT: 'medium' }, { upstream: claude(answer({ model: 'whatever-the-host-calls-it', write: 0 })) });
+    assert.equal(res.statusCode, 200);
+    const [{ url, init, body: sent }] = upstream.calls;
+    assert.equal(url, 'https://ai-gateway.vercel.sh/v1/messages');
+    assert.deepEqual(init.headers, { 'x-api-key': 'vck-test-gateway', 'anthropic-version': '2023-06-01', 'content-type': 'application/json' });
+    assert.deepEqual(sent, {
+      model: 'deepseek/deepseek-v4.1-flash-1214',
+      max_tokens: 16000,
+      system: body().system.map(({ type, text }) => ({ type, text })),
+      tools: [TOOL],
+      messages: body().messages,
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' },
+      providerOptions: { gateway: { only: ['baseten'], disallowPromptTraining: true, zeroDataRetention: true } },
+      stream: true,
+    });
+    // 1,000 in at $0.25 and 500 out at $1 per million, whatever the answer calls the model
+    assert.equal(Object.fromEntries(store.data.get('ask:day:2026-12-21')).free_spend, '750');
+  });
+
+  test('a choice: the app is told, and a question goes to the one it names', async () => {
+    const st = (await relay.status(...asks(OPEN))).body;
+    assert.deepEqual([st.model, st.models], [DEEPSEEK, [DEEPSEEK, MISTRAL]]);
+    const { q, upstream } = await asked(OPEN, { model: 'mistral' });
+    assert.deepEqual(q.model, MISTRAL);
+    assert.equal(upstream.calls[0].body.model, 'mistral/mistral-5-flash');
+    assert.deepEqual(upstream.calls[0].body.providerOptions.gateway.only, ['mistral']);
+    for (const model of ['opus', 'mistral/mistral-5-flash', 'constructor', 'gpt']) {
+      const out = await relay.startQuestion(...asks(OPEN, { model }));
+      assert.deepEqual([out.status, out.body.error.type], [409, 'model_gone'], model);
+      assert.equal(out.body.status.free.left, 3, 'no question used');
+    }
+  });
+
+  test('only models this relay has a key for are offered; the usual one is always among them', async () => {
+    const ids = async env => (await relay.status(...asks(env))).body.models?.map(m => m.id);
+    assert.equal(await ids({ ...OPEN, ASK_MODELS: 'deepseek,opus' }), undefined, 'no Claude key, so no choice');
+    assert.deepEqual(await ids({ ...ENV, ...GATEWAY, ASK_MODELS: ' mistral, nonsense,mistral' }), ['opus', 'mistral']);
+    assert.equal((await relay.status(...asks({ ...ENV, ASK_MODEL: 'deepseek' }))).status, 503, 'the model it would use has no key');
+  });
+
+  test('a question stays with the model it started with, whatever the settings become', async () => {
+    const env = { ...ENV, ...GATEWAY };
+    const { upstream } = await asked(env, { turnEnv: { ...env, ASK_MODEL: 'deepseek' } });
+    assert.equal(upstream.calls[0].url, 'https://api.anthropic.com/v1/messages');
+    const { res, upstream: none } = await asked(OPEN, { turnEnv: { ...ENV } });
+    assert.equal(res.statusCode, 503, 'never to another company instead');
+    assert.equal(none.calls.length, 0);
+  });
+
+  test('an app that can only say "Anthropic" is only ever answered by Claude', async () => {
+    const env = { ...ENV, ...OPEN };
+    const { q, upstream } = await asked(env, { names: false });
+    assert.deepEqual(q.model, CLAUDE);
+    assert.equal(upstream.calls[0].url, 'https://api.anthropic.com/v1/messages');
+    const st = await relay.status(post({ install: install(), phone: PHONE }), env, deps(fakeRedis()));
+    assert.deepEqual([st.body.model, st.body.models], [CLAUDE, undefined]);
+    const without = await relay.startQuestion(post({ install: install(), phone: PHONE }), OPEN, deps(fakeRedis()));
+    assert.deepEqual([without.status, without.body.error.message], [400, 'Please update OpenExtract and try again.']);
+  });
+
+  test('what goes wrong names the model that was asked', async () => {
+    const said = async (upstream) => (await asked(OPEN, { upstream })).res;
+    const lost = await said({ calls: [], fetchFn: async () => { throw new TypeError('fetch failed'); } });
+    assert.deepEqual([lost.statusCode, lost.json().error.message], [502, 'Couldn’t reach DeepSeek V4.1 Flash. Try again in a minute.']);
+    const busy = await said({ calls: [], fetchFn: async () => ({ ok: false, status: 503, text: async () => 'not JSON' }) });
+    assert.deepEqual([busy.statusCode, busy.json().error.message], [503, 'DeepSeek V4.1 Flash is busy right now.']);
+    // Out of credit at the gateway
+    const broke = await said(claude({ status: 402, body: { error: { type: 'insufficient_funds', message: 'Insufficient funds: vck-…' } } }));
+    assert.deepEqual([broke.statusCode, broke.json().error.type], [503, 'openextract_unavailable']);
+    assert.doesNotMatch(broke.text(), /vck|funds/);
+  });
+});
+
 // ── The store ─────────────────────────────────────────────────────────────
 
 describe('the store', () => {
