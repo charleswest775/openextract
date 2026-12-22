@@ -280,7 +280,7 @@ function AssistantTurn({ turn, text, done, items, children }: {
   return (
     <div className="my-3">
       <RefContext.Provider value={ctx}>
-        {text && <div className="leading-relaxed"><Answer text={text} /></div>}
+        {text && <div className="leading-relaxed break-words"><Answer text={text} /></div>}
       </RefContext.Provider>
       {done && items && withCards.length > 0 && <AnswerItems refs={withCards} items={items} turn={turn} />}
       {children}
@@ -709,7 +709,7 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
           <Limit key={i} message={t.error || ''} standing={standing} onKey={() => setKeyOpen(true)} />
         ) : t.role === 'user' ? (
           <div key={i} className="flex justify-end my-3">
-            <div className="max-w-[85%] px-3.5 py-2 rounded-2xl bg-accent text-white whitespace-pre-wrap">{t.text}</div>
+            <div className="max-w-[85%] px-3.5 py-2 rounded-2xl bg-accent text-white whitespace-pre-wrap break-words">{t.text}</div>
           </div>
         ) : (
           <AssistantTurn key={i} turn={i} text={t.text} done={!!t.done} items={items ?? null}>
