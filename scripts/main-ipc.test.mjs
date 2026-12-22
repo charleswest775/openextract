@@ -20,6 +20,7 @@ import {
   waitFor,
   flush,
 } from './test-helpers/electron-env.mjs';
+import { loadTs } from './test-helpers/load-ts.mjs';
 
 // The channels the renderer relies on today. New ones are fine; the guard tests below
 // make sure they're wired through preload.
@@ -28,7 +29,7 @@ const EXPECTED_CHANNELS = [
   'dialog:saveFolder', 'dialog:selectFolder', 'export:pdf', 'export:pdf-html', 'feedback:export-check-opt-out',
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
-  'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
+  'remove-session', 'set-first-launch-completed', 'shell:openDraft', 'shell:openExternal', 'shell:openPath',
   'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
   'updates:download', 'updates:get-state', 'updates:install', 'updates:set-auto-check',
   // Media in the window (electron/localMedia.ts)
@@ -411,6 +412,59 @@ describe('shell:openExternal', () => {
     assert.ok(links.size > 0, 'found no app links in src/');
     for (const link of links) await m.invoke('shell:openExternal', link);
     assert.deepEqual(sorted(m.env.callsTo('shell.openExternal').map(([u]) => u)), sorted(links));
+  });
+});
+
+// ── shell:openDraft (invites, src/lib/invite.ts) ────────────────────────────
+
+describe('shell:openDraft', () => {
+  const mail = 'mailto:sam@example.com?subject=Hi&body=Hello%20Sam';
+  const text = 'sms:+15035550123&body=Hello%20Sam';
+
+  test('opens an email draft anywhere, and a text only on a Mac', async () => {
+    for (const [platform, texts] of [['darwin', true], ['win32', false], ['linux', false]]) {
+      const m = await loadMain();
+      assert.equal(await asPlatform(platform, () => m.invoke('shell:openDraft', mail)), true, platform);
+      assert.equal(await asPlatform(platform, () => m.invoke('shell:openDraft', text)), texts, platform);
+      assert.deepEqual(m.env.callsTo('shell.openExternal').map(([u]) => u), texts ? [mail, text] : [mail], platform);
+    }
+  });
+
+  test('opens the webmail links the invite makes, and no other page of theirs', async () => {
+    const m = await loadMain();
+    const { EMAIL_SERVICES, emailDraft } = loadTs('src/lib/invite.ts');
+    for (const { id } of EMAIL_SERVICES) {
+      for (const note of ['Hi', '友'.repeat(500)]) {
+        const { url } = emailDraft(id, ['sam@example.com'], note);
+        assert.equal(await m.invoke('shell:openDraft', url), true, url);
+        assert.equal(m.env.callsTo('shell.openExternal').at(-1)[0], url);
+      }
+    }
+    for (const url of ['https://mail.google.com/mail/u/0/', 'https://mail.google.com.example.com/mail/?view=cm&to=a', 'https://outlook.live.com/mail/0/',
+      'https://outlook.live.com/mail/0/deeplink/compose?mailtouri=https%3A', 'https://compose.mail.yahoo.com.example.com/?to=a', 'http://mail.google.com/mail/?view=cm&to=a']) {
+      assert.equal(await m.invoke('shell:openDraft', url), false, url);
+    }
+  });
+
+  test('refuses anything that isn\'t a draft', async () => {
+    const m = await loadMain();
+    const refused = ['https://example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'sms:', 'sms:+1503555', 'sms:12345&body=short%20code',
+      'sms:+15035550123', 'sms:+15035550123&body=a&service=x', 'sms://open?addresses=1,2&body=x', 'tel:+15035550123', '', null, undefined, 42, {}];
+    for (const url of refused) assert.equal(await asPlatform('darwin', () => m.invoke('shell:openDraft', url)), false, String(url));
+    assert.deepEqual(m.env.callsTo('shell.openExternal'), []);
+  });
+
+  test('says so when it doesn\'t open, and never logs the address', async () => {
+    const m = await loadMain();
+    m.env.electron.shell.openExternal = async url => { throw new Error(`Failed to open: ${url}`); };
+    const logged = [];
+    const kept = {};
+    for (const k of ['log', 'warn', 'error']) { kept[k] = console[k]; console[k] = (...a) => logged.push(a.join(' ')); }
+    try {
+      assert.equal(await m.invoke('shell:openDraft', mail), false);
+      assert.equal(await m.invoke('shell:openDraft', 'sms:+15035550123'), false);
+    } finally { Object.assign(console, kept); }
+    assert.deepEqual(logged.filter(l => /sam@|5035550123/.test(l)), []);
   });
 });
 

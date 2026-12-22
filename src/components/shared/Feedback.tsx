@@ -7,6 +7,7 @@ import {
 } from '../../lib/feedback';
 import { SUPPORT_PAY_URL, onOpenThanks, showAsk } from '../../lib/payItForward';
 import { activityText, summaryText } from '../../lib/activity';
+import { inviteHost } from '../../lib/invite';
 import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
 import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
 
@@ -229,33 +230,39 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   };
 
   if (done?.via === 'app' && thanks) {
+    // With a backup open, friends and family are picked from its address book; without one, the link to pass on.
+    const invite = inviteHost();
     return (
       <Shell onClose={onClose} thanks>
         <p className="text-[15px] text-text-primary mb-2">Thank you. Charles will read every word.</p>
         <p className="text-sm text-text-secondary leading-relaxed mb-2">
           Hearing that OpenExtract helped is what keeps it going. If you know someone who could use it,
-          passing on the link helps them find it.
+          {invite ? 'an invite from you' : 'passing on the link'} helps them find it.
         </p>
         <p className="text-sm text-text-secondary leading-relaxed mb-5">
           And if it was worth something to you and you can afford it, pay what it was worth. If you
           can't, your thank-you is plenty. <span className="text-text-primary whitespace-nowrap">— Charles</span>
         </p>
         <div className="flex justify-end gap-2">
-          <button
-            className="hearth-ghost-btn"
-            aria-live="polite"
-            onClick={async () => {
-              try {
-                await window.openextract.copyText(SITE_URL);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2500);
-              } catch {
-                // Clipboard unavailable: leave the button as it was.
-              }
-            }}
-          >
-            {copied ? 'Link copied' : 'Copy link'}
-          </button>
+          {invite ? (
+            <button className="hearth-ghost-btn" onClick={() => { onClose(); invite(); }}>Invite someone</button>
+          ) : (
+            <button
+              className="hearth-ghost-btn"
+              aria-live="polite"
+              onClick={async () => {
+                try {
+                  await window.openextract.copyText(SITE_URL);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2500);
+                } catch {
+                  // Clipboard unavailable: leave the button as it was.
+                }
+              }}
+            >
+              {copied ? 'Link copied' : 'Copy link'}
+            </button>
+          )}
           <button className="hearth-ghost-btn" onClick={onClose}>Done</button>
           <button
             className="hearth-primary-btn"

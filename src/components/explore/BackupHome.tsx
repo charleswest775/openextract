@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import {
-  ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, NoteIcon, RecoverIcon, SearchIcon, VoicemailIcon,
+  ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, InviteIcon, NoteIcon, RecoverIcon, SearchIcon, VoicemailIcon,
 } from '../shared/Icons';
 import { PERSON_KINDS, gatherPeople } from '../people/gather';
 import type { BackupIndex } from '../../hooks/useTimeline';
@@ -135,10 +135,11 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
     ...(has('notes') ? [{ icon: NoteIcon, label: 'Read and save your notes', tab: 'notes' as Tab }] : []),
   ].slice(0, 4);
 
-  const tools: { icon: Icon; label: string; line: string; tab: Tab }[] = [
-    ...(has('messages') ? [{ icon: RecoverIcon, label: 'Recover deleted messages', line: 'Find messages deleted from the phone', tab: 'record_recovery' as Tab }] : []),
-    { icon: ExportIcon, label: 'Save to this computer', line: 'Copy any kind of data out of the backup', tab: 'export' },
-    { icon: ChartIcon, label: 'Backup details', line: 'Busiest days, top conversations, sizes', tab: 'dashboard' },
+  const tools: { icon: Icon; label: string; line: string; open: () => void }[] = [
+    ...(has('messages') ? [{ icon: RecoverIcon, label: 'Recover deleted messages', line: 'Find messages deleted from the phone', open: () => ctx.openTab('record_recovery') }] : []),
+    { icon: ExportIcon, label: 'Save to this computer', line: 'Copy any kind of data out of the backup', open: () => ctx.openTab('export') },
+    { icon: ChartIcon, label: 'Backup details', line: 'Busiest days, top conversations, sizes', open: () => ctx.openTab('dashboard') },
+    { icon: InviteIcon, label: 'Invite friends and family', line: 'Tell them about OpenExtract', open: ctx.openInvite },
   ];
 
   const backedUp = overview?.last_backup
@@ -237,8 +238,8 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
               const I = tool.icon;
               return (
                 <button
-                  key={tool.tab}
-                  onClick={() => ctx.openTab(tool.tab)}
+                  key={tool.label}
+                  onClick={tool.open}
                   className="hearth-card px-4 py-4 flex items-center gap-3 text-left hover:bg-[var(--bg-elevated)] transition-colors"
                 >
                   <I size={24} className="text-accent flex-shrink-0" />
