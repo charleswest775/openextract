@@ -27,6 +27,15 @@ export function newReportToken(): string {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * Whether a reply could reach this address: the site's own check (EMAIL_PATTERN in
+ * website/static/api/_lib/feedback.js), so the form catches a typo before sending.
+ */
+export function usableEmail(email: string): boolean {
+  const address = email.trim();
+  return address.length <= 254 && /^[^\s@<>()`"]+@[^\s@<>()`"]+\.[^\s@<>()`"]+$/.test(address);
+}
+
 export type FeedbackKind = 'broken' | 'missing' | 'idea' | 'other' | 'thanks';
 
 export const FEEDBACK_KINDS: { id: FeedbackKind; label: string; hint: string }[] = [
