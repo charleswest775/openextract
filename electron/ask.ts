@@ -118,6 +118,8 @@ export type AskEvent =
   | { type: 'fresh' };
 
 export interface AskSuggestion {
+  /** Which question it is, whatever dates its text has. */
+  id: string;
   text: string;
   /** One of the few shown first. */
   featured?: boolean;
@@ -125,6 +127,8 @@ export interface AskSuggestion {
 
 export interface AskBackup {
   backupDir: string;
+  /** When the backup was made (an ISO date), for the questions offered before Ask has read the backup. */
+  made?: string | null;
   /** The password the backup was opened with in OpenExtract (an encrypted one). */
   password?: string | null;
   /** The iPhone's unique ID (Info.plist's), for its phone code. */
@@ -205,6 +209,17 @@ class AskAccount {
   update(change: (state: AskState) => void) {
     change(this.read());
     this.save();
+  }
+
+  /** Whether the notice was read on this computer. Unlike read(), this never makes the computer's id: the
+   *  panel opens by itself beside a backup, and someone who never uses Ask shouldn't get one. */
+  noticeRead(): boolean {
+    if (this.state) return !!this.state.notice;
+    try {
+      return typeof JSON.parse(fs.readFileSync(this.file, 'utf8'))?.notice === 'string';
+    } catch {
+      return false;
+    }
   }
 
   /** The keys to send for this iPhone: its own, and those for any iPhone. */
@@ -377,7 +392,13 @@ function dateOf(iso: unknown): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** The questions offered before the first one, with the weekend's dates written out. */
+/** "December 2025 to December 2026": the year up to today, or up to the backup's last message if that's earlier. */
+export function lastYearWords(end: Date): string {
+  const month = `${MONTHS[end.getMonth()]}`;
+  return `${month} ${end.getFullYear() - 1} to ${month} ${end.getFullYear()}`;
+}
+
+/** The questions offered before the first one and after each answer, with their dates written out. */
 export function suggestionsFor(overview: any, now: Date = new Date()): AskSuggestion[] {
   const weekend = lastWeekend(now);
   const lastMessage = dateOf(overview?.messages_to);
@@ -385,15 +406,17 @@ export function suggestionsFor(overview: any, now: Date = new Date()): AskSugges
   const weekendQuestion = lastMessage && lastMessage < weekend[0]
     ? `What was I up to on the weekend of ${weekendWords(lastWeekend(addDays(dayOf(lastMessage), 1)))}?`
     : `What was I up to last weekend (${weekendWords(weekend)})?`;
+  const yearEnd = lastMessage && lastMessage < now ? lastMessage : now;
   return [
-    { text: 'What are the nicest things people have said to me?', featured: true },
-    { text: 'Who do I talk to most, and what about?', featured: true },
-    { text: weekendQuestion, featured: true },
-    { text: 'What did I do on my last birthday?' },
-    { text: 'Whose birthdays should I remember?' },
-    { text: 'What trips have I taken? Show me a photo from each.' },
-    { text: "Show me all the addresses I've lived at." },
-    { text: "What's coming up on my calendar?" },
+    { id: 'nicest', text: 'What are the nicest things people have said to me?', featured: true },
+    { id: 'year', text: `Show me my last year in review: the highlights and happy moments, ${lastYearWords(yearEnd)}.`, featured: true },
+    { id: 'most', text: 'Who do I talk to most, and what about?', featured: true },
+    { id: 'weekend', text: weekendQuestion },
+    { id: 'birthday', text: 'What did I do on my last birthday?' },
+    { id: 'birthdays', text: 'Whose birthdays should I remember?' },
+    { id: 'trips', text: 'What trips have I taken? Show me a photo from each.' },
+    { id: 'addresses', text: "Show me all the addresses I've lived at." },
+    { id: 'calendar', text: "What's coming up on my calendar?" },
   ];
 }
 
@@ -810,6 +833,14 @@ export interface AskRunnerOptions {
   fetchFn?: typeof fetch;
 }
 
+/** What the panel shows before it's used: nothing has been started or sent for it. */
+export interface AskIntro {
+  model: string;
+  suggestions: AskSuggestion[];
+  /** Whether the notice about what goes to Anthropic has been read on this computer. */
+  noticeRead: boolean;
+}
+
 /** What the panel shows when a conversation starts. */
 export interface AskStart {
   id: string;
@@ -863,6 +894,15 @@ export class AskRunner {
   /** Whether this build can Ask (it carries the ask server). */
   available(): boolean {
     return askServerCommand(this.opts.resourcesPath, this.opts.isDev) !== null;
+  }
+
+  /**
+   * What the panel shows when it opens by itself beside a backup. It starts nothing, asks openextract.app
+   * nothing and writes nothing: that waits until someone uses Ask (start()). No message in a backup is newer
+   * than the backup, so its date stands in for the last message's.
+   */
+  intro(backup: AskBackup | null, now: Date = new Date()): AskIntro {
+    return { model: ASK_MODEL, suggestions: suggestionsFor({ messages_to: backup?.made }, now), noticeRead: this.account.noticeRead() };
   }
 
   async start(backup: AskBackup): Promise<AskStart> {

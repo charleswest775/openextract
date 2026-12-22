@@ -165,6 +165,9 @@ contextBridge.exposeInMainWorld('openextract', {
   // Ask about the open backup (builds that carry the ask server; available() is false in the rest)
   ask: {
     available: () => ipcRenderer.invoke('ask:available'),
+    panelOpen: () => ipcRenderer.invoke('ask:panel-open'),
+    setPanelOpen: (open: boolean) => ipcRenderer.invoke('ask:set-panel-open', open),
+    intro: (udid: string, backupDir?: string) => ipcRenderer.invoke('ask:intro', udid, backupDir),
     start: (udid: string, backupDir?: string) => ipcRenderer.invoke('ask:start', udid, backupDir).catch(handlerSaid),
     send: (id: string, text: string) => ipcRenderer.invoke('ask:send', id, text).catch(handlerSaid),
     standing: (id: string) => ipcRenderer.invoke('ask:standing', id).catch(handlerSaid),

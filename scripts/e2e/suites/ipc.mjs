@@ -32,7 +32,7 @@ export const BRIDGE = [
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
   // Ask about the open backup (AskPanel.tsx, electron/ask.ts): only in a build that carries the ask server
-  'ask.available', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.cancel', 'ask.stop', 'ask.onEvent',
+  'ask.available', 'ask.panelOpen', 'ask.setPanelOpen', 'ask.intro', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.cancel', 'ask.stop', 'ask.onEvent',
 ];
 
 export default {
@@ -292,6 +292,16 @@ export default {
       const askCancel = await app.api('ask.cancel', 'no-such-conversation');
       const askStop = await app.api('ask.stop', 'no-such-conversation');
       const askEvents = await app.eval(() => typeof window.openextract.ask.onEvent(() => {}) === 'function');
+      // The panel opens by itself until it's closed, and what it offers until then is made on this computer
+      const askIntro = (await app.api('ask.intro', 'no-such-iphone', b.dir)).value;
+      const askOpens = (await app.api('ask.panelOpen')).value;
+      await app.api('ask.setPanelOpen', false);
+      const askClosed = (await app.api('ask.panelOpen')).value;
+      await app.api('ask.setPanelOpen', true);
+      check('ask: the panel opens by itself until it is closed, and offers questions without starting',
+        askOpens === true && askClosed === false && (await app.api('ask.panelOpen')).value === true
+          && askIntro?.suggestions?.filter(s => s.featured).length === 3 && askIntro.suggestions.some(s => /year in review/.test(s.text)),
+        { askOpens, askClosed, askIntro });
       check(askCarried ? 'ask: the build carries the ask server, so Ask is available, and an unknown conversation has ended'
         : "ask: without the ask server it's unavailable, starts nothing and ends nothing",
         askAvailable.value === askCarried && (askCarried || /doesn't include Ask/.test(askStart.__error ?? ''))
