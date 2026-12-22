@@ -1,1 +1,17 @@
-{ "version": null, "files": {} }
+{
+  "version": "0.28.0-ask.1",
+  "files": {
+    "mac": {
+      "file": "OpenExtract-Ask-0.28.0-ask.1-arm64.dmg",
+      "size": 188726951,
+      "sha256": "a90e0d60c79d549a1819d2482c8bf0b01f37f77961a70c2e1700491199dd17ca",
+      "url": "https://github.com/charleswest775/openextract-ai-releases/releases/download/ask-edition-0.28.0-ask.1/OpenExtract-Ask-0.28.0-ask.1-arm64.dmg"
+    },
+    "windows": {
+      "file": "OpenExtract-Ask-Setup-0.28.0-ask.1.exe",
+      "size": 163471184,
+      "sha256": "f1ae75c663f41feaf59ad84ff65491ed7f03c963f68ad2165098b87bf5d84c15",
+      "url": "https://github.com/charleswest775/openextract-ai-releases/releases/download/ask-edition-0.28.0-ask.1/OpenExtract-Ask-Setup-0.28.0-ask.1.exe"
+    }
+  }
+}
