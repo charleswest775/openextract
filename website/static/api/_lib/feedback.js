@@ -3,7 +3,8 @@
 // Receives in-app feedback reports and files each one as an issue in a private
 // GitHub repo, so users don't need a GitHub account and reports aren't public.
 // Used by api/feedback.js and api/feedback-status.js; Vercel doesn't deploy
-// files in an underscore folder as functions of their own.
+// files in an underscore folder as functions of their own. ask-places.js files
+// the Ask edition's email addresses through fileIssue too.
 //
 // Setup (Vercel project settings → Environment Variables):
 //   GITHUB_FEEDBACK_TOKEN  fine-grained token with Issues: read and write on the feedback repo only
@@ -70,6 +71,12 @@ function str(value) {
   return typeof value === 'string' ? value : '';
 }
 
+const BAD_EMAIL = "That email address doesn't look right. Check it, or leave it empty.";
+
+function validEmail(email) {
+  return email.length <= LIMITS.email && EMAIL_PATTERN.test(email);
+}
+
 /** Checks a report from the app. Returns { report } or { error } with a message the app shows as is. */
 function validateReport(body) {
   if (!body || typeof body !== 'object') return { error: 'The report was empty.' };
@@ -90,9 +97,7 @@ function validateReport(body) {
   }
 
   const email = str(body.email).trim();
-  if (email && (email.length > LIMITS.email || !EMAIL_PATTERN.test(email))) {
-    return { error: "That email address doesn't look right. Check it, or leave it empty." };
-  }
+  if (email && !validEmail(email)) return { error: BAD_EMAIL };
 
   const token = str(body.token);
   if (!TOKEN_PATTERN.test(token)) return { error: 'Please update OpenExtract and try again.' };
@@ -269,6 +274,14 @@ function github(env, fetchFn, path, init = {}) {
   });
 }
 
+/** Files an issue in the private repo ({ title, body, labels }) and returns GitHub's answer. */
+async function fileIssue(env, fetchFn, issue, init = {}) {
+  const post = body => github(env, fetchFn, '/issues', { ...init, method: 'POST', body: JSON.stringify(body) });
+  const res = await post(issue);
+  // A label that can't be applied shouldn't lose the report.
+  return res.status === 422 ? post({ title: issue.title, body: issue.body }) : res;
+}
+
 const NOT_SET_UP = { status: 503, body: { error: "Feedback can't be received right now. Please try again later." } };
 
 function isJson(headers) {
@@ -293,12 +306,7 @@ async function receiveReport(req, env, fetchFn, now = Date.now()) {
     return { status: 429, body: { error: 'Too many reports were sent from your network in a short time. Please try again in a few minutes.' } };
   }
 
-  const issue = { title: issueTitle(report), body: issueBody(report), labels: issueLabels(report) };
-  let res = await github(env, fetchFn, '/issues', { method: 'POST', body: JSON.stringify(issue) });
-  // A label that can't be applied shouldn't lose the report.
-  if (res.status === 422) {
-    res = await github(env, fetchFn, '/issues', { method: 'POST', body: JSON.stringify({ title: issue.title, body: issue.body }) });
-  }
+  const res = await fileIssue(env, fetchFn, { title: issueTitle(report), body: issueBody(report), labels: issueLabels(report) });
   if (!res.ok) {
     console.error(`[feedback] GitHub answered ${res.status} when filing a report`);
     return { status: 502, body: { error: "The report couldn't be saved. Please try again later." } };
@@ -357,6 +365,9 @@ module.exports = {
   KINDS,
   AREAS,
   LIMITS,
+  BAD_EMAIL,
+  validEmail,
+  fileIssue,
   validateReport,
   issueTitle,
   issueBody,

@@ -1,6 +1,6 @@
 // A stand-in for Upstash Redis, in memory, for Ask's relay (website/static/api/_lib/ask.js): the few
 // commands it uses, answered as Upstash's REST API answers them (HGETALL as [field, value, …], numbers
-// for counts). Used by scripts/ask-relay.test.mjs and scripts/ask-relay-local.mjs.
+// for counts). Used by scripts/ask-relay.test.mjs, scripts/ask-places.test.mjs and their local stand-ins.
 
 export function fakeRedis() {
   const data = new Map();
@@ -13,6 +13,14 @@ export function fakeRedis() {
       data.set(key, h);
     }
     return h;
+  };
+  const setAt = (key) => {
+    let s = data.get(key);
+    if (!(s instanceof Set)) {
+      s = new Set();
+      data.set(key, s);
+    }
+    return s;
   };
   const count = (key, by) => {
     const n = Number(data.get(key) || 0) + by;
@@ -41,6 +49,22 @@ export function fakeRedis() {
       const h = data.get(key);
       return h instanceof Map && h.has(field) ? h.get(field) : null;
     },
+    HDEL: (key, ...fields) => {
+      const h = data.get(key);
+      return h instanceof Map ? fields.reduce((n, f) => n + (h.delete(f) ? 1 : 0), 0) : 0;
+    },
+    SADD: (key, ...members) => {
+      const s = setAt(key);
+      const before = s.size;
+      for (const m of members) s.add(m);
+      return s.size - before;
+    },
+    SREM: (key, ...members) => {
+      const s = data.get(key);
+      return s instanceof Set ? members.reduce((n, m) => n + (s.delete(m) ? 1 : 0), 0) : 0;
+    },
+    SCARD: key => (data.get(key) instanceof Set ? data.get(key).size : 0),
+    SISMEMBER: (key, member) => (data.get(key) instanceof Set && data.get(key).has(member) ? 1 : 0),
     HSET: (key, ...pairs) => {
       const h = hashAt(key);
       let added = 0;
@@ -76,6 +100,21 @@ export function fakeRedis() {
       });
     },
   };
+}
+
+/** ``store`` with its commands arriving one at a time, mixed with other requests' in any order, as Upstash's
+ *  may: for tests of many people at once. */
+export function slowStore(store) {
+  const wait = () => new Promise(r => setTimeout(r, Math.random() * 4));
+  return { ...store, run: async (commands) => {
+    const out = [];
+    for (const command of commands) {
+      await wait();
+      out.push(...await store.run([command]));
+    }
+    await wait();
+    return out;
+  } };
 }
 
 /** A fetch that answers Upstash's /pipeline endpoint from ``redis``, for testing storeFrom. */

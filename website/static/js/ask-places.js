@@ -134,6 +134,7 @@
           keep(place);
           email.value = '';
           showTaken(true);
+          if (body.email_saved === false) say('Your place is safe, but your email couldn’t be saved. To hear from Charles, use the Help button in the app.');
           count.focus();
           location.assign(body.url);
           return;
