@@ -52,7 +52,7 @@ test('the home page mentions Ask and AI only in its card, and the regular downlo
 test('the page says what goes where, what it costs, and the refund', () => {
   const html = read('ask.html');
   for (const words of [/go to Anthropic through openextract\.app/, /Nothing is sent until you use Ask/, /3 questions are free on each computer/,
-    /\$29 key/, /can get things wrong/, /money back/]) assert.match(html, words);
-  assert.match(read('ai/buy.html'), /money back/);
+    /\$29 key/, /can get things wrong/, /full \$29 back/]) assert.match(html, words);
+  assert.match(read('ai/buy.html'), /all \$29 back/);
   assert.match(read('privacy.html'), /only in <a href="\/ask">the Ask edition<\/a>/);
 });
