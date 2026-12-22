@@ -29,6 +29,10 @@
 //   ASK_KEY_QUESTIONS       30    Ask questions with each $29 key for an iPhone (also with a week key while
 //                                 it lasts, and a friends-and-family key); after that, another key
 //   ASK_DEV_KEY_QUESTIONS   300   with one of Charles's development keys
+//   ASK_FREE_COMPUTERS      75    how many computers get free questions at all, while Ask is only in the
+//                                 limited Ask edition (its places are in ask-places.js): the first ones to
+//                                 start a free question. A computer already counted keeps its own, and keys
+//                                 always work. 0 is no limit: set it when a regular release has Ask
 // And the relay's own limits, also settings:
 //   ASK_FREE_QUESTION_CAP   0.75  dollars one free question may cost; ASK_KEY_QUESTION_CAP 1.50 one on a key
 //   ASK_FREE_TURNS 25, ASK_KEY_TURNS 40   Claude calls in one question
@@ -43,11 +47,11 @@
 //                           Vercel's Upstash integration makes): where the counts are kept
 // Without them every endpoint says Ask isn't available right now (503).
 //
-// What's kept, in Redis: per computer id, its free questions used; per key (by a hash of it), its questions
-// used; per question, for two hours, its cost so far and turns; per day (UTC), free and paid spend, questions
-// and turns (for the dashboard to read later; they limit nothing); per network, its rate-limit counts and
-// free questions that day, under a keyed hash of its address that changes every day. Never a question, an
-// answer or anything from a backup.
+// What's kept, in Redis: per computer id, its free questions used, and the ids of the computers counted for
+// ASK_FREE_COMPUTERS; per key (by a hash of it), its questions used; per question, for two hours, its cost so
+// far and turns; per day (UTC), free and paid spend, questions and turns (for the dashboard to read later; they
+// limit nothing); per network, its rate-limit counts and free questions that day, under a keyed hash of its
+// address that changes every day. Never a question, an answer or anything from a backup.
 
 const crypto = require('node:crypto');
 const aiKey = require('./ai-key');
@@ -59,6 +63,7 @@ const DEFAULTS = {
   ASK_FREE_QUESTIONS: 3,
   ASK_KEY_QUESTIONS: 30,
   ASK_DEV_KEY_QUESTIONS: 300,
+  ASK_FREE_COMPUTERS: 75,
   ASK_FREE_QUESTION_CAP: 0.75,
   ASK_KEY_QUESTION_CAP: 1.5,
   ASK_FREE_TURNS: 25,
@@ -88,6 +93,9 @@ const RATE = {
 /** Free questions one network may have in a day (a few computers' worth), so that making up computer ids
  *  doesn't give one person free questions without end. */
 const FREE_PER_NETWORK = 9;
+/** While only the first ASK_FREE_COMPUTERS get free questions: new computers one network may add to them in a
+ *  day. Unlike the count above, a question given back doesn't lower it, or one person could fill them all. */
+const NEW_PER_NETWORK = 3;
 
 /** Dollars per million tokens: input, output, cache write (5 minutes), cache read. A model not listed (a
  *  server-side fallback to a newer one) is counted at the dearest. As in electron/ask.ts. */
@@ -111,10 +119,10 @@ const SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 const MICRO = 1_000_000;
 
-function number(env, name) {
+function number(env, name, otherwise = DEFAULTS[name]) {
   const raw = env[name];
   const value = raw === undefined || raw === '' ? NaN : Number(raw);
-  return Number.isFinite(value) && value >= 0 ? value : DEFAULTS[name];
+  return Number.isFinite(value) && value >= 0 ? value : otherwise;
 }
 
 function settings(env) {
@@ -279,10 +287,13 @@ function hashOf(list) {
 
 const K = {
   free: install => `ask:free:${install}`,
+  computers: 'ask:free:computers', // which computers
+  computerCount: 'ask:free:computers:count', // how many
   key: hash => `ask:key:${hash}`,
   question: id => `ask:q:${id}`,
   day: date => `ask:day:${date}`,
   network: (net, date) => `ask:net:${net}:${date}`,
+  newcomers: (net, date) => `ask:netnew:${net}:${date}`,
   rate: (what, who, window) => `ask:rl:${what}:${who}:${window}`,
 };
 /** How long a computer's or a key's count, and a day's totals, are kept (seconds). */
@@ -337,8 +348,9 @@ function readAsk(body) {
 
 /**
  * Where this computer and these keys stand: free questions left, each key's questions left, and which a
- * new question would use: next is "key", "free" or null, and why says why not ("key_used" or "free_used";
- * a question refused for its network's count says "free_network").
+ * new question would use: next is "key", "free" or null, and why says why not ("key_used", "free_used", or
+ * "free_closed" when enough other computers have had free questions; a question refused for its network's
+ * count says "free_network").
  */
 async function standing(store, s, seed, { install, phone, keys }, now, handKeys) {
   const date = today(now);
@@ -359,11 +371,16 @@ async function standing(store, s, seed, { install, phone, keys }, now, handKeys)
     }
     if (!good.some(g => g.hash === k.hash)) good.push(k);
   }
-  const [freeUsedRaw, ...keyUsed] = await store.run([
-    ['GET', K.free(install)], ...good.map(k => ['HGET', K.key(k.hash), 'used']),
+  const [freeUsedRaw, countedRaw, computers, ...keyUsed] = await store.run([
+    ['GET', K.free(install)], ['SISMEMBER', K.computers, install], ['GET', K.computerCount],
+    ...good.map(k => ['HGET', K.key(k.hash), 'used']),
   ]);
   const freeUsed = Math.max(0, Number(freeUsedRaw) || 0);
   const free = { left: Math.max(0, s.ASK_FREE_QUESTIONS - freeUsed), of: s.ASK_FREE_QUESTIONS };
+  // (one that asked before computers were counted is no newcomer)
+  const counted = Number(countedRaw) === 1 || freeUsed > 0;
+  const closed = free.left > 0 && !counted && s.ASK_FREE_COMPUTERS > 0 && Number(computers) >= s.ASK_FREE_COMPUTERS;
+  if (closed) free.left = 0; // so the app doesn't say it has questions it can't ask
   const withLeft = good.map((k, i) => {
     const of = k.kind === 'dev' ? s.ASK_DEV_KEY_QUESTIONS : s.ASK_KEY_QUESTIONS;
     const left = Math.max(0, of - (Number(keyUsed[i]) || 0));
@@ -375,8 +392,9 @@ async function standing(store, s, seed, { install, phone, keys }, now, handKeys)
   let why = null;
   if (usable.length) next = 'key';
   else if (free.left > 0) next = 'free';
-  else why = withLeft.length ? 'key_used' : 'free_used';
-  return { free, keys: shown, next, why, usable, buy: phone ? `${BUY_URL}?phone=${aiKey.showCode(phone)}` : BUY_URL };
+  else if (withLeft.length) why = 'key_used';
+  else why = closed ? 'free_closed' : 'free_used';
+  return { free, counted, keys: shown, next, why, usable, buy: phone ? `${BUY_URL}?phone=${aiKey.showCode(phone)}` : BUY_URL };
 }
 
 /** In words, why no question can be asked now. */
@@ -384,6 +402,8 @@ function whyWords(why, s) {
   switch (why) {
     case 'key_used':
       return `This iPhone’s key has used its ${questions(s.ASK_KEY_QUESTIONS)}. Another key for this iPhone (${KEY_PRICE}) gives ${s.ASK_KEY_QUESTIONS} more.`;
+    case 'free_closed':
+      return `The free questions for this first round have been used up. A key for this iPhone (${KEY_PRICE}) gives ${questions(s.ASK_KEY_QUESTIONS)}.`;
     case 'free_network':
       return `No more free questions can be asked from this internet connection right now. A key for this iPhone (${KEY_PRICE}) gives ${questions(s.ASK_KEY_QUESTIONS)}.`;
     default:
@@ -439,15 +459,46 @@ function makeToken(seed, { phone, expires, question }) {
   return TOKEN_PREFIX + b64url(Buffer.concat([payload, signature]));
 }
 
-/** Holds one free question for this computer, if it and its network have one: true, or why not. */
-async function holdFree(store, s, install, net, date) {
+/** Counts a computer about to have its first free question (ASK_FREE_COMPUTERS): null, or why it can't have one. */
+async function countComputer(store, s, install, net, date) {
+  if (s.ASK_FREE_COMPUTERS) {
+    const [fromNetwork] = await store.run([['INCR', K.newcomers(net, date)], ['EXPIRE', K.newcomers(net, date), KEEP_NETWORK]]);
+    if (Number(fromNetwork) > NEW_PER_NETWORK) return 'free_network';
+  }
+  const [added] = await store.run([['SADD', K.computers, install]]);
+  if (!Number(added)) return null;
+  // One counter, so each newcomer has a number of its own: however many ask at once, exactly the first
+  // ASK_FREE_COMPUTERS get in
+  const [computers] = await store.run([['INCR', K.computerCount]]);
+  // Set once, so no computer's code is kept longer because others came after it
+  if (Number(computers) === 1) await store.run([['EXPIRE', K.computers, KEEP_COUNTS], ['EXPIRE', K.computerCount, KEEP_COUNTS]]);
+  if (!s.ASK_FREE_COMPUTERS || Number(computers) <= s.ASK_FREE_COMPUTERS) return null;
+  await store.run([['DECR', K.computerCount], ['SREM', K.computers, install]]);
+  return 'free_closed';
+}
+
+/** Holds one free question for this computer, if it and its network have one: true, or why not. ``counted``: the
+ *  computer is one of ASK_FREE_COMPUTERS already. */
+async function holdFree(store, s, install, net, date, counted) {
   const [used, , fromNetwork] = await store.run([
     ['INCR', K.free(install)], ['EXPIRE', K.free(install), KEEP_COUNTS],
     ['INCR', K.network(net, date)], ['EXPIRE', K.network(net, date), KEEP_NETWORK],
   ]);
-  if (Number(used) <= s.ASK_FREE_QUESTIONS && Number(fromNetwork) <= FREE_PER_NETWORK) return true;
-  await store.run([['DECR', K.free(install)], ['DECR', K.network(net, date)]]);
-  return Number(used) <= s.ASK_FREE_QUESTIONS ? 'free_network' : 'free_used';
+  let why = null;
+  if (Number(used) > s.ASK_FREE_QUESTIONS) why = 'free_used';
+  else if (Number(fromNetwork) > FREE_PER_NETWORK) why = 'free_network';
+  const undo = () => store.run([['DECR', K.free(install)], ['DECR', K.network(net, date)]]);
+  if (!why && !counted) {
+    try {
+      why = await countComputer(store, s, install, net, date);
+    } catch (err) {
+      await undo().catch(() => {}); // the store failed, not the person: the question is theirs again
+      throw err;
+    }
+  }
+  if (!why) return true;
+  await undo();
+  return why;
 }
 
 /** Holds one question on the first of these keys that has one left. */
@@ -455,7 +506,7 @@ async function holdKey(store, keys) {
   for (const k of keys) {
     const at = K.key(k.hash);
     const [used] = await store.run([
-      ['HINCRBY', at, 'used', 1], ['HSET', at, 'id', k.id, 'kind', k.kind, 'phone', k.phone || ''], ['EXPIRE', at, KEEP_COUNTS],
+      ['HINCRBY', at, 'used', 1], ['HSET', at, 'id', k.id, 'kind', k.kind], ['EXPIRE', at, KEEP_COUNTS],
     ]);
     if (Number(used) <= k.of) return { ...k, left: k.of - Number(used) };
     await store.run([['HINCRBY', at, 'used', -1]]);
@@ -487,12 +538,13 @@ async function startQuestion(req, env, deps = {}) {
     held = await holdKey(store, st.usable);
     if (!held) why = 'key_used';
   } else if (st.next === 'free') {
-    const free = await holdFree(store, s, ask.install, net, date);
+    const free = await holdFree(store, s, ask.install, net, date, st.counted);
     if (free === true) held = 'free';
     else why = free;
   }
   if (!held) {
-    return error(402, why, whyWords(why, s), { status: publicStanding({ ...st, next: null, why }, s) });
+    const free = why === 'free_closed' ? { ...st.free, left: 0 } : st.free;
+    return error(402, why, whyWords(why, s), { status: publicStanding({ ...st, free, next: null, why }, s) });
   }
   const isFree = held === 'free';
   const secret = b64url(crypto.randomBytes(32));
@@ -852,15 +904,22 @@ module.exports = {
   TOKEN_PREFIX,
   TOKEN_CONTEXT,
   FREE_PER_NETWORK,
+  NEW_PER_NETWORK,
   canonical,
   toolForClaude,
   toolHash,
   sha256,
+  b64url,
+  today,
+  number,
+  error,
   settings,
   cleanKey,
   readKey,
   makeToken,
   storeFrom,
+  rateOk,
+  networkOf,
   standing,
   status,
   startQuestion,
