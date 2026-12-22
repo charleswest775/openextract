@@ -1651,6 +1651,26 @@ test('compareVersions orders dotted versions numerically', () => {
   assert.equal(reports.compareVersions('0.9', '0.9.1'), -1);
 });
 
+test("the Ask edition's version (0.28.0-ask.1) comes after 0.27.x and before 0.28.0", async () => {
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.27.4'), 1);
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.28.0'), -1);
+  assert.equal(reports.compareVersions('0.28.0', '0.28.0-ask.1'), 1);
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.28.1'), -1);
+
+  // The app: a report fixed in 0.28.0 isn't fixed in it, one fixed in 0.27.4 is.
+  for (const [fixedIn, inThisVersion] of [['0.28.0', false], ['0.27.4', true]]) {
+    const store = memoryStore();
+    store.set('feedbackReports', [{ number: 1, reference: 'OE-1', token: 'a', summary: 's', sentAt: 't', status: 'fixed', fixedIn }]);
+    const app = new reports.FeedbackReports(store, async () => { throw new Error('not asked'); }, '0.28.0-ask.1');
+    assert.equal(app.fixedToAnnounce()[0].inThisVersion, inThisVersion, `fixed in ${fixedIn}`);
+  }
+
+  // The site: the same for the known fixes it answers with.
+  const report = { kind: 'broken', details: 'it broke', diagnostics: 'App: OpenExtract 0.28.0-ask.1 on macOS 15.1 (arm64)\nPython sidecar is not running' };
+  const fix = (id, fixedIn) => ({ id, title: id, text: id, match: /sidecar/, fixedIn });
+  assert.deepEqual(site.matchKnownFixes(report, [fix('has-it', '0.27.4'), fix('not-yet', '0.28.0')]).map(f => f.id), ['not-yet']);
+});
+
 test('the app turns failures into plain messages and keeps nothing', async () => {
   const offline = new reports.FeedbackReports(memoryStore(), async () => { throw new Error('ENOTFOUND'); }, '0.9.1');
   assert.match((await offline.send(goodReport())).error, /internet connection/);
