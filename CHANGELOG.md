@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Fixes for common problems: WhatsApp photos, videos or documents that aren't in the backup, and how to get them into one
 
 ### Changed
+- Reporting a problem or sending an idea without an email address now asks for one before it's sent, so Charles can ask a question and check with you that a fix worked. You can still send it without one. An address with a typo in it is caught there too. Saying thanks doesn't ask
 - A problem report now shows where OpenExtract was stuck when something took longer than it waits for: the file, line and function it was in. These are names in OpenExtract's own code only, nothing from the backup (OE-354)
 - Back up my iPhone: the log a problem report sends now has the device's own storage figures (its total and free space, as the device reports them), the backup drive's size, free space and file system, whether the backup is encrypted, and, when the device asks for more room than the drive has, why OpenExtract did or didn't try again. It also says how much arrived and how much the drive's free space went down. These are sizes only: no names of the device, the drive or any file (OE-344)
 
