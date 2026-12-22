@@ -39,12 +39,20 @@ test('no count or place number is written into the pages', () => {
   assert.match(read('sitemap.xml'), /<loc>https:\/\/www\.openextract\.app\/ask<\/loc>/);
 });
 
-test('the home page mentions Ask and AI only in its card, and the regular download pages not at all', () => {
+test('the home page mentions Ask and AI only in its chip, panel and card, and the regular download pages not at all', () => {
   const home = read('index.html').replace(/<!--[\s\S]*?-->/g, '');
   const card = home.match(/<a class="ask-card" href="\/ask">[\s\S]*?<\/a>/);
   assert.ok(card, 'the card links to /ask');
   assert.ok(home.indexOf('class="ask-card"') > home.indexOf('data-dl="linux"><span class="os__name"'), 'after the regular downloads');
-  const pages = { 'index.html': home.replace(card[0], '') };
+  const panel = home.match(/<section class="askbeta" id="ask-beta"[\s\S]*?<\/section>/);
+  assert.ok(panel, 'the panel under the opening');
+  assert.match(panel[0], /href="\/ask"/);
+  assert.match(panel[0], /sent to Anthropic/, 'the panel says where questions go');
+  assert.match(panel[0], /\$29 for 30 more/, 'and what it costs');
+  assert.match(panel[0], /<video controls muted playsinline preload="none"/, 'the film loads only when played');
+  const chip = home.match(/<a class="chip chip--beta" href="#ask-beta"[\s\S]*?<\/a>/);
+  assert.ok(chip, 'the chip leads to the panel');
+  const pages = { 'index.html': [card, panel, chip].reduce((html, part) => html.replace(part[0], ''), home) };
   for (const f of fs.readdirSync(path.join(site, 'download'))) pages[`download/${f}`] = read(`download/${f}`);
   for (const [name, html] of Object.entries(pages)) assert.doesNotMatch(html, /\bAI\b|Claude|Ask edition|href="\/ask"/, name);
 });

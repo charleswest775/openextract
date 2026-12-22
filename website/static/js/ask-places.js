@@ -66,9 +66,23 @@
     return ask({}, 10000).then(function (answer) { return viewOf(answer.status === 200 ? answer.body : null); });
   }
 
-  /** The home page's card: only the count. */
-  function startCard(line) {
-    getCount().then(function (v) { line.textContent = countWords(v); line.hidden = false; });
+  /** The home page: the count in the panel and the card, and in the chip at the top while places are left. */
+  function startHome(lines, chip) {
+    getCount().then(function (v) {
+      for (var i = 0; i < lines.length; i++) { lines[i].textContent = countWords(v); lines[i].hidden = false; }
+      if (!chip) return;
+      var left = chip.querySelector('[data-ask-chip-count]');
+      if (v.view === 'open') { left.textContent = v.left + (v.left === 1 ? ' place left' : ' places left'); left.hidden = false; }
+      if (v.view === 'full') chip.hidden = true;
+    });
+  }
+
+  /** The home page's film: a large play button over its picture until it plays. */
+  function startFilm(film, play) {
+    play.hidden = false;
+    film.controls = false; // until it plays: only the picture and the button
+    play.addEventListener('click', function () { film.controls = true; film.play(); film.focus(); });
+    film.addEventListener('play', function () { play.hidden = true; });
   }
 
   /** /ask: the count, the buttons and what comes after. */
@@ -209,9 +223,11 @@
 
   function start() {
     var root = document.querySelector('[data-ask-places]');
-    var line = document.querySelector('[data-ask-card-count]');
+    var lines = document.querySelectorAll('[data-ask-card-count]');
+    var film = document.querySelector('[data-ask-film]');
     if (root) startPage(root);
-    if (line) startCard(line);
+    if (lines.length) startHome(lines, document.querySelector('[data-ask-chip]'));
+    if (film) startFilm(film, document.querySelector('[data-ask-play]'));
   }
 
   if (typeof module !== 'undefined') module.exports = { newCode: newCode, viewOf: viewOf, countWords: countWords, placeOf: placeOf, goodUrl: goodUrl };

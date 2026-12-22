@@ -480,3 +480,43 @@ html.has-lightbox { overflow: hidden; }
 .lb-ring { position: absolute; border-radius: 10px; box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(28, 24, 20, 0.28); animation: save-dim 0.3s ease-out; }
 .flow__thumb--button img { object-fit: cover; object-position: right center; }
 .lb-screen { overflow: hidden; border-radius: 10px; }
+
+/* ── The Ask edition's beta: the chip at the top, and its panel under the opening ── */
+.chip--beta { margin-bottom: 14px; background: var(--ink); border-color: var(--ink); color: #fff; }
+.chip--beta:hover { background: #000; border-color: #000; color: #fff; }
+.chip--beta[hidden] { display: none; }
+.chip--beta b { color: var(--chip); font-weight: 700; }
+.chip__left { padding-left: 10px; border-left: 1px solid #5a6068; color: #e6e3de; }
+.chip__left[hidden] { display: none; }
+.askbeta { padding-top: 72px; }
+.askbeta__panel { display: grid; grid-template: "head film" auto "act film" auto / minmax(0, 0.72fr) minmax(0, 1fr); column-gap: 48px; padding: 48px; border-radius: 28px; background: linear-gradient(100deg, #f0d98f, #f5c5a6); }
+.askbeta__head { grid-area: head; align-self: end; }
+.askbeta__film { grid-area: film; align-self: center; }
+.askbeta__act { grid-area: act; align-self: start; }
+.askbeta__h { margin-top: 16px; font: 700 38px/1.12 var(--sans); letter-spacing: -0.025em; text-wrap: balance; }
+.askbeta__sub { margin-top: 18px; font-size: 18px; line-height: 1.5; color: var(--ink-2); }
+.askbeta__count { margin-top: 24px; font: 700 24px/1.2 var(--sans); letter-spacing: -0.01em; }
+.askbeta__count[hidden] { display: none; }
+.askbeta__go { margin-top: 16px; }
+.askbeta__fine { margin-top: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.askbeta__frame { position: relative; border-radius: 14px; overflow: hidden; background: #fbf6f0; box-shadow: 0 24px 60px -28px rgba(60, 30, 10, 0.55); }
+.askbeta__frame video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; }
+.askbeta__play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 10px; padding: 16px 24px 16px 18px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font: 600 17px/1 var(--sans); white-space: nowrap; cursor: pointer; box-shadow: 0 14px 40px -12px rgba(0, 0, 0, 0.6); }
+.askbeta__play:hover { background: #000; }
+.askbeta__play[hidden] { display: none; }
+.askbeta__play svg { width: 26px; height: 26px; fill: var(--chip); }
+.askbeta__play small { font-size: 14px; font-weight: 400; color: #c9ccd1; }
+.askbeta__film figcaption { margin-top: 12px; font-size: 14px; color: var(--ink-2); }
+@media (max-width: 1080px) {
+  .askbeta__panel { grid-template: "head" auto "film" auto "act" auto / minmax(0, 1fr); padding: 36px; }
+  .askbeta__film { margin-top: 28px; }
+}
+@media (max-width: 640px) {
+  .askbeta { padding-top: 48px; }
+  .askbeta__panel { padding: 24px 20px; border-radius: 20px; }
+  .askbeta__h { font-size: 28px; }
+  .askbeta__sub { font-size: 17px; }
+  .askbeta__go { display: flex; }
+  .askbeta__play { padding: 12px 18px 12px 14px; font-size: 15px; }
+  .chip__left { display: none; }
+}
