@@ -35,7 +35,8 @@
     The Stripe payment link (live, account OpenExtract): data-link-phone is "OpenExtract AI: one iPhone"
     ($29). Its "after payment" setting sends people to
     https://www.openextract.app/ai/thanks?session_id={CHECKOUT_SESSION_ID}, and /api/ai-key knows it by
-    its price id (AI_PRICE_PHONE). Empty it to take keys off sale: the button then says so. The $9 week
+    its price id (AI_PRICE_PHONE). Empty it to take keys off sale: the button then says so.
+    While Ask is closing (ASK_CLOSES in api/_lib/ask.js) js/ai-buy.js takes them off sale by itself. The $9 week
     was taken off sale on 2026-12-21; /api/ai-key still makes week keys for its price (AI_PRICE_WEEK), so
     a checkout already started still gets its key.
   -->
@@ -48,7 +49,7 @@
     <div class="ai-buy__options">
       <div class="ai-buy__option">
         <div class="ai-buy__price">$29 <span>once</span></div>
-        <p>30 questions in Ask. No subscription.</p>
+        <p>30 questions in Ask, to use within a year. No subscription.</p>
         <a class="btn btn--primary" data-buy="phone" href="#" aria-disabled="true">Buy for this iPhone</a>
       </div>
     </div>
@@ -57,6 +58,7 @@
     <ul class="ai-buy__facts">
       <li>Your key arrives on the next page, right after you pay. In Ask, click “I have a key” and paste it. It’s saved on your computer.</li>
       <li>OpenExtract pays Anthropic for each answer in Ask, which is why they’re counted. When the 30 are used, another key for this iPhone gives 30 more.</li>
+      <li>Your 30 questions are good for 12 months. If Ask closes before then, we’ll refund any you haven’t used. We’ll give 90 days’ notice whenever we can.</li>
       <li>Ask works in most countries, but not where Anthropic doesn’t offer Claude, such as China and Russia. <a href="https://platform.claude.com/docs/en/api/supported-regions">Check Anthropic’s list</a> before you buy.</li>
       <li>A key works for every backup of this iPhone. A new iPhone needs a new key, even one set up from this one.</li>
       <li>To use the key in your AI app, paste it into the chat. OpenExtract AI runs on your computer and reads the backup there. What your AI app reads from it goes to that AI company, as everything in your chats does: Anthropic, for Claude.</li>

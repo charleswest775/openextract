@@ -21,9 +21,15 @@
     return base + (base.indexOf('?') < 0 ? '?' : '&') + 'client_reference_id=' + encodeURIComponent(code);
   }
 
-  function show(root, code) {
+  /** What the page says instead of selling, once Ask is closing. */
+  function closingWords(day) {
+    return 'Keys are no longer sold, because Ask closes on ' + day + '. A key you already have works until then.';
+  }
+
+  function show(root, code, closes) {
     var links = { phone: root.getAttribute('data-link-phone') };
-    var open = !!payLink(links.phone, 'X');
+    var open = !closes && !!payLink(links.phone, 'X');
+    if (closes) root.querySelector('[data-closed]').textContent = closingWords(closes);
     root.querySelector('[data-for-phone]').hidden = !code;
     root.querySelector('[data-no-phone]').hidden = !!code;
     root.querySelector('[data-closed]').hidden = open;
@@ -46,13 +52,17 @@
     if (!root) return;
     var code = cleanCode(new URLSearchParams(location.search).get('phone'));
     show(root, code);
+    // Nothing is sold once Ask is closing. If that can't be asked, the page sells as usual.
+    fetch('/api/ask/status').then(function (res) { return res.json(); }).then(function (said) {
+      if (said && said.words) show(root, code, said.words);
+    }).catch(function () {});
     root.addEventListener('click', function (event) {
       var button = event.target.closest('[data-buy]');
       if (button && button.getAttribute('aria-disabled') === 'true') event.preventDefault();
     });
   }
 
-  if (typeof module !== 'undefined') module.exports = { cleanCode: cleanCode, payLink: payLink, show: show };
+  if (typeof module !== 'undefined') module.exports = { cleanCode: cleanCode, payLink: payLink, show: show, closingWords: closingWords };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();

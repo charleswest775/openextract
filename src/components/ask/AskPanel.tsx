@@ -340,15 +340,18 @@ function Notice({ question, onRead, onCancel }: { question: string; onRead: () =
 function Limit({ message, standing, onKey }: { message: string; standing: AskStanding | null; onKey: () => void }) {
   // Nothing to buy once questions can be asked again (a key went in)
   const canAsk = !!standing?.next;
+  const closing = !!standing?.closes;
   return (
     <div className="my-3 rounded-xl border border-border-strong px-4 py-3 text-[13px]" data-ask-limit>
       <p className="text-text-primary mb-3">{message}</p>
-      {!canAsk && (
+      {!canAsk && standing?.why !== 'closed' && (
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => window.openextract.openExternal(standing?.buy || 'https://www.openextract.app/ai/buy')}
-            className="px-3 py-1.5 rounded-lg bg-accent text-white font-medium">
-            Buy a key: {standing?.price || '$29'} for {standing?.key_questions || 30} questions
-          </button>
+          {!closing && (
+            <button type="button" onClick={() => window.openextract.openExternal(standing?.buy || 'https://www.openextract.app/ai/buy')}
+              className="px-3 py-1.5 rounded-lg bg-accent text-white font-medium">
+              Buy a key: {standing?.price || '$29'} for {standing?.key_questions || 30} questions
+            </button>
+          )}
           <button type="button" onClick={onKey} className="px-3 py-1.5 rounded-lg border border-border-strong text-text-primary">
             I have a key
           </button>
@@ -666,6 +669,10 @@ export default function AskPanel({ api, udid, backupDir, quiet = false, hasCalen
         </div>
         <button onClick={onClose} className="text-text-tertiary hover:text-text-primary text-xl leading-none" aria-label="Close Ask">×</button>
       </div>
+
+      {standing?.notice && (
+        <div className="px-5 py-3 border-b border-rule bg-[var(--bg-elevated)] text-[13px] text-text-primary" role="status" data-ask-closing>{standing.notice}</div>
+      )}
 
       <div ref={list} className="flex-1 overflow-y-auto px-5 py-4 text-sm text-text-primary">
         {turns.length === 0 && (

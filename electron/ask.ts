@@ -85,6 +85,8 @@ export interface AskKeyStanding {
   /** "JN35-Q4HN", or null for a key that works for any iPhone */
   phone?: string | null;
   until?: string | null;
+  /** The last day its questions can be asked (2028-01-15), or null for no last day. */
+  last_day?: string | null;
   left?: number;
   of?: number;
   problem?: string;
@@ -98,6 +100,10 @@ export interface AskStanding {
   next: 'key' | 'free' | null;
   why: string | null;
   message: string | null;
+  /** Something to know while questions can still be asked: that Ask is closing. */
+  notice?: string | null;
+  /** The last day Ask answers, once it's closing. No keys are sold then. */
+  closes?: string | null;
   /** Where to buy a key for this iPhone, with its phone code filled in. */
   buy: string;
   price: string;

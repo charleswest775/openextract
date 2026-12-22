@@ -10,6 +10,8 @@ export interface AskKeyStanding {
   name?: string;
   phone?: string | null;
   until?: string | null;
+  /** The last day its questions can be asked (2028-01-15), or null for no last day. */
+  last_day?: string | null;
   left?: number;
   of?: number;
   problem?: string;
@@ -23,6 +25,10 @@ export interface AskStanding {
   next: 'key' | 'free' | null;
   why: string | null;
   message: string | null;
+  /** Something to know while questions can still be asked: that Ask is closing. */
+  notice?: string | null;
+  /** The last day Ask answers, once it's closing. No keys are sold then. */
+  closes?: string | null;
   /** Where to buy a key for this iPhone, with its phone code filled in. */
   buy: string;
   /** "$29" */
@@ -95,12 +101,25 @@ export function askApi(): AskApi | null {
   return (window.openextract as any)?.ask ?? null;
 }
 
-/** What's left, in a few words: "2 of 3 free questions left", "29 questions left on your key". */
+/** "January 15, 2028", from 2028-01-15. */
+function dayWords(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+/** What's left, in a few words: "2 of 3 free questions left", "29 questions left on your key until January 15, 2028". */
 export function leftWords(s: AskStanding | null): string | null {
-  if (!s) return null;
+  if (!s || s.why === 'closed') return null;
   const keys = s.keys.filter(k => !k.problem && typeof k.left === 'number');
   const onKeys = keys.reduce((n, k) => n + (k.left ?? 0), 0);
-  if (onKeys > 0) return `${onKeys} question${onKeys === 1 ? '' : 's'} left on your key${keys.length > 1 ? 's' : ''}`;
+  if (onKeys > 0) {
+    // With questions left on several keys, each has its own last day
+    const usable = keys.filter(k => (k.left ?? 0) > 0);
+    const only = usable.length === 1 ? usable[0].last_day : null;
+    // Ask closing comes first if it's sooner
+    const last = [only, s.closes].filter((d): d is string => !!d).sort()[0];
+    return `${onKeys} question${onKeys === 1 ? '' : 's'} left on your key${keys.length > 1 ? 's' : ''}${last ? ` until ${dayWords(last)}` : ''}`;
+  }
+  if (s.closes) return null; // no more free questions, however many this computer had
   if (s.free.left > 0) return `${s.free.left} of ${s.free.of} free question${s.free.of === 1 ? '' : 's'} left`;
   if (keys.length) return 'No questions left on your key';
   return 'Free questions used';
@@ -108,7 +127,7 @@ export function leftWords(s: AskStanding | null): string | null {
 
 /** No free question and none on a key, as far as this computer has counted. */
 export function noneLeft(s: AskStanding): boolean {
-  return s.free.left <= 0 && !s.keys.some(k => !k.problem && (k.left ?? 0) > 0);
+  return (!!s.closes || s.free.left <= 0) && !s.keys.some(k => !k.problem && (k.left ?? 0) > 0);
 }
 
 /**

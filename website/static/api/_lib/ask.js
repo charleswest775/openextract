@@ -36,6 +36,13 @@
 //   ASK_KEY_QUESTIONS       30    Ask questions with each $29 key for an iPhone (also with a week key while
 //                                 it lasts, and a friends-and-family key); after that, another key
 //   ASK_DEV_KEY_QUESTIONS   300   with one of Charles's development keys
+//   ASK_KEY_MONTHS          12    how long a bought key's questions are good for (keys bought before TERM_FROM
+//                                 have no last day: the page they were bought on gave none). 0 for no limit
+//   ASK_CLOSES              the last day Ask answers, as 2027-06-30, once it's going to close. From when it's
+//                                 set, free questions and the buy page's sales stop, the app and that page say
+//                                 when, and questions on a key go on until then. Give people 90 days if
+//                                 possible: /ai/buy says so, and that what they haven't used is refunded (by
+//                                 hand, in Stripe, where the payment link also has to be turned off)
 // And the relay's own limits, also settings:
 //   ASK_FREE_QUESTION_CAP   0.75  dollars one free question may cost; ASK_KEY_QUESTION_CAP 1.50 one on a key
 //   ASK_FREE_TURNS 25, ASK_KEY_TURNS 40   Claude calls in one question
@@ -60,7 +67,7 @@
 // Without them every endpoint says Ask isn't available right now (503).
 //
 // What's kept, in Redis: per computer id, its free questions used; per key (by a hash of it), its questions
-// used; per question, for two hours, its cost so far and turns; per day (UTC), free and paid spend, questions
+// used (for as long as it gives any); per question, for two hours, its cost so far and turns; per day (UTC), free and paid spend, questions
 // and turns (for the dashboard to read later; they limit nothing); per network, its rate-limit counts and
 // free questions that day, under a keyed hash of its address that changes every day. Never a question, an
 // answer or anything from a backup.
@@ -75,6 +82,7 @@ const DEFAULTS = {
   ASK_FREE_QUESTIONS: 3,
   ASK_KEY_QUESTIONS: 30,
   ASK_DEV_KEY_QUESTIONS: 300,
+  ASK_KEY_MONTHS: 12,
   ASK_FREE_QUESTION_CAP: 0.75,
   ASK_KEY_QUESTION_CAP: 1.5,
   ASK_FREE_TURNS: 25,
@@ -90,6 +98,9 @@ const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_BETAS = 'server-side-fallback-2026-07-01';
 const KEY_PRICE = '$29';
 const BUY_URL = 'https://www.openextract.app/ai/buy';
+/** Keys bought from this day on (UTC) are good for ASK_KEY_MONTHS. It must not be before the day /ai/buy started
+ *  saying so. */
+const TERM_FROM = '2027-01-01';
 
 /** How long a question may go on (its pass ends then), and how long its token lets the ask server answer:
  *  longer, so a computer whose clock is a little off still works. A token only ever covers one iPhone. */
@@ -153,6 +164,9 @@ function settings(env) {
   s.model = String(env.ASK_MODEL || MODEL);
   s.effort = String(env.ASK_EFFORT || EFFORT);
   s.apiUrl = String(env.ASK_API_URL || API_URL);
+  const closes = String(env.ASK_CLOSES || '').trim();
+  s.closes = isDay(closes) ? closes : null;
+  if (closes && !s.closes) console.error('[ask] ASK_CLOSES isn’t a day like 2027-06-30, so nothing is closing');
   return s;
 }
 
@@ -192,6 +206,30 @@ function toolHash(tool) {
 
 function today(now) {
   return new Date(now).toISOString().slice(0, 10);
+}
+
+/** Whether this is a real day, as 2027-06-30. */
+function isDay(text) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const at = Date.parse(`${text}T00:00:00Z`);
+  return Number.isFinite(at) && today(at) === text;
+}
+
+/** Whether ``day`` is over everywhere: a last day lasts until midnight wherever the person is. */
+function isOver(day, now) {
+  return today(now - 12 * 3600_000) > day;
+}
+
+/** The same day of the month, ``months`` later (the month's last day where there's no such day). */
+function monthsAfter(day, months) {
+  const [y, m, d] = day.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m + months, 0)).getUTCDate();
+  return today(Date.UTC(y, m - 1 + months, Math.min(d, last)));
+}
+
+/** "June 30, 2027". */
+function dayWords(day) {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' });
 }
 
 function micros(value) {
@@ -317,7 +355,7 @@ const K = {
   network: (net, date) => `ask:net:${net}:${date}`,
   rate: (what, who, window) => `ask:rl:${what}:${who}:${window}`,
 };
-/** How long a computer's or a key's count, and a day's totals, are kept (seconds). */
+/** How long a computer's count and a day's totals are kept, and a key's at least (seconds). */
 const KEEP_COUNTS = 400 * 86400;
 const KEEP_QUESTION = 2 * 3600;
 const KEEP_NETWORK = 2 * 86400;
@@ -404,10 +442,20 @@ function readAsk(body) {
   return { install, phone, keys, unanswered };
 }
 
+/** A key's last day for questions in Ask, or null. Past it, a bought key still works in AI apps. */
+function lastDay(k, s) {
+  if (k.until || k.kind !== 'phone' || k.issued < TERM_FROM || !s.ASK_KEY_MONTHS) return k.until;
+  return monthsAfter(k.issued, s.ASK_KEY_MONTHS);
+}
+
+/** Keys people paid for, whose unused questions are refunded if Ask closes. */
+const BOUGHT_KINDS = new Set(['phone', 'week']);
+
 /**
  * Where this computer and these keys stand: free questions left, each key's questions left, and which a
- * new question would use: next is "key", "free" or null, and why says why not ("key_used" or "free_used";
- * a question refused for its network's count says "free_network").
+ * new question would use: next is "key", "free" or null, and why says why not ("key_used", "key_ended" or
+ * "free_used"; "closing" or "closed" when Ask is; a question refused for its network's count says
+ * "free_network").
  */
 async function standing(store, s, seed, { install, phone, keys }, now, handKeys) {
   const date = today(now);
@@ -435,22 +483,36 @@ async function standing(store, s, seed, { install, phone, keys }, now, handKeys)
   const free = { left: Math.max(0, s.ASK_FREE_QUESTIONS - freeUsed), of: s.ASK_FREE_QUESTIONS };
   const withLeft = good.map((k, i) => {
     const of = k.kind === 'dev' ? s.ASK_DEV_KEY_QUESTIONS : s.ASK_KEY_QUESTIONS;
-    const left = Math.max(0, of - (Number(keyUsed[i]) || 0));
-    shown.push({ id: k.id, kind: k.kind, name: k.name, phone: k.phone && aiKey.showCode(k.phone), until: k.until, left, of });
-    return { ...k, left, of };
+    const unused = Math.max(0, of - (Number(keyUsed[i]) || 0));
+    const last = lastDay(k, s);
+    const left = last && isOver(last, now) ? 0 : unused;
+    shown.push({ id: k.id, kind: k.kind, name: k.name, phone: k.phone && aiKey.showCode(k.phone), until: k.until, last_day: last, left, of });
+    return { ...k, last, unused, left, of };
   });
-  const usable = withLeft.filter(k => k.left > 0);
+  // The one that ends soonest first
+  const usable = withLeft.filter(k => k.left > 0).sort((a, b) => (a.last || '9999').localeCompare(b.last || '9999'));
+  const ended = withLeft.find(k => k.unused > 0 && !k.left);
   let next = null;
   let why = null;
-  if (usable.length) next = 'key';
+  if (s.closes && isOver(s.closes, now)) why = 'closed';
+  else if (usable.length) next = 'key';
+  else if (s.closes) why = 'closing';
   else if (free.left > 0) next = 'free';
+  else if (ended) why = 'key_ended';
   else why = withLeft.length ? 'key_used' : 'free_used';
-  return { free, keys: shown, next, why, usable, buy: phone ? `${BUY_URL}?phone=${aiKey.showCode(phone)}` : BUY_URL };
+  return { free, keys: shown, next, why, usable, ended: ended?.last ?? null, refund: usable.some(k => BOUGHT_KINDS.has(k.kind)),
+    buy: phone ? `${BUY_URL}?phone=${aiKey.showCode(phone)}` : BUY_URL };
 }
 
 /** In words, why no question can be asked now. */
-function whyWords(why, s) {
+function whyWords(why, s, st) {
   switch (why) {
+    case 'closed':
+      return `Ask closed on ${dayWords(s.closes)}. ${st.refund ? 'The questions left on this iPhone’s key will be refunded. ' : ''}Everything else in OpenExtract works as before.`;
+    case 'closing':
+      return `Ask closes on ${dayWords(s.closes)}, so there are no more free questions or new keys. Everything else in OpenExtract stays as it is.`;
+    case 'key_ended':
+      return `The questions on this iPhone’s key were good until ${dayWords(st.ended)}. Another key for this iPhone (${KEY_PRICE}) gives ${s.ASK_KEY_QUESTIONS} more.`;
     case 'key_used':
       return `This iPhone’s key has used its ${questions(s.ASK_KEY_QUESTIONS)}. Another key for this iPhone (${KEY_PRICE}) gives ${s.ASK_KEY_QUESTIONS} more.`;
     case 'free_network':
@@ -460,9 +522,15 @@ function whyWords(why, s) {
   }
 }
 
+/** What someone who can still ask should know before they do, or null: that Ask is closing. */
+function noticeWords(st, s) {
+  if (!s.closes || !st.next) return null;
+  return `Ask closes on ${dayWords(s.closes)}. You can use the questions left on this iPhone’s key until then${st.refund ? ', and any you haven’t used will be refunded' : ''}.`;
+}
+
 function publicStanding(st, s) {
-  return { free: st.free, keys: st.keys, next: st.next, why: st.why, message: st.next ? null : whyWords(st.why, s),
-    buy: st.buy, price: KEY_PRICE, key_questions: s.ASK_KEY_QUESTIONS };
+  return { free: st.free, keys: st.keys, next: st.next, why: st.why, message: st.next ? null : whyWords(st.why, s, st),
+    notice: noticeWords(st, s), closes: s.closes, buy: st.buy, price: KEY_PRICE, key_questions: s.ASK_KEY_QUESTIONS };
 }
 
 /** Holds a question for one Claude call, or for giving it back: never two at once. */
@@ -509,8 +577,12 @@ async function giveBack(store, secret, install, now) {
   }
 }
 
-/** POST /api/ask/status: where this computer and its keys stand. */
+/** POST /api/ask/status: where this computer and its keys stand. GET: only whether Ask is closing, for /ai/buy. */
 async function status(req, env, deps = {}) {
+  if (req.method === 'GET') {
+    const { closes } = settings(env);
+    return { status: 200, body: { closes, words: closes && dayWords(closes) } };
+  }
   if (req.method !== 'POST') return error(405, 'bad_request', 'Use POST.');
   const seed = setUp(env);
   const store = deps.store || storeFrom(env, deps.fetchFn || fetch);
@@ -551,12 +623,20 @@ async function holdFree(store, s, install, net, date) {
   return Number(used) <= s.ASK_FREE_QUESTIONS ? 'free_network' : 'free_used';
 }
 
+/** How long a key's count is kept: past its last day, or for good if it has none. A count forgotten sooner would
+ *  give the key all its questions again. */
+function keepKey(at, k, now) {
+  if (!k.last) return ['PERSIST', at];
+  const toLastDay = Math.ceil((Date.parse(`${k.last}T00:00:00Z`) - now) / 1000);
+  return ['EXPIRE', at, Math.max(KEEP_COUNTS, toLastDay + 60 * 86400)];
+}
+
 /** Holds one question on the first of these keys that has one left. */
-async function holdKey(store, keys) {
+async function holdKey(store, keys, now) {
   for (const k of keys) {
     const at = K.key(k.hash);
     const [used] = await store.run([
-      ['HINCRBY', at, 'used', 1], ['HSET', at, 'id', k.id, 'kind', k.kind, 'phone', k.phone || ''], ['EXPIRE', at, KEEP_COUNTS],
+      ['HINCRBY', at, 'used', 1], ['HSET', at, 'id', k.id, 'kind', k.kind, 'phone', k.phone || ''], keepKey(at, k, now),
     ]);
     if (Number(used) <= k.of) return { ...k, left: k.of - Number(used) };
     await store.run([['HINCRBY', at, 'used', -1]]);
@@ -588,7 +668,7 @@ async function startQuestion(req, env, deps = {}) {
   let held = null;
   let why = st.why;
   if (st.next === 'key') {
-    held = await holdKey(store, st.usable);
+    held = await holdKey(store, st.usable, now);
     if (!held) why = 'key_used';
   } else if (st.next === 'free') {
     const free = await holdFree(store, s, ask.install, net, date);
@@ -596,7 +676,7 @@ async function startQuestion(req, env, deps = {}) {
     else why = free;
   }
   if (!held) {
-    return error(402, why, whyWords(why, s), { status: publicStanding({ ...st, next: null, why }, s) });
+    return error(402, why, whyWords(why, s, st), { status: publicStanding({ ...st, next: null, why }, s) });
   }
   const isFree = held === 'free';
   const secret = b64url(crypto.randomBytes(32));
@@ -1099,6 +1179,8 @@ module.exports = {
   FREE_PER_NETWORK,
   STOPPED_PER_NETWORK,
   NOT_OFFERED,
+  TERM_FROM,
+  monthsAfter,
   networkPart,
   apiKeys,
   tokensIn,

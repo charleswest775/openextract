@@ -785,9 +785,29 @@ describe("the window's Ask bridge (src/lib/ask.ts)", () => {
     assert.equal(leftWords(st({ keys: [{ id: 'a', left: 29, of: 30 }], next: 'key' })), '29 questions left on your key');
     assert.equal(leftWords(st({ keys: [{ id: 'a', left: 0, of: 30 }], free: { left: 2, of: 3 } })), '2 of 3 free questions left');
     assert.equal(leftWords(st({ keys: [{ id: 'a', left: 0, of: 30 }], free: { left: 0, of: 3 }, next: null, why: 'key_used' })), 'No questions left on your key');
+    // A key's last day, when only one has questions left
+    const key = (left, last_day) => ({ id: `k${left}`, left, of: 30, last_day });
+    assert.equal(leftWords(st({ keys: [key(1, '2028-01-15')], next: 'key' })), '1 question left on your key until January 15, 2028');
+    assert.equal(leftWords(st({ keys: [key(0, '2027-03-01'), key(12, '2028-01-15')], next: 'key' })), '12 questions left on your keys until January 15, 2028');
+    assert.equal(leftWords(st({ keys: [key(3, '2027-03-01'), key(12, '2028-01-15')], next: 'key' })), '15 questions left on your keys');
+    // Ask is closing: no free questions, whatever this computer had left
+    assert.equal(leftWords(st({ closes: '2027-06-30', next: null, why: 'closing' })), null);
+    assert.equal(leftWords(st({ closes: '2027-06-30', keys: [key(4, null)], next: null, why: 'closed' })), null);
+    assert.equal(leftWords(st({ closes: '2027-06-30', keys: [key(4, null)], next: 'key' })), '4 questions left on your key until June 30, 2027');
+    assert.equal(leftWords(st({ closes: '2027-06-30', keys: [key(4, '2028-01-15')], next: 'key' })), '4 questions left on your key until June 30, 2027');
+    assert.equal(leftWords(st({ closes: '2027-06-30', keys: [key(4, '2027-03-01')], next: 'key' })), '4 questions left on your key until March 1, 2027');
     // Refused for the network's count: this computer's own free questions are still there
     assert.equal(leftWords(st({ free: { left: 2, of: 3 }, next: null, why: 'free_network' })), '2 of 3 free questions left');
     assert.equal(leftWords(st({ free: { left: 0, of: 3 }, next: null, why: 'free_used' })), 'Free questions used');
+  });
+
+  test('none left: no free question and none on a key, or none on a key once Ask is closing', () => {
+    const { noneLeft } = loadTs('src/lib/ask.ts');
+    const st = (extra = {}) => ({ free: { left: 3, of: 3 }, keys: [{ id: 'a', left: 0, of: 30 }], ...extra });
+    assert.equal(noneLeft(st()), false);
+    assert.equal(noneLeft(st({ free: { left: 0, of: 3 } })), true);
+    assert.equal(noneLeft(st({ closes: '2027-06-30' })), true);
+    assert.equal(noneLeft(st({ closes: '2027-06-30', keys: [{ id: 'a', left: 2, of: 30 }] })), false);
   });
 
   test('is the preload bridge when there is one, else nothing', () => {

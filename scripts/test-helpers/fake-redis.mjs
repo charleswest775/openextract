@@ -34,6 +34,7 @@ export function fakeRedis() {
       ttl.set(key, Number(seconds));
       return 1;
     },
+    PERSIST: key => (ttl.delete(key) ? 1 : 0),
     DEL: (...keys) => keys.reduce((n, key) => n + (data.delete(key) ? 1 : 0), 0),
     HGETALL: (key) => {
       const h = data.get(key);

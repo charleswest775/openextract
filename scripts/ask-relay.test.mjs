@@ -153,7 +153,7 @@ describe('keys', () => {
     const id = install();
     const st = await status(store, { install: id, phone: PHONE, keys: [`  Here's my key: ${phoneKey()}  `] });
     assert.equal(st.body.next, 'key');
-    assert.deepEqual(st.body.keys, [{ id: 'k3f9x2', kind: 'phone', name: 'Sarah Jones', phone: 'JN35-Q4HN', until: null, left: 30, of: 30 }]);
+    assert.deepEqual(st.body.keys, [{ id: 'k3f9x2', kind: 'phone', name: 'Sarah Jones', phone: 'JN35-Q4HN', until: null, last_day: null, left: 30, of: 30 }]);
     const q = await start(store, { install: id, phone: PHONE, keys: [phoneKey()] });
     assert.equal(q.body.kind, 'key');
     assert.deepEqual(q.body.left, { key: 29, key_id: 'k3f9x2' });
@@ -302,7 +302,7 @@ describe('requests the relay turns away', () => {
       assert.equal((await status(store, body)).status, 400);
     }
     assert.equal((await start(store, { install: install() })).status, 400, 'a question needs the phone code');
-    assert.equal((await relay.status({ method: 'GET', headers: {}, body: null }, ENV, deps(store))).status, 405);
+    assert.equal((await relay.startQuestion({ method: 'GET', headers: {}, body: null }, ENV, deps(store))).status, 405);
   });
 
   test('too many questions from one network in ten minutes', async () => {
@@ -798,6 +798,115 @@ describe('free and paid questions on their own Claude accounts', () => {
     assert.deepEqual([free.status, free.body.error.message], [503, 'Free questions aren’t available right now, so this one won’t be counted. Questions on a key still work.']);
     const keyed = await relay.startQuestion(post({ install: install(), phone: PHONE, keys: [phoneKey()] }), env, deps(store));
     assert.equal(keyed.status, 200);
+  });
+});
+
+// ── How long a key's questions last, and closing ──────────────────────────
+
+const at = text => Date.parse(text);
+
+describe('a bought key’s questions are good for 12 months', () => {
+  const bought = (issued, extra = {}) => phoneKey(PHONE, { issued, ...extra });
+  const look = (store, keys, now, env = ENV, id = install()) =>
+    relay.status(post({ install: id, phone: PHONE, keys }), env, { store, now, handKeys: HAND_KEYS });
+
+  test('through the same day a year later, wherever the person is', async () => {
+    const store = fakeRedis();
+    const key = bought('2027-01-15');
+    const last = await look(store, [key], at('2028-01-16T11:00:00Z')); // still the 15th in the last time zone
+    assert.deepEqual([last.body.next, last.body.keys[0].left, last.body.keys[0].last_day], ['key', 30, '2028-01-15']);
+    const id = install();
+    await store.run([['SET', `ask:free:${id}`, 3]]);
+    const over = await look(store, [key], at('2028-01-16T12:00:00Z'), ENV, id);
+    assert.deepEqual([over.body.next, over.body.why, over.body.keys[0].left], [null, 'key_ended', 0]);
+    assert.equal(over.body.message, 'The questions on this iPhone’s key were good until January 15, 2028. Another key for this iPhone ($29) gives 30 more.');
+    const refused = await relay.startQuestion(post({ install: id, phone: PHONE, keys: [key] }), ENV, { store, now: at('2028-01-16T12:00:00Z'), handKeys: HAND_KEYS });
+    assert.deepEqual([refused.status, refused.body.error.type], [402, 'key_ended']);
+  });
+
+  test('one bought before the page said so has no last day, nor do Charles’s keys', async () => {
+    const late = at('2031-06-01T00:00:00Z');
+    for (const key of [bought('2026-12-31'), handKey({ kind: 'friends', id: 'fr1end', issued: '2027-03-01' })]) {
+      const st = await look(fakeRedis(), [key], late);
+      assert.deepEqual([st.body.next, st.body.keys[0].last_day, st.body.keys[0].left], ['key', null, 30]);
+    }
+    assert.equal(relay.TERM_FROM, '2027-01-01');
+  });
+
+  test('the page people buy on says so, and that unused questions are refunded if Ask closes', () => {
+    const page = fs.readFileSync(path.join(root, 'website/static/ai/buy.html'), 'utf8');
+    assert.equal(relay.DEFAULTS.ASK_KEY_MONTHS, 12);
+    assert.match(page, /Your 30 questions are good for 12 months\. If Ask closes before then, we’ll refund any you haven’t used\. We’ll give 90 days’ notice whenever we can\./);
+  });
+
+  test('the key that ends soonest is used first', async () => {
+    const store = fakeRedis();
+    const keys = [bought('2027-06-01', { id: 'later1' }), bought('2026-12-01', { id: 'never1' }), bought('2027-02-01', { id: 'sooner' })];
+    const q = await relay.startQuestion(post({ install: install(), phone: PHONE, keys }), ENV, { store, now: at('2027-07-01T00:00:00Z'), handKeys: HAND_KEYS });
+    assert.equal(q.body.left.key_id, 'sooner');
+  });
+
+  test('a month without that day ends on its last', () => {
+    assert.equal(relay.monthsAfter('2028-02-29', 12), '2029-02-28');
+    assert.equal(relay.monthsAfter('2027-08-31', 6), '2028-02-29');
+    assert.equal(relay.monthsAfter('2027-12-15', 12), '2028-12-15');
+  });
+
+  test('a key’s count is never forgotten while it still gives questions', async () => {
+    const store = fakeRedis();
+    const count = [...Array(2)].map((_, i) => ({ key: bought(i ? '2027-01-15' : '2026-12-01', { id: `count${i}` }) }));
+    for (const c of count) {
+      await relay.startQuestion(post({ install: install(), phone: PHONE, keys: [c.key] }), { ...ENV, ASK_KEY_MONTHS: '36' }, { store, now: at('2027-01-16T00:00:00Z'), handKeys: HAND_KEYS });
+    }
+    const kept = [...store.data.keys()].filter(k => k.startsWith('ask:key:')).map(k => store.ttl.get(k));
+    assert.equal(kept[0], undefined, 'no last day: kept for good');
+    assert.ok(kept[1] > 3 * 365 * 86400, 'past its last day');
+  });
+});
+
+describe('when Ask is closing (ASK_CLOSES)', () => {
+  const CLOSING = { ...ENV, ASK_CLOSES: '2027-06-30' };
+  const before = at('2027-05-01T12:00:00Z');
+  const after = at('2027-07-01T12:00:00Z');
+  const ask = (what, store, keys, now, env = CLOSING) =>
+    relay[what](post({ install: install(), phone: PHONE, keys }), env, { store, now, handKeys: HAND_KEYS });
+
+  test('questions on a key go on until then, and the app is given the words to say so', async () => {
+    const store = fakeRedis();
+    const st = (await ask('status', store, [phoneKey()], before)).body;
+    assert.deepEqual([st.next, st.closes, st.message], ['key', '2027-06-30', null]);
+    assert.equal(st.notice, 'Ask closes on June 30, 2027. You can use the questions left on this iPhone’s key until then, and any you haven’t used will be refunded.');
+    assert.equal((await ask('startQuestion', store, [phoneKey()], before)).status, 200);
+    assert.equal((await ask('startQuestion', store, [phoneKey()], at('2027-07-01T11:00:00Z'))).status, 200, 'still the 30th somewhere');
+    // A key nobody paid for isn't promised a refund
+    const friend = (await ask('status', store, [handKey({ kind: 'friends', id: 'fr1end' })], before)).body;
+    assert.equal(friend.notice, 'Ask closes on June 30, 2027. You can use the questions left on this iPhone’s key until then.');
+  });
+
+  test('free questions stop at once, without offering a key', async () => {
+    const store = fakeRedis();
+    const refused = await ask('startQuestion', store, [], before);
+    assert.deepEqual([refused.status, refused.body.error.type], [402, 'closing']);
+    assert.equal(refused.body.error.message, 'Ask closes on June 30, 2027, so there are no more free questions or new keys. Everything else in OpenExtract stays as it is.');
+    assert.equal(refused.body.status.closes, '2027-06-30');
+  });
+
+  test('after it, nothing is answered, and what’s left on a bought key is said to be refunded', async () => {
+    const store = fakeRedis();
+    const refused = await ask('startQuestion', store, [phoneKey()], after);
+    assert.deepEqual([refused.status, refused.body.error.type], [402, 'closed']);
+    assert.equal(refused.body.error.message, 'Ask closed on June 30, 2027. The questions left on this iPhone’s key will be refunded. Everything else in OpenExtract works as before.');
+    assert.equal((await ask('status', store, [], after)).body.message, 'Ask closed on June 30, 2027. Everything else in OpenExtract works as before.');
+  });
+
+  test('the buy page can ask, and a day that isn’t one closes nothing', async () => {
+    const get = env => relay.status({ method: 'GET', headers: {}, body: null }, env, {});
+    assert.deepEqual(await get(CLOSING), { status: 200, body: { closes: '2027-06-30', words: 'June 30, 2027' } });
+    for (const closes of [undefined, '', 'June 30', '2027-02-30', '30-06-2027']) {
+      assert.deepEqual((await get({ ...ENV, ASK_CLOSES: closes })).body, { closes: null, words: null }, String(closes));
+    }
+    const st = (await ask('status', fakeRedis(), [phoneKey()], before, ENV)).body;
+    assert.deepEqual([st.notice, st.closes], [null, null]);
   });
 });
 

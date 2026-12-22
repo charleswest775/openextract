@@ -218,6 +218,18 @@ test('people never see the phone code: the pages say the key is for one iPhone a
   assert.equal(lost.button.attrs['aria-disabled'], 'true');
 });
 
+test('once Ask is closing the page sells nothing and says why', () => {
+  const part = () => ({ hidden: true, attrs: { 'data-buy': 'phone' }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return this.attrs[k]; } });
+  const parts = { '[data-for-phone]': part(), '[data-no-phone]': part(), '[data-closed]': part() };
+  const button = part();
+  const page = { getAttribute: () => 'https://buy.stripe.com/abc123', querySelector: q => parts[q], querySelectorAll: () => [button] };
+  buy.show(page, '7F3KQ9M2');
+  assert.equal(button.attrs['aria-disabled'], undefined);
+  buy.show(page, '7F3KQ9M2', 'June 30, 2027');
+  assert.deepEqual([button.attrs.href, button.attrs['aria-disabled'], parts['[data-closed]'].hidden], ['#', 'true', false]);
+  assert.equal(parts['[data-closed]'].textContent, 'Keys are no longer sold, because Ask closes on June 30, 2027. A key you already have works until then.');
+});
+
 test('the thank-you page starts with Ask, where most people come from, then an AI app', () => {
   const html = fs.readFileSync(path.join(root, 'website/static/ai/thanks.html'), 'utf-8');
   const steps = [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1]);
