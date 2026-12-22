@@ -24,7 +24,7 @@ const { K, hashOf, storeFrom, settings, publicKeyObject, today, error } = requir
 const { places } = require('./ask-places');
 
 /** The public half of each key that may read the totals. */
-const STATS_PUBLIC_KEYS = [];
+const STATS_PUBLIC_KEYS = ['fkofS44QOlguxYIGbXWxGDKJZ5pwM0pr2GjoqEe8RmY'];
 
 const STATS_CONTEXT = 'openextract-ask stats v1';
 /** How far off a request's time may be (seconds). */
