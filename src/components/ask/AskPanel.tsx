@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import OrganicLoader from '../shared/OrganicLoader';
 import TimelineEntryCard from '../timeline/TimelineEntryCard';
 import { AskIcon, SendIcon, StopIcon } from './AskIcons';
-import { leftWords, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
+import { leftWords, noneLeft, notAnswered, type AskApi, type AskEvent, type AskStanding, type AskSuggestion } from '../../lib/ask';
 import type { TimelineEntry } from '../../types/timeline';
 import type { OpenOptions, Tab } from '../explore/sections';
 import { REF_PATTERN, findRefs, refsIn, type AskRef, type RefOpens } from './askRefs';
@@ -33,6 +33,8 @@ interface Turn {
   /** A note is a line between questions ("the conversation got too long"). */
   role: 'user' | 'assistant' | 'note';
   text: string;
+  /** The ready-made question this was (AskSuggestion.id), if it was one. */
+  suggestion?: string;
   activity?: string;
   tools?: number;
   seconds?: number;
@@ -292,11 +294,25 @@ function modelLabel(id: string): string {
   return `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
 }
 
-/** What goes to Anthropic, said once on each computer before the first question. */
-function Notice({ onRead }: { onRead: () => void }) {
+/** Ready-made questions, one button each. */
+function Questions({ of, onAsk, disabled }: { of: AskSuggestion[]; onAsk: (s: AskSuggestion) => void; disabled: boolean }) {
   return (
-    <div className="mb-4 rounded-xl border border-border-strong bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-text-secondary" data-ask-notice>
-      <p className="mb-2 text-text-primary font-medium">Before you ask</p>
+    <div className="flex flex-col gap-2">
+      {of.map(s => (
+        <button key={s.id} type="button" onClick={() => onAsk(s)} disabled={disabled}
+          className="text-left px-3 py-2 rounded-lg border border-border-strong hover:bg-[var(--bg-elevated)] text-text-primary disabled:opacity-60">
+          {s.text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What goes to Anthropic, said once on each computer when the first question is asked, before it's sent. */
+function Notice({ question, onRead, onCancel }: { question: string; onRead: () => void; onCancel: () => void }) {
+  return (
+    <div className="my-3 rounded-xl border border-border-strong bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-text-secondary" data-ask-notice>
+      <p className="mb-2 text-text-primary font-medium">Before Ask answers “{question}”</p>
       <p className="mb-2">
         Claude, an AI made by Anthropic, answers your questions. Each question, and the parts of this backup Claude
         reads to answer it (messages, notes, photos and the rest), goes to Anthropic through openextract.app.
@@ -309,10 +325,13 @@ function Notice({ onRead }: { onRead: () => void }) {
           Privacy
         </button>
       </p>
-      <button type="button" onClick={onRead}
-        className="px-3 py-1.5 rounded-lg bg-accent text-white text-[13px] font-medium">
-        OK, I understand
-      </button>
+      <div className="flex gap-2">
+        <button type="button" onClick={onRead} autoFocus
+          className="px-3 py-1.5 rounded-lg bg-accent text-white text-[13px] font-medium">
+          OK, ask it
+        </button>
+        <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-lg text-text-secondary hover:text-text-primary">Not now</button>
+      </div>
     </div>
   );
 }
@@ -374,11 +393,18 @@ function KeyBox({ phone, onAdd, onClose }: { phone: string; onAdd: (text: string
 /**
  * Ask about the open backup: Claude, through openextract.app, with the backup's tools (OpenExtract
  * AI's, reading only this backup) and nothing else.
+ *
+ * `quiet`: the panel opened by itself beside the backup. It offers its questions, and that's all: Ask's
+ * program doesn't start and openextract.app isn't asked anything until the person uses it (a question, the
+ * text box or a key). Opened by the person, it gets the backup ready at once, so the first answer is quicker.
  */
-export default function AskPanel({ api, udid, backupDir, onClose, deviceName, items }: {
+export default function AskPanel({ api, udid, backupDir, quiet = false, onStart, onClose, deviceName, items }: {
   api: AskApi;
   udid: string;
   backupDir?: string;
+  quiet?: boolean;
+  /** Ask is being used: its answers will need the backup's records. */
+  onStart?: () => void;
   onClose: () => void;
   deviceName: string;
   /** Shows the items an answer cites as cards (without it, refs are just labels). */
@@ -394,13 +420,17 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
   const [text, setText] = useState('');
   const [phone, setPhone] = useState('');
   const [standing, setStanding] = useState<AskStanding | null>(null);
-  // Until the conversation starts, the notice isn't known to be read
-  const [noticeRead, setNoticeRead] = useState(true);
+  // Not read until the app says it was: a question asked before that shows the notice
+  const [noticeRead, setNoticeRead] = useState(false);
+  /** The first question, waiting for the notice to be read. */
+  const [held, setHeld] = useState<{ text: string; suggestion?: string } | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
   const [keyAdded, setKeyAdded] = useState(false);
   const idRef = useRef<string | null>(null);
   // The question last sent: one refused for want of questions goes back in the box, to send with a key
   const asked = useRef('');
+  // Counts questions sent or stopped, so one stopped while the backup was still opening is never sent
+  const run = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
@@ -464,8 +494,15 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
   }, [api]);
 
   useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [turns]);
+    if (turns.length || held) list.current?.scrollTo({ top: list.current.scrollHeight });
+  }, [turns, held, standing?.next]);
+
+  // The last question left has been answered: openextract.app says what comes next (a key), so the panel
+  // shows that rather than offering questions it can't ask.
+  const usedUp = !busy && !!standing?.next && noneLeft(standing);
+  useEffect(() => {
+    if (usedUp && idRef.current) api.standing(idRef.current).then(setStanding).catch(() => {});
+  }, [usedUp, api]);
 
   // Ends the conversation when the panel closes.
   useEffect(() => () => {
@@ -484,6 +521,7 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
     if (startingRef.current) return startingRef.current;
     setStarting(true);
     setProblem(null);
+    onStart?.();
     const started = (async () => {
       try {
         const opened = await api.start(udid, backupDir);
@@ -491,7 +529,7 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
         if (opened.suggestions?.length) setSuggestions(opened.suggestions);
         setPhone(opened.phone || '');
         setStanding(opened.standing ?? null);
-        setNoticeRead(!!opened.noticeRead);
+        setNoticeRead(read => read || !!opened.noticeRead);
         idRef.current = opened.id;
         return opened.id;
       } catch (err: any) {
@@ -506,15 +544,19 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
     return started;
   };
 
-  // The backup opens for Ask as soon as the panel does, so the first question doesn't wait for it.
+  // The questions to offer, from this computer alone. Then, if the person opened the panel, the backup
+  // opens for Ask at once, so the first question doesn't wait for it.
   useEffect(() => {
-    ensureConversation();
+    let live = true;
+    api.intro(udid, backupDir).then(intro => {
+      if (!live || !intro || idRef.current) return;
+      setModel(intro.model);
+      setSuggestions(intro.suggestions);
+      setNoticeRead(read => read || intro.noticeRead);
+    }).catch(() => {});
+    if (!quiet) ensureConversation();
+    return () => { live = false; };
   }, [udid]);  // eslint-disable-line react-hooks/exhaustive-deps
-
-  const readNotice = () => {
-    setNoticeRead(true);
-    api.readNotice().catch(() => {});
-  };
 
   const addKey = async (keyText: string): Promise<string | null> => {
     const id = await ensureConversation();
@@ -534,19 +576,39 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
   // A network's count frees up by itself, so that question can be tried again; the others need a key
   const blocked = standing?.next === null && standing.why !== 'free_network';
 
-  const send = async (question: string) => {
+  const send = async (question: string, suggestion?: string, read = noticeRead) => {
     const q = question.trim();
-    if (!q || busy || !noticeRead || blocked) return;
-    setText('');
-    const id = await ensureConversation();
-    if (!id) {
-      setText(q); // not lost: the problem shows above, and the question is still there to send again
+    if (!q || busy || blocked) return;
+    if (!read) {
+      setHeld({ text: q, suggestion });
       return;
     }
+    setHeld(null);
+    setText('');
     asked.current = q;
     setKeyAdded(false);
-    setTurns(prev => [...prev, { role: 'user', text: q }, { role: 'assistant', text: '', activity: 'Thinking' }]);
+    const mine = ++run.current;
+    const ready = !!idRef.current;
+    setTurns(prev => [...prev, { role: 'user', text: q, suggestion },
+      { role: 'assistant', text: '', activity: ready ? 'Thinking' : 'Getting your backup ready' }]);
     setBusy(true);
+    const id = await ensureConversation();
+    if (run.current !== mine) return; // stopped while the backup was opening
+    if (!id) {
+      // Not lost: the problem shows above the box, and the question is back in it to send again
+      setTurns(prev => prev.slice(0, -2));
+      setText(cur => cur || q);
+      setBusy(false);
+      return;
+    }
+    if (!ready) {
+      setTurns(prev => {
+        const next = [...prev];
+        const t = next[next.length - 1];
+        if (t?.role === 'assistant' && !t.done) next[next.length - 1] = { ...t, activity: 'Thinking' };
+        return next;
+      });
+    }
     try {
       await api.send(id, q);
     } catch (err: any) {
@@ -563,7 +625,14 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
     }
   };
 
+  const readNotice = () => {
+    setNoticeRead(true);
+    api.readNotice().catch(() => {});
+    if (held) send(held.text, held.suggestion, true);
+  };
+
   const stop = () => {
+    run.current++;
     if (idRef.current) api.cancel(idRef.current);
     setBusy(false);
     setTurns(prev => {
@@ -574,8 +643,11 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
     });
   };
 
+  const ask = (s: AskSuggestion) => { send(s.text, s.id); };
   const featured = suggestions.filter(s => s.featured);
   const more = suggestions.filter(s => !s.featured);
+  // After an answer: the next few ready-made questions, featured ones first
+  const next = notAnswered([...featured, ...more], turns).slice(0, 3);
   const left = leftWords(standing);
   const lastTurn = turns[turns.length - 1];
   // The limit card after the last answer, unless the last question just showed it
@@ -595,24 +667,16 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
       </div>
 
       <div ref={list} className="flex-1 overflow-y-auto px-5 py-4 text-sm text-text-primary">
-        {!noticeRead && <Notice onRead={readNotice} />}
         {turns.length === 0 && (
           <div className="text-text-secondary">
             <p className="mb-3">Ask anything about this backup in plain words. Claude looks through the messages, calls, notes, calendar and photos, and says where it found each thing.</p>
-            <div className="flex flex-col gap-2">
-              {featured.map(s => (
-                <button key={s.text} onClick={() => send(s.text)} disabled={busy || starting || !noticeRead || blocked}
-                  className="text-left px-3 py-2 rounded-lg border border-border-strong hover:bg-[var(--bg-elevated)] text-text-primary disabled:opacity-60">
-                  {s.text}
-                </button>
-              ))}
-            </div>
+            <Questions of={featured} onAsk={ask} disabled={busy || blocked} />
             {more.length > 0 && (
               <>
                 <div className="mt-4 mb-1.5 text-xs text-text-tertiary">More to try</div>
                 <div className="flex flex-col gap-1">
                   {more.map(s => (
-                    <button key={s.text} onClick={() => send(s.text)} disabled={busy || starting || !noticeRead || blocked}
+                    <button key={s.id} type="button" onClick={() => ask(s)} disabled={busy || blocked}
                       className="text-left text-[13px] text-accent hover:underline disabled:opacity-60">
                       {s.text}
                     </button>
@@ -647,7 +711,14 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
             )}
           </AssistantTurn>
         ))}
-        {starting && <div className="flex items-center gap-2 text-text-tertiary text-xs my-2"><OrganicLoader size={16} /> Getting your backup ready…</div>}
+        {turns.length > 0 && !busy && !blocked && !usedUp && !held && next.length > 0 && (
+          <div className="mt-5" data-ask-next>
+            <div className="mb-1.5 text-xs text-text-tertiary">Ask another</div>
+            <Questions of={next} onAsk={ask} disabled={false} />
+          </div>
+        )}
+        {held && !noticeRead && <Notice question={held.text} onRead={readNotice} onCancel={() => setHeld(null)} />}
+        {starting && !busy && <div className="flex items-center gap-2 text-text-tertiary text-xs my-2"><OrganicLoader size={16} /> Getting your backup ready…</div>}
         {problem && <div className="text-sm text-apple-error my-2">{problem}</div>}
         {showLimit && standing?.message && <Limit message={standing.message} standing={standing} onKey={() => setKeyOpen(true)} />}
         {keyAdded && (
@@ -659,6 +730,7 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
         {keyOpen && <KeyBox phone={phone} onAdd={addKey} onClose={() => setKeyOpen(false)} />}
         <div className="flex items-end gap-2 rounded-xl border border-border-strong bg-base px-3 py-2 focus-within:ring-2 focus-within:ring-accent">
           <textarea ref={input} value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Ask about this backup…"
+            onFocus={() => { if (!problem) ensureConversation(); }}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }}
             className="flex-1 resize-none bg-transparent text-sm text-text-primary focus:outline-none placeholder:text-text-tertiary" />
           {busy ? (
@@ -666,7 +738,7 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
               <StopIcon size={14} />
             </button>
           ) : (
-            <button type="submit" disabled={!text.trim() || starting || !noticeRead || blocked} title="Ask" className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center disabled:opacity-40">
+            <button type="submit" disabled={!text.trim() || blocked} title="Ask" className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center disabled:opacity-40">
               <SendIcon size={16} />
             </button>
           )}
@@ -675,7 +747,7 @@ export default function AskPanel({ api, udid, backupDir, onClose, deviceName, it
           Your question and the parts of the backup Claude reads to answer it go to Anthropic through openextract.app,
           which keeps none of it.{' '}
           {!keyOpen && (
-            <button type="button" onClick={() => setKeyOpen(true)} className="text-accent hover:underline">Have a key?</button>
+            <button type="button" onClick={() => { setKeyOpen(true); ensureConversation(); }} className="text-accent hover:underline">Have a key?</button>
           )}
         </p>
       </form>

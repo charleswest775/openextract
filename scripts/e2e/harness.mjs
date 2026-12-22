@@ -164,7 +164,13 @@ export class App {
     });
   }
 
-  text() { return this.page.evaluate(() => document.body.innerText); }
+  text() {
+    // Ask's panel is open beside every screen in a build that carries Ask: its words aren't the screen's.
+    return this.page.evaluate(() => {
+      const ask = document.querySelector('[data-ask-panel]')?.innerText;
+      return ask ? document.body.innerText.replace(ask, () => '') : document.body.innerText;
+    });
+  }
 
   /** Clicks the first button/link/tab whose text is `label` (or starts with it). */
   click(label, { within } = {}) {
@@ -189,7 +195,11 @@ export class App {
   }
 
   waitForText(re, ms = 30_000) {
-    return this.waitFor(src => new RegExp(src, 'i').test(document.body.innerText), re.source, ms);
+    return this.waitFor((src) => {
+      const ask = document.querySelector('[data-ask-panel]')?.innerText; // as text()
+      const words = document.body.innerText;
+      return new RegExp(src, 'i').test(ask ? words.replace(ask, () => '') : words);
+    }, re.source, ms);
   }
 
   async home() {

@@ -68,15 +68,27 @@ function whatsappMessageId(select: OpenOptions['select']): number | null {
  * filters that list in place; elsewhere it searches the whole backup.
  */
 export default function ExploreLayout({ udid, session, onBack, unfinished = false, onNewBackup }: Props) {
-  // Ask (the Ask Preview test build): a panel beside the screens, opened from the title bar
+  // Ask, in builds that carry it: a panel beside the screens. It opens by itself, quietly (it starts and
+  // sends nothing until it's used), until someone closes it; after that, only from the title bar.
   const ask = askApi();
   const [canAsk, setCanAsk] = useState(false);
-  const [askOpen, setAskOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState<false | 'quiet' | 'asked for'>(false);
+  const [askUsed, setAskUsed] = useState(false);
   useEffect(() => {
     let live = true;
-    ask?.available().then(ok => { if (live) setCanAsk(!!ok); }).catch(() => {});
+    ask?.available().then(async ok => {
+      const open = !!ok && await ask.panelOpen();
+      if (!live) return;
+      setCanAsk(!!ok);
+      if (open) setAskOpen(cur => cur || 'quiet');
+    }).catch(() => {});
     return () => { live = false; };
   }, [ask]);
+  const showAskPanel = (open: boolean) => {
+    setAskOpen(open ? 'asked for' : false);
+    if (!open) setAskUsed(false);
+    ask?.setPanelOpen(open).catch(() => {});
+  };
   const [activeTab, setActiveTab] = useState<Tab>('home');
   // What the active screen opens on: a day, a conversation, the record a search found
   const [target, setTarget] = useState<OpenOptions>({});
@@ -135,8 +147,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
   const openMessageAt = useCallback((entry: TimelineEntry) => openTab('messages', { select: entry }), [openTab]);
   const openWhatsAppAt = useCallback((entry: TimelineEntry) => openTab('whatsapp', { select: entry }), [openTab]);
   const openPersonAt = useCallback((person?: string) => openTab('people', person ? { person } : {}), [openTab]);
-  // The items Ask's answers cite, found in the index by the ids the Timeline uses (only while the panel is open).
-  const askRecords = useMemo(() => (askOpen ? new Map(index.entries.map(e => [e.id, e])) : null), [askOpen, index.entries]);
+  // The items Ask's answers cite, found in the index by the ids the Timeline uses (only once Ask is used).
+  const askRecords = useMemo(() => (askUsed ? new Map(index.entries.map(e => [e.id, e])) : null), [askUsed, index.entries]);
   const askItems = useMemo<AskItems | null>(() => (askRecords ? {
     udid,
     find: (key: string) => askRecords.get(key) ?? null,
@@ -376,8 +388,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
         onLogo={goHome}
         onHelp={() => openFeedback({ area: area as FeedbackArea })}
         onSettings={() => setSettingsOpen(true)}
-        onAsk={canAsk && ask ? () => setAskOpen(open => !open) : undefined}
-        askOpen={askOpen}
+        onAsk={canAsk && ask ? () => showAskPanel(!askOpen) : undefined}
+        askOpen={!!askOpen}
       />
       {bannerMessage && <BackupBanner key={udid} message={bannerMessage} onNewBackup={onNewBackup} />}
       {scope && query && (
@@ -398,7 +410,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
         </div>
         {askOpen && canAsk && ask && (
           <AskPanel key={udid} api={ask} udid={udid} backupDir={session?.backupDir} deviceName={deviceName}
-            items={askItems} onClose={() => setAskOpen(false)} />
+            quiet={askOpen === 'quiet'} onStart={() => setAskUsed(true)}
+            items={askItems} onClose={() => showAskPanel(false)} />
         )}
       </div>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
