@@ -107,11 +107,16 @@ test('vercel.json sends every platform\'s link to the function, and has no fixed
   assert.ok(!JSON.stringify(config).match(/releases\/download\/v\d/), 'vercel.json names no release');
 });
 
-test('each download page sends the browser on to its platform\'s link', () => {
+test('each download page sends the browser on to its platform\'s link, whatever happens to its script', () => {
   for (const platform of Object.keys(download.FILES)) {
     const page = fs.readFileSync(path.join(site, 'download', `${platform}.html`), 'utf8');
     assert.match(page, new RegExp(`http-equiv="refresh" content="1;url=/download/${platform}/file"`), platform);
     assert.match(page, new RegExp(`href="/download/${platform}/file"`), `${platform} has a direct link too`);
+    if (platform.startsWith('linux')) continue;
+    // Mac and Windows offer the beta while it has places (js/ask-places.js), so there the refresh is for browsers
+    // without JavaScript, and a timer in the page starts the download if that script never says what to show
+    assert.match(page, new RegExp(`<noscript><meta http-equiv="refresh" content="1;url=/download/${platform}/file" /></noscript>`));
+    assert.match(page, new RegExp(`setTimeout\\(function \\(\\) \\{[\\s\\S]*?dl-wait[\\s\\S]*?location\\.assign\\('/download/${platform}/file'\\);`));
   }
 });
 

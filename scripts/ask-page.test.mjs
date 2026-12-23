@@ -39,7 +39,7 @@ test('no count or place number is written into the pages', () => {
   assert.match(read('sitemap.xml'), /<loc>https:\/\/www\.openextract\.app\/ask<\/loc>/);
 });
 
-test('the home page mentions Ask and AI only in its chip, panel and card, and the regular download pages not at all', () => {
+test('the home page mentions Ask and AI only in its chip, panel and card; the Mac and Windows download pages only in the choice and what follows it; Linux not at all', () => {
   const home = read('index.html').replace(/<!--[\s\S]*?-->/g, '');
   const card = home.match(/<a class="ask-card" href="\/ask">[\s\S]*?<\/a>/);
   assert.ok(card, 'the card links to /ask');
@@ -54,7 +54,16 @@ test('the home page mentions Ask and AI only in its chip, panel and card, and th
   const chip = home.match(/<a class="chip chip--beta" href="#ask-beta"[\s\S]*?<\/a>/);
   assert.ok(chip, 'the chip leads to the panel');
   const pages = { 'index.html': [card, panel, chip].reduce((html, part) => html.replace(part[0], ''), home) };
-  for (const f of fs.readdirSync(path.join(site, 'download'))) pages[`download/${f}`] = read(`download/${f}`);
+  for (const f of fs.readdirSync(path.join(site, 'download'))) {
+    let html = read(`download/${f}`).replace(/<!--[\s\S]*?-->/g, '');
+    if (!f.startsWith('linux')) {
+      const choice = html.match(/<section class="dl-choice" data-dl-choice="(\w+)" data-dl-view="choose"[^>]* hidden>[\s\S]*?<\/section>/);
+      assert.equal(choice?.[1], f.replace('.html', ''), `${f} offers its own platform`);
+      for (const words of [/no part of it uses AI/i, /three questions are free/, /\$29 for 30/, /Claude, by Anthropic, gets your question/, /The whole free version/, /data-dl-regular>Download without AI/]) assert.match(choice[0], words, f);
+      html = html.replace(choice[0], '').replace(/<(header|li|p)[^>]* data-dl-view="beta" hidden>[\s\S]*?<\/\1>|<(li|p) data-dl-view="beta" hidden>[\s\S]*?<\/\2>/g, '');
+    }
+    pages[`download/${f}`] = html;
+  }
   for (const [name, html] of Object.entries(pages)) assert.doesNotMatch(html, /\bAI\b|Claude|Ask edition|href="\/ask"/, name);
 });
 
