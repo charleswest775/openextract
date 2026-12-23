@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Back up my iPhone: when a second search in a row finds no iPhone, the empty list gives the next steps instead of the same line again: try another cable (some only charge), plug straight into the computer rather than a hub, unlock and tap Trust, and check that Apple Devices (Windows) or Finder (Mac) shows the iPhone, restarting if it doesn't
+
 ## [0.27.4] - 2026-12-22
 
 ### Added

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
 import { formatCopied } from '../../lib/backupProgress';
-import { canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
+import { canBackUp, countEmptySearches, deviceDetail, markNotAnswering, noDevicesHelp, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon, DownloadIcon } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
 import BackupStory from './BackupStory';
@@ -158,6 +158,8 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
+  // Searches in a row that found no device: from the second, the empty list gives next steps.
+  const [emptySearches, setEmptySearches] = useState(0);
 
   const [selectedDevice, setSelectedDevice] = useState<DeviceInfo | null>(null);
   const [outputDir, setOutputDir] = useState('');
@@ -206,7 +208,9 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
     try {
       const result = await sidecarCall<{ devices: DeviceInfo[] }>('backup.list_devices', {});
       setDevices(result.devices);
+      setEmptySearches((n) => countEmptySearches(n, result.devices.length));
     } catch (err: any) {
+      setEmptySearches((n) => countEmptySearches(n, null));
       setDeviceError(searchFailedMessage(err.message || 'Failed to detect devices'));
     } finally {
       setLoadingDevices(false);
@@ -360,6 +364,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
   // An iPhone that doesn't trust this computer yet, or didn't answer the search, can't be backed up.
   const selectedReady = canBackUp(devices.find((d) => d.udid === selectedDevice?.udid));
   const notAnswering = notAnsweringMessages(devices);
+  const noDevices = noDevicesHelp(emptySearches, window.openextract?.platform);
   const canStart = selectedDevice !== null && selectedReady && outputDir !== ''
     && (!useEncryption || existingPassword || password !== '') && status === 'idle';
 
@@ -407,7 +412,12 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
               <div className="py-6 text-center">
                 <PhoneIcon className="mx-auto text-text-tertiary mb-2" size={28} />
                 <p className="text-sm text-gray-500">No devices found.</p>
-                <p className="text-xs text-text-tertiary mt-1">Connect your iPhone via USB and unlock it, then tap Refresh.</p>
+                <p className="text-xs text-text-tertiary mt-1">{noDevices.hint}</p>
+                {noDevices.steps.length > 0 && (
+                  <ol className="mt-2 mx-auto max-w-sm list-decimal pl-5 text-left text-xs text-text-tertiary space-y-1">
+                    {noDevices.steps.map((step) => <li key={step}>{step}</li>)}
+                  </ol>
+                )}
               </div>
             )}
 
