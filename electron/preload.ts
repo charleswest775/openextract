@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('openextract', {
 
   // Open URL in system browser
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
+  // Open an invite as a draft in the person's email app or webmail, or in Messages on a Mac; false if it didn't open
+  openDraft: (url: string) => ipcRenderer.invoke('shell:openDraft', url),
 
   // Quit and reopen the app (e.g. after granting macOS Full Disk Access)
   relaunch: () => ipcRenderer.invoke('app:relaunch'),

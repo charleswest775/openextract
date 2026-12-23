@@ -194,6 +194,8 @@ export interface ExploreContext {
   openTab: (tab: Tab, opts?: OpenOptions) => void;
   onBack: () => void;
   openSettings: () => void;
+  /** Invite friends and family, picked from the address book (InviteDialog.tsx). */
+  openInvite: () => void;
   /** The backup stopped partway (python/backup_status.py). */
   unfinished: boolean;
 }

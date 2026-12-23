@@ -9,7 +9,7 @@ import { check, launch, sleep } from '../harness.mjs';
 // Every function on window.openextract, by its path. scripts/e2e-coverage.test.mjs fails if
 // preload.ts exposes something not listed here.
 export const BRIDGE = [
-  'call', 'exportPdf', 'exportHtmlPdf', 'selectFolder', 'saveFolder', 'saveFile', 'writeFile', 'writeNewFile', 'openExternal', 'relaunch',
+  'call', 'exportPdf', 'exportHtmlPdf', 'selectFolder', 'saveFolder', 'saveFile', 'writeFile', 'writeNewFile', 'openExternal', 'openDraft', 'relaunch',
   'openPath', 'showInFolder', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
   // Conversations whose reading ran out of time, left out of the background read (electron/slowReads.ts)
   'slowReads',
@@ -111,6 +111,12 @@ export default {
       for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'smb://evil/share', 'not a url', 'x-apple.systempreferences:com.apple.other']) await app.api('openExternal', url);
       const links = (await opened()).map(c => c[1]);
       check('openExternal opens web and mail links only', JSON.stringify(links) === JSON.stringify(['https://www.openextract.app/', 'mailto:someone@example.com']), links);
+
+      // Invites: a draft in the email app, or on a Mac in Messages; nothing else.
+      const drafts = [];
+      for (const url of ['mailto:someone@example.com?subject=Hi', 'sms:+15035550123&body=Hi', 'https://www.openextract.app/']) drafts.push((await app.api('openDraft', url)).value);
+      const mac = process.platform === 'darwin';
+      check('openDraft opens email drafts, and texts on a Mac', JSON.stringify(drafts) === JSON.stringify([true, mac, false]) && (await opened()).length === (mac ? 2 : 1), drafts);
 
       // Text size.
       await app.api('textSize.set', 'larger');

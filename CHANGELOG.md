@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [0.27.4] - 2026-12-22
 
 ### Added
+- Invite friends and family: pick people from the backup's address book (Tools, on the backup's home page), look over the note, and open it as a ready-to-send draft to each of them, by name, in Gmail, Outlook.com, Yahoo or your own email app, or on a Mac in Messages. Everyone with an email address can also get one email together, without seeing each other's addresses (not with Yahoo). OpenExtract picks nobody for you, sends nothing itself and keeps no list of who you invite
 - Photos: "How to get them" after the count of photos that are only in iCloud opens the steps to bring them into a backup (Download and Keep Originals on the iPhone, then a new backup), or to download them from iCloud.com. The count said they weren't in the backup but not what to do about it
 - Messages and WhatsApp: in a chat's Media view, "How to get them" after the count of files that aren't in the backup says why they're missing and how to get one in: tap it in the chat on the iPhone to download it, then back up again. For WhatsApp it also says that WhatsApp can't always download an old file, or one deleted to free up space, and to ask whoever sent it to send it again
 - Fixes for common problems: WhatsApp photos, videos or documents that aren't in the backup, and how to get them into one
