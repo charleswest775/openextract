@@ -1,5 +1,5 @@
-// The Ask edition's places: the live count on /ask and on the home page's card, and the buttons on /ask
-// that take a place and start the download. The number is always the one /api/ask/places just gave.
+// The Ask edition's places: the live count on /ask, the home page and the Mac and Windows download pages,
+// and the buttons that take a place and start the download. The number is always the one /api/ask/places just gave.
 // When it can't be had, the page says so and shows no number.
 (function () {
   'use strict';
@@ -62,8 +62,39 @@
       .then(function (answer) { clearTimeout(timer); return answer; });
   }
 
-  function getCount() {
-    return ask({}, 10000).then(function (answer) { return viewOf(answer.status === 200 ? answer.body : null); });
+  // This browser's place, and the code it asks for one with
+  var kept = null;
+  var code = '';
+  function readKept() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(KEPT));
+      return placeOf(saved, saved && saved.platform);
+    } catch (e) { return null; }
+  }
+  function keep(place) {
+    kept = place;
+    try {
+      if (place) localStorage.setItem(KEPT, JSON.stringify(place));
+      else localStorage.removeItem(KEPT);
+    } catch (e) { /* storage is off: the place lasts as long as this page */ }
+  }
+
+  function myCode() {
+    try { code = localStorage.getItem(CODE) || code; } catch (e) { /* storage is off */ }
+    if (!CODE_SHAPE.test(code)) {
+      code = newCode();
+      try { localStorage.setItem(CODE, code); } catch (e) { /* this page still has it */ }
+    }
+    return code;
+  }
+  function forget() {
+    keep(null);
+    code = '';
+    try { localStorage.removeItem(CODE); } catch (e) { /* storage is off */ }
+  }
+
+  function getCount(wait) {
+    return ask({}, wait || 10000).then(function (answer) { return viewOf(answer.status === 200 ? answer.body : null); });
   }
 
   /** The home page: the count in the panel and the card, and in the chip at the top while places are left. */
@@ -92,37 +123,8 @@
     var email = root.querySelector('[data-ask-email]');
     var takeButtons = root.querySelectorAll('[data-ask-take]');
     var parts = root.querySelectorAll('[data-ask-view]');
-    var kept = readKept();
     var busy = false;
-    var code = '';
-
-    function readKept() {
-      try {
-        var saved = JSON.parse(localStorage.getItem(KEPT));
-        return placeOf(saved, saved && saved.platform);
-      } catch (e) { return null; }
-    }
-    function keep(place) {
-      kept = place;
-      try {
-        if (place) localStorage.setItem(KEPT, JSON.stringify(place));
-        else localStorage.removeItem(KEPT);
-      } catch (e) { /* storage is off: the place lasts as long as this page */ }
-    }
-
-    function myCode() {
-      try { code = localStorage.getItem(CODE) || code; } catch (e) { /* storage is off */ }
-      if (!CODE_SHAPE.test(code)) {
-        code = newCode();
-        try { localStorage.setItem(CODE, code); } catch (e) { /* this page still has it */ }
-      }
-      return code;
-    }
-    function forget() {
-      keep(null);
-      code = '';
-      try { localStorage.removeItem(CODE); } catch (e) { /* storage is off */ }
-    }
+    kept = readKept();
 
     function show(v) {
       count.textContent = countWords(v);
@@ -221,11 +223,95 @@
     load();
   }
 
+  /**
+   * /download/mac and /download/windows: while places are left, a choice between the beta and the regular app.
+   * When none are, or the count doesn't come at once, the regular download starts by itself, as it always did
+   * (the page's own script sees to that if this one never runs).
+   */
+  function startChoice(root) {
+    var platform = root.getAttribute('data-dl-choice');
+    var parts = document.querySelectorAll('[data-dl-view]');
+    var beta = root.querySelector('[data-dl-beta]');
+    var label = beta.querySelector('[data-ask-label]');
+    var error = root.querySelector('[data-ask-error]');
+    var began = Date.now();
+    var busy = false;
+    kept = readKept();
+
+    function show(view) {
+      for (var i = 0; i < parts.length; i++) {
+        parts[i].hidden = parts[i].getAttribute('data-dl-view').split(' ').indexOf(view) < 0;
+      }
+      document.documentElement.classList.remove('dl-wait');
+    }
+    function say(words) { error.textContent = words || ''; error.hidden = !words; }
+    /** Counts which was picked, as a visit to a page of its own in the site's page counts. */
+    function picked(which) {
+      try { if (window.va) window.va('pageview', { path: '/download/' + platform + '/' + which, route: '/download/' + platform + '/' + which }); } catch (e) { /* only a count */ }
+    }
+    function word(v) {
+      var left = root.querySelector('[data-dl-left]');
+      left.textContent = kept ? 'You have place ' + kept.number + ' of ' + kept.of : v.left + (v.left === 1 ? ' place left' : ' places left');
+    }
+
+    getCount(2500).then(function (v) {
+      if (kept || v.view === 'open') { word(v); show('choose'); return; }
+      show('regular');
+      // A moment first, so the visit is counted
+      setTimeout(function () { location.assign('/download/' + platform + '/file'); }, Math.max(0, 1000 - (Date.now() - began)));
+    });
+
+    root.querySelector('[data-dl-regular]').addEventListener('click', function () {
+      // The link downloads; the page says what to do with it
+      picked('regular');
+      setTimeout(function () { show('regular'); window.scrollTo(0, 0); }, 50);
+    });
+    beta.addEventListener('click', function () {
+      if (busy) return;
+      var had = kept || (kept = readKept());
+      var sent = { platform: platform };
+      var mine = had ? had.place : myCode();
+      if (mine) sent.place = mine;
+      busy = true;
+      say('');
+      beta.setAttribute('aria-disabled', 'true');
+      var was = label.textContent;
+      label.textContent = 'One moment…';
+      ask({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) }, 20000).then(function (answer) {
+        var body = answer.body || {};
+        var place = answer.status === 200 ? placeOf(body, platform) : null;
+        busy = false;
+        beta.removeAttribute('aria-disabled');
+        label.textContent = was;
+        if (place && goodUrl(body.url)) {
+          keep(place);
+          document.querySelector('[data-dl-place]').textContent = 'You have place ' + place.number + ' of ' + place.of;
+          document.querySelector('[data-dl-again]').href = body.url;
+          picked('beta');
+          show('beta');
+          window.scrollTo(0, 0);
+          location.assign(body.url);
+          return;
+        }
+        if (answer.status === 409 && !had) {
+          root.querySelector('[data-dl-offer]').hidden = true;
+          say('The last beta place has just been taken. The regular version is right here.');
+          return;
+        }
+        if (answer.status === 400 && had) forget();
+        var reason = body.error || {};
+        say(typeof reason.message === 'string' && reason.message ? reason.message : 'That didn’t go through. Please try again, or get the regular version.');
+      });
+    });
+  }
+
   function start() {
     var root = document.querySelector('[data-ask-places]');
     var lines = document.querySelectorAll('[data-ask-card-count]');
     var film = document.querySelector('[data-ask-film]');
+    var choice = document.querySelector('[data-dl-choice]');
     if (root) startPage(root);
+    if (choice) startChoice(choice);
     if (lines.length) startHome(lines, document.querySelector('[data-ask-chip]'));
     if (film) startFilm(film, document.querySelector('[data-ask-play]'));
   }
