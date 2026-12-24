@@ -14,6 +14,7 @@ import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
 import { CHECK_OLDER_TIMEOUT_MS, takeMoveLock, trashBackup, trashOlderBackup } from './olderBackups';
 import { isBusinessAnswer, recordSave, shouldAskBusiness } from './businessUse';
 import { listedSessions } from './recentBackups';
+import { nicknameKey, readNicknames, withNickname } from './nicknames';
 import { SlowReads } from './slowReads';
 // ── Media in the window (videos, posters): only from the engine's copy folders ──
 const os = require('os');
@@ -154,6 +155,8 @@ const store = new JsonStore({
   // Settings > Text size: 'default', 'large' or 'larger'
   textSize: 'default',
   sessions: [],
+  // Nicknames for iPhones, by iPhone ID (nicknames.ts). Apart from sessions, which keeps only 20.
+  nicknames: {},
   stats: { totalExports: 0 },
   // null until the user answers the "check for updates automatically?" question.
   updatesAutoCheck: null,
@@ -794,6 +797,11 @@ app.whenReady().then(async () => {
           return found;
         },
         confirm: askInWindow,
+        // The list showed the nickname, so the question has to name it too.
+        nickname: () => {
+          const row = (store.get('sessions', []) as any[]).find((s: any) => s?.backupDir === backupDir);
+          return typeof row?.id === 'string' ? readNicknames(store.get('nicknames', {}))[nicknameKey(row.id)] : undefined;
+        },
         release: async dir => {
           await sidecar.call('backup.release_folder', { backup_dir: dir });
         },
@@ -1013,6 +1021,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('remove-session', (_event: any, id: string) => {
     const sessions = store.get('sessions', []) as any[];
     store.set('sessions', sessions.filter((s: any) => s.id !== id));
+  });
+
+  ipcMain.handle('nicknames:get', () => readNicknames(store.get('nicknames', {})));
+  // An empty name takes the nickname off. Returns them all, as they are now.
+  ipcMain.handle('nicknames:set', (_event: any, udid: unknown, name: unknown) => {
+    const names = withNickname(store.get('nicknames', {}), udid, name);
+    store.set('nicknames', names);
+    return names;
   });
 
   ipcMain.handle('get-recent-sessions', () => {

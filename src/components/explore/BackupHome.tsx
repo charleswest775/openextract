@@ -1,4 +1,7 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { nameBesideNickname } from '../../lib/nicknames';
+import { useNicknames } from '../../hooks/useNicknames';
+import NicknameDialog from '../shared/NicknameDialog';
 import {
   ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, NoteIcon, RecoverIcon, SearchIcon, VoicemailIcon,
 } from '../shared/Icons';
@@ -65,6 +68,10 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
   const { overview, stats, hasBrowserHistory } = ctx;
   const has = (tab: Tab) => ctx.data.some(s => s.id === tab);
   const shortcut = window.openextract.platform === 'darwin' ? '⌘K' : 'Ctrl+K';
+  const ownName = overview?.device_name ?? ctx.session?.name;
+  const nickname = useNicknames()(ctx.udid);
+  const [naming, setNaming] = useState(false);
+  const closeNaming = useCallback(() => setNaming(false), []);
   const peopleCount = useMemo(() => peopleTileCount(ctx.index), [ctx.index]);
 
   const lines: Partial<Record<Tab, string>> = stats ? {
@@ -150,9 +157,19 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
     <div className="h-full overflow-y-auto">
       <div className="max-w-6xl mx-auto px-8 py-8 flex flex-col gap-6">
         <div>
-          <h1 className="text-4xl text-text-primary">{overview?.device_name ?? ctx.session?.name}</h1>
+          <div className="flex items-baseline gap-3 flex-wrap">
+            <h1 className="text-4xl text-text-primary break-words min-w-0">{nickname ?? ownName}</h1>
+            {ownName && (
+              <button type="button" onClick={() => setNaming(true)} className="text-sm text-accent hover:underline">
+                {nickname ? 'Change nickname' : 'Give it a nickname'}
+              </button>
+            )}
+          </div>
+          {naming && ownName && (
+            <NicknameDialog udid={ctx.udid} ownName={ownName} nickname={nickname} onClose={closeNaming} />
+          )}
           <p className="text-base text-text-secondary mt-2">
-            {[backedUp && (ctx.unfinished ? `Backup started ${backedUp} and didn't finish` : `Backed up ${backedUp}`), overview?.ios_version && `iOS ${overview.ios_version}`, history && `history from ${history}`]
+            {[nameBesideNickname(nickname, ownName), backedUp && (ctx.unfinished ? `Backup started ${backedUp} and didn't finish` : `Backed up ${backedUp}`), overview?.ios_version && `iOS ${overview.ios_version}`, history && `history from ${history}`]
               .filter(Boolean).join(' · ')}
           </p>
           <button

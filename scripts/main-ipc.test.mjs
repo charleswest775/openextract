@@ -35,6 +35,8 @@ const EXPECTED_CHANNELS = [
   'media:thumbnail',
   // An older backup to the Trash, and any backup on the home screen's list (electron/olderBackups.ts)
   'backup:trashOlder', 'backup:trash',
+  // Nicknames for iPhones (electron/nicknames.ts)
+  'nicknames:get', 'nicknames:set',
   // Whether a chosen backup folder is in OneDrive or the like (electron/syncedFolder.ts)
   'folder:syncedService',
   // Conversations whose reading ran out of time before (electron/slowReads.ts)
@@ -908,6 +910,21 @@ describe('app state', () => {
     assert.deepEqual(m.readState().sessions.map(s => s.id), ['c', 'a']);
   });
 
+  test('nicknames survive a restart, the 20-backup limit and Remove from list; an empty one is taken off', async () => {
+    const userData = freshDir('main-userdata');
+    const m = await loadMain({ userData });
+    await m.invoke('add-session', session('00008030-001A', '2026-01-01T00:00:00Z'));
+    assert.deepEqual({ ...await m.invoke('nicknames:set', '00008030-001A', '  Front   desk ') }, { '00008030001a': 'Front desk' });
+    for (let i = 0; i < 25; i++) await m.invoke('add-session', session(`s${i}`, '2026-03-01T00:00:00Z'));
+    assert.ok(!m.readState().sessions.some(s => s.id === '00008030-001A'));
+    await m.invoke('remove-session', '00008030-001A');
+
+    const again = await loadMain({ userData });
+    assert.deepEqual({ ...await again.invoke('nicknames:get') }, { '00008030001a': 'Front desk' });
+    await again.invoke('nicknames:set', '00008030001A', '');
+    assert.deepEqual(again.readState().nicknames, {});
+  });
+
   test('state survives a restart', async () => {
     const userData = freshDir('main-userdata');
     const first = await loadMain({ userData });
@@ -1571,6 +1588,16 @@ describe('backup:trash', () => {
     assert.equal(options.defaultId, 0);
     assert.match(options.detail, /only copy/);
     assert.ok(!fs.existsSync(mine));
+  });
+
+  test("the question names the iPhone's nickname, as the list does", async () => {
+    const { m, asked, run } = await setUp({ response: 0 });
+    await m.invoke('add-session', { id: '00008030-001A', type: 'device', name: 'iPhone', backupDir: asked, lastOpened: '2026-01-01T00:00:00Z' });
+    await m.invoke('nicknames:set', '00008030-001A', 'Front desk');
+    await run();
+    const [[, options]] = m.env.callsTo('dialog.showMessageBox');
+    assert.match(options.message, /^Move the backup of Front desk \(iPhone\) from /);
+    assert.match(options.detail, /This backup: Front desk \(iPhone\), /);
   });
 
   test('a no moves nothing, and nothing is let go', async () => {

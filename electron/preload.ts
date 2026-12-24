@@ -99,6 +99,11 @@ contextBridge.exposeInMainWorld('openextract', {
   setFirstLaunchCompleted: () => ipcRenderer.invoke('set-first-launch-completed'),
   addSession: (session: any) => ipcRenderer.invoke('add-session', session),
   removeSession: (id: string) => ipcRenderer.invoke('remove-session', id),
+  // Nicknames for iPhones, kept on this computer (electron/nicknames.ts)
+  nicknames: {
+    get: () => ipcRenderer.invoke('nicknames:get'),
+    set: (udid: string, name: string) => ipcRenderer.invoke('nicknames:set', udid, name),
+  },
   getRecentSessions: () => ipcRenderer.invoke('get-recent-sessions'),
   // `area` (e.g. 'calls') only labels the follow-up "did it come out right?" card.
   incrementExportCount: (area?: string) => ipcRenderer.invoke('increment-export-count', area),

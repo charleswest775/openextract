@@ -1,4 +1,5 @@
 import type { BackupStats } from '../../hooks/useBackupStats';
+import { useNicknames } from '../../hooks/useNicknames';
 import PageHeader from '../shared/PageHeader';
 import CountUp from '../shared/CountUp';
 import OrganicLoader from '../shared/OrganicLoader';
@@ -199,6 +200,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
   onNavigate: (tab: string) => void;
   hasBrowserHistory: boolean;
 }) {
+  const nickname = useNicknames()(udid);
   const { overview, messages, photos, calls, notes, voicemails } = stats;
   // Library rows the backup has no file for (#106), and those whose file is missing from its
   // folder (OE-102), as the Photos screen counts them.
@@ -246,7 +248,8 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
   ];
 
   const facts = [
-    overview.device_name,
+    nickname,
+    overview.device_name !== nickname && overview.device_name,
     overview.ios_version && `iOS ${overview.ios_version}`,
     overview.last_backup && `Backed up ${formatFullDate(overview.last_backup)}`,
     overview.size_gb > 0 && `${overview.size_gb.toFixed(1)} GB`,

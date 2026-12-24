@@ -14,7 +14,7 @@ export const BRIDGE = [
   // Conversations whose reading ran out of time, left out of the background read (electron/slowReads.ts)
   'slowReads',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
-  'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'incrementExportCount',
+  'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'nicknames.get', 'nicknames.set', 'incrementExportCount',
   'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
@@ -135,6 +135,10 @@ export default {
       await app.api('removeSession', 'e2e-2');
       check('removeSession / getRecentSessions', (await app.api('getRecentSessions')).value.map(s => s.id).join() === 'e2e-1');
       await app.api('removeSession', 'e2e-1');
+      const named = (await app.api('nicknames.set', 'E2E-1', 'Front desk')).value;
+      check('nicknames.set / nicknames.get, by iPhone ID', named?.e2e1 === 'Front desk'
+        && (await app.api('nicknames.get')).value?.e2e1 === 'Front desk', named);
+      check('an empty nickname is taken off', Object.keys((await app.api('nicknames.set', 'e2e-1', '')).value ?? { x: 1 }).length === 0);
 
       // Exports counter, the "Pay it forward" ask (introduction first) and the export check (once per run).
       await app.eval(() => {

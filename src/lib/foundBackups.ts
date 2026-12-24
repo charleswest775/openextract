@@ -114,6 +114,7 @@ export function backupMenuWords(platform: string) {
     show: windows ? 'Show in File Explorer' : platform === 'darwin' ? 'Show in Finder' : 'Show in folder',
     canMove: platform === 'darwin' || windows,
     move: `Move to ${trash}…`,
+    nickname: 'Nickname…',
     remove: 'Remove from list',
     moved: `Moved to the ${trash}. It takes up the same space until the ${trash} is emptied.`
       + (windows ? " If things you delete later don't fit in the Recycle Bin, Windows erases it for good, without asking." : ''),

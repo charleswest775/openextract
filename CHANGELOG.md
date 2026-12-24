@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Nicknames for iPhones: give each one a name of your own, such as whose it is, to tell apart phones that share a name. Choose Nickname… in the ⋯ menu of a backup in Your backups, or "Give it a nickname" on the backup's main page. It shows for every backup of that iPhone, and on Back up my iPhone. Nicknames are kept on this computer; the iPhone, its backups and what you save from them still have the iPhone's own name
+
 ## [0.27.4] - 2026-12-22
 
 ### Added
