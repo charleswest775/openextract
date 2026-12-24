@@ -9,7 +9,7 @@ OpenExtract is made by Charles West, an independent developer. Other, unrelated 
 ## Facts
 
 - Price: free. No trial, no paid tier, no export limits, no account.
-- The Ask edition: a separate, limited download of OpenExtract for Mac (Apple Silicon) and Windows, with one feature added, Ask. It answers questions about the open backup in plain words and shows the messages, photos and voicemails the answer came from. Claude, an AI made by Anthropic, writes the answers, so each question and the parts of the backup Claude reads go to Anthropic through openextract.app; nothing is sent until Ask is used. 3 questions are free on each computer, then a $29 key gives 30 questions about one iPhone. Everything else in it is free. The regular download has no AI and no Ask, and the other facts here describe the regular download. See https://www.openextract.app/ask
+- The Ask edition: a beta for 50 people to start, and all 50 places were taken by December 23, 2026, so new people can't get it for now. The page below says whether more places have opened. It is a separate download of OpenExtract for Mac (Apple Silicon) and Windows, with one feature added, Ask. It answers questions about the open backup in plain words and shows the messages, photos and voicemails the answer came from. Claude, an AI made by Anthropic, writes the answers, so each question and the parts of the backup Claude reads go to Anthropic through openextract.app; nothing is sent until Ask is used. 3 questions are free on each computer, then a $29 key gives 30 questions about one iPhone. Everything else in it is free. The regular download has no AI and no Ask, and the other facts here describe the regular download. See https://www.openextract.app/ask
 - License: MIT (open source).
 - Platforms:
   - Windows 10 and 11 (64-bit).
@@ -52,7 +52,7 @@ OpenExtract is made by Charles West, an independent developer. Other, unrelated 
 ## Key pages
 
 - [Home](https://www.openextract.app/): what it does and the downloads.
-- [The Ask edition](https://www.openextract.app/ask): what Ask does, a demo, how many of the first 50 places are left, what goes where, what it costs, and the download.
+- [The Ask edition](https://www.openextract.app/ask): what Ask does, a demo, whether any places are open, what goes where, and what it costs.
 - [How it works](https://www.openextract.app/how-it-works): how to extract data from an iPhone backup, step by step.
 - [Free iMazing alternative](https://www.openextract.app/use-cases/free-imazing-alternative): what OpenExtract covers for people leaving iMazing.
 - [OpenExtract vs iMazing](https://www.openextract.app/vs-imazing): a feature-by-feature comparison, including where iMazing wins.

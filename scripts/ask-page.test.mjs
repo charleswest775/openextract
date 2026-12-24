@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -41,17 +42,17 @@ test('no count or place number is written into the pages', () => {
 
 test('the home page mentions Ask and AI only in its chip, panel and card; the Mac and Windows download pages only in the choice and what follows it; Linux not at all', () => {
   const home = read('index.html').replace(/<!--[\s\S]*?-->/g, '');
-  const card = home.match(/<a class="ask-card" href="\/ask">[\s\S]*?<\/a>/);
+  const card = home.match(/<a class="ask-card" href="\/ask" data-ask-open hidden>[\s\S]*?<\/a>/);
   assert.ok(card, 'the card links to /ask');
   assert.ok(home.indexOf('class="ask-card"') > home.indexOf('data-dl="linux"><span class="os__name"'), 'after the regular downloads');
-  const panel = home.match(/<section class="askbeta" id="ask-beta"[\s\S]*?<\/section>/);
+  const panel = home.match(/<section class="askbeta" id="ask-beta"[^>]* data-ask-open hidden>[\s\S]*?<\/section>/);
   assert.ok(panel, 'the panel under the opening');
   assert.match(panel[0], /href="\/ask"/);
   assert.match(panel[0], /sent to Anthropic/, 'the panel says where questions go');
   assert.match(panel[0], /\$29 for 30 more/, 'and what it costs');
   assert.match(panel[0], /Everything in the free version is included/, 'and that the free app is all in it');
   assert.match(panel[0], /<video controls muted playsinline preload="none"/, 'the film loads only when played');
-  const chip = home.match(/<a class="chip chip--beta" href="#ask-beta"[\s\S]*?<\/a>/);
+  const chip = home.match(/<a class="chip chip--beta" href="#ask-beta" data-ask-open hidden>[\s\S]*?<\/a>/);
   assert.ok(chip, 'the chip leads to the panel');
   const pages = { 'index.html': [card, panel, chip].reduce((html, part) => html.replace(part[0], ''), home) };
   for (const f of fs.readdirSync(path.join(site, 'download'))) {
@@ -65,6 +66,46 @@ test('the home page mentions Ask and AI only in its chip, panel and card; the Ma
     pages[`download/${f}`] = html;
   }
   for (const [name, html] of Object.entries(pages)) assert.doesNotMatch(html, /\bAI\b|Claude|Ask edition|href="\/ask"/, name);
+});
+
+/** Runs js/ask-places.js on a stand-in page, with the server giving ``answer`` (null: none). */
+async function run(elements, answer) {
+  const document = {
+    readyState: 'complete',
+    querySelectorAll: selector => elements[selector] || [],
+    querySelector: selector => (elements[selector] || [])[0] || null,
+  };
+  const fetch = async () => { if (!answer) throw new Error('no answer'); return { status: 200, json: async () => answer }; };
+  vm.runInNewContext(read('js/ask-places.js'), { document, fetch, AbortController, setTimeout, clearTimeout });
+  await new Promise(done => setTimeout(done, 20));
+}
+
+test('the home page shows the beta only while places are left', async () => {
+  const states = [
+    [{ state: 'open', of: 50, left: 3 }, true, '3 of the first 50 places left', '3 places left'],
+    [{ state: 'open', of: 50, left: 1 }, true, '1 of the first 50 places left', '1 place left'],
+    [{ state: 'full', of: 50, left: 0 }, false, '', ''],
+    [{ state: 'soon', of: 50 }, false, '', ''],
+    [null, false, '', ''],
+  ];
+  for (const [answer, shown, count, chip] of states) {
+    const parts = [{ hidden: true }, { hidden: true }, { hidden: true }];
+    const lines = [{ textContent: '' }, { textContent: '' }];
+    const left = { textContent: '' };
+    await run({ '[data-ask-open]': parts, '[data-ask-card-count]': lines, '[data-ask-chip-count]': [left] }, answer);
+    const about = JSON.stringify(answer);
+    assert.deepEqual(parts.map(p => p.hidden), [!shown, !shown, !shown], about);
+    assert.deepEqual([...lines.map(l => l.textContent), left.textContent], [count, count, chip], about);
+  }
+});
+
+test('the bottom of /ask offers the download only to people who can have it', () => {
+  const strips = [...read('ask.html').matchAll(/<section class="cta-strip" data-ask-view="([^"]+)" hidden>[\s\S]*?<\/section>/g)];
+  assert.deepEqual(strips.map(s => s[1]), ['open taken', 'full']);
+  assert.match(strips[0][0], /href="#places"/);
+  assert.match(strips[1][0], /href="\/#download"/);
+  assert.doesNotMatch(strips[1][0], /#places/);
+  assert.equal(read('ask.html').match(/class="cta-strip"/g).length, 2);
 });
 
 test('the page says what goes where, what it costs, and the refund', () => {
