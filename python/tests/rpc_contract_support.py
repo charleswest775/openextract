@@ -62,6 +62,7 @@ import whatsapp_backup  # noqa: E402
 import podcasts_backup  # noqa: E402
 import voice_memos_backup  # noqa: E402
 import calendar_backup  # noqa: E402
+import files_backup  # noqa: E402
 
 MAREN = "syn-maren-ios26-plain"
 MAREN_ENCRYPTED = "syn-maren-ios26-encrypted"
@@ -563,6 +564,10 @@ class ContractRuntime:
     def calendar(self, encrypted: bool = False) -> BackupEngine:
         """An engine with a Calendar backup open (see calendar_backup.py); ``.plan`` says what's in it."""
         return self._library("calendar", calendar_backup, encrypted)
+
+    def files(self, encrypted: bool = False) -> BackupEngine:
+        """An engine with files in the Files app (see files_backup.py)."""
+        return self._library("files", files_backup, encrypted)
 
     def live_engines(self) -> list[Engine]:
         return [e for e in self._engines.values() if not e.broken]

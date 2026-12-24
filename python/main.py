@@ -148,6 +148,7 @@ from notes import NoteExtractor  # noqa: E402
 from browser_history import BrowserHistoryExtractor  # noqa: E402
 from whatsapp import WhatsAppExtractor  # noqa: E402
 from podcasts import PodcastExtractor  # noqa: E402
+from files_app import FilesExtractor  # noqa: E402
 from voice_memos import VoiceMemoExtractor  # noqa: E402
 from calendar_events import CalendarExtractor  # noqa: E402
 from message_recovery import MessageRecoveryExtractor  # noqa: E402
@@ -193,11 +194,13 @@ class SidecarServer:
         self.podcast_extractor = PodcastExtractor()
         self.voice_memo_extractor = VoiceMemoExtractor()
         self.calendar_extractor = CalendarExtractor()
+        self.files_extractor = FilesExtractor()
         self.message_recovery_extractor = MessageRecoveryExtractor()
         self.device_backup_manager = DeviceBackupManager()
         self.stats_computer = StatsComputer(
             self.photo_extractor, self.whatsapp_extractor, self.podcast_extractor,
             voice_memo_extractor=self.voice_memo_extractor, calendar_extractor=self.calendar_extractor,
+            files_extractor=self.files_extractor,
         )
         self.year_counter = YearCounter(
             self.message_extractor, self.photo_extractor, self.call_extractor,
@@ -281,6 +284,10 @@ class SidecarServer:
             "list_calendars": self.list_calendars,
             "list_calendar_events": self.list_calendar_events,
             "export_calendar": self.export_calendar,
+            # Files: the Files app's own files (On My iPhone)
+            "list_files": self.list_files,
+            "get_file": self.get_file,
+            "export_files": self.export_files,
             # Record recovery
             "recover_messages": self.recover_messages,
             "export_recovered_messages": self.export_recovered_messages,
@@ -1007,6 +1014,27 @@ class SidecarServer:
         # event_ids: what the screen shows (Upcoming or Past, a search); without, every event
         return self.calendar_extractor.export_calendar(backup, output_dir, fmt, calendar_id=calendar_id,
                                                        contacts=contacts, event_ids=params.get("event_ids"))
+
+    # ── Files ────────────────────────────────────────────────────────────────
+    # What's kept in the Files app under On My iPhone, listed from the backup's
+    # manifest. iCloud Drive's files are never in a backup.
+
+    def list_files(self, params):
+        return self.files_extractor.list_files(self.backup_manager.get_open_backup(params["udid"]))
+
+    def get_file(self, params):
+        """A copy of one file under its own name, to open in another app."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        return self.files_extractor.get_file(backup, params["file_id"], on_progress=self._open_progress("files"))
+
+    def export_files(self, params):
+        """Save into a "Files" folder with the iPhone's folders; with file_ids, just those (in that folder
+        with in_folder: what the screen shows)."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        return self.files_extractor.export_files(
+            backup, params["output_dir"], file_ids=params.get("file_ids"), in_folder=bool(params.get("in_folder")),
+            on_progress=self._export_progress("files"),
+        )
 
     # ── Record recovery ──────────────────────────────────────────────────────
 

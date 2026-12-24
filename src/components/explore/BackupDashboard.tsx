@@ -6,7 +6,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere } from '../../lib/photoCounts';
 import { Info } from 'lucide-react';
 import {
-  LinesIcon, CameraIcon, ContactIcon, CallIcon, NoteIcon, VoicemailIcon, LockIcon, WhatsAppIcon, PodcastIcon, VoiceMemoIcon,
+  LinesIcon, CameraIcon, ContactIcon, CallIcon, NoteIcon, VoicemailIcon, LockIcon, WhatsAppIcon, PodcastIcon, VoiceMemoIcon, FileIcon,
   CalendarIcon,
 } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
@@ -235,13 +235,14 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
     { tab: 'podcasts', icon: PodcastIcon, value: podcastCount, label: 'Podcasts' },
     { tab: 'voice_memos', icon: VoiceMemoIcon, value: voiceMemoCount, label: 'Voice Memos' },
     { tab: 'calendar', icon: CalendarIcon, value: calendarEvents, label: 'Calendar events' },
+    { tab: 'files', icon: FileIcon, value: overview.total_files ?? 0, label: 'Files' },
   ];
   const present = tiles.filter(t => t.value > 0);
-  // WhatsApp, Podcasts and Voice Memos aren't listed as missing: many iPhones don't use them.
+  // WhatsApp, Podcasts, Voice Memos and Files aren't listed as missing: many iPhones don't use them.
   // Calendar is, unless it has holidays or subscriptions, or couldn't be read.
   const calendarHasSome = subscribedEvents > 0 || calendarUnreadable;
   const missing = [
-    ...tiles.filter(t => t.value === 0 && t.tab !== 'whatsapp' && t.tab !== 'podcasts' && t.tab !== 'voice_memos'
+    ...tiles.filter(t => t.value === 0 && t.tab !== 'whatsapp' && t.tab !== 'podcasts' && t.tab !== 'voice_memos' && t.tab !== 'files'
       && !(t.tab === 'calendar' && calendarHasSome))
       .map(t => t.label === 'Photos & Videos' ? 'photos' : t.label.toLowerCase()),
     ...(hasBrowserHistory ? [] : ['web history']),

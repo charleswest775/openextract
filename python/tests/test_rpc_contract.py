@@ -85,6 +85,7 @@ import whatsapp_backup as wb  # noqa: E402
 import podcasts_backup as pb  # noqa: E402
 import voice_memos_backup as vb  # noqa: E402
 import calendar_backup as cb  # noqa: E402
+import files_backup as fb  # noqa: E402
 
 # ── Performance budgets ──────────────────────────────────────────────────────
 # Seconds of wall-clock time for one cold call on a freshly started engine with
@@ -1900,6 +1901,59 @@ def case_export_voice_memos(ctx):
     assert result["count"] == len(s.available)
     out = ctx.folder("voice-memos-mp3")
     assert_error_dict(vm.rpc("export_voice_memos", output_dir=str(out), format="mp3"), "Unsupported format")
+    assert files_under(out) == []
+
+
+# ── Files ────────────────────────────────────────────────────────────────────
+# Files in the Files app (files_backup.py), in a copy of Einstein's backup and in an encrypted one.
+
+@contract("list_files")
+def case_list_files(ctx):
+    for encrypted in (False, True):
+        engine = ctx.runtime.files(encrypted)
+        result = engine.rpc("list_files")
+        assert "error" not in result and "empty_reason" not in result, result
+        assert [(f["folder"], f["name"], f["is_deleted"]) for f in result["files"]] == fb.LISTED
+        for f in result["files"]:
+            assert f["size"] == len(fb.Scenario.contents(f["folder"], f["name"], f["is_deleted"]))
+            assert f["modified"] == fb.MODIFIED.isoformat()
+        o = engine.rpc("get_backup_stats")["overview"]
+        kept = [fb.Scenario.contents(*f) for f in fb.LISTED if not f[2]]
+        assert (o["total_files"], o["total_deleted_files"], o["total_files_bytes"]) == (len(kept), 1, sum(map(len, kept)))
+    assert ctx.maren.rpc("list_files") == {"files": [], "empty_reason": "no_files"}
+
+
+@contract("get_file")
+def case_get_file(ctx):
+    for encrypted in (False, True):
+        engine = ctx.runtime.files(encrypted)
+        copy = engine.rpc("get_file", file_id=fb.file_id("Trips/Lisbon/Itinerary.txt"))
+        path = Path(copy["path"])
+        assert path.read_bytes() == fb.CONTENTS["Trips/Lisbon/Itinerary.txt"]
+        assert (path.name, copy["filename"], copy["openable"]) == ("Itinerary.txt", "Itinerary.txt", True)
+        assert not path.resolve().is_relative_to(engine.backup_dir.resolve())
+        for bad in ("../../Manifest", 3, None):
+            assert engine.rpc("get_file", file_id=bad) == {"error": "File not found."}, bad
+
+
+@contract("export_files")
+def case_export_files(ctx):
+    for encrypted in (False, True):
+        engine = ctx.runtime.files(encrypted)
+        out = ctx.folder(f"files-{encrypted}")
+        seen = len(engine.notifications)
+        result = engine.rpc("export_files", output_dir=str(out))
+        assert result["status"] == "success" and same_path(result["path"], out / "Files"), result
+        assert (result["count"], result["recently_deleted"], result["failed"]) == (len(fb.LISTED), 1, 0)
+        assert sorted(Path(f) for f in result["files"]) == files_under(out)
+        assert (out / "Files" / "Trips" / "Budget.csv").read_bytes() == fb.CONTENTS["Trips/Budget.csv"]
+        progress = [n["params"] for n in engine.notifications[seen:]]
+        assert {p["kind"] for p in progress} == {"files"} and progress[-1]["done"] == len(fb.LISTED)
+        out = ctx.folder(f"files-one-{encrypted}")
+        engine.rpc("export_files", output_dir=str(out), file_ids=[fb.file_id("empty.txt")])
+        assert files_under(out) == [out / "empty.txt"]
+    out = ctx.folder("files-none")
+    assert_error_dict(ctx.maren.rpc("export_files", output_dir=str(out)), "no files from the Files app")
     assert files_under(out) == []
 
 

@@ -16,6 +16,7 @@ import NoteExplorer from './NoteExplorer';
 import VoicemailExplorer from './VoicemailExplorer';
 import PodcastExplorer from './PodcastExplorer';
 import VoiceMemoExplorer from './VoiceMemoExplorer';
+import FilesExplorer from './FilesExplorer';
 import CalendarExplorer from './CalendarExplorer';
 import BrowserHistoryExplorer from './BrowserHistoryExplorer';
 import RecordRecoveryView from './RecordRecoveryView';
@@ -53,7 +54,7 @@ interface Props {
 
 const FEEDBACK_AREAS = new Set<string>([
   'dashboard', 'people', 'timeline', 'year', 'messages', 'whatsapp', 'photos', 'contacts', 'calls', 'notes', 'voicemail',
-  'podcasts', 'voice_memos', 'calendar', 'browser_history', 'record_recovery', 'export',
+  'podcasts', 'voice_memos', 'calendar', 'files', 'browser_history', 'record_recovery', 'export',
 ]);
 
 /** The WhatsApp message a search result names ("whatsapp:<id>"), or null. */
@@ -333,6 +334,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
         return <PodcastExplorer udid={udid} query={screenQuery} />;
       case 'voice_memos':
         return <VoiceMemoExplorer udid={udid} query={screenQuery} />;
+      case 'files':
+        return <FilesExplorer udid={udid} query={screenQuery} />;
       case 'calendar':
         return <CalendarExplorer udid={udid} query={screenQuery} backupDate={overview?.last_backup || null} />;
       case 'browser_history':
