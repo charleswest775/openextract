@@ -73,3 +73,37 @@ export function searchFailedMessage(error: string): string {
   if (/^Sidecar call timed out/i.test(error)) return SEARCH_TIMED_OUT;
   return error;
 }
+
+/**
+ * What the empty device list says. The first time, just connect and unlock. From the second
+ * empty search in a row, the computer itself isn't reporting the iPhone, so Refresh alone won't
+ * help: the steps cover what usually stops it (autopilot item 79): a cable that only charges, a hub,
+ * an unanswered Trust prompt, and the system's own device service (Apple Devices on Windows,
+ * Finder on a Mac) not seeing it until a restart.
+ */
+export function noDevicesHelp(emptySearches: number, platform?: string): { hint: string; steps: string[] } {
+  const hint = 'Connect your iPhone via USB and unlock it, then click Refresh.';
+  if (emptySearches < 2) return { hint, steps: [] };
+  const check = platform === 'darwin'
+    ? 'Check that your iPhone shows in Finder, under Locations. If it doesn\'t show there either, restart your Mac and the iPhone.'
+    : platform === 'win32'
+      ? 'Open Apple Devices. If it doesn\'t show your iPhone either, restart the PC and the iPhone.'
+      : 'If it still isn\'t found, restart your computer and the iPhone.';
+  return {
+    hint: 'Your computer still isn\'t reporting an iPhone. Try these, then click Refresh:',
+    steps: [
+      'Use a different cable if you have one: some cables only charge.',
+      'Plug the iPhone straight into the computer, not through a hub, dock or keyboard.',
+      'Unlock the iPhone. If it asks Trust This Computer?, tap Trust and enter your passcode.',
+      check,
+    ],
+  };
+}
+
+/**
+ * How many searches in a row found nothing, after one more search: `found` is how many devices
+ * it listed, or null when the search itself failed (that has its own message).
+ */
+export function countEmptySearches(before: number, found: number | null): number {
+  return found === 0 ? before + 1 : 0;
+}
