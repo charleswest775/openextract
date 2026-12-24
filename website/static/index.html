@@ -120,9 +120,8 @@
     <section class="hero" id="top">
       <div class="wrap hero__in">
         <!-- The Ask edition's beta: this chip, the panel below and the card by the downloads are the only places
-             the home page mentions it, or AI. js/ask-places.js fills in how many places are left, and takes the
-             chip away once they're all taken. -->
-        <a class="chip chip--beta" href="#ask-beta" data-ask-chip><b>New beta</b> Ask your iPhone backup a question<span class="chip__left" data-ask-chip-count hidden></span> <span aria-hidden="true">&darr;</span></a>
+             the home page mentions it, or AI. All three stay hidden unless js/ask-places.js finds places left. -->
+        <a class="chip chip--beta" href="#ask-beta" data-ask-open hidden><b>New beta</b> Ask your iPhone backup a question<span class="chip__left" data-ask-chip-count></span> <span aria-hidden="true">&darr;</span></a>
         <a class="chip" href="https://github.com/charleswest775/openextract">22,500+ downloads · Open source on GitHub <span aria-hidden="true">&rarr;</span></a>
         <h1 class="hero__h1"><span class="hero__kicker">The free, open-source iPhone backup extractor</span> Get everything off your iPhone. <mark>Free.</mark></h1>
         <p class="hero__sub">Texts, photos, WhatsApp chats and voicemails, saved from your iPhone to your computer as files you keep. Phone lost or broken? It works from an old backup too.</p>
@@ -150,7 +149,7 @@
     </section>
 
     <!-- The Ask edition's beta: a separate, limited download with its own page (/ask), and its film -->
-    <section class="askbeta" id="ask-beta" aria-labelledby="askbeta-title">
+    <section class="askbeta" id="ask-beta" aria-labelledby="askbeta-title" data-ask-open hidden>
       <div class="wrap wrap--wide">
         <div class="askbeta__panel">
           <div class="askbeta__head">
@@ -170,7 +169,7 @@
             <figcaption>A made-up person&rsquo;s backup. The waiting is shortened; the replies are real.</figcaption>
           </figure>
           <div class="askbeta__act">
-            <p class="askbeta__count" data-ask-card-count hidden></p>
+            <p class="askbeta__count" data-ask-card-count></p>
             <a class="btn btn--lg askbeta__go" href="/ask">Try the beta <span aria-hidden="true">&rarr;</span></a>
             <p class="askbeta__fine">Only Ask can cost anything: three questions on the house, then $29 for 30 more if you want them. Answers come from Claude, Anthropic&rsquo;s AI, so what you ask and what it reads to reply are sent to Anthropic. It&rsquo;s its own download, for Mac and Windows; the regular app has no AI in it.</p>
           </div>
@@ -371,12 +370,11 @@
         </div>
         <p class="final__alt"><span class="latest-version">v0.27.4</span> · Free to use. You decide what it was worth · Other Linux: <a href="/download/linux-appimage">AppImage</a> (<a href="/use-cases/iphone-backup-extractor-linux">Linux guide</a>) · <a href="https://github.com/charleswest775/openextract/releases/latest">All files and release notes</a></p>
         <!-- The Ask edition again, for people who came straight to the downloads -->
-        <a class="ask-card" href="/ask">
+        <a class="ask-card" href="/ask" data-ask-open hidden>
           <span class="ask-card__text">
             <span class="ask-card__name">The Ask edition</span>
             <span class="ask-card__line">The whole free app, plus AI that answers questions about your backup.</span>
-            <span class="ask-card__count" data-ask-card-count hidden></span>
-            <noscript><span class="ask-card__count">Turn on JavaScript to see how many places are left.</span></noscript>
+            <span class="ask-card__count" data-ask-card-count></span>
           </span>
           <span class="ask-card__go">See what it does <span aria-hidden="true">&rarr;</span></span>
         </a>

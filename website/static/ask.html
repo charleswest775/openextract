@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#faf6f1" />
   <title>The Ask edition: ask your iPhone backup a question — OpenExtract</title>
-  <meta name="description" content="OpenExtract with Ask: type a question about your own iPhone backup, and an AI answers it and shows the messages it came from. 50 places to start, Mac and Windows." />
+  <meta name="description" content="OpenExtract with Ask: type a question about your own iPhone backup, and an AI answers it and shows the messages it came from. A limited beta for Mac and Windows." />
   <link rel="canonical" href="https://www.openextract.app/ask" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta property="og:type" content="website" />
@@ -52,7 +52,8 @@
   <!--
     The places. js/ask-places.js asks /api/ask/places how many are left and shows the parts whose
     data-ask-view names that answer: open, soon, full, down (no answer) or taken (this browser has a
-    place). Without JavaScript they all stay hidden and the noscript text shows instead.
+    place). Without JavaScript they all stay hidden and the noscript text shows instead. The strip at the
+    bottom of the page has two versions, shown the same way.
   -->
   <section class="ask-get" id="places" data-ask-places aria-label="Places and download">
     <div class="ask-get__inner">
@@ -199,13 +200,22 @@
     </div>
   </section>
 
-  <section class="cta-strip">
+  <section class="cta-strip" data-ask-view="open taken" hidden>
     <div class="cta-strip__inner">
       <div>
         <div class="cta-strip__label">Want to try it?</div>
         <div class="cta-strip__sub">The count and the download are at the top of this page.</div>
       </div>
       <a class="cta-strip__btn" href="#places">Back to the download ↑</a>
+    </div>
+  </section>
+  <section class="cta-strip" data-ask-view="full" hidden>
+    <div class="cta-strip__inner">
+      <div>
+        <div class="cta-strip__label">Start with the free app.</div>
+        <div class="cta-strip__sub">It opens the same backups. If you get a place later, Ask installs right over it.</div>
+      </div>
+      <a class="cta-strip__btn" href="/#download">Download OpenExtract →</a>
     </div>
   </section>
 

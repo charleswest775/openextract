@@ -97,14 +97,15 @@
     return ask({}, wait || 10000).then(function (answer) { return viewOf(answer.status === 200 ? answer.body : null); });
   }
 
-  /** The home page: the count in the panel and the card, and in the chip at the top while places are left. */
-  function startHome(lines, chip) {
+  /** The home page: the chip, the panel and the card start hidden, and show only while places are left. */
+  function startHome(parts) {
     getCount().then(function (v) {
-      for (var i = 0; i < lines.length; i++) { lines[i].textContent = countWords(v); lines[i].hidden = false; }
-      if (!chip) return;
-      var left = chip.querySelector('[data-ask-chip-count]');
-      if (v.view === 'open') { left.textContent = v.left + (v.left === 1 ? ' place left' : ' places left'); left.hidden = false; }
-      if (v.view === 'full') chip.hidden = true;
+      if (v.view !== 'open') return;
+      var i;
+      var lines = document.querySelectorAll('[data-ask-card-count]');
+      for (i = 0; i < lines.length; i++) lines[i].textContent = countWords(v);
+      document.querySelector('[data-ask-chip-count]').textContent = v.left + (v.left === 1 ? ' place left' : ' places left');
+      for (i = 0; i < parts.length; i++) parts[i].hidden = false;
     });
   }
 
@@ -122,7 +123,7 @@
     var error = root.querySelector('[data-ask-error]');
     var email = root.querySelector('[data-ask-email]');
     var takeButtons = root.querySelectorAll('[data-ask-take]');
-    var parts = root.querySelectorAll('[data-ask-view]');
+    var parts = document.querySelectorAll('[data-ask-view]'); // the strip at the bottom has some too
     var busy = false;
     kept = readKept();
 
@@ -307,12 +308,12 @@
 
   function start() {
     var root = document.querySelector('[data-ask-places]');
-    var lines = document.querySelectorAll('[data-ask-card-count]');
+    var beta = document.querySelectorAll('[data-ask-open]');
     var film = document.querySelector('[data-ask-film]');
     var choice = document.querySelector('[data-dl-choice]');
     if (root) startPage(root);
     if (choice) startChoice(choice);
-    if (lines.length) startHome(lines, document.querySelector('[data-ask-chip]'));
+    if (beta.length) startHome(beta);
     if (film) startFilm(film, document.querySelector('[data-ask-play]'));
   }
 

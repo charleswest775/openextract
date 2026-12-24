@@ -354,11 +354,11 @@ html.has-lightbox { overflow: hidden; }
 /* The Ask edition: outlined and lower than the three downloads, so nobody takes it for one of them. */
 .ask-card { margin-top: 56px; width: 100%; max-width: 640px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 18px 22px; border: 1px dashed #5a6068; border-radius: 14px; text-align: left; text-decoration: none; transition: border-color 0.15s; }
 .ask-card:hover { border-color: #a9aeb6; }
+.ask-card[hidden] { display: none; }
 .ask-card__text { display: flex; flex-direction: column; gap: 4px; }
 .ask-card__name { font: 600 17px/1.3 var(--sans); }
 .ask-card__line { font-size: 15px; line-height: 1.45; color: #c9ccd1; }
 .ask-card__count { font-size: 14px; color: #c9ccd1; font-weight: 600; }
-.ask-card__count[hidden] { display: none; }
 .ask-card__go { flex: none; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
 /* Footer */
@@ -487,7 +487,6 @@ html.has-lightbox { overflow: hidden; }
 .chip--beta[hidden] { display: none; }
 .chip--beta b { color: var(--chip); font-weight: 700; }
 .chip__left { padding-left: 10px; border-left: 1px solid #5a6068; color: #e6e3de; }
-.chip__left[hidden] { display: none; }
 .askbeta { padding-top: 72px; }
 .askbeta__panel { display: grid; grid-template: "head film" auto "act film" auto / minmax(0, 0.72fr) minmax(0, 1fr); column-gap: 48px; padding: 48px; border-radius: 28px; background: linear-gradient(100deg, #f0d98f, #f5c5a6); }
 .askbeta__head { grid-area: head; align-self: end; }
@@ -499,7 +498,6 @@ html.has-lightbox { overflow: hidden; }
 .askbeta__all b { font-weight: 800; }
 .askbeta__all svg { flex: none; width: 26px; height: 26px; padding: 5px; border-radius: 50%; background: #1f7a45; fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
 .askbeta__count { margin-top: 24px; font: 700 24px/1.2 var(--sans); letter-spacing: -0.01em; }
-.askbeta__count[hidden] { display: none; }
 .askbeta__go { margin-top: 16px; }
 .askbeta__fine { margin-top: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
 .askbeta__frame { position: relative; border-radius: 14px; overflow: hidden; background: #fbf6f0; box-shadow: 0 24px 60px -28px rgba(60, 30, 10, 0.55); }
