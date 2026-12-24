@@ -5,16 +5,18 @@ import type { TimelineEntry, TimelineFilters } from '../../types/timeline';
 import {
   LinesIcon, CameraIcon, ContactIcon, PeopleIcon, CallIcon, NoteIcon, VoicemailIcon, GlobeIcon, ClockIcon,
   YearIcon, ChartIcon, ExportIcon, RecoverIcon, WhatsAppIcon, PodcastIcon, VoiceMemoIcon, CalendarIcon,
+  FileIcon,
 } from '../shared/Icons';
 import { podcastsUnreadable } from '../../lib/podcasts';
 import { voiceMemosListed, voiceMemosUnreadable } from '../../lib/voiceMemos';
 import { calendarShown, calendarUnreadable } from '../../lib/calendar';
+import { filesListed } from '../../lib/files';
 
 /** Every screen inside a backup. */
 export type Tab =
   | 'home' | 'dashboard' | 'people'
   | 'timeline' | 'year' | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls' | 'notes' | 'voicemail'
-  | 'podcasts' | 'voice_memos' | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
+  | 'podcasts' | 'voice_memos' | 'calendar' | 'files' | 'browser_history' | 'record_recovery' | 'export';
 
 export type Icon = typeof LinesIcon;
 
@@ -89,6 +91,11 @@ export const DATA_SECTIONS: Section[] = [
     id: 'calendar', label: 'Calendar', icon: CalendarIcon, count: o => o.total_calendar_events ?? 0,
     shown: o => calendarShown(o),
   },
+  {
+    // The count leaves out Recently Deleted, but files there alone still show the section
+    id: 'files', label: 'Files', icon: FileIcon, count: o => o.total_files ?? 0,
+    shown: o => filesListed(o) > 0,
+  },
   { id: 'browser_history', label: 'Web history', icon: GlobeIcon },
 ];
 
@@ -119,6 +126,7 @@ export const SCOPED: Partial<Record<Tab, Scope>> = {
   podcasts: { placeholder: 'Search podcasts', items: 'podcasts' },
   voice_memos: { placeholder: 'Search voice memos', items: 'recordings' },
   calendar: { placeholder: 'Search calendar', items: 'events' },
+  files: { placeholder: 'Search files', items: 'files' },
   browser_history: { placeholder: 'Search web history', items: 'page visits' },
   timeline: { placeholder: 'Search the timeline', items: 'events' },
   record_recovery: { placeholder: 'Search deleted messages', items: 'deleted messages' },
@@ -135,12 +143,12 @@ export function availableData(overview: BackupStatsOverview | null, hasBrowserHi
 }
 
 /** Kinds of data a backup without them isn't missing anything of: most iPhones never use them. */
-export const NEVER_MISSING: Tab[] = ['people', 'whatsapp', 'podcasts', 'voice_memos'];
+export const NEVER_MISSING: Tab[] = ['people', 'whatsapp', 'podcasts', 'voice_memos', 'files'];
 
 /**
  * Lower-case names of the kinds of data the backup has none of, e.g. ["photos", "web history"].
  * WhatsApp isn't one: most iPhones don't have it, so a backup without it isn't missing anything.
- * Podcasts and Voice Memos aren't either: many iPhones never use those apps. Calendar is, but
+ * Podcasts, Voice Memos and Files aren't either: many iPhones never use those apps. Calendar is, but
  * only when no calendar has an event (holidays alone still show the section).
  */
 export function missingKinds(overview: BackupStatsOverview | null, hasBrowserHistory: boolean): string[] {

@@ -23,6 +23,7 @@ export const PANEL_EXPORTS = {
   voice_memos: ['recordings', 'csv'],
   calendar: ['ics', 'csv'],
   notes: ['pdf', 'html', 'txt'],
+  files: ['originals'],
   browser_history: ['pdf', 'html', 'csv', 'txt'],
 };
 // The four core formats, in that order: what a list of records saves as.
@@ -34,7 +35,7 @@ const pageRows = file => (fs.readFileSync(file, 'utf-8').match(/<tr>/g) || []).l
 const textRecords = file => fs.readFileSync(file, 'utf-8').split('\n').filter(l => l.startsWith('[')).length;
 const PANEL_LABELS = {
   messages: 'Messages', whatsapp: 'WhatsApp', photos: 'Photos & videos', contacts: 'Address book', calls: 'Call history',
-  voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', notes: 'Notes',
+  voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', notes: 'Notes', files: 'Files',
   browser_history: 'Web history',
 };
 
@@ -125,7 +126,8 @@ export default {
           continue;
         }
         // Voice Memos is offered for recordings in Recently Deleted too: a save writes them
-        if ((kind === 'voice_memos' && memos.length === 0) || (kind === 'calendar' && events.length === 0)) {
+        // maren has nothing in the Files app: suites/files.mjs saves some
+        if (kind === 'files' || (kind === 'voice_memos' && memos.length === 0) || (kind === 'calendar' && events.length === 0)) {
           await app.open('Save to this computer', /Copy what's in this backup/);
           const offered = await app.eval(l => [...document.querySelectorAll('li')].some(li => li.innerText.trim().startsWith(l)), PANEL_LABELS[kind]);
           check(`Save panel: no ${PANEL_LABELS[kind]} on a backup without them`, !offered);

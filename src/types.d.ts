@@ -189,7 +189,7 @@ export interface FeedbackDiagnostics {
 export type ActivityScreen =
   | 'backups' | 'create_backup'
   | 'home' | 'dashboard' | 'people' | 'timeline' | 'year' | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls'
-  | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
+  | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'files' | 'browser_history' | 'record_recovery' | 'export';
 
 /** Voicemail's list tabs (electron/activityLog.ts LISTS). */
 export type ActivityList = 'voicemail' | 'spam' | 'deleted';

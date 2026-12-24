@@ -15,6 +15,7 @@ const AREAS: [RegExp, string][] = [
   [/whatsapp/, 'WhatsApp'],
   [/photo|album|face/, 'Photos'],
   [/voice_memo/, 'Voice Memos'],
+  [/^(?:list_files|get_file)$/, 'Files'],
   [/voicemail/, 'Voicemail'],
   [/podcast/, 'Podcasts'],
   [/calendar/, 'Calendar'],

@@ -54,7 +54,7 @@ class StatsComputer:
     """Computes comprehensive backup statistics in a single call."""
 
     def __init__(self, photo_extractor=None, whatsapp_extractor=None, podcast_extractor=None, *,
-                 voice_memo_extractor=None, calendar_extractor=None):
+                 voice_memo_extractor=None, calendar_extractor=None, files_extractor=None):
         # The Photos screen's extractor, so the Overview counts photos the same
         # way and from the same per-backup cache.
         self._photo_extractor = photo_extractor
@@ -66,6 +66,8 @@ class StatsComputer:
         # The Voice Memos and Calendar screens' (their local_tz and stand-ins), likewise.
         self._voice_memo_extractor = voice_memo_extractor
         self._calendar_extractor = calendar_extractor
+        # The Files screen's
+        self._files_extractor = files_extractor
 
     def compute(self, backup, contacts: dict) -> dict:
         """Return all stats for a backup. Each section is independent — failures are isolated."""
@@ -205,6 +207,17 @@ class StatsComputer:
         overview["total_calendars"] = cal_stats["calendars"]
         overview["total_calendars_with_events"] = cal_stats["with_events"]
         overview["calendar_status"] = cal_stats["status"]
+
+        # Files (the Files app's own, On My iPhone): Recently Deleted counted apart, as the screen lists them
+        files = []
+        try:
+            files = self._files_extractor.list_files(backup)["files"] if self._files_extractor is not None else []
+        except Exception as e:
+            errors.append(f"files: {e}")
+        kept = [f for f in files if not f["is_deleted"]]
+        overview["total_files"] = len(kept)
+        overview["total_deleted_files"] = len(files) - len(kept)
+        overview["total_files_bytes"] = sum(f["size"] or 0 for f in kept)
 
         # Remove internal keys from sub-dicts
         msg_stats.pop("total", None)

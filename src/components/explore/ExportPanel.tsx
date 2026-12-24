@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { exportFolder, sidecarCall } from '../../lib/ipc';
 import { photoExportSummary, photoSaveFailures, photoSaveProgress, PhotoExportResult } from '../../lib/photoCounts';
 import { percentDone } from '../../lib/exportProgress';
+import { filesListed, filesSaveProgress } from '../../lib/files';
 import { voiceMemosAudioSaveable, voiceMemosListed } from '../../lib/voiceMemos';
 import {
   BUNDLE_FILES, BUNDLE_KINDS, bundleLeftOut, bundleParams, bundleProgress, bundleSummary, computerTimeZone, defaultBundleChoice,
   type BundleChoice, type BundleResult,
 } from '../../lib/bundle';
 import {
-  checkEngineResult, contactsToCsv, contactsToVcard, plural, saveBrowserHistory, saveCalendar, saveCalls,
+  checkEngineResult, contactsToCsv, contactsToVcard, plural, saveBrowserHistory, saveFiles, saveCalendar, saveCalls,
   saveConversations, saveNotes, savePodcasts, saveTextFile, saveVoiceMemos, saveWhatsAppChats,
   type ContactRecord, type ConversationFormat, type NotesFormat, type RecordFormat, type SaveResult,
 } from '../../lib/saveData';
@@ -23,7 +24,7 @@ import PageHeader from '../shared/PageHeader';
 import SaveDialog, { CHAT_FORMAT_NOTES, ConversationModeChoice, FORMATS, SaveButton, SaveProgress, type SaveFormat } from '../shared/SaveDialog';
 import {
   LinesIcon, CameraIcon, CallIcon, VoicemailIcon, NoteIcon, GlobeIcon, ContactIcon, WhatsAppIcon, PodcastIcon, BundleIcon,
-  VoiceMemoIcon, CalendarIcon,
+  VoiceMemoIcon, CalendarIcon, FileIcon,
 } from '../shared/Icons';
 
 interface Props {
@@ -34,7 +35,7 @@ interface Props {
 }
 
 type Kind =
-  | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'notes'
+  | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'notes' | 'files'
   | 'browser_history';
 
 interface KindInfo {
@@ -111,6 +112,12 @@ const KINDS: KindInfo[] = [
     formats: [FORMATS.pdf, FORMATS.html, FORMATS.txt],
   },
   {
+    // Every file, Recently Deleted too
+    id: 'files', label: 'Files', icon: FileIcon, count: o => filesListed(o),
+    what: n => `${n != null ? plural(n, 'file') : 'Every file'} from On My iPhone in the Files app, in their folders`,
+    formats: [FORMATS.originals],
+  },
+  {
     id: 'browser_history', label: 'Web history', icon: GlobeIcon,
     what: () => 'Every page visited, with titles and dates',
     formats: [FORMATS.pdf, FORMATS.html, FORMATS.csv, FORMATS.txt],
@@ -138,9 +145,11 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
     voice_memos: useSaveAction('voice_memos'),
     calendar: useSaveAction('calendar'),
     notes: useSaveAction('notes'),
+    files: useSaveAction('files'),
     browser_history: useSaveAction('browser_history'),
   };
   const photoProgress = useExportProgress('photos', running === 'photos');
+  const filesProgress = useExportProgress('files', running === 'files');
   const chatProgress = {
     messages: useChatSaveProgress('messages', running === 'messages'),
     whatsapp: useChatSaveProgress('whatsapp', running === 'whatsapp'),
@@ -220,6 +229,8 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
       case 'calendar':
         // The engine writes one calendar file per calendar, or one spreadsheet
         return saveCalendar(udid, format as CalendarSaveFormat);
+      case 'files':
+        return saveFiles(udid);
       default:
         return saveToFolder(kind);
     }
@@ -301,6 +312,9 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
                       failures={photoSaveFailures(photoProgress.failed)}
                       percent={percentDone(photoProgress)}
                     />
+                  ) : kind.id === 'files' && filesProgress ? (
+                    <SaveProgress className="mt-1.5" text={filesSaveProgress(filesProgress.done, filesProgress.total)}
+                      percent={percentDone(filesProgress)} />
                   ) : chatSave ? (
                     <SaveProgress className="mt-1.5" text={chatSave.text} percent={chatSave.percent} />
                   ) : (

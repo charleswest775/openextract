@@ -43,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import calendar_backup  # noqa: E402
+import files_backup  # noqa: E402
 import voice_memos_backup  # noqa: E402
 import whatsapp_backup as wb  # noqa: E402
 from full_drive import FullDrive  # noqa: E402
@@ -151,6 +152,10 @@ class Backups:
     def calendar(self) -> Opened:
         return self._get("calendar", lambda: self._plan(
             self._runtime._library_plan("calendar", calendar_backup, False)))
+
+    @property
+    def files(self) -> Opened:
+        return self._get("files", lambda: self._plan(self._runtime._library_plan("files", files_backup, False)))
 
     @property
     def recovery(self) -> Opened:
@@ -299,6 +304,9 @@ CASES = [
          whole=1, expect=_no_room("The calendar saved before that is complete.")),
     Case("export_calendar", "csv", lambda b, out: dict(output_dir=str(out), format="csv"),
          whole=0, expect=_no_room()),
+    # The Files app's files: the empty one takes no room, so it's saved besides the three that fit
+    Case("export_files", "all", lambda b, out: dict(output_dir=str(out)),
+         whole=3, expect=_no_room("The 4 files saved before that are complete.")),
     # The Timeline's text file
     Case("write_file", "text", lambda b, out: dict(path=str(out / "Timeline.txt"), content="x" * 5000),
          whole=0, expect=_no_room(), check=_nothing_in),
@@ -309,6 +317,7 @@ SOURCE = {
     "export_whatsapp_chat": "whatsapp", "export_whatsapp_chats": "whatsapp",
     "export_browser_history": "maren_encrypted", "export_recovered_messages": "recovery",
     "export_podcasts": "podcasts", "export_voice_memos": "voice_memos", "export_calendar": "calendar",
+    "export_files": "files",
 }
 
 

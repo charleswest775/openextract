@@ -10,6 +10,7 @@ import type { BackupIndex } from '../../hooks/useTimeline';
 import { plural } from '../../lib/saveData';
 import { podcastsHomeLine } from '../../lib/podcasts';
 import { voiceMemosHomeLine } from '../../lib/voiceMemos';
+import { filesHomeLine } from '../../lib/files';
 import { calendarHomeLine } from '../../lib/calendar';
 import {
   DATA_SECTIONS, NEVER_MISSING, calendarUnreadable, podcastsUnreadable, voiceMemosUnreadable, whatsappChatsLeftOut, whatsappUnreadable,
@@ -98,6 +99,7 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
     // And Voice Memos' and Calendar's: how much there is, or that it couldn't be read
     lines.voice_memos = voiceMemosHomeLine(overview);
     lines.calendar = calendarHomeLine(overview);
+    lines.files = filesHomeLine(overview);
   }
 
   const tiles: Tile[] = [
@@ -109,6 +111,8 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
         : s.id === 'podcasts' && podcastsUnreadable(overview) ? undefined
         // Unreadable, or only recordings in Recently Deleted: no number of them to show
         : s.id === 'voice_memos' && (voiceMemosUnreadable(overview) || !overview?.total_voice_memos) ? undefined
+        // Only files in Recently Deleted: likewise
+        : s.id === 'files' && !overview?.total_files ? undefined
         // Unreadable, or only holidays and subscriptions: no number of the person's own events to show
         : s.id === 'calendar' && (calendarUnreadable(overview) || !overview?.total_calendar_events) ? undefined
         : s.count && overview ? s.count(overview) : undefined,

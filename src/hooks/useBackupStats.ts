@@ -57,6 +57,11 @@ export interface BackupStatsOverview {
   // Voice Memos (python/stats.py, CloudRecordings.db): recordings not in Recently
   // Deleted, and their length added up, in seconds. Read with ?? 0 (older engines).
   total_voice_memos: number;
+  // Files (python/stats.py, the Files app's On My iPhone): files not in Recently Deleted, those in it,
+  // and the first ones' sizes added up. Read with ?? 0 (older engines).
+  total_files: number;
+  total_deleted_files: number;
+  total_files_bytes: number;
   total_voice_memo_seconds: number;
   /** Recordings in Recently Deleted, which the screen lists and a save writes too. Read with ?? 0 (older engines). */
   total_deleted_voice_memos: number;

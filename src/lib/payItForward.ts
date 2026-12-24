@@ -154,6 +154,7 @@ export function whatWasSaved(area?: FeedbackArea): { noun: string; plural: boole
     case 'podcasts': return { noun: 'podcasts', plural: true };
     case 'voice_memos': return { noun: 'voice memos', plural: true };
     case 'calendar': return { noun: 'calendar', plural: false };
+    case 'files': return { noun: 'files', plural: true };
     case 'browser_history': return { noun: 'web history', plural: false };
     default: return { noun: 'data', plural: false };
   }
