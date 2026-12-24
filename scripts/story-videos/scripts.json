@@ -1,0 +1,76 @@
+{
+  "voice": "af_heart",
+  "speed": 0.96,
+  "videos": [
+    {
+      "id": "1-voicemail",
+      "title": "The voicemail you can't lose",
+      "beats": [
+        { "id": "hook", "say": "There's a voice on your phone you'd give anything to keep." },
+        { "id": "who", "say": "Maybe it's your grandmother, wishing you a happy birthday. Forty-one seconds you could never bring yourself to delete." },
+        { "id": "grandma", "voicemail": "Happy birthday, Maren! It's Grandma. Thirty-two! I remember when you were small enough to sit in the wheelbarrow.", "gap": 0.7 },
+        { "id": "risk", "say": "But phones break. They get lost. They get traded in. And a voice can disappear with them." },
+        { "id": "open", "say": "OpenExtract opens an iPhone backup on your computer, and shows you the voicemails saved inside. Who called. When. And if the iPhone wrote it down, what they said." },
+        { "id": "save", "say": "Click save, and each one becomes an audio file you own, named with the caller and the date." },
+        { "id": "copies", "say": "Keep a copy on a drive. Give one to your brother." },
+        { "id": "end", "say": "Some voices only come once. Hold on to them. OpenExtract is free, at openextract dot app.", "tail": 1.6 }
+      ]
+    },
+    {
+      "id": "2-the-record",
+      "title": "When someone needs to see your texts",
+      "beats": [
+        { "id": "hook", "say": "Sooner or later, somebody needs to see your text messages. A lawyer. A landlord. An insurance company." },
+        { "id": "shots", "say": "So you start taking screenshots. Ten. Thirty. Sixty. The dates get cut off, and you've lost your place twice." },
+        { "id": "turn", "say": "Put the phone down. There's an easier way." },
+        { "id": "find", "say": "Open your iPhone's backup in OpenExtract, and click the conversation you need." },
+        { "id": "save", "say": "Choose Save conversation, pick PDF, and you have the whole thing in one document." },
+        { "id": "pdf", "say": "Every message, in order, with the date, the time, and who sent it. Ready to print, or to email." },
+        { "id": "sheet", "say": "Need a spreadsheet instead? It does that too." },
+        { "id": "honest", "say": "It won't give you legal advice, and it doesn't certify anything. What it gives you is a clear, readable record." },
+        { "id": "end", "say": "No trial. No limit on what you save. Get it free, at openextract dot app.", "tail": 1.6 }
+      ]
+    },
+    {
+      "id": "3-new-phone",
+      "title": "Before you trade in your iPhone",
+      "beats": [
+        { "id": "hook", "say": "A new phone is exciting. Right up until you remember what's on the old one." },
+        { "id": "wall", "say": "The mountains you got up at four in the morning for. The desert at sunset. The summer you finally saw Yellowstone." },
+        { "id": "copy", "say": "OpenExtract copies the photos and videos in your iPhone's backup to ordinary folders on your computer. The original files, not smaller copies." },
+        { "id": "folders", "say": "There's a folder for every month, and each picture keeps the day it was taken." },
+        { "id": "album", "say": "Only want one trip? Pick the album, and save just that." },
+        { "id": "icloud", "say": "And if some of your photos live only in iCloud, it tells you how many, so you'll know before the old phone is gone." },
+        { "id": "end", "say": "Look through the folders. Then go enjoy the new phone. OpenExtract. Free for Mac, Windows, and Linux, at openextract dot app.", "tail": 1.6 }
+      ]
+    },
+    {
+      "id": "4-broken-phone",
+      "title": "Your phone died. Your messages might not have.",
+      "beats": [
+        { "id": "hook", "say": "The screen went black, and it isn't coming back." },
+        { "id": "loss", "say": "Your texts were on there. Your notes. Two years of photos." },
+        { "id": "think", "say": "Before you give up on them, think back. Did you ever back that phone up to a computer?" },
+        { "id": "maybe", "say": "Then a copy could still be sitting there. Even if it's years old." },
+        { "id": "open", "say": "OpenExtract looks for iPhone backups on your computer, and opens them. You don't need the phone at all." },
+        { "id": "inside", "say": "Messages. Photos. Voicemails. Notes. What was in that backup is right in front of you." },
+        { "id": "search", "say": "Looking for one thing? Type a word, and search your messages, notes, and chats together." },
+        { "id": "honest", "say": "It can't bring back a backup that was never made. And if yours is encrypted, you'll need its password." },
+        { "id": "end", "say": "But if there's an old laptop in a drawer, go plug it in. OpenExtract costs nothing to try, or to use. Openextract dot app.", "tail": 1.6 }
+      ]
+    },
+    {
+      "id": "5-trust",
+      "title": "A free app that reads your phone. Should you trust it?",
+      "beats": [
+        { "id": "hook", "say": "A free app that reads the messages on your iPhone. You should be suspicious." },
+        { "id": "does", "say": "So here's what OpenExtract does. It opens the backup on your computer. It shows you what's inside. And it saves what you choose, where you choose." },
+        { "id": "never", "say": "Your messages and photos? Never sent. Your backup password? Never sent. There's no account, so it doesn't know who you are." },
+        { "id": "code", "say": "And you don't have to take that on faith. The code is public. Anyone can read it, line by line." },
+        { "id": "locked", "say": "Nothing is locked, either. No trial running out. No upgrade button standing between you and your own photos." },
+        { "id": "who", "say": "It's made by Charles West, an independent developer who thinks getting your things off your phone should be easy." },
+        { "id": "end", "say": "Your phone. Your memories. Your computer. See for yourself, at openextract dot app.", "tail": 1.6 }
+      ]
+    }
+  ]
+}
