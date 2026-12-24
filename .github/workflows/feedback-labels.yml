@@ -49,6 +49,7 @@ jobs:
               'Voicemail': ['voicemail'],
               'Podcasts': ['python-engine'],
               'Voice Memos': ['python-engine'],
+              'Files': ['python-engine'],
               'Calendar': ['python-engine'],
               'Web history': ['python-engine'],
               'Recovering deleted messages': ['messages'],
