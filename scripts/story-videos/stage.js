@@ -143,11 +143,12 @@ function endCard(lines, { id = 'end', at }) {
     const text = spoken(s, id, lines, { cls: 'closing' });
     const card = el(s, 'card', `<div class="logo"><i class="orb"></i>OpenExtract</div><div class="url">openextract.app</div><p>Free for Mac, Windows and Linux</p>`);
     return t => {
-      const k = ramp(t, at - 0.35, 0.6);
+      // Tall has more lines to move out of the way, so its card waits for them.
+      const k = WIDE ? ramp(t, at - 0.35, 0.6) : ramp(t, at - 0.4, 0.45), c = ramp(t, at - (WIDE ? 0.1 : -0.02), 0.6, out);
       text(t);
       s.firstChild.style.transform = `translateY(${-k * (WIDE ? 190 : 300)}px) scale(${lerp(1, WIDE ? 0.62 : 0.72, k)})`;
       s.firstChild.style.opacity = lerp(1, 0.75, k);
-      show(card, ramp(t, at - 0.1, 0.6, out), (1 - ramp(t, at - 0.1, 0.6, out)) * 40);
+      show(card, c, (1 - c) * 40);
     };
   });
 }

@@ -139,7 +139,7 @@ const VIDEOS = {
         c.innerHTML = `<div class="inner" style="margin-top:${-20 - 40 * Math.abs(wob(3.1))}px">${html}</div>`;
         place(c, (WIDE ? 1080 : W / 2 - cw / 2) + wob(1.7) * (WIDE ? 760 : 560), (WIDE ? 230 : 640) + wob(2.3) * (WIDE ? 260 : 330), cw, ch);
         const drop = from + 0.35 + (last - from - 0.5) * (i / n) ** 0.72, turn = wob(4.7) * 30;
-        cards.push(t => { const k = ramp(t, drop, 0.35, out); c.style.opacity = k > 0 ? Math.min(1, k * 3) : 0; c.style.transform = `translateY(${(1 - k) * -160}px) rotate(${turn}deg) scale(${lerp(1.25, 1, k)})`; });
+        cards.push(t => { const k = ramp(t, drop, 0.35, out); c.style.opacity = k > 0 ? Math.min(1, k * 3) : 0; c.style.transform = `translateY(${(1 - k) * (WIDE ? -160 : 70)}px) rotate(${turn}deg) scale(${lerp(WIDE ? 1.25 : 1.06, 1, k)})`; });
       }
       return t => cards.forEach(c => c(t));
     });

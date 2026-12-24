@@ -104,14 +104,17 @@ fs.mkdirSync(out, { recursive: true });
 const file = path.join(out, `openextract-${id}-${shape === 'wide' ? 'widescreen' : 'vertical'}.mp4`);
 if (shape === 'wide') subtitles(file.replace('.mp4', '.srt'));
 if (flag === '--subtitles') { await browser.close(); process.exit(); }
+// Written under another name until it's whole, so a stopped render never leaves a cut-off video behind.
+const part = file.replace('.mp4', '.part.mp4');
 const ff = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(FPS), '-i', '-', '-i', path.join(W, 'voice', `${id}-mix.wav`),
   '-vf', 'scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-threads', '2', '-g', '60',
-  '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-shortest', file], { stdio: ['pipe', 'inherit', 'inherit'] });
+  '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-shortest', part], { stdio: ['pipe', 'inherit', 'inherit'] });
 const done = new Promise((ok, no) => ff.on('close', c => (c ? no(new Error(`ffmpeg stopped with ${c}`)) : ok())));
 for (let i = 0; i < frames; i++) {
   if (!ff.stdin.write(await shot(i / FPS))) await new Promise(r => ff.stdin.once('drain', r));
 }
 ff.stdin.end();
 await done;
+fs.renameSync(part, file);
 await browser.close();
 console.log(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration,size', '-of', 'csv=p=0', file], { encoding: 'utf8' }).trim(), path.basename(file));
