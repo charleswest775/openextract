@@ -181,6 +181,9 @@ export default {
       if (process.platform === 'linux') {
         check('the menu offers Show in folder and Remove from list, and no Move to Trash on Linux',
           /Show in folder/.test(menu ?? '') && /Remove from list/.test(menu ?? '') && !/Move to/.test(menu ?? ''), menu);
+        // Nothing was picked, so this menu is still open: close it, or the next check clicks in it.
+        await third.page.keyboard.press('Escape');
+        await third.waitFor(() => !document.querySelector('[role=menu]'), null, 5_000);
       } else {
         const bin = process.platform === 'win32' ? 'Recycle Bin' : 'Trash';
         check(`a backup's menu offers Move to ${bin}…`, (menu ?? '').includes(`Move to ${bin}…`) && /Remove from list/.test(menu ?? ''), menu);
