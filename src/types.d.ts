@@ -87,6 +87,12 @@ declare global {
       setFirstLaunchCompleted: () => Promise<void>;
       addSession: (session: RecentSession) => Promise<void>;
       removeSession: (id: string) => Promise<void>;
+      /** Nicknames for iPhones, by ID, kept on this computer; src/lib/nicknames.ts reads and sets them. */
+      nicknames: {
+        get: () => Promise<Record<string, string>>;
+        /** An empty name takes it off. Returns them all. */
+        set: (udid: string, name: string) => Promise<Record<string, string>>;
+      };
       getRecentSessions: () => Promise<RecentSession[]>;
       /** `area` (e.g. 'calls') labels the follow-up "did it come out right?" card. */
       incrementExportCount: (area?: string) => Promise<number>;

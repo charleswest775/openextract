@@ -3,6 +3,7 @@ import { sidecarCall } from '../../lib/ipc';
 import type { RecentSession } from '../../lib/appState';
 import { ArrowLeftIcon } from '../shared/Icons';
 import SettingsDialog from '../shared/SettingsDialog';
+import { useNicknames } from '../../hooks/useNicknames';
 import { useBackupStats } from '../../hooks/useBackupStats';
 import { useBackupIndex, useTimeline } from '../../hooks/useTimeline';
 import BackupDashboard from './BackupDashboard';
@@ -70,6 +71,7 @@ function whatsappMessageId(select: OpenOptions['select']): number | null {
 export default function ExploreLayout({ udid, session, onBack, unfinished = false, onNewBackup }: Props) {
   // Ask, in builds that carry it: a panel beside the screens. It opens by itself, quietly (it starts and
   // sends nothing until it's used), until someone closes it; after that, only from the title bar.
+  const nickname = useNicknames();
   const ask = askApi();
   const [canAsk, setCanAsk] = useState(false);
   const [askOpen, setAskOpen] = useState<false | 'quiet' | 'asked for'>(false);
@@ -353,7 +355,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
 
   const atHome = activeTab === 'home' && !searchingAll;
   const section = sectionFor(activeTab);
-  const deviceName = overview?.device_name ?? session?.name ?? 'This backup';
+  const deviceName = nickname(udid) ?? overview?.device_name ?? session?.name ?? 'This backup';
 
   const left = atHome ? (
     <button

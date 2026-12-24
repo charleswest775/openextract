@@ -3,7 +3,9 @@ import { saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
 import { formatCopied } from '../../lib/backupProgress';
 import { canBackUp, deviceDetail, markNotAnswering, notAnsweringMessages, searchFailedMessage, type DeviceInfo } from '../../lib/deviceSearch';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon, DownloadIcon } from '../shared/Icons';
+import { nameBesideNickname } from '../../lib/nicknames';
 import { ReportProblemButton } from '../shared/Feedback';
+import { useNicknames } from '../../hooks/useNicknames';
 import BackupStory from './BackupStory';
 import GettingReady, { type SetupStep } from './GettingReady';
 
@@ -155,6 +157,7 @@ const FORGOT_PASSWORD_NOTE =
   "Can't remember it? On the iPhone, Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings removes it. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper.";
 
 export default function BackupFlow({ onBack, onBackupComplete }: Props) {
+  const nickname = useNicknames();
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
@@ -426,8 +429,8 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
                   <div className="flex items-center gap-3">
                     <PhoneIcon className="text-accent flex-shrink-0" size={18} />
                     <div>
-                      <div className="text-sm font-medium text-gray-900">{device.name}</div>
-                      <div className="text-xs text-text-tertiary">{deviceDetail(device)}</div>
+                      <div className="text-sm font-medium text-gray-900">{nickname(device.udid) ?? device.name}</div>
+                      <div className="text-xs text-text-tertiary">{[nameBesideNickname(nickname(device.udid), device.name), deviceDetail(device)].filter(Boolean).join(' · ')}</div>
                     </div>
                   </div>
                 </button>
@@ -540,7 +543,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
             <div className="mb-3 flex items-center gap-x-5 gap-y-1 flex-wrap text-sm text-text-secondary" data-backup-summary>
               <span className="flex items-center gap-1.5">
                 <PhoneIcon size={16} className="text-accent" />
-                <span className="text-text-primary">{selectedDevice.name}</span>
+                <span className="text-text-primary">{nickname(selectedDevice.udid) ?? selectedDevice.name}</span>
               </span>
               <span className="flex items-center gap-1.5 min-w-0">
                 <FolderIcon size={16} className="text-text-tertiary" />

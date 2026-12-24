@@ -203,6 +203,16 @@ export default {
             process.platform === 'win32' && /Recycle Bin/.test(outcome ?? '') && asked.length === 0 && fs.existsSync(trashDir), { outcome, asked });
         }
       }
+
+      // A nickname from a backup's ⋯ menu (OE-364): the row shows it, with the iPhone's own name below.
+      await third.eval(() => document.querySelector('button[aria-label="More for Maren\'s iPhone"]')?.click());
+      await third.waitFor(() => !!document.querySelector('[role=menu]'), null, 5_000);
+      await third.click('Nickname…', { within: '[role=menu]' });
+      await third.page.fill('input[aria-label="Nickname"]', 'Front desk');
+      await third.page.press('input[aria-label="Nickname"]', 'Enter');
+      const renamed = await third.waitFor(() => !document.querySelector('[role=dialog]')
+        && !!document.querySelector('button[aria-label="More for Front desk"]') && document.body.innerText, null, 10_000);
+      check("a nickname shows in the list, with the iPhone's own name below it", /Front desk[\s\S]*Maren's iPhone · iOS/.test(renamed || ''), renamed);
       check('no renderer errors (third launch)', third.seriousErrors().length === 0, third.seriousErrors().slice(0, 5));
     } finally {
       await third.close();
