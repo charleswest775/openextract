@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.6] - 2026-12-25
+
 ### Added
 - What isn't in a backup, and how to get it: a backup's main page now lists what the iPhone knows of that didn't come with the backup, with the steps to bring each kind into the next one. Voicemails: how many calls left one that isn't there, with who called and when, and how to save them to Files on the iPhone so the next backup has them. Photos and files in Messages and WhatsApp chats, and photos that were only in iCloud. The Voicemail screen says it too, and marks a voicemail that has no recording in the backup. Which calls left a voicemail can only be told from an encrypted backup, as only those have call history
 
