@@ -27,7 +27,8 @@ const AREAS: [RegExp, string][] = [
   [/year_counts|on_day/, 'Year and Timeline'],
   [/conversation|message|attachment/, 'Messages'],
   [/stats/, 'Backup details'],
-  [/backup|password|ping/, 'Opening the backup'],
+  // check_missing: what isn't in it (python/missing_data.py)
+  [/backup|password|ping|^check_missing$/, 'Opening the backup'],
 ];
 
 /** "Photos" for list_photos, "Saving" for export_calls, … or null for a call people wouldn't know. */

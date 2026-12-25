@@ -9,6 +9,9 @@ import { displayName } from '../../lib/people';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
+import MissingFilesNote from '../shared/MissingFilesNote';
+import MissedVoicemails from '../shared/MissedVoicemails';
+import { VOICEMAIL_HOW_TO, missingVoicemails, voicemailLine, type MissingData } from '../../lib/missingData';
 import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { checkEngineResult, plural } from '../../lib/saveData';
@@ -30,6 +33,8 @@ interface Voicemail {
   is_read: boolean;
   transcript: string;
   folder?: Folder;
+  /** false when the backup has no recording of it; an older engine doesn't say. */
+  has_recording?: boolean;
 }
 
 interface AudioInfo {
@@ -62,6 +67,8 @@ interface Props {
   selectId?: string;
   /** When the backup was made (the overview's last_backup), said above the list. */
   backupDate?: string | null;
+  /** Voicemails the backup knows of but doesn't have (python/missing_data.py). */
+  missing?: MissingData['voicemail'];
 }
 
 function formatTime(seconds: number) {
@@ -71,7 +78,7 @@ function formatTime(seconds: number) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function VoicemailExplorer({ udid, query, selectId, backupDate }: Props) {
+export default function VoicemailExplorer({ udid, query, selectId, backupDate, missing }: Props) {
   const [voicemails, setVoicemails] = useState<Voicemail[]>([]);
   const [loading, setLoading] = useState(false);
   const [folder, setFolder] = useState<Folder>('voicemail');
@@ -267,6 +274,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate }:
 
   const folderTabs = FOLDERS.filter(f => f.id === 'voicemail' || counts[f.id] > 0);
   const folderNote = FOLDERS.find(f => f.id === folder)?.note;
+  const missingLine = voicemailLine(missing);
   const noun = folder === 'voicemail' ? 'voicemail' : folder === 'spam' ? 'spam voicemail' : 'deleted voicemail';
 
   return (
@@ -306,6 +314,14 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate }:
         </p>
       )}
       <div className="flex-1 overflow-y-auto">
+        {!loading && missingLine && (
+          <MissingFilesNote
+            className="px-6 py-3 text-sm text-text-secondary border-b border-rule"
+            line={missingLine} howTo={VOICEMAIL_HOW_TO} one={missingVoicemails(missing) === 1}
+          >
+            <MissedVoicemails calls={missing?.calls ?? []} />
+          </MissingFilesNote>
+        )}
         {loading && (
           <div className="flex justify-center py-12 text-accent">
             <OrganicLoader size={72} />
@@ -365,6 +381,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate }:
                   </div>
                   <div className="text-sm text-text-secondary">
                     {formatDateTime(vm.date_received)} · {formatDuration(vm.duration)}
+                    {vm.has_recording === false && <span className="text-text-tertiary"> · No recording in this backup</span>}
                   </div>
                 </div>
                 <ChevronDown size={20} className={`text-text-tertiary transition-transform ${expanded === vm.id ? 'rotate-180' : ''}`} />

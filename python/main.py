@@ -41,6 +41,10 @@ _LOG_PATH = os.environ.get('OPENEXTRACT_LOG_PATH') or os.path.join(tempfile.gett
 _OPEN_PROGRESS_SECONDS = 1.0
 
 
+# Calls the app makes every second while a screen is open: a log line each would bury the rest.
+_ASKED_EVERY_SECOND = {"backup.connected_devices"}
+
+
 def _tlog(msg: str) -> None:
     """Append a timestamped line to the log file."""
     try:
@@ -162,6 +166,7 @@ from chat_media import ChatMedia  # noqa: E402
 from save_files import SaveStopped, make_folder, new_page, out_of_space, write_error  # noqa: E402
 from stuck_stack import StackOnTimeout  # noqa: E402
 import backup_files  # noqa: E402
+import missing_data  # noqa: E402
 import older_backups  # noqa: E402
 import trash_backup  # noqa: E402
 import build_info  # noqa: E402
@@ -241,6 +246,7 @@ class SidecarServer:
             "list_voicemails": self.list_voicemails,
             "get_voicemail_audio": self.get_voicemail_audio,
             "check_voicemail": self.check_voicemail,
+            "check_missing": self.check_missing,
             "list_calls": self.list_calls,
             "list_contacts": self.list_contacts,
             "list_notes": self.list_notes,
@@ -301,6 +307,7 @@ class SidecarServer:
             "get_messages_on_day": self.get_messages_on_day,
             # Live device backup
             "backup.list_devices": self.backup_list_devices,
+            "backup.connected_devices": self.backup_connected_devices,
             "backup.install_device_support": self.backup_install_device_support,
             "backup.pair_device": self.backup_pair_device,
             "backup.start": self.backup_start,
@@ -579,6 +586,17 @@ class SidecarServer:
         """
         backup = self.backup_manager.get_open_backup(params["udid"])
         return self.voicemail_extractor.check_voicemail(backup)
+
+    def check_missing(self, params):
+        """What the open backup knows of but doesn't have: voicemails, files sent in chats, and
+        photos only in iCloud (missing_data.py). Asked once the backup is open, so opening
+        doesn't wait for it.
+        """
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        contacts = self.contact_resolver.load_contacts(backup)
+        return missing_data.check_missing(
+            backup, contacts, voicemail=self.voicemail_extractor, messages=self.message_extractor,
+            whatsapp=self.whatsapp_extractor, photos=self.photo_extractor)
 
     def get_voicemail_audio(self, params):
         udid = params["udid"]
@@ -1117,6 +1135,14 @@ class SidecarServer:
         """
         return self.device_backup_manager.list_devices()
 
+    def backup_connected_devices(self, params):
+        """
+        What's on the cable now, without asking the iPhones anything: { service, connected }.
+        Quick: the app asks every second while Back up my iPhone is open, and searches when it
+        changes (device_backup.py: connected_devices).
+        """
+        return self.device_backup_manager.connected_devices()
+
     def backup_install_device_support(self, params):
         """
         Windows: install and start Apple Devices, which Windows needs to talk to an
@@ -1269,7 +1295,9 @@ class SidecarServer:
             t0 = time.perf_counter()
             with self._saving(method, params):
                 result = self.methods[method](params)
-            _tlog(f"{method} total={time.perf_counter()-t0:.3f}s")
+            took = time.perf_counter() - t0
+            if method not in _ASKED_EVERY_SECOND or took > 1:
+                _tlog(f"{method} total={took:.3f}s")
             return {"id": req_id, "result": result}
         except SaveStopped as e:
             # A save that stopped (no room, the folder gone or not allowed), already in words for people

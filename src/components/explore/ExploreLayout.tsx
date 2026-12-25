@@ -38,6 +38,7 @@ import { UNFINISHED_MESSAGE } from '../../lib/foundBackups';
 import AskPanel, { type AskItems } from '../ask/AskPanel';
 import { askApi } from '../../lib/ask';
 import { missingFilesMessage, type BackupFilesCheck } from '../../lib/backupFiles';
+import type { MissingData } from '../../lib/missingData';
 import {
   availableData, missingKinds, sectionFor, SCOPED,
   type ExploreContext, type OpenOptions, type Tab,
@@ -213,6 +214,19 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
   // A backup that didn't finish is missing files too; its own message says why.
   const bannerMessage = unfinished ? UNFINISHED_MESSAGE : missingFilesMessage(filesCheck);
 
+  // What the backup knows of but doesn't have, with how to get it (python/missing_data.py). Not for a
+  // backup that lost files of its own: the banner is about those, and these steps wouldn't help.
+  const [missingData, setMissingData] = useState<MissingData | null>(null);
+  useEffect(() => {
+    setMissingData(null);
+    let current = true;
+    sidecarCall<MissingData>('check_missing', { udid })
+      .then(result => { if (current) setMissingData(result); })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [udid]);
+  const notInBackup = bannerMessage ? null : missingData;
+
   const ctx: ExploreContext = {
     udid,
     session,
@@ -227,6 +241,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
     onBack,
     openSettings: () => setSettingsOpen(true),
     unfinished,
+    notInBackup,
+    onNewBackup,
   };
 
   // A screen opened from a search result remounts on the new record
@@ -328,6 +344,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
             query={screenQuery}
             selectId={select?.type === 'voicemail' ? select.id : undefined}
             backupDate={overview?.last_backup || null}
+            missing={notInBackup?.voicemail}
           />
         );
       case 'podcasts':

@@ -31,6 +31,8 @@ export const BRIDGE = [
   'trashBackup',
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
+  // Where a backup goes and the room there (BackupFlow.tsx, electron/backupPlace.ts)
+  'backupPlace',
   // Ask about the open backup (AskPanel.tsx, electron/ask.ts): only in a build that carries the ask server
   'ask.available', 'ask.panelOpen', 'ask.setPanelOpen', 'ask.intro', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.endSurvey', 'ask.cancel', 'ask.stop', 'ask.onEvent',
 ];
@@ -92,6 +94,11 @@ export default {
       const synced = await app.api('syncedFolder', inOneDrive);
       check('syncedFolder names OneDrive for a folder in it, and nothing for others',
         synced.value === 'OneDrive' && (await app.api('syncedFolder', scratch)).value === null, synced);
+
+      const suggested = await app.api('backupPlace');
+      const room = await app.api('backupPlace', path.join(scratch, 'not made yet', 'iPhone'));
+      check('backupPlace suggests a folder, and gives the room for one that isn\'t there yet',
+        path.basename(suggested.value?.folder ?? '') === 'iPhone Backups' && room.value?.folder.startsWith(scratch) && room.value.freeBytes > 0, { suggested, room });
 
       // Files.
       const file = path.join(scratch, 'ünïcode – 日本.txt');

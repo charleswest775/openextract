@@ -39,6 +39,8 @@ const EXPECTED_CHANNELS = [
   'nicknames:get', 'nicknames:set',
   // Whether a chosen backup folder is in OneDrive or the like (electron/syncedFolder.ts)
   'folder:syncedService',
+  // Where a backup goes, and the room there (electron/backupPlace.ts)
+  'backup:place',
   // Conversations whose reading ran out of time before (electron/slowReads.ts)
   'slow-reads:get',
 ];
@@ -1341,6 +1343,44 @@ describe('synced folders (electron/syncedFolder.ts)', () => {
     assert.equal(plain.error, NO_SPACE);
     m.sidecar.answer = () => Promise.reject(new Error(NO_SPACE));
     assert.equal((await m.invoke('sidecar:call', 'export_photos', { output_dir: synced })).error, NO_SPACE);
+  });
+});
+
+describe('Back up my iPhone', () => {
+  test('starts on the folder of the last backup that worked, and says how much room a folder has', async () => {
+    const m = await loadMain();
+    const first = await m.invoke('backup:place');
+    assert.equal(path.basename(first.folder), 'iPhone Backups');
+    assert.ok(first.freeBytes > 0);
+
+    const failed = freshDir('failed'), worked = freshDir('worked');
+    m.sidecar.answer = () => Promise.reject(new Error('Backup failed'));
+    await m.invoke('sidecar:call', 'backup.start', { udid: 'U1', output_dir: failed });
+    assert.equal((await m.invoke('backup:place')).folder, first.folder);
+    m.sidecar.answer = async () => ({ success: true });
+    await m.invoke('sidecar:call', 'backup.start', { udid: 'U1', output_dir: worked });
+    assert.equal((await m.invoke('backup:place')).folder, worked);
+    assert.equal((await m.invoke('backup:place', failed)).folder, failed); // one chosen instead
+  });
+
+  test('choosing a folder starts in the one shown; an export\'s window is as before', async () => {
+    const m = await loadMain();
+    await m.invoke('dialog:saveFolder', { title: 'Choose where to save the backup', startIn: m.userData });
+    await m.invoke('dialog:saveFolder');
+    const [backup, save] = m.env.callsTo('dialog.showOpenDialog').map(c => c[1]);
+    assert.deepEqual([backup.title, backup.defaultPath], ['Choose where to save the backup', m.userData]);
+    assert.deepEqual([save.title, save.defaultPath], ['Choose Export Location', undefined]);
+  });
+
+  test('looks and searches made by themselves stay out of the log and reports; the person\'s don\'t', async () => {
+    const m = await loadMain();
+    m.sidecar.answer = method => (method === 'backup.list_devices' ? Promise.reject(new Error('DEVICE_SERVICE_REQUIRED: x')) : Promise.resolve({ service: false, connected: [] }));
+    const before = m.recorder.recorded.length;
+    await m.invoke('sidecar:call', 'backup.connected_devices', {});
+    await m.invoke('sidecar:call', 'backup.list_devices', { quiet: true });
+    assert.equal(m.recorder.recorded.length, before);
+    await m.invoke('sidecar:call', 'backup.list_devices', {});
+    assert.equal(m.recorder.recorded.length, before + 1);
   });
 });
 

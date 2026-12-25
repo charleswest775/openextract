@@ -232,7 +232,7 @@ const KNOWN_FIXES = [
     // MBErrorDomain/207 from an iPhone with a work or school profile (MDM) that allows only
     // encrypted backups (OE-242); python/device_backup.py _MANAGED_NEEDS_PASSWORD after 0.24.0.
     match: /No backup password set when required by device management|iPhone is managed by a work or school/,
-    text: 'Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you\'ll remember (you\'ll need it to open the backup), then start the backup again.',
+    text: 'Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, choose Encrypt backup and set a password you\'ll remember (you\'ll need it to open the backup), then start the backup again.',
   },
   {
     id: 'iphone-already-has-backup-password',
@@ -342,7 +342,7 @@ const KNOWN_FIXES = [
     when: /on Windows/,
     // Opening Apple Devices doesn't start the part OpenExtract needs; opening it once sets it to
     // start when you sign in, so a restart is what makes it run (tested on Windows 11).
-    text: "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, tap Trust if it asks, and click Refresh in OpenExtract. You don't need it to open backups you already have.",
+    text: "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, and tap Trust if it asks. OpenExtract 0.27.5 and earlier find it once you click Refresh. You don't need it to open backups you already have.",
   },
   {
     id: 'no-backups-found',
@@ -532,7 +532,7 @@ const KNOWN_FIXES = [
     // backup opened (OE-291), which the Voicemail screen now dates. Some iPhones list voicemails that no backup holds
     // (OE-79); where they're kept isn't known, so the text doesn't say. Not "voice memos".
     match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few)\b|\bdon['’]?t match\b|\bdifferent\b|\bnot (?:these|the same)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some)(?: of)?(?: my)?(?: \w+)?)[^\n]{0,20}?\bvoice ?mails?\b|\b(?:most recent|recent|newest|latest|newer|new) voice ?mails?\b[^\n]*?\b(?:missing|not|no|aren['’]?t|isn['’]?t|don['’]?t|can['’]?t)\b)`, 'im'),
-    text: "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself.",
+    text: "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files, and choose On My iPhone rather than iCloud Drive. Back up the iPhone again, and OpenExtract 0.27.5 or later shows it in the new backup's Files section. You can also send it to yourself from Share.",
   },
   {
     id: 'other-chat-apps',

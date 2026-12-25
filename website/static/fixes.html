@@ -156,7 +156,7 @@
         "url": "https://www.openextract.app/fixes#managed-iphone-needs-backup-password",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again."
+          "text": "Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, choose Encrypt backup and set a password you'll remember (you'll need it to open the backup), then start the backup again."
         }
       },
       {
@@ -228,7 +228,7 @@
         "url": "https://www.openextract.app/fixes#windows-apple-devices",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, tap Trust if it asks, and click Refresh in OpenExtract. You don't need it to open backups you already have."
+          "text": "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, and tap Trust if it asks. OpenExtract 0.27.5 and earlier find it once you click Refresh. You don't need it to open backups you already have."
         }
       },
       {
@@ -327,7 +327,7 @@
         "url": "https://www.openextract.app/fixes#voicemails-differ-from-iphone",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself."
+          "text": "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files, and choose On My iPhone rather than iCloud Drive. Back up the iPhone again, and OpenExtract 0.27.5 or later shows it in the new backup's Files section. You can also send it to yourself from Share."
         }
       },
       {
@@ -431,7 +431,7 @@
       <div class="fix" id="managed-iphone-needs-backup-password">
         <h3>Backup stops at once: the iPhone needs a backup password</h3>
         <p class="fix__seen">What you see: <code>managed by a work or school</code> or <code>No backup password set when required by device management (MBErrorDomain/207)</code></p>
-        <p>Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again.</p>
+        <p>Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, choose Encrypt backup and set a password you'll remember (you'll need it to open the backup), then start the backup again.</p>
       </div>
       <div class="fix" id="iphone-already-has-backup-password">
         <h3>Encrypt backup can't be turned off</h3>
@@ -473,7 +473,7 @@
       <div class="fix" id="windows-apple-devices">
         <h3>Windows needs Apple Devices to find an iPhone</h3>
         <p class="fix__seen">What you see: <code>OpenExtract needs Apple Devices, Apple's free iPhone app for Windows</code> or <code>Cannot connect to Apple Mobile Device Service</code></p>
-        <p>To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, tap Trust if it asks, and click Refresh in OpenExtract. You don't need it to open backups you already have.</p>
+        <p>To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, and tap Trust if it asks. OpenExtract 0.27.5 and earlier find it once you click Refresh. You don't need it to open backups you already have.</p>
       </div>
 
       <h2 id="open">Opening a backup</h2>
@@ -547,7 +547,7 @@
       <div class="fix" id="voicemails-differ-from-iphone">
         <h3>Voicemails don't match the iPhone</h3>
         <p class="fix__seen">What you see: <code>Voicemails the iPhone put in Spam.</code> or <code>Voicemails deleted on the iPhone that are still in this backup.</code></p>
-        <p>OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself.</p>
+        <p>OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files, and choose On My iPhone rather than iCloud Drive. Back up the iPhone again, and OpenExtract 0.27.5 or later shows it in the new backup's Files section. You can also send it to yourself from Share.</p>
       </div>
       <div class="fix" id="other-chat-apps">
         <h3>Messenger, Instagram, Telegram and other chat apps</h3>

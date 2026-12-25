@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTs } from './test-helpers/load-ts.mjs';
 
-const { deviceDetail, canBackUp, markNotAnswering, notAnsweringMessages, searchFailedMessage, SEARCH_TIMED_OUT } =
+const { deviceDetail, canBackUp, markNotAnswering, notAnsweringMessages, pluggedIn, searchAgainAfter, searchFailedMessage, SEARCH_TIMED_OUT } =
   loadTs('src/lib/deviceSearch.ts');
 
 const iphone = (extra = {}) => ({
@@ -16,7 +16,7 @@ const iphone = (extra = {}) => ({
 const silent = (extra = {}) => ({
   udid: 'U2', name: 'iPhone', ios_version: '', connection_type: 'usb', trusted: null,
   encrypts_backups: null, answering: false,
-  message: "Your iPhone is plugged in but isn't answering. Unplug it, unlock it, plug it back in, then click Refresh.",
+  message: "Your iPhone is plugged in but isn't answering. Unplug it, unlock it, then plug it back in.",
   ...extra,
 });
 
@@ -44,7 +44,7 @@ test("what to do about devices that didn't answer is shown once per piece of adv
   assert.deepEqual(notAnsweringMessages([iphone()]), []);
   assert.deepEqual(notAnsweringMessages([silent(), silent({ udid: 'U3' })]), [silent().message]);
   const [fallback] = notAnsweringMessages([silent({ message: undefined })]);
-  assert.match(fallback, /isn't answering\. Unplug it, unlock it, plug it back in, then click Refresh\.$/);
+  assert.match(fallback, /isn't answering\. Unplug it, unlock it, then plug it back in\.$/);
 });
 
 test('an iPhone that stops answering while asked to trust this computer is shown as not answering', () => {
@@ -68,7 +68,37 @@ test('when the app stops waiting for the search, it says what to do in plain wor
   assert.equal(shown, SEARCH_TIMED_OUT);
   assert.doesNotMatch(shown, /sidecar|engine|timed out|usbmux|lockdown/i);
   assert.match(shown, /quit OpenExtract and open it again/);
+  assert.doesNotMatch(shown, /Refresh/); // there's no such button any more
   // The engine's own messages are already plain, and pass through.
-  const engine = 'The part of macOS that talks to iPhones (usbmuxd) isn\'t answering. Restart your Mac, then click Refresh.';
+  const engine = 'The part of macOS that talks to iPhones (usbmuxd) isn\'t answering. Restart your Mac, then open OpenExtract again.';
   assert.equal(searchFailedMessage(engine), engine);
+});
+
+// ── Without a Refresh button: when the screen searches again by itself ───────
+
+const at = (...ids) => ({ service: true, connected: ids.map(([udid, attach]) => ({ udid, attach })) });
+
+test('plugging in, unplugging and plugging back in each look different, and nothing else does', () => {
+  assert.equal(pluggedIn(at(['A', 1], ['B', 2])), pluggedIn(at(['B', 2], ['A', 1])));
+  const looks = [at(), at(['A', 1]), at(['A', 5]), at(['A', 1], ['B', 2]), { service: false, connected: [] }].map(pluggedIn);
+  assert.equal(new Set(looks).size, looks.length);
+});
+
+test('a search that settled it is the last one until something changes', () => {
+  assert.equal(searchAgainAfter({ devices: [], error: null, connected: at() }), null);
+  assert.equal(searchAgainAfter({ devices: [iphone()], error: null, connected: at(['U1', 1]) }), null);
+  // Waiting for Trust: asking the iPhone has its own checks (useIphones).
+  assert.equal(searchAgainAfter({ devices: [iphone({ trusted: false, encrypts_backups: null })], error: null, connected: at(['U1', 1]) }), null);
+});
+
+test("one that didn't is made again after a while, sooner for an iPhone just plugged in", () => {
+  const justPlugged = searchAgainAfter({ devices: [], error: null, connected: at(['U1', 1]) });
+  const starting = searchAgainAfter({ devices: [iphone({ encrypts_backups: null })], error: null, connected: at(['U1', 1]) });
+  const failed = searchAgainAfter({ devices: [], error: 'DEVICE_SERVICE_REQUIRED: Install Apple Devices', connected: { service: false, connected: [] } });
+  const silentOne = searchAgainAfter({ devices: [silent()], error: null, connected: at(['U2', 1]) });
+  assert.ok(justPlugged < starting && starting < failed && failed < silentOne, [justPlugged, starting, failed, silentOne].join());
+  // One iPhone usbmuxd lists twice is one iPhone.
+  assert.equal(searchAgainAfter({ devices: [iphone()], error: null, connected: at(['U1', 1], ['U1', 2]) }), null);
+  // The engine may still be stuck: another search would only wait behind it.
+  assert.equal(searchAgainAfter({ devices: [], error: SEARCH_TIMED_OUT, connected: at(['U1', 1]) }), null);
 });

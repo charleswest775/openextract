@@ -16,6 +16,7 @@ import { isBusinessAnswer, recordSave, shouldAskBusiness } from './businessUse';
 import { listedSessions } from './recentBackups';
 import { nicknameKey, readNicknames, withNickname } from './nicknames';
 import { SlowReads } from './slowReads';
+import { freeBytesAt, lastBackupFolder, suggestedBackupFolder } from './backupPlace';
 // ── Media in the window (videos, posters): only from the engine's copy folders ──
 const os = require('os');
 const { nativeImage } = require('electron');
@@ -671,6 +672,9 @@ app.whenReady().then(async () => {
     const awake = method === 'backup.start' ? keepAwakeDuringBackup(logPath) : null;
     if (method === 'backup.start') backupsRunning++;
     const started = Date.now();
+    // Asked over and over by itself while Back up my iPhone is open, not something the person did:
+    // a line for each would push everything else out of the activity log.
+    const byItself = method === 'backup.connected_devices' || (method === 'backup.list_devices' && params?.quiet === true);
     try {
       // Backups and saves send progress reports, and each one starts the time limit
       // over (sidecar.ts), so these limits are how long they may go without one.
@@ -685,7 +689,9 @@ app.whenReady().then(async () => {
         : method === 'backup.list_devices' ? LIST_DEVICES_TIMEOUT_MS
         : undefined;
       const result = await sidecar.call(method, params, timeoutMs);
-      noteCall(method, params, { ok: true, result }, Date.now() - started);
+      if (!byItself) noteCall(method, params, { ok: true, result }, Date.now() - started);
+      // Where the next one goes, unless another folder is chosen (backupPlace.ts)
+      if (method === 'backup.start' && typeof params?.output_dir === 'string') store.set('backupFolder', params.output_dir);
       if (method === 'open_backup' && (result as any)?.status !== 'password_required') {
         // Info.plist's ID when the engine has it: a newer backup beside an older one has a
         // dated folder name, but it's still the same iPhone.
@@ -709,7 +715,7 @@ app.whenReady().then(async () => {
       }
       return { success: true, data: result };
     } catch (error: any) {
-      console.error(`Sidecar call failed: ${method}`, error);
+      if (!byItself) console.error(`Sidecar call failed: ${method}`, error);
       let message = String(error?.message ?? error);
       if (awake?.slept() && LOST_CONNECTION.test(message)) {
         appendLog(logPath, `[Electron] backup.start failed after the computer slept: ${message.split('\n')[0]}`);
@@ -718,7 +724,7 @@ app.whenReady().then(async () => {
       // Space in OneDrive's online account doesn't count, which people expect it to (OE-212).
       // Said here, where the folder is known: a report shows the error but never the folder.
       if (method === 'backup.start') message = withSyncedFolderNote(message, syncedFolderAt(params?.output_dir));
-      noteCall(method, params, { ok: false, error: message }, Date.now() - started);
+      if (!byItself) noteCall(method, params, { ok: false, error: message }, Date.now() - started);
       if (slowReads.note(method, params, error)) {
         appendLog(logPath, `[Electron] ${method} ran out of time; the background read leaves that conversation out until the next version`);
       }
@@ -932,15 +938,25 @@ app.whenReady().then(async () => {
   // (electron/syncedFolder.ts). Looks only at the path, so it answers at once.
   ipcMain.handle('folder:syncedService', (_event: any, folder: unknown) => syncedFolderAt(folder));
 
+  // Where a backup goes and how much room there is: for the folder asked about, or, without one, the
+  // folder Back up my iPhone starts on (electron/backupPlace.ts).
+  ipcMain.handle('backup:place', async (_event: any, folder: unknown) => {
+    const place = typeof folder === 'string' && folder
+      ? { folder }
+      : await suggestedBackupFolder(await lastBackupFolder(store.get('backupFolder', null), store.get('sessions', [])), os.homedir());
+    return { ...place, freeBytes: await freeBytesAt(place.folder) };
+  });
+
   // Back up my iPhone and every export save through these two, so neither accepts a
   // place inside the program folder, which every update deletes (see installFolder.ts).
-  ipcMain.handle('dialog:saveFolder', async () => {
+  ipcMain.handle('dialog:saveFolder', async (_event: any, options?: { title?: string; startIn?: string }) => {
     return pickOutsideInstallFolder(
       async (retryIn) => {
+        const startIn = retryIn ?? options?.startIn;
         const result = await runPicker('a folder', () => dialog.showOpenDialog(mainWindow, {
           properties: ['openDirectory', 'createDirectory'],
-          title: 'Choose Export Location',
-          ...(retryIn ? { defaultPath: retryIn } : {}),
+          title: options?.title || 'Choose Export Location',
+          ...(startIn ? { defaultPath: startIn } : {}),
         }));
         return result.canceled ? null : result.filePaths[0];
       },

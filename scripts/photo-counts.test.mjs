@@ -84,10 +84,11 @@ test('the export summary says how many were missing from the folder', () => {
 
 test('how to get the ones only in iCloud: the setting the help answer names, then a new backup', () => {
   const answer = KNOWN_FIXES.find(f => f.id === 'pictures-only-in-icloud').text;
+  const howTo = [ICLOUD_PHOTOS_HOW_TO.why, ...ICLOUD_PHOTOS_HOW_TO.steps, ICLOUD_PHOTOS_HOW_TO.also].join(' ');
   for (const step of ['Download and Keep Originals', 'Settings > your name > iCloud > Photos', 'iPhone Storage', 'iCloud.com']) {
-    assert.ok(ICLOUD_PHOTOS_HOW_TO.includes(step), step);
+    assert.ok(howTo.includes(step), step);
     assert.ok(answer.includes(step), `the help answer says it too: ${step}`);
   }
-  assert.match(ICLOUD_PHOTOS_HOW_TO, /back up the iPhone again/);
-  assert.match(ICLOUD_PHOTOS_HOW_TO, /Shared Albums are never in a backup/);
+  assert.match(howTo, /back up the iPhone again/);
+  assert.match(howTo, /Shared Albums are never in a backup/);
 });
