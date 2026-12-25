@@ -1,6 +1,6 @@
 {
   "name": "openextract",
-  "version": "0.27.4",
+  "version": "0.27.5",
   "description": "Free, open-source iPhone backup extractor",
   "main": "dist-electron/main.js",
   "author": "OpenExtract Contributors",

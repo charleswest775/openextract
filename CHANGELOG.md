@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.5] - 2026-12-24
+
 ### Added
 - Files: the files kept in the iPhone's Files app under On My iPhone, in a section of their own. See them by folder, with their size and date, find one by name, open it, or save them all with the same folders as on the iPhone. Files in Recently Deleted are listed apart. Files in iCloud Drive aren't kept in iPhone backups, and folders that other apps add to On My iPhone aren't shown yet
 - Nicknames for iPhones: give each one a name of your own, such as whose it is, to tell apart phones that share a name. Choose Nickname… in the ⋯ menu of a backup in Your backups, or "Give it a nickname" on the backup's main page. It shows for every backup of that iPhone, and on Back up my iPhone. Nicknames are kept on this computer; the iPhone, its backups and what you save from them still have the iPhone's own name
