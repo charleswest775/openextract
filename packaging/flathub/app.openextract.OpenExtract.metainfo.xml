@@ -67,6 +67,15 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.27.5" date="2026-12-24">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.5</url>
+      <description>
+        <ul>
+          <li>Files: the files kept in the iPhone's Files app under On My iPhone, in a section of their own. See them by folder, with their size and date, find one by name, open it, or save them all with the same folders as on the iPhone. Files in Recently Deleted are listed apart. Files in iCloud Drive aren't kept in iPhone backups, and folders that other apps add to On My iPhone aren't shown yet.</li>
+          <li>Nicknames for iPhones: give each one a name of your own, such as whose it is, to tell apart phones that share a name. Choose Nickname… in the ⋯ menu of a backup in Your backups, or &quot;Give it a nickname&quot; on the backup's main page. It shows for every backup of that iPhone, and on Back up my iPhone. Nicknames are kept on this computer; the iPhone, its backups and what you save from them still have the iPhone's own name.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.4" date="2026-12-22">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.4</url>
       <description>
