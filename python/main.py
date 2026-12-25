@@ -44,6 +44,9 @@ _OPEN_PROGRESS_SECONDS = 1.0
 # Calls the app makes every second while a screen is open: a log line each would bury the rest.
 _ASKED_EVERY_SECOND = {"backup.connected_devices"}
 
+# For a call whose error has no words of its own, as asyncio's CancelledError.
+_NO_WORDS = "OpenExtract couldn't finish that. Please try again."
+
 
 def _tlog(msg: str) -> None:
     """Append a timestamped line to the log file."""
@@ -1309,10 +1312,14 @@ class SidecarServer:
             # Every save stops on a full drive in plain words (save_files.py); this is in case one didn't
             _log_rpc_error(method, f"{type(e).__name__}: {e.strerror or e}")
             return {"id": req_id, "error": {"code": -32000, "message": write_error(e)}}
-        except Exception as e:
+        except (KeyboardInterrupt, SystemExit, GeneratorExit):
+            raise
+        except BaseException as e:
+            # Not only Exception: one call must never end the engine, and everything open in the app
+            # with it. asyncio's CancelledError, from a broken connection to an iPhone, isn't one.
             return self._failed(req_id, method, params, e)
 
-    def _failed(self, req_id, method, params, e: Exception) -> dict:
+    def _failed(self, req_id, method, params, e: BaseException) -> dict:
         """The error response for a call that failed, its traceback in the log."""
         import traceback
         err_str = traceback.format_exc()
@@ -1327,7 +1334,7 @@ class SidecarServer:
             "error": {"code": -32000, "message": self._error_message(params, e)},
         }
 
-    def _error_message(self, params, error: Exception) -> str:
+    def _error_message(self, params, error: BaseException) -> str:
         """What the app shows for a request that failed: the error's own words, except SQLite's "disk I/O error".
 
         That one means the drive the backup is on failed a read, and says
@@ -1336,7 +1343,7 @@ class SidecarServer:
         next try opens them again.
         """
         if not is_io_error(error):
-            return str(error)
+            return str(error) or _NO_WORDS
         self.message_extractor.close_databases()
         return self.backup_manager.read_error(params.get("udid") if isinstance(params, dict) else None)
 

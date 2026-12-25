@@ -1602,6 +1602,23 @@ class TestSidecarRouting(unittest.TestCase):
         self.assertEqual(result["result"], {"service": True, "connected": []})
         log.assert_not_called()  # asked every second while the screen is open
 
+    def test_no_call_can_end_the_engine(self):
+        # CancelledError isn't an Exception: from a broken connection to an iPhone, it ended the
+        # engine, and every call after it failed with "Python sidecar is not running".
+        import asyncio
+        server = self._make_server()
+        server.device_backup_manager = MagicMock()
+        server.device_backup_manager.list_devices.side_effect = asyncio.CancelledError()
+        with patch("sys.stderr"):
+            result = server.handle_request({"id": 6, "method": "backup.list_devices", "params": {}})
+        self.assertEqual(result["id"], 6)
+        self.assertIn("Please try again", result["error"]["message"])  # it has no words of its own
+        # Ctrl+C and exit still do
+        for stop in (KeyboardInterrupt, SystemExit):
+            server.device_backup_manager.list_devices.side_effect = stop()
+            with self.assertRaises(stop):
+                server.handle_request({"id": 7, "method": "backup.list_devices", "params": {}})
+
     def test_backup_install_device_support_delegates(self):
         server = self._make_server()
         server.device_backup_manager = MagicMock()

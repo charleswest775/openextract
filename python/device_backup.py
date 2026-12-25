@@ -1028,6 +1028,10 @@ def _run_bounded(make_coro: Callable[[], Any], seconds: float) -> Any:
     waits on the iPhone (wait_for waits for a cancelled step to finish), and asyncio.run waits
     for both before it returns. This stops waiting either way, raising TimeoutError, and leaves the
     stuck step to end in the background. Otherwise it returns or raises what the coroutine did.
+
+    A CancelledError out of the coroutine is a TimeoutError here too: nothing cancels it from
+    outside, so it's from a connection that was given up on (_close_connection). It isn't an
+    Exception, so the callers' handlers would let it through and it would end the engine.
     """
     outcome: dict[str, Any] = {}
 
@@ -1042,9 +1046,27 @@ def _run_bounded(make_coro: Callable[[], Any], seconds: float) -> Any:
     thread.join(seconds)
     if thread.is_alive():
         raise TimeoutError(f"no answer within {seconds:g}s")
+    if isinstance(outcome.get("error"), asyncio.CancelledError):
+        raise TimeoutError("the connection was given up on") from outcome["error"]
     if "error" in outcome:
         raise outcome["error"]
     return outcome.get("result")
+
+
+async def _close_connection(lockdown, udid: str) -> None:
+    """
+    Close the connection to an iPhone, whatever happened on it. Never raises.
+
+    When a request is given up on, pymobiledevice3 closes the connection itself. On an encrypted one
+    that waits for the iPhone's goodbye, for a second. An iPhone that has gone quiet, as one just
+    plugged back in can, never sends it, and giving up on that too cancels the one future asyncio
+    keeps for "closed". Closing again, here, then raises CancelledError at once, which isn't an
+    Exception: it went past every handler and ended the engine.
+    """
+    try:
+        await asyncio.wait_for(lockdown.close(), _CLOSE_TIMEOUT_S)
+    except (Exception, asyncio.CancelledError) as e:
+        _dev_log(f"couldn't close the connection to {udid}: {e!r}")
 
 
 async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
@@ -1098,10 +1120,7 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
         _dev_log(f"skipped device {serial}: {e!r}")
         return None
     finally:
-        try:
-            await asyncio.wait_for(lockdown.close(), _CLOSE_TIMEOUT_S)
-        except Exception as e:
-            _dev_log(f"couldn't close the connection to {udid}: {e!r}")
+        await _close_connection(lockdown, udid)
 
 
 class DeviceBackupManager:
@@ -1181,12 +1200,17 @@ class DeviceBackupManager:
             described[i] = await _describe_usb_device(dev, create_using_usbmux)
 
         async def _describe_all():
-            await asyncio.gather(*(_describe(i, dev) for i, dev in enumerate(usb_devs)))
+            # return_exceptions: one iPhone's trouble doesn't end the search for the others
+            problems = await asyncio.gather(*(_describe(i, dev) for i, dev in enumerate(usb_devs)),
+                                            return_exceptions=True)
+            for dev, problem in zip(usb_devs, problems):
+                if problem is not None:
+                    _dev_log(f"gave up on device {dev.serial}: {problem!r}")
 
         try:
             _run_bounded(_describe_all, _USB_SEARCH_TIMEOUT_S)
-        except (TimeoutError, asyncio.TimeoutError):
-            _dev_log(f"the USB search was still running after {_USB_SEARCH_TIMEOUT_S}s")
+        except (TimeoutError, asyncio.TimeoutError) as e:
+            _dev_log(f"the USB search was given up on (at most {_USB_SEARCH_TIMEOUT_S}s): {e}")
         found = dict(described)
 
         devices: list[dict] = []
@@ -1300,15 +1324,12 @@ class DeviceBackupManager:
                 _dev_log(f"pair_device {udid}: no answer within {_ANSWER_TIMEOUT_S}s")
                 return "not_answering"
             finally:
-                try:
-                    await asyncio.wait_for(lockdown.close(), _CLOSE_TIMEOUT_S)
-                except Exception as e:
-                    _dev_log(f"couldn't close the connection to {udid}: {e!r}")
+                await _close_connection(lockdown, udid)
 
         try:
             state = _run_bounded(_pair, _PAIR_TIMEOUT_S)
-        except (TimeoutError, asyncio.TimeoutError):
-            _dev_log(f"pair_device {udid}: still running after {_PAIR_TIMEOUT_S}s")
+        except (TimeoutError, asyncio.TimeoutError) as e:
+            _dev_log(f"pair_device {udid}: gave up (at most {_PAIR_TIMEOUT_S}s): {e}")
             state = "not_answering"
         _dev_log(f"pair_device {udid}: {state}")
         if state == "not_answering":
@@ -1529,7 +1550,7 @@ class DeviceBackupManager:
                     ) from None
                 raise
             if not lockdown.paired:
-                await lockdown.close()
+                await _close_connection(lockdown, udid)
                 raise RuntimeError(
                     "TRUST_REQUIRED: Your iPhone doesn't trust this computer yet. Unlock it, tap "
                     "Trust when it asks, and enter your passcode."
@@ -1668,16 +1689,24 @@ class DeviceBackupManager:
 
             _tracked_notify("finalizing", 100, 0, 0)
 
-        def _run_with_lock_retry():
+        def _run_once():
             try:
                 asyncio.run(_run_backup())
+            except asyncio.CancelledError as e:
+                # A connection that was given up on, not an Exception (_close_connection): handled
+                # below as any other that ended partway.
+                raise ConnectionTerminatedError() from e
+
+        def _run_with_lock_retry():
+            try:
+                _run_once()
             except Exception as e:
                 if not _is_backup_lock_error(e):
                     raise
                 _dev_log(f"backup lock held by another process (error 208), retrying in "
                          f"{_BACKUP_LOCK_RETRY_DELAY_S}s: {e}")
                 time.sleep(_BACKUP_LOCK_RETRY_DELAY_S)
-                asyncio.run(_run_backup())
+                _run_once()
 
         def _run_with_room_retry():
             free_before = _free_bytes(destination.root)

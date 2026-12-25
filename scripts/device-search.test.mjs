@@ -5,12 +5,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTs } from './test-helpers/load-ts.mjs';
 
-const { deviceDetail, canBackUp, markNotAnswering, notAnsweringMessages, pluggedIn, searchAgainAfter, searchFailedMessage, SEARCH_TIMED_OUT } =
+const { deviceDetail, canBackUp, markNotAnswering, notAnsweringMessages, pluggedIn, searchAgainAfter, searchFailedMessage, SEARCH_STOPPED, SEARCH_TIMED_OUT } =
   loadTs('src/lib/deviceSearch.ts');
 
 const iphone = (extra = {}) => ({
   udid: 'U1', name: "Sam's iPhone", ios_version: '18.1', connection_type: 'usb',
-  trusted: true, encrypts_backups: false, answering: true, ...extra,
+  trusted: true, encrypts_backups: false, used_bytes: 40e9, answering: true, ...extra,
 });
 // As python/device_backup.py _not_answering_device lists one that didn't answer its handshake.
 const silent = (extra = {}) => ({
@@ -74,6 +74,16 @@ test('when the app stops waiting for the search, it says what to do in plain wor
   assert.equal(searchFailedMessage(engine), engine);
 });
 
+test('when the engine has stopped, it says to reopen the app, never "sidecar"', () => {
+  // electron/sidecar.ts's words: the call that was running when it stopped, and every one after.
+  for (const error of ['Python sidecar is not running', 'Sidecar exited with code 1']) {
+    const shown = searchFailedMessage(error);
+    assert.equal(shown, SEARCH_STOPPED);
+    assert.doesNotMatch(shown, /sidecar|engine|python|code/i);
+    assert.match(shown, /Quit OpenExtract and open it again/);
+  }
+});
+
 // ── Without a Refresh button: when the screen searches again by itself ───────
 
 const at = (...ids) => ({ service: true, connected: ids.map(([udid, attach]) => ({ udid, attach })) });
@@ -101,4 +111,16 @@ test("one that didn't is made again after a while, sooner for an iPhone just plu
   assert.equal(searchAgainAfter({ devices: [iphone()], error: null, connected: at(['U1', 1], ['U1', 2]) }), null);
   // The engine may still be stuck: another search would only wait behind it.
   assert.equal(searchAgainAfter({ devices: [], error: SEARCH_TIMED_OUT, connected: at(['U1', 1]) }), null);
+  // Nor when it has stopped: only reopening the app starts it again.
+  assert.equal(searchAgainAfter({ devices: [], error: SEARCH_STOPPED, connected: at(['U1', 1]) }), null);
+});
+
+test("an iPhone that didn't say how much it holds is asked again, for the room warning", () => {
+  // As one just plugged back in: it's listed and can be backed up meanwhile.
+  const devices = [iphone({ used_bytes: null })];
+  assert.equal(canBackUp(devices[0]), true);
+  const again = searchAgainAfter({ devices, error: null, connected: at(['U1', 1]) });
+  assert.ok(again >= 10_000, `${again}`); // each try can hold the engine for a couple of seconds
+  // One that isn't trusted yet can't say, and isn't asked over and over.
+  assert.equal(searchAgainAfter({ devices: [iphone({ trusted: false, encrypts_backups: null, used_bytes: null })], error: null, connected: at(['U1', 1]) }), null);
 });

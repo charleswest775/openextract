@@ -162,6 +162,13 @@ body.ask-open .notice-stack {
   right: calc(440px + 1.5rem);
 }
 
+/* Back up my iPhone has Start Backup in the same corner (StartBar in SetupCards.tsx), and a
+   notice would cover it: on a first run, "Keep OpenExtract up to date?" did. Notices wait until
+   the backup starts or the person leaves the screen. */
+body:has([data-start-bar]) .notice-stack {
+  display: none;
+}
+
 .hearth-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
