@@ -350,7 +350,8 @@ export function StartBar({ next, mayNotFit, retry, onStart }: {
   onStart: () => void;
 }) {
   return (
-    <div className="flex-shrink-0 border-t border-rule bg-surface px-8 py-4">
+    // data-start-bar: corner notices wait while this is on screen (.notice-stack in index.css).
+    <div data-start-bar className="flex-shrink-0 border-t border-rule bg-surface px-8 py-4">
       <div className="max-w-[880px] mx-auto flex items-center justify-end gap-5 flex-wrap">
         <p className="text-[16px] text-text-secondary" role="status" data-next-step>{next ?? (mayNotFit ? 'The backup may not fit.' : retry ? '' : "You're all set.")}</p>
         <button onClick={onStart} disabled={next !== null} className="hearth-primary-btn !text-lg !px-9 !py-3.5 !font-semibold">

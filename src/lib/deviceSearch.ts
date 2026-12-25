@@ -70,9 +70,18 @@ export const SEARCH_TIMED_OUT =
   + 'Unplug your iPhone, quit OpenExtract and open it again, then unlock the iPhone and plug it back in. '
   + "If it still can't find it, restart your iPhone and your computer.";
 
+/**
+ * Shown when the engine has stopped, so nothing can look for iPhones until the app is reopened
+ * (electron/sidecar.ts doesn't start it again by itself).
+ */
+export const SEARCH_STOPPED =
+  "Something went wrong in OpenExtract, so it can't look for your iPhone any more. "
+  + 'Quit OpenExtract and open it again, then plug your iPhone in.';
+
 /** The words to show when the search itself failed, from the failed call's message. */
 export function searchFailedMessage(error: string): string {
   if (/^Sidecar call timed out/i.test(error)) return SEARCH_TIMED_OUT;
+  if (/sidecar is not running|sidecar exited/i.test(error)) return SEARCH_STOPPED;
   return error;
 }
 
@@ -108,8 +117,9 @@ export interface LastSearch {
  * the searches that may wait on one are further apart.
  */
 export function searchAgainAfter({ devices, error, connected }: LastSearch): number | null {
-  // The engine may still be stuck on the last one: only reopening the app helps, as the message says.
-  if (error === SEARCH_TIMED_OUT) return null;
+  // The engine may still be stuck on the last one, or has stopped: only reopening the app helps, as
+  // the message says.
+  if (error === SEARCH_TIMED_OUT || error === SEARCH_STOPPED) return null;
   // Apple Devices not installed yet, or its service not answering: carry on once that changes.
   if (error) return 10_000;
   if (devices.some(d => d.answering === false)) return 15_000;
@@ -117,5 +127,8 @@ export function searchAgainAfter({ devices, error, connected }: LastSearch): num
   if (devices.length < new Set(connected.connected.map(c => c.udid)).size) return 2000;
   // Trusted, but it didn't say whether it has a backup password, as while it's still starting up.
   if (devices.some(d => d.trusted && d.encrypts_backups == null)) return 5000;
+  // Nor how much it holds, as when it was just plugged back in: the room warning needs that. One that
+  // never says costs a couple of seconds each time, so not often.
+  if (devices.some(d => d.trusted && d.used_bytes == null)) return 15_000;
   return null;
 }

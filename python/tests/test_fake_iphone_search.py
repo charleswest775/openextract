@@ -11,6 +11,7 @@ pymobiledevice3 is mocked: the engine runs, and the fake iPhone answers, or does
 other end.
 """
 
+import asyncio
 import re
 import sys
 import time
@@ -118,6 +119,34 @@ def test_iphone_that_stops_answering_after_its_handshake_is_listed_as_not_answer
     assert device["answering"] is False and device["trusted"] is None
     # It said who it is before it went quiet.
     assert device["ios_version"] == "18.1" and device["name"] != "iPhone"
+    _assert_plain(device["message"])
+
+
+def test_iphone_just_plugged_back_in_that_doesnt_say_how_much_it_holds_is_still_listed(monkeypatch):
+    # Unplugged and plugged back in, an iPhone answered who it is and then went quiet. Giving up on
+    # the question closed the connection, closing it again raised CancelledError, which is no
+    # Exception, and that ended the engine: "Python sidecar is not running" on Back up my iPhone.
+    monkeypatch.setattr(device_backup, "_USED_TIMEOUT_S", 0.3)
+    phone = FakeIPhone(will_encrypt=True, stops_answering="storage")
+    run = run_search(phone, hang_timeout=20)
+
+    assert run.error is None
+    [device] = run.devices
+    assert device["answering"] is True and device["trusted"] is True
+    assert device["encrypts_backups"] is True and device["used_bytes"] is None
+
+
+def test_one_iphones_broken_connection_is_its_own_problem(monkeypatch):
+    # However one iPhone's connection breaks off, the search ends with an answer.
+    async def cancelled(*args, **kwargs):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(device_backup, "_will_encrypt", cancelled)
+    run = run_search(FakeIPhone(), hang_timeout=20)
+
+    assert run.error is None
+    [device] = run.devices
+    assert device["answering"] is False
     _assert_plain(device["message"])
 
 

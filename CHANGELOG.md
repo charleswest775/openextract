@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - Windows: installing Apple Devices no longer fails at the first hiccup. The Microsoft Store can refuse an install that works moments later, and Windows may not have finished setting up the installer on a new PC. OpenExtract now tries several times before it says anything went wrong, and starts Apple's service again if it's slow, instead of asking you to restart your PC
+- Back up my iPhone: an iPhone that goes quiet partway through a search, which can happen when it's plugged back in, no longer stops OpenExtract from reading iPhones and backups. Everything then failed with "Python sidecar is not running" until the app was reopened
 
 ## [0.27.5] - 2026-12-24
 

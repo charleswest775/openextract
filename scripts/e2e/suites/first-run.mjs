@@ -25,8 +25,20 @@ export default {
       check('"Back up my iPhone" opens', await app.click('Back up my iPhone'));
       const backupScreen = await app.waitForText(/plug|connect|cable|no iPhone|looking for|Apple Devices|iTunes/, 60_000);
       check('backup screen explains how to connect an iPhone', !!backupScreen, (await app.text()).slice(0, 400));
+      // An installed app asks "Keep OpenExtract up to date?" in the corner Start Backup is in. A
+      // development build never asks, so check the notices' place as well as what's at the button.
+      const start = await app.eval(() => {
+        const button = document.querySelector('[data-start-bar] button');
+        const r = button?.getBoundingClientRect();
+        const at = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        const notices = document.querySelector('.notice-stack');
+        return { inTheWay: at ? (button.contains(at) ? null : at.textContent.slice(0, 80)) : 'no button', notices: notices && getComputedStyle(notices).display };
+      });
+      check('no notice covers Start Backup', start?.inTheWay === null && start?.notices === 'none', start);
       await app.click('Back');
       await app.waitForText(/Open a backup folder/, 15_000);
+      const back = await app.eval(() => getComputedStyle(document.querySelector('.notice-stack')).display);
+      check('notices are back on the home screen', back === 'flex', { back });
 
       // Picking a folder that isn't a backup says so, in words people can act on.
       const notBackup = path.join(scratch, 'not-a-backup');

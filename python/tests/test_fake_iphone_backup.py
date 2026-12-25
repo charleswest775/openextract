@@ -8,6 +8,7 @@ asserts what the app would get: the result or the error text it shows, the backu
 notifications, and what's left in the backup folder. See fake_iphone/README.md to add one.
 """
 
+import asyncio
 import errno
 import os
 import sqlite3
@@ -160,6 +161,24 @@ def test_connection_drops_partway(out):
     assert not (run.backup_dir / "Manifest.db").exists()
     arrived = sum((run.backup_dir / name).stat().st_size for name in run.files() if name.startswith("Snapshot/"))
     assert 0 < arrived <= 12 * MiB
+
+
+@pytest.mark.parametrize("unplugged", [False, True])
+def test_a_connection_that_was_given_up_on_is_an_error_in_plain_words(out, monkeypatch, unplugged):
+    # pymobiledevice3 can raise CancelledError for one (_close_connection), which no
+    # "except Exception" catches: it would end the engine, and the app would lose it mid-backup.
+    phone = FakeIPhone()
+
+    async def given_up_on(self, *args, **kwargs):
+        if unplugged:
+            phone.unplug()
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(module("pymobiledevice3.services.mobilebackup2").Mobilebackup2Service, "backup", given_up_on)
+    run = run_backup(phone, out)
+
+    assert run.result is None
+    assert run.error.startswith("DEVICE_DISCONNECTED:" if unplugged else TERMINATED), run.error
 
 
 def test_unplugged_partway(out):

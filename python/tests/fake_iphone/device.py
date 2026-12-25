@@ -50,9 +50,11 @@ class FakeIPhone:
     locked            the iPhone is locked: lockdown refuses to start services
     stops_answering   "handshake": the iPhone takes the connection but never answers lockdown's
                       handshake; "questions": it answers that, then never answers a question
-                      (lockdown get_value); "pairing": it answers both, then never answers the
-                      Pair request (pair_device's "Trust This Computer?"). Either way it waits
-                      until it's unplugged (OE-37)
+                      (lockdown get_value); "storage": it answers until it's asked how much it
+                      holds; "pairing": it answers questions, then never answers the Pair request
+                      (pair_device's "Trust This Computer?"). Either way it waits until it's
+                      unplugged (OE-37), and doesn't answer the connection's goodbye either
+                      (_LockdownStream)
     close_after_finish  the iPhone closes the connection right after its final answer
     pace              replay a recorded trace at its own pace, sped up this many times
     size_cap          send at most this many bytes of each file, to replay a big trace quickly
@@ -127,7 +129,7 @@ class FakeIPhone:
         self.pair_requests: list[dict] = []  # every Pair request the computer sent
         self.pair_record: Optional[dict] = None  # the record the computer saved once trusted
         self.locked = locked
-        assert stops_answering in (None, "handshake", "questions", "pairing"), stops_answering
+        assert stops_answering in (None, "handshake", "questions", "storage", "pairing"), stops_answering
         self.stops_answering = stops_answering
         self.drop_after_bytes = drop_after_bytes
         self.unplug_on_drop = unplug_on_drop
@@ -326,25 +328,78 @@ def _device_public_key() -> bytes:
     return key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.PKCS1)
 
 
+class _LockdownStream:
+    """
+    The computer's end of the encrypted lockdownd connection, as asyncio's StreamWriter closes it.
+
+    Closing waits for the iPhone's own goodbye (TLS close_notify). An iPhone that has gone quiet
+    never sends it, so pymobiledevice3 stops waiting after a second. That cancels the one future
+    asyncio keeps for "closed", and closing the same connection again raises CancelledError at once.
+    """
+
+    def __init__(self, phone: FakeIPhone) -> None:
+        self.phone = phone
+        self.quiet = False  # the iPhone left something unanswered on this connection
+        self.transport = self
+        self._closed: Optional[asyncio.Future] = None
+
+    def close(self) -> None:
+        if self._closed is None:
+            self._closed = asyncio.get_running_loop().create_future()
+        if not self.quiet:
+            self.abort()
+
+    async def wait_closed(self) -> None:
+        await self._closed
+
+    def abort(self) -> None:
+        if not self._closed.done():
+            self._closed.set_result(None)
+
+
 class _LockdownConnection:
     """
-    The lockdownd connection. The fake lockdown client answers most requests itself; a Pair
-    request comes through here, so pymobiledevice3's own _request_pair and _request read the
-    iPhone's answer and its errors.
+    The lockdownd connection. Questions (GetValue) and Pair requests come through here, so
+    pymobiledevice3's own get_value, _request_pair and _request read the iPhone's answer and its
+    errors, and close the connection as they do with a real one when a request is given up on.
     """
 
     mux_device = None
 
     def __init__(self, phone: FakeIPhone) -> None:
         self.phone = phone
+        self.writer = _LockdownStream(phone)
 
     async def send_recv_plist(self, message: dict) -> dict:
+        self.writer.quiet = True  # until it answers
         if message.get("Request") == "Pair":
-            return await self.phone.answer_pair(dict(message))
-        raise NotImplementedError(f"the fake lockdownd doesn't answer {message.get('Request')}")
+            answer = await self.phone.answer_pair(dict(message))
+        elif message.get("Request") == "GetValue":
+            answer = await self._value(message.get("Domain"), message.get("Key"))
+        else:
+            raise NotImplementedError(f"the fake lockdownd doesn't answer {message.get('Request')}")
+        self.writer.quiet = False
+        return answer
+
+    async def _value(self, domain: Optional[str], key: Optional[str]) -> dict:
+        phone = self.phone
+        if phone.stops_answering == "questions" or (
+                phone.stops_answering == "storage" and domain == "com.apple.disk_usage"):
+            await phone.never_answer(f"lockdown get_value {domain or ''}/{key}")
+        if domain == "com.apple.mobile.backup":
+            values = {"WillEncrypt": phone.will_encrypt}
+        elif not domain:
+            values = phone.values
+        else:
+            values = phone.domains.get(domain, {})
+        if key is None:
+            return {"Request": "GetValue", "Value": dict(values)}
+        if key not in values:
+            return {"Request": "GetValue", "Error": "MissingValue"}
+        return {"Request": "GetValue", "Value": values[key]}
 
     async def close(self) -> None:
-        pass
+        await module("pymobiledevice3.service_connection").close_stream_writer(self.writer)
 
     aclose = close
 
@@ -371,23 +426,6 @@ def make_lockdown_client(phone: FakeIPhone):
             self.unique_chip_id = phone.values["UniqueChipID"]
             self.device_public_key = phone.values["DevicePublicKey"]
             self.product_type = phone.values["ProductType"]
-
-        async def get_value(self, domain: Optional[str] = None, key: Optional[str] = None) -> Any:
-            if phone.stops_answering == "questions":
-                await phone.never_answer(f"lockdown get_value {domain}/{key}")
-            if not domain and key is None:
-                return dict(phone.values)
-            if domain == "com.apple.mobile.backup":
-                values = {"WillEncrypt": phone.will_encrypt}
-            elif not domain:  # None, or "" as pair_device asks for DevicePublicKey
-                values = phone.values
-            else:
-                values = phone.domains.get(domain, {})
-            if key is None:
-                return dict(values)
-            if key not in values:
-                raise exceptions.MissingValueError(f"{domain}/{key}")
-            return values[key]
 
         async def get_service_connection_attributes(self, name: str, include_escrow_bag: bool = False) -> dict:
             return {"Port": 1, "Service": name}
@@ -418,9 +456,6 @@ def make_lockdown_client(phone: FakeIPhone):
                 for r in phone.pair_requests)
             self.paired = ok
             return ok
-
-        async def close(self) -> None:
-            pass
 
     return FakeLockdownClient()
 
