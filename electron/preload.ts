@@ -24,9 +24,11 @@ contextBridge.exposeInMainWorld('openextract', {
 
   // Native dialogs
   selectFolder: () => ipcRenderer.invoke('dialog:selectFolder'),
-  saveFolder: () => ipcRenderer.invoke('dialog:saveFolder'),
+  saveFolder: (options?: { title?: string; startIn?: string }) => ipcRenderer.invoke('dialog:saveFolder', options),
   // "OneDrive", "iCloud Drive", … when a chosen folder is in one, else null
   syncedFolder: (folder: string) => ipcRenderer.invoke('folder:syncedService', folder),
+  // The room where a backup would go; without a folder, the one Back up my iPhone starts on
+  backupPlace: (folder?: string) => ipcRenderer.invoke('backup:place', folder),
   saveFile: (options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) =>
     ipcRenderer.invoke('dialog:saveFile', options),
   writeFile: (filePath: string, content: string) =>

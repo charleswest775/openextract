@@ -20,9 +20,11 @@ declare global {
       /** Print a page the window built (the Timeline) to `<outputDir>/<baseName>.pdf`, never overwriting a file. */
       exportHtmlPdf: (html: string, outputDir: string, baseName: string) => Promise<{ success: boolean; data?: { file: string }; error?: string }>;
       selectFolder: () => Promise<string | null>;
-      saveFolder: () => Promise<string | null>;
+      saveFolder: (options?: { title?: string; startIn?: string }) => Promise<string | null>;
       /** "OneDrive", "iCloud Drive", "Dropbox", … when the folder is in one, else null (electron/syncedFolder.ts). */
       syncedFolder: (folder: string) => Promise<string | null>;
+      /** Where a backup goes and the room there; without a folder, the one Back up my iPhone starts on (electron/backupPlace.ts). */
+      backupPlace: (folder?: string) => Promise<import('./lib/backupSetup').BackupPlace>;
       saveFile: (options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) => Promise<string | null>;
       writeFile: (filePath: string, content: string) => Promise<void>;
       /** Never replaces a file: resolves to the path written, "<baseName> (2).<extension>" if the name was taken. */

@@ -175,7 +175,7 @@ export default function CallExplorer({ udid, query, selectId }: Props) {
               icon={LockIcon}
               title="Call history needs an encrypted backup"
               detail={<>Apple leaves call history out of unencrypted backups. Make a new backup with
-                encryption on: tick "Encrypt backup" when backing up in OpenExtract, or turn on
+                encryption on: choose "Encrypt backup" when backing up in OpenExtract, or turn on
                 "Encrypt local backup" in Finder or iTunes.</>}
             />
           ) : (

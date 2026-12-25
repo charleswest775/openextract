@@ -720,6 +720,19 @@ def case_check_voicemail(ctx):
         assert "error" not in result and "empty_reason" not in result
 
 
+@contract("check_missing")
+def case_check_missing(ctx):
+    # Maren's backup has every recording, photo and file it knows of.
+    for engine in (ctx.maren, ctx.maren_enc):
+        result = engine.rpc("check_missing")
+        assert result["voicemail"] == {"no_recording": 0, "calls": []}, result
+        assert result["messages"]["missing"] == 0 and result["messages"]["total"] > 0, result
+        assert result["photos"] == {"missing": engine.rpc("list_photos", limit=1)["not_in_backup"]}, result
+    # Riley's chat: a photo, a document, a voice message, and a photo the backup hasn't got.
+    for engine in (ctx.whatsapp, ctx.whatsapp_enc):
+        assert engine.rpc("check_missing")["whatsapp"] == {"missing": 1, "total": 4}
+
+
 @contract("get_voicemail_audio")
 def case_get_voicemail_audio(ctx):
     for engine in (ctx.maren, ctx.maren_enc):
@@ -2339,6 +2352,17 @@ def case_backup_list_devices(ctx):
     engine.assert_alive()
 
 
+@contract("backup.connected_devices")
+def case_backup_connected_devices(ctx):
+    # Asked every second, so it must be quick, and never an error, with or without usbmuxd.
+    started = time.perf_counter()
+    result = ctx.device.call("backup.connected_devices", timeout=30)
+    assert time.perf_counter() - started < 10
+    assert isinstance(result["service"], bool) and isinstance(result["connected"], list), result
+    for device in result["connected"]:  # a developer's own iPhone may be plugged in
+        assert set(device) == {"udid", "attach"}
+
+
 @contract("backup.pair_device")
 def case_backup_pair_device(ctx):
     engine = ctx.device
@@ -2527,6 +2551,13 @@ def empty_check_voicemail(e, out):
     result = e.rpc("check_voicemail")
     assert result["empty_reason"] == "not_in_backup" and "error" not in result
     assert result["lists"] == {"voicemail": 0, "spam": 0, "deleted": 0} and result["recordings"] == 0
+
+
+@empty_state("check_missing")
+def empty_check_missing(e, out):
+    result = e.rpc("check_missing")
+    assert result["voicemail"] == {"no_recording": 0, "calls": []} and "whatsapp" not in result, result
+    assert all(result.get(kind, {"missing": 0})["missing"] == 0 for kind in ("messages", "photos")), result
 
 
 @empty_state("get_voicemail_audio")

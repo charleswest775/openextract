@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { nameBesideNickname } from '../../lib/nicknames';
 import { useNicknames } from '../../hooks/useNicknames';
 import NicknameDialog from '../shared/NicknameDialog';
+import MissingDataCard from './MissingDataCard';
 import {
   ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, NoteIcon, RecoverIcon, SearchIcon, VoicemailIcon,
 } from '../shared/Icons';
@@ -101,6 +102,9 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
     lines.calendar = calendarHomeLine(overview);
     lines.files = filesHomeLine(overview);
   }
+  // Said on the tile too: the card with the steps is further down (MissingDataCard)
+  const leftOut = ctx.notInBackup?.voicemail?.calls.length ?? 0;
+  if (leftOut > 0) lines.voicemail = leftOut === 1 ? "1 more isn't in this backup" : `${leftOut.toLocaleString()} more aren't in this backup`;
 
   const tiles: Tile[] = [
     ...ctx.data.map(s => ({
@@ -128,7 +132,9 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
         ? "Their files are missing from the backup's folder"
         : 'They may be only in iCloud';
       case 'calls': return overview && !overview.encrypted ? 'Only in encrypted backups' : 'None in this backup';
-      case 'voicemail': return 'Needs Visual Voicemail from the carrier';
+      case 'voicemail': return leftOut > 0
+        ? `${plural(leftOut, 'call')} left one: see below`
+        : 'Needs Visual Voicemail from the carrier';
       case 'calendar': return "No events in this iPhone's calendars";
       case 'browser_history': return 'No Safari or Firefox history found';
       default: return '';
@@ -229,6 +235,8 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
             );
           })}
         </div>
+
+        <MissingDataCard data={ctx.notInBackup} onNewBackup={ctx.onNewBackup} />
 
         {tasks.length > 0 && (
           <div className="flex flex-col gap-3">

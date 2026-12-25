@@ -6,9 +6,11 @@ These tests use unittest.mock to isolate the code under test from pymobiledevice
 module can be imported even when pymobiledevice3 is not installed.
 """
 
+import re
 import sys
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
@@ -436,42 +438,129 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
         self.assertIn("Get-AppxPackage AppleInc.AppleDevices", args[-1])
         self.assertIn("AppleMobileDeviceLauncher.exe", args[-1])
 
-    # install_device_support: winget, then start.
+    # install_device_support: winget, then start, several times before it's an error.
 
-    def _install(self, start_statuses, winget="C:\\winget.exe", winget_result=None):
-        run = MagicMock(return_value=winget_result or MagicMock(returncode=0, stdout="", stderr=""))
+    def _install(self, start_statuses, winget="C:\\winget.exe", winget_results=None):
+        """start_statuses: what each look at Apple Devices finds, the last one from then on."""
+        ok = MagicMock(returncode=0, stdout="", stderr="")
+        results = list(winget_results or [ok])
+        statuses = list(start_statuses)
+        run = MagicMock(side_effect=lambda *a, **k: results.pop(0) if len(results) > 1 else results[0])
+        sleep = MagicMock()
         with (
             patch.object(sys, "platform", "win32"),
-            patch("device_backup._start_apple_devices", side_effect=list(start_statuses)),
-            patch("device_backup._find_winget", return_value=winget),
+            patch("device_backup._start_apple_devices",
+                  side_effect=lambda: statuses.pop(0) if len(statuses) > 1 else statuses[0]),
+            patch("device_backup._winget", return_value=winget),
             patch("device_backup._run_hidden", run),
+            patch("device_backup.time.sleep", sleep),
         ):
-            return self.manager.install_device_support(), run
+            try:
+                return self.manager.install_device_support(), run, sleep
+            except RuntimeError as e:
+                return e, run, sleep
+
+    @staticmethod
+    def _winget_failed(code):
+        return MagicMock(returncode=code - (1 << 32), stdout="", stderr="")  # as Windows returns it
 
     def test_install_uses_winget_from_the_microsoft_store_then_starts_it(self):
-        result, run = self._install(["missing", "running"])
+        result, run, sleep = self._install(["missing", "running"])
         self.assertEqual(result, {"installed": True})
         args = run.call_args.args[0]
         self.assertEqual(args[:4], ["C:\\winget.exe", "install", "--id", "9NP83LWLPZ9K"])
         for flag in ("--source", "msstore", "--silent", "--accept-package-agreements", "--disable-interactivity"):
             self.assertIn(flag, args)
+        sleep.assert_not_called()  # nothing to wait for when the first try works
 
     def test_install_skips_winget_when_already_installed(self):
-        result, run = self._install(["running"])
+        result, run, _ = self._install(["running"])
         self.assertEqual(result, {"installed": True})
         run.assert_not_called()
 
-    def test_install_without_winget_points_to_the_store(self):
-        with self.assertRaises(RuntimeError) as ctx:
-            self._install(["missing"], winget=None)
-        self.assertIn("Microsoft Store", str(ctx.exception))
+    def test_a_first_try_that_fails_is_tried_again_without_a_word(self):
+        """The first click used to say it couldn't be installed, and a second one worked."""
+        result, run, sleep = self._install(
+            ["missing", "missing", "missing", "running"],
+            winget_results=[self._winget_failed(0x8A15000F), MagicMock(returncode=0, stdout="", stderr="")])
+        self.assertEqual(result, {"installed": True})
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(sleep.call_count, 1)
 
-    def test_install_failure_names_the_winget_error(self):
-        failed = MagicMock(returncode=-1978335212, stdout="", stderr="")  # 0x8A150014, as Windows returns it
-        with self.assertRaises(RuntimeError) as ctx:
-            self._install(["missing", "missing"], winget_result=failed)
-        self.assertIn("0x8a150014", str(ctx.exception))
-        self.assertIn("Microsoft Store", str(ctx.exception))
+    def test_an_install_the_store_finishes_by_itself_isnt_run_twice(self):
+        # winget gave up, but the package is there at the next look.
+        result, run, _ = self._install(["missing", "missing", "running"], winget_results=[self._winget_failed(0x8A150102)])
+        self.assertEqual(result, {"installed": True})
+        self.assertEqual(run.call_count, 1)
+
+    def test_apples_service_slow_to_start_is_started_again(self):
+        """It used to say "restart your PC" after one 20-second wait."""
+        result, run, _ = self._install(["missing", "failed", "running"])
+        self.assertEqual(result, {"installed": True})
+        self.assertEqual(run.call_count, 1)  # installed: only the start is tried again
+
+        result, run, _ = self._install(["failed"])
+        self.assertIn("restart your PC", str(result))
+        run.assert_not_called()
+
+    def test_winget_that_hangs_is_tried_again(self):
+        hung = device_backup.subprocess.TimeoutExpired("winget", 600)
+        run = MagicMock(side_effect=[hung, MagicMock(returncode=0, stdout="", stderr="")])
+        with patch("device_backup._winget", return_value="winget"), patch("device_backup._run_hidden", run):
+            self.assertEqual(device_backup._winget_install(600), ("winget didn't finish", True))
+            self.assertEqual(device_backup._winget_install(600), ("winget error 0x00000000", True))
+
+    def test_install_without_winget_points_to_the_store(self):
+        result, run, sleep = self._install(["missing"], winget=None)
+        self.assertIn("Microsoft Store", str(result))
+        self.assertIn("winget", str(result))
+        run.assert_not_called()
+        # Windows may still be setting winget up, so it's looked for again before giving up.
+        self.assertEqual(sleep.call_count, len(device_backup._INSTALL_PAUSES_S) - 1)
+
+    def test_winget_is_set_up_when_windows_hasnt_yet(self):
+        found = [None, "C:\\winget.exe"]
+        with (patch("device_backup._find_winget", side_effect=lambda: found.pop(0)),
+              patch("device_backup._run_hidden", return_value=MagicMock(returncode=0, stderr="")) as run):
+            self.assertEqual(device_backup._winget(), "C:\\winget.exe")
+        self.assertIn("RegisterByFamilyName", run.call_args.args[0][-1])
+        with (patch("device_backup._find_winget", return_value="winget"), patch("device_backup._run_hidden") as run):
+            self.assertEqual(device_backup._winget(), "winget")
+        run.assert_not_called()
+
+    def test_install_failure_names_the_winget_error_after_every_try(self):
+        result, run, _ = self._install(["missing"], winget_results=[self._winget_failed(0x8A150014)])
+        self.assertIn("0x8a150014", str(result))
+        self.assertIn("Microsoft Store", str(result))
+        self.assertEqual(run.call_count, len(device_backup._INSTALL_PAUSES_S))
+
+    def test_a_failure_another_try_cant_change_is_said_at_once(self):
+        result, run, sleep = self._install(["missing"], winget_results=[self._winget_failed(0x8A15003A)])  # Group Policy
+        self.assertIn("0x8a15003a", str(result))
+        self.assertEqual(run.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_every_try_fits_in_the_time_the_app_waits(self):
+        main_ts = (Path(__file__).resolve().parents[2] / "electron" / "main.ts").read_text(encoding="utf-8")
+        limit = int(re.search(r"'backup\.install_device_support' \? ([\d_]+)", main_ts)[1].replace("_", "")) / 1000
+        self.assertLess(device_backup._INSTALL_BUDGET_S + device_backup._START_ALLOWANCE_S, limit)
+        # The clock runs out during a slow download: no more tries after it, and winget's own limit shrinks.
+        clock = [0.0]
+        timeouts = []
+
+        def winget(timeout):
+            timeouts.append(timeout)
+            clock[0] += timeout
+            return "winget didn't finish", True
+
+        with (patch.object(sys, "platform", "win32"), patch("device_backup._start_apple_devices", return_value="missing"),
+              patch("device_backup._winget_install", side_effect=winget),
+              patch("device_backup.time.monotonic", side_effect=lambda: clock[0]),
+              patch("device_backup.time.sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)),
+              self.assertRaises(RuntimeError)):
+            self.manager.install_device_support()
+        self.assertEqual(timeouts[0], 600)
+        self.assertLess(clock[0], limit)
 
     def test_install_is_windows_only(self):
         with patch.object(sys, "platform", "darwin"), self.assertRaises(RuntimeError):
@@ -1503,6 +1592,15 @@ class TestSidecarRouting(unittest.TestCase):
     def test_backup_list_devices_registered(self):
         server = self._make_server()
         self.assertIn("backup.list_devices", server.methods)
+
+    def test_backup_connected_devices_delegates_and_stays_out_of_the_log(self):
+        server = self._make_server()
+        server.device_backup_manager = MagicMock()
+        server.device_backup_manager.connected_devices.return_value = {"service": True, "connected": []}
+        with patch("main._tlog") as log:
+            result = server.handle_request({"id": 5, "method": "backup.connected_devices", "params": {}})
+        self.assertEqual(result["result"], {"service": True, "connected": []})
+        log.assert_not_called()  # asked every second while the screen is open
 
     def test_backup_install_device_support_delegates(self):
         server = self._make_server()

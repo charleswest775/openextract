@@ -140,7 +140,7 @@ _UNFINISHED_BACKUP = (
 _MANAGED_NEEDS_PASSWORD_RE = re.compile(r"'ErrorCode': 207\b.*required by device management", re.DOTALL)
 _MANAGED_NEEDS_PASSWORD = (
     "Your iPhone is managed by a work or school, and its rules allow only backups with a password. "
-    "Tick Encrypt backup, choose a password you'll remember (you'll need it to open the backup), "
+    "Choose Encrypt backup, set a password you'll remember (you'll need it to open the backup), "
     "then try again."
 )
 
@@ -293,15 +293,15 @@ DEVICE_SERVICE_PREFIX = "DEVICE_SERVICE_REQUIRED:"
 def _device_service_error() -> RuntimeError:
     if sys.platform == "win32":
         detail = ("To find your iPhone, OpenExtract needs Apple Devices, Apple's free iPhone app "
-                  "for Windows, and it isn't installed. Install it from the Microsoft Store, then "
-                  "search again.")
+                  "for Windows, and it isn't installed. Install it from the Microsoft Store. "
+                  "OpenExtract carries on by itself once it's installed.")
     elif sys.platform == "darwin":
         detail = ("OpenExtract can't reach the part of macOS that talks to iPhones (usbmuxd). "
-                  "Restart your Mac, then search again.")
+                  "Restart your Mac, then open OpenExtract again.")
     else:
         detail = ("OpenExtract can't reach usbmuxd, the service that talks to iPhones. Install it "
-                  "(on Ubuntu or Debian: sudo apt install usbmuxd), plug in your iPhone, then "
-                  "search again.")
+                  "(on Ubuntu or Debian: sudo apt install usbmuxd), then plug in your iPhone. "
+                  "OpenExtract finds it by itself.")
     return RuntimeError(f"{DEVICE_SERVICE_PREFIX} {detail}")
 
 
@@ -333,6 +333,68 @@ def _find_winget() -> Optional[str]:
     return shutil.which("winget") or (alias if os.path.exists(alias) else None)
 
 
+# Windows sets winget up in the background after someone signs in to a new account, so on a new
+# PC it can be missing for a few minutes. This asks for it now: Microsoft's own advice for that
+# (learn.microsoft.com/windows/package-manager/winget). No admin rights, and nothing is
+# downloaded: it only registers the App Installer that comes with Windows.
+_SET_UP_WINGET_PS = ("Add-AppxPackage -RegisterByFamilyName -MainPackage "
+                     "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe")
+
+
+def _powershell(command: str, timeout: float) -> subprocess.CompletedProcess:
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                       "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return _run_hidden([exe, "-NoProfile", "-NonInteractive", "-Command", command], timeout=timeout)
+
+
+def _winget() -> Optional[str]:
+    """winget, set up first when Windows hasn't got round to it, or None when this PC has none."""
+    found = _find_winget()
+    if found is None:
+        try:
+            result = _powershell(_SET_UP_WINGET_PS, timeout=60)
+            _dev_log(f"no winget; setting it up: exit {result.returncode} {result.stderr.strip()[-300:]}")
+        except (OSError, subprocess.SubprocessError) as e:
+            _dev_log(f"no winget, and it couldn't be set up: {e!r}")
+        found = _find_winget()
+    return found
+
+
+# Installing Apple Devices is tried several times before anyone is told it failed: the first try
+# can fail and the same command work moments later. The Store's
+# servers don't answer, Windows is installing something else, winget isn't set up yet, or
+# Apple's service is slow to start. The app shows one "Installing" throughout.
+_INSTALL_PAUSES_S = (0, 3, 10, 20)  # before each try
+_INSTALL_BUDGET_S = 780  # all of it: under the app's 900 s for this call (electron/main.ts)
+_WINGET_TIMEOUT_S = 600
+_START_ALLOWANCE_S = 90  # kept back from winget, for starting Apple's service after it
+# Trying again can't help with these (`winget error <code>`): blocked by the PC's own rules
+# (0x8a15003a, 0x8a15010f), no room (0x8a150105), or a Windows Apple Devices doesn't support.
+_WINGET_FINAL = {0x8A15003A, 0x8A15010F, 0x8A150105, 0x8A150113}
+_NO_WINGET = "no winget"
+
+
+def _winget_install(timeout: float) -> tuple[str, bool]:
+    """One try at installing Apple Devices: (how it went, whether another try could help)."""
+    winget = _winget()
+    if winget is None:
+        return _NO_WINGET, True
+    try:
+        result = _run_hidden(
+            [winget, "install", "--id", APPLE_DEVICES_STORE_ID, "--source", "msstore",
+             "--exact", "--silent", "--accept-package-agreements",
+             "--accept-source-agreements", "--disable-interactivity"],
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        _dev_log(f"winget install Apple Devices failed: {e!r}")
+        return "winget didn't finish", True
+    code = result.returncode & 0xFFFFFFFF
+    _dev_log(f"winget install Apple Devices: exit {result.returncode}\n"
+             f"{result.stdout[-2000:]}{result.stderr[-1000:]}")
+    return f"winget error {code:#010x}", code not in _WINGET_FINAL
+
+
 def _windows_usbmuxd_listening() -> bool:
     try:
         with socket.create_connection(_WINDOWS_USBMUXD, timeout=1):
@@ -343,11 +405,8 @@ def _windows_usbmuxd_listening() -> bool:
 
 def _start_apple_devices(wait_s: float = 20) -> str:
     """Start Apple Devices' usbmuxd: "running", "missing" (not installed) or "failed"."""
-    powershell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
-                              "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     try:
-        out = _run_hidden([powershell, "-NoProfile", "-NonInteractive", "-Command",
-                           _START_APPLE_DEVICES_PS], timeout=60).stdout.strip()
+        out = _powershell(_START_APPLE_DEVICES_PS, timeout=60).stdout.strip()
     except (OSError, subprocess.SubprocessError) as e:
         _dev_log(f"couldn't start Apple Devices: {e!r}")
         return "failed"
@@ -883,6 +942,15 @@ def _disk_full_message(free_bytes: Optional[int], needed_bytes: Optional[int], p
             "folder on an external drive, then try again.")
 
 
+def _used_bytes(usage: Any) -> Optional[int]:
+    """Bytes in use on the iPhone, from its com.apple.disk_usage answer; None when it doesn't say."""
+    try:
+        used = int(usage["TotalDataCapacity"]) - int(usage["TotalDataAvailable"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return used if used > 0 else None
+
+
 async def _will_encrypt(lockdown) -> bool:
     """Whether the iPhone's backups are encrypted (its "Encrypt local backup" setting)."""
     from pymobiledevice3.exceptions import MissingValueError
@@ -903,6 +971,8 @@ async def _will_encrypt(lockdown) -> bool:
 # misses one is listed as not answering, with what to do, and the search goes on without it.
 _ANSWER_TIMEOUT_S = 10  # usbmuxd's device list, each iPhone's handshake, each question after it
 _CLOSE_TIMEOUT_S = 3
+_USED_TIMEOUT_S = 2  # how much the iPhone holds, which only a warning needs
+_CONNECTED_TIMEOUT_S = 3  # just usbmuxd's list, which the app asks for every second
 _USB_SEARCH_TIMEOUT_S = 25  # all the USB iPhones, asked at once: a handshake, a question, closing
 # Asking an iPhone to trust this computer (pair_device) has the same per-step limit, and this
 # for the whole call: the handshake, a question, the Pair request, saving the pairing, closing.
@@ -911,8 +981,7 @@ _PAIR_TIMEOUT_S = 25
 
 def _not_answering_message() -> str:
     """What to tell the user about an iPhone that's plugged in but didn't answer the search."""
-    first = ("Your iPhone is plugged in but isn't answering. Unplug it, unlock it, plug it back "
-             "in, then click Refresh.")
+    first = "Your iPhone is plugged in but isn't answering. Unplug it, unlock it, then plug it back in."
     if sys.platform == "win32":
         # Closing the Apple Devices window doesn't restart the part of it that talks to the
         # iPhone (AppleMobileDeviceProcess); restarting the PC does.
@@ -930,6 +999,7 @@ def _not_answering_device(udid: str, name: str = "", ios_version: str = "") -> d
         "connection_type": "usb",
         "trusted": None,  # unknown, and pair_device would wait on it too
         "encrypts_backups": None,
+        "used_bytes": None,
         "answering": False,
         "message": _not_answering_message(),
     }
@@ -939,13 +1009,14 @@ def _device_service_not_answering() -> RuntimeError:
     """usbmuxd took the connection but didn't send the list of devices."""
     if sys.platform == "win32":
         detail = ("Apple Devices, which Windows uses to talk to iPhones, isn't answering. Restart "
-                  "your PC, then click Refresh.")
+                  "your PC, then open OpenExtract again.")
     elif sys.platform == "darwin":
         detail = ("The part of macOS that talks to iPhones (usbmuxd) isn't answering. Restart your "
-                  "Mac, then click Refresh.")
+                  "Mac, then open OpenExtract again.")
     else:
         detail = ("usbmuxd, the service that talks to iPhones, isn't answering. Restart it (sudo "
-                  "systemctl restart usbmuxd) or restart your computer, then click Refresh.")
+                  "systemctl restart usbmuxd) or restart your computer. OpenExtract finds your iPhone "
+                  "by itself once it answers.")
     return RuntimeError(detail)
 
 
@@ -999,6 +1070,7 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
         name = lockdown.display_name or udid
         ios_version = lockdown.product_version or ""
         encrypts_backups = None
+        used_bytes = None
         if lockdown.paired:
             try:
                 encrypts_backups = await asyncio.wait_for(_will_encrypt(lockdown), _ANSWER_TIMEOUT_S)
@@ -1007,6 +1079,11 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
                 return _not_answering_device(udid, name, ios_version)
             except Exception as e:
                 _dev_log(f"couldn't read whether {udid} encrypts its backups: {e!r}")
+            try:
+                used_bytes = _used_bytes(await asyncio.wait_for(
+                    lockdown.get_value("com.apple.disk_usage"), _USED_TIMEOUT_S))
+            except Exception as e:  # only for a warning about room: the iPhone is listed without it
+                _dev_log(f"couldn't read how much {udid} holds: {e!r}")
         return {
             "udid": udid,
             "name": name,
@@ -1014,6 +1091,7 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
             "connection_type": "usb",
             "trusted": bool(lockdown.paired),
             "encrypts_backups": encrypts_backups,
+            "used_bytes": used_bytes,
             "answering": True,
         }
     except Exception as e:
@@ -1039,12 +1117,15 @@ class DeviceBackupManager:
         Detect the iPhones and iPads plugged in with a cable.
 
         Returns a list of device dicts: { udid, name, ios_version, connection_type, trusted,
-        encrypts_backups, answering }. A device that doesn't trust this computer yet is listed
+        encrypts_backups, used_bytes, answering }. A device that doesn't trust this computer yet is listed
         with trusted=False, and searching doesn't ask it to: pair_device does.
 
         encrypts_backups is True when the iPhone already has a backup password (its "Encrypt
         local backup" setting), so every backup uses that password and the app can't set a new
         one (OE-68). None when it couldn't be read: not trusted yet, or it didn't answer.
+
+        used_bytes is how much the iPhone holds, apps included, so the app can say when the
+        drive chosen has less room than that. None when it couldn't be read.
 
         answering is False for an iPhone usbmuxd lists that didn't answer in time (see
         _ANSWER_TIMEOUT_S). It has trusted=None, and `message` says what to do. Its name and
@@ -1126,6 +1207,31 @@ class DeviceBackupManager:
                 devices[kept] = entry
 
         return {"devices": devices}
+
+    def connected_devices(self) -> dict:
+        """
+        What's on the cable now, without asking the iPhones anything: { "service": bool,
+        "connected": [{ "udid", "attach" }] }. The app asks every second while Back up my iPhone
+        is open, and searches (list_devices) when the answer changes, so an iPhone shows up by
+        itself once it's plugged in, or unlocked where it only appears then.
+
+        `attach` is usbmuxd's number for this time it was plugged in: one unplugged and plugged
+        back in between two looks has a new one. `service` is False when usbmuxd can't be reached
+        or doesn't answer; list_devices then says why. Never raises, and doesn't start Apple's
+        service on Windows: list_devices does.
+        """
+        try:
+            from pymobiledevice3.usbmux import list_devices
+
+            async def _list():
+                return await asyncio.wait_for(list_devices(), _CONNECTED_TIMEOUT_S)
+
+            devs = _run_bounded(_list, _CONNECTED_TIMEOUT_S + 1)
+        except Exception:
+            return {"service": False, "connected": []}
+        return {"service": True, "connected": [
+            {"udid": dev.serial, "attach": getattr(dev, "devid", 0)} for dev in devs if not _on_wifi(dev)
+        ]}
 
     def pair_device(self, udid: str) -> dict:
         """
@@ -1213,41 +1319,42 @@ class DeviceBackupManager:
         """
         Windows: install Apple Devices from the Microsoft Store with winget and start it,
         so the user never has to leave OpenExtract. Returns { "installed": True } once
-        Apple's usbmuxd answers; raises with what to do instead if it can't.
+        Apple's usbmuxd answers; raises with what to do instead if it still can't after
+        several tries (_INSTALL_PAUSES_S), which are only in the log.
         """
         if sys.platform != "win32":
             raise RuntimeError("Only Windows needs Apple Devices.")
-        status = _start_apple_devices()
-        if status == "missing":
-            winget = _find_winget()
-            if winget is None:
-                raise RuntimeError(
-                    "OpenExtract couldn't install Apple Devices because this PC doesn't have the "
-                    "Windows Package Manager (winget). Get Apple Devices from the Microsoft Store "
-                    "instead, then click Check again."
-                )
-            try:
-                result = _run_hidden(
-                    [winget, "install", "--id", APPLE_DEVICES_STORE_ID, "--source", "msstore",
-                     "--exact", "--silent", "--accept-package-agreements",
-                     "--accept-source-agreements", "--disable-interactivity"],
-                    timeout=600,
-                )
-                outcome = f"winget error {result.returncode & 0xFFFFFFFF:#010x}"
-                _dev_log(f"winget install Apple Devices: exit {result.returncode}\n"
-                         f"{result.stdout[-2000:]}{result.stderr[-1000:]}")
-            except (OSError, subprocess.SubprocessError) as e:
-                outcome = "winget didn't finish"
-                _dev_log(f"winget install Apple Devices failed: {e!r}")
-            status = _start_apple_devices()
+        deadline = time.monotonic() + _INSTALL_BUDGET_S
+        status, outcome = "missing", ""
+        for attempt, pause in enumerate(_INSTALL_PAUSES_S, 1):
+            if pause:
+                if time.monotonic() + pause + _START_ALLOWANCE_S > deadline:
+                    break
+                time.sleep(pause)
+            # Looked for first: the Store can finish an install that winget gave up on.
+            status, again = _start_apple_devices(), True
             if status == "missing":
-                raise RuntimeError(
-                    f"Apple Devices couldn't be installed ({outcome}). Get it from the Microsoft "
-                    "Store instead, then click Check again."
-                )
+                left = deadline - time.monotonic() - _START_ALLOWANCE_S
+                outcome, again = _winget_install(max(30, min(_WINGET_TIMEOUT_S, left)))
+                status = _start_apple_devices() if outcome != _NO_WINGET else "missing"
+            if status == "running":
+                _dev_log(f"Apple Devices is running (try {attempt})")
+                return {"installed": True}
+            _dev_log(f"Apple Devices: {status} after try {attempt} ({outcome or 'already installed'})")
+            if status == "missing" and not again:
+                break
         if status == "failed":
             raise RuntimeError(_APPLE_DEVICES_DID_NOT_START)
-        return {"installed": True}
+        if outcome == _NO_WINGET:
+            raise RuntimeError(
+                "OpenExtract couldn't install Apple Devices because this PC doesn't have the "
+                "Windows Package Manager (winget). Get Apple Devices from the Microsoft Store "
+                "instead. OpenExtract carries on by itself once it's installed."
+            )
+        raise RuntimeError(
+            f"Apple Devices couldn't be installed ({outcome}). Get it from the Microsoft "
+            "Store instead. OpenExtract carries on by itself once it's installed."
+        )
 
     def start_backup(
         self,

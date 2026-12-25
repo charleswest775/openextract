@@ -11,6 +11,7 @@ import { podcastsUnreadable } from '../../lib/podcasts';
 import { voiceMemosListed, voiceMemosUnreadable } from '../../lib/voiceMemos';
 import { calendarShown, calendarUnreadable } from '../../lib/calendar';
 import { filesListed } from '../../lib/files';
+import type { MissingData } from '../../lib/missingData';
 
 /** Every screen inside a backup. */
 export type Tab =
@@ -204,4 +205,7 @@ export interface ExploreContext {
   openSettings: () => void;
   /** The backup stopped partway (python/backup_status.py). */
   unfinished: boolean;
+  /** What it knows of but doesn't have (python/missing_data.py); null until it's known, or when the backup itself is incomplete. */
+  notInBackup: MissingData | null;
+  onNewBackup?: () => void;
 }

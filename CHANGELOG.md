@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- What isn't in a backup, and how to get it: a backup's main page now lists what the iPhone knows of that didn't come with the backup, with the steps to bring each kind into the next one. Voicemails: how many calls left one that isn't there, with who called and when, and how to save them to Files on the iPhone so the next backup has them. Photos and files in Messages and WhatsApp chats, and photos that were only in iCloud. The Voicemail screen says it too, and marks a voicemail that has no recording in the backup. Which calls left a voicemail can only be told from an encrypted backup, as only those have call history
+
+### Changed
+- Back up my iPhone has a new screen: a large card each for the iPhone, where to save the backup, and the password, and one Start Backup button that's always in view and says what's left to do. The folder is filled in: the one your last backup went to, or "iPhone Backups" in your home folder the first time. It shows how much room the drive has, and says so when your iPhone holds more than that
+- Back up my iPhone finds your iPhone by itself. It shows up within a second or two of being plugged in, unlocked or trusted, and goes when it's unplugged, so there's no Refresh to click any more
+
+### Fixed
+- Windows: installing Apple Devices no longer fails at the first hiccup. The Microsoft Store can refuse an install that works moments later, and Windows may not have finished setting up the installer on a new PC. OpenExtract now tries several times before it says anything went wrong, and starts Apple's service again if it's slow, instead of asking you to restart your PC
+
 ## [0.27.5] - 2026-12-24
 
 ### Added

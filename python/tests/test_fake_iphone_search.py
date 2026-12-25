@@ -67,6 +67,7 @@ def test_search_finds_an_iphone_that_answers():
         "connection_type": "usb",
         "trusted": True,
         "encrypts_backups": True,
+        "used_bytes": 40 * 10**9,  # the fake iPhone's disk_used: what the room warning goes by
         "answering": True,
     }]
     assert run.seconds < ANSWER_S
@@ -102,7 +103,7 @@ def test_iphone_that_never_answers_its_handshake_is_listed_as_not_answering():
     assert device["trusted"] is None
     assert device["ios_version"] == ""
     _assert_plain(device["message"])
-    assert "Unplug it, unlock it, plug it back in, then click Refresh" in device["message"]
+    assert "Unplug it, unlock it, then plug it back in" in device["message"]
     assert "restart your iPhone" in device["message"]
     assert any("lockdown handshake: no answer" in event for _, event in phone.events)
 
@@ -136,7 +137,7 @@ def test_device_service_that_never_answers_is_a_plain_error(monkeypatch):
     _assert_plain(run.error, usbmuxd_named=True)
     # Not DEVICE_SERVICE_REQUIRED: on Windows that offers to install Apple Devices.
     assert not run.error.startswith(device_backup.DEVICE_SERVICE_PREFIX)
-    assert "isn't answering" in run.error and "Refresh" in run.error
+    assert "isn't answering" in run.error and "restart" in run.error.lower()
 
 
 @pytest.mark.parametrize("platform, fix", [
@@ -160,15 +161,16 @@ def test_device_service_not_answering_says_what_to_do_on_each_system(monkeypatch
     monkeypatch.setattr(sys, "platform", platform)
     message = str(device_backup._device_service_not_answering())
     _assert_plain(message, usbmuxd_named=True)
-    assert fix in message and "click Refresh" in message
+    assert fix in message and "Refresh" not in message  # there's no such button any more
 
 
 def test_the_engines_limits_end_a_search_before_the_app_stops_waiting(monkeypatch):
     # The real limits, not this file's shortened ones.
     monkeypatch.undo()
     assert device_backup._ANSWER_TIMEOUT_S <= 10
-    # One iPhone: a handshake, one question and closing fit in the USB step.
-    assert 2 * device_backup._ANSWER_TIMEOUT_S + device_backup._CLOSE_TIMEOUT_S <= device_backup._USB_SEARCH_TIMEOUT_S
+    # One iPhone: a handshake, two questions and closing fit in the USB step.
+    assert (2 * device_backup._ANSWER_TIMEOUT_S + device_backup._USED_TIMEOUT_S + device_backup._CLOSE_TIMEOUT_S
+            <= device_backup._USB_SEARCH_TIMEOUT_S)
     # usbmuxd's list (with _run_bounded's 2 s to spare), then every USB iPhone at once.
     worst = device_backup._ANSWER_TIMEOUT_S + 2 + device_backup._USB_SEARCH_TIMEOUT_S
     main_ts = (REPO / "electron" / "main.ts").read_text(encoding="utf-8")
@@ -241,7 +243,7 @@ def test_iphone_that_stops_answering_while_asked_to_trust_is_not_answering(fault
     assert WAITED_S <= run.seconds < ANSWER_S + 2
     assert run.state == "not_answering"
     _assert_plain(run.result["message"])
-    assert "Unplug it, unlock it, plug it back in, then click Refresh" in run.result["message"]
+    assert "Unplug it, unlock it, then plug it back in" in run.result["message"]
     assert any(event in e for _, e in phone.events), phone.events
 
 
@@ -275,3 +277,48 @@ def test_asking_to_trust_ends_before_the_app_stops_waiting(monkeypatch):
     sidecar_ts = (REPO / "electron" / "sidecar.ts").read_text(encoding="utf-8")
     app_limit_s = int(re.search(r"TIMEOUT_MS = (\d+);", sidecar_ts)[1]) / 1000
     assert device_backup._PAIR_TIMEOUT_S * 4 <= app_limit_s, (device_backup._PAIR_TIMEOUT_S, app_limit_s)
+
+
+# What the app asks every second, to notice an iPhone being plugged in, unlocked or unplugged
+# without anyone clicking Refresh.
+
+def test_connected_devices_lists_whats_on_the_cable_without_asking_the_iphone():
+    # An iPhone that answers nothing is listed at once: only usbmuxd is asked.
+    phone = FakeIPhone(stops_answering="handshake")
+    manager = device_backup.DeviceBackupManager()
+    with phone.plugged_in():
+        started = time.monotonic()
+        plugged_in = manager.connected_devices()
+        took = time.monotonic() - started
+        phone.unplug()
+        unplugged = manager.connected_devices()
+
+    assert plugged_in == {"service": True, "connected": [{"udid": phone.udid, "attach": 1}]}
+    assert unplugged == {"service": True, "connected": []}
+    assert took < ANSWER_S
+    assert not any("lockdown" in event for _, event in phone.events)
+
+
+@pytest.mark.parametrize("connection, listed", [("wifi", 0), ("both", 1)])
+def test_connected_devices_leaves_out_wifi(connection, listed):
+    phone = FakeIPhone(connection=connection)
+    with phone.plugged_in():
+        assert len(device_backup.DeviceBackupManager().connected_devices()["connected"]) == listed
+
+
+def test_connected_devices_says_when_usbmuxd_cant_be_reached_or_doesnt_answer(monkeypatch):
+    phone = FakeIPhone()
+
+    async def refused(*args, **kwargs):
+        raise ConnectionRefusedError()
+
+    async def never_lists(*args, **kwargs):
+        await phone.never_answer("usbmuxd device list")
+
+    monkeypatch.setattr(device_backup, "_CONNECTED_TIMEOUT_S", 0.3)
+    with phone.plugged_in():
+        for answer in (refused, never_lists):
+            monkeypatch.setattr(sys.modules["pymobiledevice3.usbmux"], "list_devices", answer)
+            started = time.monotonic()
+            assert device_backup.DeviceBackupManager().connected_devices() == {"service": False, "connected": []}
+            assert time.monotonic() - started < 2

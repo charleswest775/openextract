@@ -10,6 +10,7 @@
  * to keep, and WhatsApp's own media view leaves them out too. Save all still
  * saves them, as it saves every file the chat has.
  */
+import type { HowTo } from './missingData';
 import { attachmentKind, type AttachmentKind, type MediaSource } from './whatsapp';
 import type { TimelineAttachment } from '../types/timeline';
 
@@ -148,11 +149,30 @@ export function notInBackupLine(items: ChatMediaItem[]): string | null {
  * can't always download an old one, and never one deleted in its Manage storage ("You won't be
  * able to redownload it from the chat it was in", faq.whatsapp.com/5503646096388294).
  */
-export function notInBackupHowTo(source: MediaSource): string {
-  return source === 'whatsapp'
-    ? "A backup has only the files that were on the iPhone. WhatsApp shows a preview of a photo, video or document it hasn't downloaded. To get one into a backup, tap it in the chat in WhatsApp on the iPhone to download it, then back up the iPhone again. If WhatsApp can't download it any more, because it's old or was deleted to free up space, ask whoever sent it to send it again."
-    : 'A backup has only the files that were on the iPhone. With Messages in iCloud turned on, the iPhone can keep older pictures and files only in iCloud. To get one into a backup, tap it in the conversation on the iPhone to download it, then back up the iPhone again.';
+export function notInBackupHowTo(source: MediaSource): HowTo {
+  return source === 'whatsapp' ? WHATSAPP_HOW_TO : MESSAGES_HOW_TO;
 }
+
+const WHATSAPP_HOW_TO: HowTo = {
+  why: "A backup has only the files that were on the iPhone. WhatsApp shows a preview of a photo, video or document it hasn't downloaded.",
+  steps: [
+    'In WhatsApp on the iPhone, open the chat and tap the file to download it.',
+    'Back up the iPhone again, then open the new backup.',
+  ],
+  also: "If WhatsApp can't download it any more, because it's old or was deleted to free up space, ask whoever sent it to send it again.",
+};
+
+// Download Attachments, with 30 Days or Download All, is in recent iOS only (sixcolors.com,
+// 2026-11-30; Apple's own pages don't mention it), hence "if".
+const MESSAGES_HOW_TO: HowTo = {
+  why: 'A backup has only the files that were on the iPhone. With Messages in iCloud turned on, the iPhone can keep older pictures and files only in iCloud.',
+  steps: [
+    'On the iPhone, open the conversation and tap each picture or file you want, to download it.',
+    "To get them all at once, look in Settings > your name > iCloud > Messages. If there's a Download Attachments setting, "
+      + 'choose Download All, then leave the iPhone on its charger and Wi-Fi until they\'ve arrived. It needs room for them.',
+    'Back up the iPhone again, then open the new backup.',
+  ],
+};
 
 /** The photos and videos the viewer steps through: the ones in the backup, in the order shown. */
 export function steppable(items: ChatMediaItem[], source: MediaSource): ChatMediaItem[] {
