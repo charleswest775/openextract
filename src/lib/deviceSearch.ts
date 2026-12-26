@@ -132,3 +132,39 @@ export function searchAgainAfter({ devices, error, connected }: LastSearch): num
   if (devices.some(d => d.trusted && d.used_bytes == null)) return 15_000;
   return null;
 }
+
+/**
+ * How long Back up my iPhone waits, once it has looked and found no iPhone, before it gives steps to
+ * try. One that works shows up within a second or two of being plugged in and unlocked, so this is
+ * the time to find a cable, plug in and unlock. Much sooner and the steps would show to people who are
+ * still doing that; much later and those with a cable that only charges would have given up (OE-360).
+ */
+export const NO_IPHONE_HELP_AFTER_MS = 25_000;
+
+/**
+ * How long until the steps show, or null when they'd be wrong: an iPhone is there (even one that
+ * isn't answering or trusted, which has its own words), the search failed (so does that), or the
+ * first search isn't back yet.
+ */
+export function noIphoneHelpAfter({ devices, error, looked }: {
+  devices: DeviceInfo[]; error: string | null; looked: boolean;
+}): number | null {
+  return looked && !error && devices.length === 0 ? NO_IPHONE_HELP_AFTER_MS : null;
+}
+
+/**
+ * What to try when the computer itself doesn't see the iPhone, the likeliest and easiest first.
+ * `platform` is Node's: on Linux there's no app of Apple's to check in.
+ */
+export function noIphoneSteps(platform?: string): string[] {
+  const check = platform === 'win32' ? ['Open the Apple Devices app and see if your iPhone shows there.']
+    : platform === 'darwin' ? ['Open Finder and see if your iPhone shows in the sidebar, under Locations.']
+    : [];
+  return [
+    'Unlock your iPhone. If it asks about this computer, tap Trust and enter your passcode.',
+    'Try another cable. Some cables only charge.',
+    'Plug it straight into the computer, not into a hub, dock or keyboard.',
+    ...check,
+    `${check.length ? 'Not there either?' : 'Still nothing?'} Restart your iPhone and this computer, then plug it in again.`,
+  ];
+}

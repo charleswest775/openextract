@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Back up my iPhone: when no iPhone has shown up after 25 seconds, the screen now gives numbered steps to try: unlock it and tap Trust, another cable (some only charge), plugging straight into the computer, checking for it in Apple Devices (Windows) or Finder (Mac), then restarting both. It used to say only that it was waiting, for as long as you waited. The steps go as soon as an iPhone shows up (OE-360)
+
 ## [0.27.6] - 2026-12-25
 
 ### Added

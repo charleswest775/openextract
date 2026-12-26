@@ -94,7 +94,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
   useEffect(() => () => { unsubscribeRef.current?.(); }, []);
 
   // The engine does one thing at a time, so nothing else is asked of it meanwhile.
-  const { devices, error: deviceError, looked, search, untrusted, pairState } = useIphones(status === 'running' || installing);
+  const { devices, error: deviceError, looked, needsHelp, search, untrusted, pairState } = useIphones(status === 'running' || installing);
 
   // How long the backup has been in its current step before files copy, so a wait never looks frozen.
   const phase = progress?.phase;
@@ -275,7 +275,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
               ) : (
                 <PhoneCard
                   devices={devices} selected={selectedDevice} onSelect={setSelectedDevice} looked={looked}
-                  error={deviceError} untrusted={untrusted} pairState={pairState} nickname={nickname}
+                  needsHelp={needsHelp} error={deviceError} untrusted={untrusted} pairState={pairState} nickname={nickname}
                 />
               )}
               <PlaceCard place={place} synced={synced} usedBytes={selectedDevice?.used_bytes} onChange={handleChooseDir} />

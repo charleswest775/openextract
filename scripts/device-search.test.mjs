@@ -5,8 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTs } from './test-helpers/load-ts.mjs';
 
-const { deviceDetail, canBackUp, markNotAnswering, notAnsweringMessages, pluggedIn, searchAgainAfter, searchFailedMessage, SEARCH_STOPPED, SEARCH_TIMED_OUT } =
-  loadTs('src/lib/deviceSearch.ts');
+const {
+  deviceDetail, canBackUp, markNotAnswering, noIphoneHelpAfter, noIphoneSteps, notAnsweringMessages, pluggedIn, searchAgainAfter,
+  searchFailedMessage, SEARCH_STOPPED, SEARCH_TIMED_OUT,
+} = loadTs('src/lib/deviceSearch.ts');
 
 const iphone = (extra = {}) => ({
   udid: 'U1', name: "Sam's iPhone", ios_version: '18.1', connection_type: 'usb',
@@ -123,4 +125,31 @@ test("an iPhone that didn't say how much it holds is asked again, for the room w
   assert.ok(again >= 10_000, `${again}`); // each try can hold the engine for a couple of seconds
   // One that isn't trusted yet can't say, and isn't asked over and over.
   assert.equal(searchAgainAfter({ devices: [iphone({ trusted: false, encrypts_backups: null, used_bytes: null })], error: null, connected: at(['U1', 1]) }), null);
+});
+
+// ── No iPhone for a while: steps to try (OE-360) ─────────────────────────────
+
+test('steps to try come only when the search worked and found no iPhone, after 20 to 30 seconds', () => {
+  const after = noIphoneHelpAfter({ devices: [], error: null, looked: true });
+  assert.ok(after >= 20_000 && after <= 30_000, `${after}`);
+  assert.equal(noIphoneHelpAfter({ devices: [], error: null, looked: false }), null); // not known yet
+  // A failed search has its own message, as does an iPhone that's there but can't be backed up yet.
+  assert.equal(noIphoneHelpAfter({ devices: [], error: SEARCH_TIMED_OUT, looked: true }), null);
+  for (const device of [iphone(), iphone({ trusted: false }), silent()]) {
+    assert.equal(noIphoneHelpAfter({ devices: [device], error: null, looked: true }), null);
+  }
+});
+
+test('the steps go from unlocking to restarting, and check in Apple Devices on Windows or Finder on a Mac', () => {
+  const inOrder = (steps, ...says) => {
+    assert.equal(steps.length, says.length, steps.join(' | '));
+    says.forEach((say, i) => assert.match(steps[i], say));
+  };
+  const first = [/^Unlock your iPhone.*tap Trust/, /another cable.*only charge/, /straight into the computer.*hub, dock or keyboard/];
+  inOrder(noIphoneSteps('win32'), ...first, /Apple Devices/, /Restart your iPhone and this computer/);
+  inOrder(noIphoneSteps('darwin'), ...first, /Finder/, /Restart your iPhone and this computer/);
+  // Linux has neither to check in.
+  inOrder(noIphoneSteps('linux'), ...first, /Restart your iPhone and this computer/);
+  assert.doesNotMatch(noIphoneSteps('win32').join(' '), /Finder|Refresh/);
+  assert.doesNotMatch(noIphoneSteps('darwin').join(' '), /Apple Devices|Refresh/);
 });
