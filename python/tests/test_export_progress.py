@@ -194,24 +194,31 @@ class ExportPhotosProgressTests(unittest.TestCase):
                 on_progress=lambda *a: self.sent.append(a),
             )
 
+    def _saved(self):
+        return {name for _, _, names in os.walk(os.path.join(self.root, "out")) for name in names}
+
     def test_reports_each_file_against_the_total_it_will_save(self):
-        # As the app saves: no Live Photo videos, so 5 to save
+        # As the app saves: no Live Photo videos, but the Live Photo itself is saved, so 6 to save
         result = self._export(0, include_live_photo_videos=False)
-        self.assertEqual((result["exported"], result["errors"]), (4, 1))
+        self.assertEqual((result["exported"], result["errors"]), (5, 1))
         self.assertEqual(self.sent, [
-            (0, 5, 0), (1, 5, 0), (2, 5, 0), (3, 5, 0),
-            (3, 5, 0),  # the Live Photo, left out, doesn't move it
-            (4, 5, 0),
-            (5, 5, 1),  # the missing file
+            (0, 6, 0), (1, 6, 0), (2, 6, 0), (3, 6, 0), (4, 6, 0), (5, 6, 0),
+            (6, 6, 1),  # the missing file
         ])
+
+    def test_a_live_photo_is_saved_without_its_video(self):
+        # Live Photos have kind "live_photo" since ios-backup-core reads ZKINDSUBTYPE (OE-379).
+        # include_live_photo_videos is about the moving part; the photo is always saved.
+        self._export(0, include_live_photo_videos=False)
+        self.assertIn("IMG_0003.JPG", self._saved())
 
     def test_total_counts_what_the_options_leave_in(self):
         self._export(0)
         self.assertEqual({total for _, total, _ in self.sent}, {6})
         self.sent.clear()
         self._export(0, include_videos=False, include_live_photo_videos=False)
-        self.assertEqual({total for _, total, _ in self.sent}, {4})
-        self.assertEqual(self.sent[-1], (4, 4, 1))
+        self.assertEqual({total for _, total, _ in self.sent}, {5})
+        self.assertEqual(self.sent[-1], (5, 5, 1))
 
     def test_a_quick_save_sends_only_the_first_and_last(self):
         self._export(3600)

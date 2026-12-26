@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Photos: Live Photos and screenshots are found. The Live Photos and Screenshots choices in the type menu listed nothing, because every Live Photo and screenshot was taken for a plain photo. The backup's main page counts them apart too. Saving still saves each Live Photo as a photo, without its moving part
+
 ## [0.27.6] - 2026-12-25
 
 ### Added

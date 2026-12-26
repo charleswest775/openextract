@@ -1356,7 +1356,9 @@ class PhotoExtractor:
 
         Options:
           include_videos (bool)             - default True
-          include_live_photo_videos (bool)  - default True
+          include_live_photo_videos (bool)  - default True. The moving part of a Live Photo,
+                                              which isn't saved yet; the Live Photo itself
+                                              is always saved, like any photo (OE-379)
           format (str)                      - "original" | "jpeg"
           jpeg_quality (int)                - 60-100, default 90
           folder_structure (str)            - "flat" | "by_date"
@@ -1386,7 +1388,6 @@ class PhotoExtractor:
             options = {}
 
         include_videos = options.get("include_videos", True)
-        include_live = options.get("include_live_photo_videos", True)
         fmt = options.get("format", "original")
         jpeg_quality = max(60, min(100, int(options.get("jpeg_quality", 90))))
         folder_structure = options.get("folder_structure", "flat")
@@ -1432,7 +1433,7 @@ class PhotoExtractor:
         # Picked photos it couldn't find count as failed from the start, so they're in the total too.
         progress = ExportProgress(on_progress, errors + sum(
             1 for p in all_photos
-            if (include_videos or p.get("kind") != "video") and (include_live or p.get("kind") != "live_photo")
+            if include_videos or p.get("kind") != "video"
         ))
         # From an encrypted backup each photo is decrypted to a temp copy on this
         # computer's own drive. Each is dropped once saved, so the save needs room
@@ -1449,8 +1450,6 @@ class PhotoExtractor:
 
             kind = photo.get("kind", "photo")
             if kind == "video" and not include_videos:
-                continue
-            if kind == "live_photo" and not include_live:
                 continue
 
             source = None

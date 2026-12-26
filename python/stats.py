@@ -449,17 +449,22 @@ class StatsComputer:
             in_backup = self._photos().ids_in_backup(backup)
 
             kind_map = {0: "photo", 1: "video", 2: "live_photo", 3: "live_photo"}
+            # Every still is ZKIND 0; ZKINDSUBTYPE tells a Live Photo (2) or a screenshot (10)
+            # from a plain photo, as in ios-backup-core's photos.py.
+            still_subtypes = {2: "live_photo", 10: "screenshot"}
             library_kinds = Counter()  # every library row, for total_photos/total_videos
             kinds = Counter()
             total_favorites = 0
             with_location = 0
             dates = []
             total_video_duration = 0.0
-            for pk, kind, favorite, latitude, longitude, created, duration in c.execute(
-                f"SELECT Z_PK, ZKIND, {column('ZFAVORITE')}, {column('ZLATITUDE')}, {column('ZLONGITUDE')}, "
-                f"{column('ZDATECREATED')}, {column('ZDURATION')} FROM {assets} {trash_filter}"
+            for pk, kind, subtype, favorite, latitude, longitude, created, duration in c.execute(
+                f"SELECT Z_PK, ZKIND, {column('ZKINDSUBTYPE')}, {column('ZFAVORITE')}, {column('ZLATITUDE')}, "
+                f"{column('ZLONGITUDE')}, {column('ZDATECREATED')}, {column('ZDURATION')} FROM {assets} {trash_filter}"
             ):
                 label = kind_map.get(kind if kind is not None else 0, "other")
+                if label == "photo":
+                    label = still_subtypes.get(subtype, label)
                 library_kinds[label] += 1
                 if in_backup is not None and pk not in in_backup:
                     continue
@@ -475,8 +480,8 @@ class StatsComputer:
                 if kind == 1 and duration:
                     total_video_duration += float(duration)
 
-            # In ZKIND order, as the breakdown shows them.
-            by_kind = {label: kinds[label] for label in ("photo", "video", "live_photo", "other") if kinds[label]}
+            # In ZKIND order (stills by subtype after videos), as the breakdown shows them.
+            by_kind = {label: kinds[label] for label in ("photo", "video", "live_photo", "screenshot", "other") if kinds[label]}
             total_videos = library_kinds["video"]
             total_photos = sum(library_kinds.values()) - total_videos
             earliest = _apple_ts_to_iso(min(dates)) if dates else None

@@ -443,6 +443,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
                           photo: SERIES.terracotta,
                           video: SERIES.ochre,
                           live_photo: SERIES.plum,
+                          screenshot: SERIES.slate,
                           other: SERIES.taupe,
                         };
                         const items = Object.entries(photos.by_kind).map(([kind, count]) => ({
