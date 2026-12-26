@@ -113,6 +113,10 @@ test("one that didn't is made again after a while, sooner for an iPhone just plu
   assert.equal(searchAgainAfter({ devices: [], error: SEARCH_TIMED_OUT, connected: at(['U1', 1]) }), null);
   // Nor when it has stopped: only reopening the app starts it again.
   assert.equal(searchAgainAfter({ devices: [], error: SEARCH_STOPPED, connected: at(['U1', 1]) }), null);
+  // Nor when a part of OpenExtract is missing: only installing it again helps, as the message says (OE-378).
+  const missing = searchFailedMessage("Part of OpenExtract is missing from this computer, so it can't read backups.");
+  assert.match(missing, /^Part of OpenExtract is missing/);
+  assert.equal(searchAgainAfter({ devices: [], error: missing, connected: at(['U1', 1]) }), null);
 });
 
 test("an iPhone that didn't say how much it holds is asked again, for the room warning", () => {

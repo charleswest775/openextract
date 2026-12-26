@@ -469,6 +469,27 @@ def test_iphone_itself_is_full(out):
     assert run.error == device_backup._IPHONE_FULL
 
 
+def test_iphone_fills_up_during_the_backup(out):
+    # OE-377: after 3.5 hours, onto a drive with 3 TB free. It showed pymobiledevice3's raw
+    # words, with "Please report it at ..." a page of someone else's.
+    phone = FakeIPhone(refuse_attempts={0: {
+        "ErrorCode": 1,
+        "ErrorDescription": "The operation couldn\u2019t be completed. (SqliteErrorDomain error 13 - database or disk "
+                            "is full) (SqliteErrorDomain/13). Underlying error: The operation couldn\u2019t be "
+                            "completed. No space left on device (NSPOSIXErrorDomain/28).",
+    }})
+    run = run_backup(phone, out)
+    assert run.error == device_backup._IPHONE_FILLED_UP
+
+
+def test_only_the_iphones_own_words_mean_the_iphone_filled_up(out):
+    # Not another device error, nor the same words from anywhere but the iPhone's answer.
+    other = Exception("The device reported an error: {'ErrorCode': 1, 'ErrorDescription': "
+                      "'(SqliteErrorDomain/130) (NSPOSIXErrorDomain/2)'}")
+    assert device_backup._backup_error_message(other, out) is None
+    assert device_backup._backup_error_message(Exception("NSPOSIXErrorDomain/28"), out) is None
+
+
 # ── Files in use by another program ──────────────────────────────────────────
 
 skip_if_root = pytest.mark.skipif(is_root(), reason="root ignores the read-only folder that stands in for a lock")

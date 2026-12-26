@@ -267,7 +267,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
           udid,
           output_dir: outputDir + '/Photos',
           options: {
-            include_videos: true, include_live_photo_videos: false,
+            include_videos: true,
             format: 'original', jpeg_quality: 90,
             folder_structure: 'flat', export_originals_if_edited: true,
             include_metadata_sidecar: false,

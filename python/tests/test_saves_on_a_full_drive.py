@@ -192,7 +192,7 @@ class Case:
 
 
 def _photo_options(**more):
-    return {"include_videos": True, "include_live_photo_videos": True, "format": "original",
+    return {"include_videos": True, "format": "original",
             "folder_structure": "flat", "include_metadata_sidecar": False, "album_id": "__library__", **more}
 
 

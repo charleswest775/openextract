@@ -23,7 +23,7 @@ import {
   ALL_PHOTOS, albumCount, AlbumNode, albumTitle, hasSidebar, HIDDEN, isFolder, PhotoAlbum, photoSidebar, saveLabel, savedTitle,
 } from '../../lib/photoAlbums';
 import {
-  datesWords, hasDates, isVideo, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
+  datesWords, hasDates, isOfKind, isVideo, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
 } from '../../lib/photoSelection';
 import {
   PersonMatch, PhotoPerson, PhotoPersonFace, peopleSavedTitle, peopleShowing, peopleShown, personDescription,
@@ -382,7 +382,6 @@ export default function PhotoExplorer({ udid, open }: Props) {
         output_dir: outputDir,
         options: {
           include_videos: true,
-          include_live_photo_videos: false,
           format: 'original',
           jpeg_quality: 90,
           folder_structure: 'by_date',
@@ -412,7 +411,6 @@ export default function PhotoExplorer({ udid, open }: Props) {
         output_dir: outputDir,
         options: {
           include_videos: true,
-          include_live_photo_videos: false,
           format: 'original',
           jpeg_quality: 90,
           folder_structure: 'by_date',
@@ -549,10 +547,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
     });
   }
 
-  const filteredPhotos = photos.filter(p => {
-    if (kindFilter !== 'all' && p.kind !== kindFilter) return false;
-    return true;
-  });
+  const filteredPhotos = photos.filter(p => isOfKind(p, kindFilter));
   const pickedPhotos = filteredPhotos.filter(p => picked.has(p.file_hash));
   const selecting = picking || picked.size > 0;
   const dated = !!(range.from || range.to);

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Photos: Live Photos and screenshots are now told apart from other photos. Live Photos and Screenshots in the Show menu were always empty, whatever the backup held, because an iPhone marks all three as photos and OpenExtract didn't read the detail that says which is which. The backup's main page, the Timeline and a data bundle now say it too. Photos in the menu still means every picture, Live Photos and screenshots included, on screen and in a save. A Live Photo is saved as its still picture, as before, without its short video (OE-379)
+- Back up my iPhone: when the iPhone itself runs out of space partway through a backup, OpenExtract now says so, and how to free some up. It showed the iPhone's raw error ("SqliteErrorDomain error 13 - database or disk is full"), which read as if the drive were full, on one with 3 TB free (OE-377)
+- When one of OpenExtract's own files is missing, as after an update on a drive that filled up, it now says so, with what to do: free up a few GB, then install OpenExtract again. It said only "Python sidecar is not running", at every try (OE-378)
+
 ## [0.27.6] - 2026-12-25
 
 ### Added

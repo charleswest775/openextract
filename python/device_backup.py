@@ -189,6 +189,17 @@ _DRIVE_NOT_FOUND = (
     "drive you can see in File Explorer."
 )
 
+# ErrorCode 1 with "SqliteErrorDomain error 13 - database or disk is full" and "No space left on
+# device (NSPOSIXErrorDomain/28)" (OE-377, 99% of the way through, with 3 TB free on the drive).
+# These are the iPhone's own errors, about its own storage: it keeps the list of the backup's files
+# in a database while it makes one. The computer's drive filling up is an OSError here (_is_disk_full).
+_IPHONE_FILLED_UP_RE = re.compile(r"SqliteErrorDomain(?:/| error )13\b|NSPOSIXErrorDomain(?:/| error )28\b")
+_IPHONE_FILLED_UP = (
+    "Your iPhone ran out of free space while it was making the backup. The drive the backup goes "
+    "to isn't the problem. Free up a few GB on the iPhone (Settings > General > iPhone Storage "
+    "shows what takes the most), then try again."
+)
+
 _SYNC_LOCK_RE = re.compile(r"Failed to lock itunes sync file|Could not lock the device's sync lock file")
 _SYNC_IN_PROGRESS = (
     "Another app is syncing or backing up your iPhone, such as Apple Devices, iTunes or Finder. "
@@ -267,6 +278,8 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
         return _UNFINISHED_BACKUP
     if code == 207 and _MANAGED_NEEDS_PASSWORD_RE.search(str(exc)):
         return _MANAGED_NEEDS_PASSWORD
+    if code is not None and _IPHONE_FILLED_UP_RE.search(str(exc)):
+        return _IPHONE_FILLED_UP
     if _SYNC_LOCK_RE.search(str(exc)):
         return _SYNC_IN_PROGRESS
     if isinstance(exc, OSError) and (_is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):

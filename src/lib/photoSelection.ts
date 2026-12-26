@@ -14,6 +14,18 @@ export function isVideo(photo: { kind: string; duration: number }): boolean {
   return photo.kind === 'video' || photo.duration > 0;
 }
 
+/** The kinds that are a still picture: what the Show menu's "Photos" means (python/photos.py STILL_KINDS). */
+const STILL_KINDS = ['photo', 'live_photo', 'screenshot'];
+
+/**
+ * Whether the Show menu's `kind` lists a photo. "Photos" is every still picture, Live Photos and
+ * screenshots too: most photos an iPhone takes are Live Photos. The engine saves by the same rule.
+ */
+export function isOfKind(photo: { kind: string }, kind: string): boolean {
+  if (kind === 'all') return true;
+  return kind === 'photo' ? STILL_KINDS.includes(photo.kind) : photo.kind === kind;
+}
+
 /**
  * The picks after a click on the photo `key`. With Shift, every photo from the last one
  * clicked (`anchor`) to this one is picked, as in Finder and File Explorer; otherwise this

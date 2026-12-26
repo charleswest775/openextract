@@ -36,6 +36,23 @@ function engineError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
+/**
+ * What a call is told when the engine can't start because a file it needs isn't there: its
+ * program, or the Python library beside it. An update that ran out of room left one out on a
+ * drive with 0.1 GB free (OE-378), and security software can remove one. Reopening doesn't help,
+ * and "Python sidecar is not running" said nothing anyone could act on.
+ * src/lib/engineMissing.ts knows it by its first words.
+ */
+export const PART_MISSING = "Part of OpenExtract is missing from this computer, so it can't read backups. "
+  + 'This can happen when the drive fills up while OpenExtract is being installed or updated, or when '
+  + 'security software removes one of its files. Make sure the drive has a few GB free, then download '
+  + 'OpenExtract from openextract.app and install it over this one.';
+
+// PyInstaller's launcher, before any of the engine's own code runs. Windows can also refuse a
+// file that is there (Smart App Control); installing again doesn't help with that.
+const LIBRARY_NOT_LOADED = /Failed to load Python (?:DLL|shared library)/;
+const BLOCKED_BY_WINDOWS = /Application Control policy/i;
+
 /** What a call is told when the engine is stuck on an earlier one the app gave up on. */
 function stillBusy(method: string): Error {
   const saving = method.startsWith('export_') || method === 'plan_pdf_parts';
@@ -64,6 +81,11 @@ export class PythonSidecar {
   // Engines stop() ended. Their exit isn't a crash, whatever its code (on Windows a killed
   // process exits with code 1), so the log says "stopped" and a report doesn't take it for one.
   private stopped = new WeakSet<object>();
+  // What the latest engine first wrote to stderr, and whether its program was there to start at
+  // all: why it isn't running, when a part of it is missing (notRunning).
+  private firstWords = '';
+  private programMissing = false;
+  private readonly FIRST_WORDS_MAX = 4000;
 
   /**
    * Called for every JSON-RPC *notification* received from the sidecar.
@@ -91,6 +113,8 @@ export class PythonSidecar {
       });
       this.process = proc;
       this.buffer = '';
+      this.firstWords = '';
+      this.programMissing = false;
 
       // Each chunk can end partway through a multi-byte UTF-8 character; the
       // decoder holds those bytes back until the rest of the character arrives.
@@ -103,6 +127,10 @@ export class PythonSidecar {
 
       proc.stderr.on('data', (data: Buffer) => {
         const msg = data.toString().trim();
+        // As it came, untrimmed: a chunk can end in the middle of the launcher's sentence.
+        if (proc === this.process || !this.process) {
+          this.firstWords = (this.firstWords + data.toString()).slice(0, this.FIRST_WORDS_MAX);
+        }
         if (msg) {
           console.error(`[Python] ${msg}`);
           require('fs').appendFileSync(this.logPath, `[STDERR] ${msg}\n`);
@@ -121,6 +149,7 @@ export class PythonSidecar {
         require('fs').appendFileSync(this.logPath, `[ERROR STARTING] ${err.message}\n`);
         // A failed spawn emits "error" but never "exit", so let go of it here,
         // or later calls would be written to nothing and wait for their timeout.
+        this.programMissing = (err as NodeJS.ErrnoException).code === 'ENOENT';
         this.forget(proc, err.message);
         reject(err);
       });
@@ -143,6 +172,16 @@ export class PythonSidecar {
         }
       }, 500);
     });
+  }
+
+  /**
+   * What a call is told when there is no engine. Worked out when it's asked, not when the engine
+   * exits: its last words can arrive after that.
+   */
+  private notRunning(): Error {
+    const missing = this.programMissing
+      || (LIBRARY_NOT_LOADED.test(this.firstWords) && !BLOCKED_BY_WINDOWS.test(this.firstWords));
+    return engineError(missing ? PART_MISSING : 'Python sidecar is not running', NOT_RUNNING);
   }
 
   /** The engine `proc` is gone: stop using it and reject the calls it was given. */
@@ -272,9 +311,7 @@ export class PythonSidecar {
   }
 
   async call(method: string, params: any = {}, timeoutMs?: number): Promise<any> {
-    if (!this.running) {
-      throw engineError('Python sidecar is not running', NOT_RUNNING);
-    }
+    if (!this.running) throw this.notRunning();
 
     const proc = this.process;
     const busy = this.working(proc);
@@ -293,7 +330,7 @@ export class PythonSidecar {
       this.startClock(proc);
       proc.stdin.write(request, (err: Error | null | undefined) => {
         if (!err || !this.finish(id)) return;
-        reject(engineError('Python sidecar is not running', NOT_RUNNING));
+        reject(this.notRunning());
       });
     });
   }
