@@ -7,7 +7,10 @@ import { createRequire } from 'node:module';
 import { loadTs } from './test-helpers/load-ts.mjs';
 import { enUS } from './test-helpers/time-zones.mjs';
 
-const { moreOnlyInIcloud, allOnlyInIcloud, photoExportSummary, moreMissingFromFolder, noPhotosHere, ICLOUD_PHOTOS_HOW_TO } = loadTs('src/lib/photoCounts.ts');
+const {
+  moreOnlyInIcloud, allOnlyInIcloud, photoExportSummary, moreMissingFromFolder, noPhotosHere, ICLOUD_PHOTOS_HOW_TO,
+  photoSaveWhere, photoSaveDetail, photoSavePath,
+} = loadTs('src/lib/photoCounts.ts');
 const require = createRequire(import.meta.url);
 const { KNOWN_FIXES } = require('../website/static/api/_lib/known-fixes.js');
 
@@ -91,4 +94,42 @@ test('how to get the ones only in iCloud: the setting the help answer names, the
   }
   assert.match(howTo, /back up the iPhone again/);
   assert.match(howTo, /Shared Albums are never in a backup/);
+});
+
+// Every Photos save goes into year and month folders inside the folder chosen; someone who
+// opened that folder saw only "2026" and thought nothing was saved (OE-359). The notice says
+// where they are, and its folder button opens the one folder when they're all in one.
+test('a save says which year and month folders the photos are in', () => {
+  assert.equal(photoSaveWhere({ exported: 22, errors: 0, folders: ['2026/12'] }),
+    "Inside the folder you chose, they're in 2026/12.");
+  assert.equal(photoSaveWhere({ exported: 1, errors: 0, folders: ['2026/12'] }),
+    "Inside the folder you chose, it's in 2026/12.");
+  assert.equal(photoSaveWhere({ exported: 300, errors: 0, folders: ['2019/03', '2024/07', '2026/12'] }),
+    "Inside the folder you chose, they're in folders by year and month, 2019/03 to 2026/12.");
+  assert.equal(photoSaveWhere({ exported: 30, errors: 0, folders: ['2019/03', '2026/12', 'Unknown Date'] }),
+    "Inside the folder you chose, they're in folders by year and month, 2019/03 to 2026/12, and in Unknown Date for those with no date.");
+  assert.equal(photoSaveWhere({ exported: 3, errors: 0, folders: ['2026/12', 'Unknown Date'] }),
+    "Inside the folder you chose, they're in 2026/12, and in Unknown Date for those with no date.");
+  assert.equal(photoSaveWhere({ exported: 3, errors: 0, folders: ['Unknown Date'] }),
+    "Inside the folder you chose, they're in Unknown Date, as they have no date.");
+});
+
+test('nothing about folders when none were used', () => {
+  assert.equal(photoSaveWhere({ exported: 0, errors: 2, folders: [] }), undefined);
+  assert.equal(photoSaveWhere({ exported: 12, errors: 0 }), undefined);
+});
+
+test('the notice detail is the counts, then where they are', () => {
+  assert.equal(photoSaveDetail({ exported: 22, errors: 0, folders: ['2026/12'] }),
+    "22 exported. Inside the folder you chose, they're in 2026/12.");
+  assert.equal(photoSaveDetail({ exported: 12, errors: 0 }), '12 exported');
+});
+
+test("the folder button opens the one folder they're all in, else the folder chosen", () => {
+  assert.equal(photoSavePath('C:\\Users\\me\\Pictures', { exported: 22, errors: 0, folders: ['2026/12'] }),
+    'C:\\Users\\me\\Pictures\\2026\\12');
+  assert.equal(photoSavePath('D:\\', { exported: 3, errors: 0, folders: ['Unknown Date'] }), 'D:\\Unknown Date');
+  assert.equal(photoSavePath('/Users/me/Pictures/', { exported: 22, errors: 0, folders: ['2026/12'] }), '/Users/me/Pictures/2026/12');
+  assert.equal(photoSavePath('/Users/me/Pictures', { exported: 22, errors: 0, folders: ['2026/11', '2026/12'] }), '/Users/me/Pictures');
+  assert.equal(photoSavePath('/Users/me/Pictures', { exported: 0, errors: 0, folders: [] }), '/Users/me/Pictures');
 });
