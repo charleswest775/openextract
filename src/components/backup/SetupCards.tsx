@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { sidecarCall } from '../../lib/ipc';
-import { deviceDetail, canBackUp, notAnsweringMessages, type DeviceInfo } from '../../lib/deviceSearch';
+import { deviceDetail, canBackUp, noIphoneSteps, notAnsweringMessages, type DeviceInfo } from '../../lib/deviceSearch';
 import { awayNote, folderName, gigabytes, roomWarning, type BackupPlace } from '../../lib/backupSetup';
 import { nameBesideNickname } from '../../lib/nicknames';
 import type { PairState } from '../../hooks/useIphones';
@@ -136,9 +136,12 @@ export function DeviceServiceCard({ message, installing, onInstalling, onInstall
   );
 }
 
-export function PhoneCard({ devices, selected, onSelect, looked, error, untrusted, pairState, nickname }: {
+export function PhoneCard({ devices, selected, onSelect, looked, needsHelp, error, untrusted, pairState, nickname }: {
   devices: DeviceInfo[]; selected: DeviceInfo | null; onSelect: (device: DeviceInfo) => void;
-  looked: boolean; error: string | null; untrusted: DeviceInfo | undefined; pairState: PairState;
+  looked: boolean;
+  /** No iPhone has shown up for a while, so say what to try (useIphones). */
+  needsHelp: boolean;
+  error: string | null; untrusted: DeviceInfo | undefined; pairState: PairState;
   nickname: (udid: string) => string | undefined;
 }) {
   if (error) {
@@ -154,6 +157,14 @@ export function PhoneCard({ devices, selected, onSelect, looked, error, untruste
       <SetupCard name="phone" icon={PhoneIcon} title="Connect your iPhone" done={false}>
         <Line>Plug it into this computer with its cable, then unlock it.</Line>
         <Waiting>{looked ? 'Waiting for your iPhone. It shows up here by itself.' : 'Looking for your iPhone…'}</Waiting>
+        {needsHelp && (
+          <div className="mt-4 text-[16px] leading-6 text-text-secondary max-w-prose" role="status" data-no-iphone-help>
+            <p className="font-semibold text-text-primary">Not showing up? Try these in order:</p>
+            <ol className="mt-1.5 list-decimal pl-6 grid gap-1.5">
+              {noIphoneSteps(window.openextract?.platform).map(step => <li key={step}>{step}</li>)}
+            </ol>
+          </div>
+        )}
       </SetupCard>
     );
   }

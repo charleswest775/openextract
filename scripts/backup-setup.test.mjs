@@ -61,7 +61,7 @@ function cards(platform = 'darwin') {
 }
 const words = html => html.replace(/<[^>]+>/g, ' ').replaceAll('&#x27;', "'").replaceAll('&gt;', '>').replace(/\s+/g, ' ').trim();
 const phoneCard = (props, platform) => renderToStaticMarkup(createElement(cards(platform).PhoneCard, {
-  devices: [], selected: null, onSelect() {}, looked: true, error: null, untrusted: undefined, pairState: 'waiting', nickname: () => undefined, ...props,
+  devices: [], selected: null, onSelect() {}, looked: true, needsHelp: false, error: null, untrusted: undefined, pairState: 'waiting', nickname: () => undefined, ...props,
 }));
 
 test('with nothing plugged in it says what to do and that it is waiting, with nothing to click', () => {
@@ -69,6 +69,16 @@ test('with nothing plugged in it says what to do and that it is waiting, with no
   assert.match(words(html), /Connect your iPhone Plug it into this computer with its cable, then unlock it\. Waiting for your iPhone\. It shows up here by itself\./);
   assert.doesNotMatch(html, /<button/);
   assert.match(words(phoneCard({ looked: false })), /Looking for your iPhone…/); // not known yet
+});
+
+test('when none shows up for a while, numbered steps to try come under the waiting line, for this system', () => {
+  assert.doesNotMatch(phoneCard({}), /<ol|<li/);
+  for (const [platform, app] of [['win32', /Apple Devices/], ['darwin', /Finder/]]) {
+    const html = phoneCard({ needsHelp: true }, platform);
+    assert.match(words(html), /Waiting for your iPhone\. It shows up here by itself\. Not showing up\? .*Unlock your iPhone.*only charge.*hub.*Restart/);
+    assert.equal([...html.matchAll(/<li>/g)].length, 5);
+    assert.match(html, app);
+  }
 });
 
 test('an iPhone that is ready has a tick; one waiting for Trust says what to tap, and has none', () => {
@@ -180,6 +190,45 @@ test('an iPhone shows up within about a second of being plugged in, and goes whe
   Object.assign(engine, { 'backup.connected_devices': look(), 'backup.list_devices': { devices: [] } });
   await w.pass(1000);
   assert.deepEqual(w.state.devices, []);
+});
+
+test('with no iPhone for a while it offers help, which goes as soon as one shows up and waits again after', async t => {
+  const none = { 'backup.connected_devices': look(), 'backup.list_devices': { devices: [] } };
+  const engine = { ...none };
+  const w = watching(t, engine);
+  await w.start();
+  await w.pass(20_000);
+  assert.equal(w.state.needsHelp, false); // still finding the cable
+  await w.pass(10_000);
+  assert.equal(w.state.needsHelp, true);
+
+  Object.assign(engine, { 'backup.connected_devices': look(7), 'backup.list_devices': { devices: [iphone()] } });
+  await w.pass(1000);
+  assert.equal(w.state.devices.length, 1);
+  assert.equal(w.state.needsHelp, false);
+
+  // Unplugged: a new wait, not the steps at once.
+  Object.assign(engine, none);
+  await w.pass(5000);
+  assert.deepEqual([w.state.devices, w.state.needsHelp], [[], false]);
+  await w.pass(25_000);
+  assert.equal(w.state.needsHelp, true);
+});
+
+test('searching again and finding none does not put the help off; a search that fails gives none', async t => {
+  // Listed on the cable but not by the search, so it searches every couple of seconds.
+  const engine = { 'backup.connected_devices': look(1), 'backup.list_devices': { devices: [] } };
+  const w = watching(t, engine);
+  await w.start();
+  await w.pass(30_000);
+  assert.ok(w.searches().length > 5);
+  assert.equal(w.state.needsHelp, true);
+  engine['backup.list_devices'] = () => { throw new Error('DEVICE_SERVICE_REQUIRED: Install Apple Devices'); };
+  await w.pass(3000);
+  assert.match(w.state.error, /^DEVICE_SERVICE_REQUIRED/);
+  assert.equal(w.state.needsHelp, false);
+  await w.pass(40_000);
+  assert.equal(w.state.needsHelp, false);
 });
 
 test('one unplugged and plugged back in between two looks is searched for again', async t => {
