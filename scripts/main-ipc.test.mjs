@@ -35,8 +35,12 @@ const EXPECTED_CHANNELS = [
   'media:thumbnail',
   // An older backup to the Trash, and any backup on the home screen's list (electron/olderBackups.ts)
   'backup:trashOlder', 'backup:trash',
+  // Nicknames for iPhones (electron/nicknames.ts)
+  'nicknames:get', 'nicknames:set',
   // Whether a chosen backup folder is in OneDrive or the like (electron/syncedFolder.ts)
   'folder:syncedService',
+  // Where a backup goes, and the room there (electron/backupPlace.ts)
+  'backup:place',
   // Conversations whose reading ran out of time before (electron/slowReads.ts)
   'slow-reads:get',
 ];
@@ -143,7 +147,7 @@ function fakeModules() {
     },
     // appErrorLine as in feedback.ts: one line per error.
     './feedback': { FeedbackRecorder, appErrorLine: (where, message) => `[APP ERROR] ${where}: ${String(message).replace(/\s+/g, ' ').trim()}` },
-    './feedbackReports': { FeedbackReports },
+    './feedbackReports': { FeedbackReports, fixesUpTo: version => version },
   };
   return f;
 }
@@ -908,6 +912,21 @@ describe('app state', () => {
     assert.deepEqual(m.readState().sessions.map(s => s.id), ['c', 'a']);
   });
 
+  test('nicknames survive a restart, the 20-backup limit and Remove from list; an empty one is taken off', async () => {
+    const userData = freshDir('main-userdata');
+    const m = await loadMain({ userData });
+    await m.invoke('add-session', session('00008030-001A', '2026-01-01T00:00:00Z'));
+    assert.deepEqual({ ...await m.invoke('nicknames:set', '00008030-001A', '  Front   desk ') }, { '00008030001a': 'Front desk' });
+    for (let i = 0; i < 25; i++) await m.invoke('add-session', session(`s${i}`, '2026-03-01T00:00:00Z'));
+    assert.ok(!m.readState().sessions.some(s => s.id === '00008030-001A'));
+    await m.invoke('remove-session', '00008030-001A');
+
+    const again = await loadMain({ userData });
+    assert.deepEqual({ ...await again.invoke('nicknames:get') }, { '00008030001a': 'Front desk' });
+    await again.invoke('nicknames:set', '00008030001A', '');
+    assert.deepEqual(again.readState().nicknames, {});
+  });
+
   test('state survives a restart', async () => {
     const userData = freshDir('main-userdata');
     const first = await loadMain({ userData });
@@ -1327,6 +1346,44 @@ describe('synced folders (electron/syncedFolder.ts)', () => {
   });
 });
 
+describe('Back up my iPhone', () => {
+  test('starts on the folder of the last backup that worked, and says how much room a folder has', async () => {
+    const m = await loadMain();
+    const first = await m.invoke('backup:place');
+    assert.equal(path.basename(first.folder), 'iPhone Backups');
+    assert.ok(first.freeBytes > 0);
+
+    const failed = freshDir('failed'), worked = freshDir('worked');
+    m.sidecar.answer = () => Promise.reject(new Error('Backup failed'));
+    await m.invoke('sidecar:call', 'backup.start', { udid: 'U1', output_dir: failed });
+    assert.equal((await m.invoke('backup:place')).folder, first.folder);
+    m.sidecar.answer = async () => ({ success: true });
+    await m.invoke('sidecar:call', 'backup.start', { udid: 'U1', output_dir: worked });
+    assert.equal((await m.invoke('backup:place')).folder, worked);
+    assert.equal((await m.invoke('backup:place', failed)).folder, failed); // one chosen instead
+  });
+
+  test('choosing a folder starts in the one shown; an export\'s window is as before', async () => {
+    const m = await loadMain();
+    await m.invoke('dialog:saveFolder', { title: 'Choose where to save the backup', startIn: m.userData });
+    await m.invoke('dialog:saveFolder');
+    const [backup, save] = m.env.callsTo('dialog.showOpenDialog').map(c => c[1]);
+    assert.deepEqual([backup.title, backup.defaultPath], ['Choose where to save the backup', m.userData]);
+    assert.deepEqual([save.title, save.defaultPath], ['Choose Export Location', undefined]);
+  });
+
+  test('looks and searches made by themselves stay out of the log and reports; the person\'s don\'t', async () => {
+    const m = await loadMain();
+    m.sidecar.answer = method => (method === 'backup.list_devices' ? Promise.reject(new Error('DEVICE_SERVICE_REQUIRED: x')) : Promise.resolve({ service: false, connected: [] }));
+    const before = m.recorder.recorded.length;
+    await m.invoke('sidecar:call', 'backup.connected_devices', {});
+    await m.invoke('sidecar:call', 'backup.list_devices', { quiet: true });
+    assert.equal(m.recorder.recorded.length, before);
+    await m.invoke('sidecar:call', 'backup.list_devices', {});
+    assert.equal(m.recorder.recorded.length, before + 1);
+  });
+});
+
 describe('export:pdf', () => {
   test('passes the engine, method and params through and wraps the answer', async () => {
     const m = await loadMain();
@@ -1571,6 +1628,16 @@ describe('backup:trash', () => {
     assert.equal(options.defaultId, 0);
     assert.match(options.detail, /only copy/);
     assert.ok(!fs.existsSync(mine));
+  });
+
+  test("the question names the iPhone's nickname, as the list does", async () => {
+    const { m, asked, run } = await setUp({ response: 0 });
+    await m.invoke('add-session', { id: '00008030-001A', type: 'device', name: 'iPhone', backupDir: asked, lastOpened: '2026-01-01T00:00:00Z' });
+    await m.invoke('nicknames:set', '00008030-001A', 'Front desk');
+    await run();
+    const [[, options]] = m.env.callsTo('dialog.showMessageBox');
+    assert.match(options.message, /^Move the backup of Front desk \(iPhone\) from /);
+    assert.match(options.detail, /This backup: Front desk \(iPhone\), /);
   });
 
   test('a no moves nothing, and nothing is let go', async () => {

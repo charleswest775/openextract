@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecentSession } from '../../lib/appState';
 import { backupMenuWords } from '../../lib/foundBackups';
 import { PhoneIcon, CaseIcon, ChevronRightIcon, MoreIcon } from '../shared/Icons';
+import { nameBesideNickname } from '../../lib/nicknames';
+import { useNicknames } from '../../hooks/useNicknames';
+import NicknameDialog from '../shared/NicknameDialog';
 import UnfinishedLabel from '../shared/UnfinishedLabel';
 
 interface Props {
@@ -11,8 +14,8 @@ interface Props {
   onChanged?: () => void;
 }
 
-function formatSubtitle(session: RecentSession): string {
-  const parts: string[] = [];
+function formatSubtitle(session: RecentSession, ownName?: string): string {
+  const parts: string[] = ownName ? [ownName] : [];
 
   if (session.iosVersion) {
     parts.push(`iOS ${session.iosVersion}`);
@@ -30,10 +33,13 @@ function formatSubtitle(session: RecentSession): string {
   return parts.join(' · ') || session.subtitle;
 }
 
-/** A row's ⋯ menu: Show in Finder, Move to Trash…, Remove from list. Escape or a click elsewhere closes it. */
-function RowMenu({ session, busy, onMove, onRemove }: {
+/** A row's ⋯ menu: Nickname…, Show in Finder, Move to Trash…, Remove from list. Escape or a click elsewhere closes it. */
+function RowMenu({ session, name, busy, onNickname, onMove, onRemove }: {
   session: RecentSession;
+  /** As the row shows it: the nickname, or the iPhone's own name. */
+  name: string;
   busy: boolean;
+  onNickname: () => void;
   onMove: () => void;
   onRemove: () => void;
 }) {
@@ -70,7 +76,7 @@ function RowMenu({ session, busy, onMove, onRemove }: {
         onClick={() => setOpen(o => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`More for ${session.name}`}
+        aria-label={`More for ${name}`}
         title="More"
         disabled={busy}
         className="w-9 h-9 rounded-lg flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-[var(--bg-elevated)] disabled:opacity-50"
@@ -80,10 +86,15 @@ function RowMenu({ session, busy, onMove, onRemove }: {
       {open && (
         <div
           role="menu"
-          aria-label={`${session.name}`}
+          aria-label={name}
           className="absolute right-3 top-10 z-30 min-w-[13rem] py-1 rounded-xl"
           style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-strong)', boxShadow: '0 10px 28px rgba(30,26,22,0.18)' }}
         >
+          {session.type === 'device' && (
+            <button type="button" role="menuitem" className={item} onClick={pick(onNickname)}>
+              {words.nickname}
+            </button>
+          )}
           {session.backupDir && (
             <button type="button" role="menuitem" className={item}
               onClick={pick(() => window.openextract.showInFolder(session.backupDir!))}>
@@ -112,6 +123,9 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
   const [working, setWorking] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ id: string; message: string } | null>(null);
   const [moved, setMoved] = useState(false);
+  const nickname = useNicknames();
+  const [naming, setNaming] = useState<RecentSession | null>(null);
+  const closeNaming = useCallback(() => setNaming(null), []);
   const words = backupMenuWords(window.openextract?.platform ?? '');
 
   if (sessions.length === 0 && !moved) return null;
@@ -170,7 +184,7 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-base font-medium text-text-primary truncate">{session.name}</span>
+                  <span className="text-base font-medium text-text-primary truncate">{nickname(session.id) ?? session.name}</span>
                   {session.type === 'case' && (
                     <span className="text-xs bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded font-medium flex-shrink-0">
                       CASE
@@ -178,7 +192,7 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
                   )}
                   {session.unfinished && <UnfinishedLabel />}
                 </div>
-                <div className="text-sm text-text-secondary truncate">{formatSubtitle(session)}</div>
+                <div className="text-sm text-text-secondary truncate">{formatSubtitle(session, nameBesideNickname(nickname(session.id), session.name))}</div>
               </div>
               {session.exportCount > 0 && (
                 <span className="text-sm text-text-tertiary flex-shrink-0">
@@ -192,6 +206,8 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
             </button>
             <RowMenu
               session={session}
+              name={nickname(session.id) ?? session.name}
+              onNickname={() => setNaming(session)}
               busy={working !== null}
               onMove={() => moveToTrash(session)}
               onRemove={() => removeFromList(session)}
@@ -205,6 +221,9 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
           )}
         </div>
       ))}
+      {naming && (
+        <NicknameDialog udid={naming.id} ownName={naming.name} nickname={nickname(naming.id)} onClose={closeNaming} />
+      )}
     </div>
   );
 }

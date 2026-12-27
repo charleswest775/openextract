@@ -3,6 +3,7 @@ import { sidecarCall } from '../../lib/ipc';
 import type { RecentSession } from '../../lib/appState';
 import { ArrowLeftIcon } from '../shared/Icons';
 import SettingsDialog from '../shared/SettingsDialog';
+import { useNicknames } from '../../hooks/useNicknames';
 import { useBackupStats } from '../../hooks/useBackupStats';
 import { useBackupIndex, useTimeline } from '../../hooks/useTimeline';
 import BackupDashboard from './BackupDashboard';
@@ -15,6 +16,7 @@ import NoteExplorer from './NoteExplorer';
 import VoicemailExplorer from './VoicemailExplorer';
 import PodcastExplorer from './PodcastExplorer';
 import VoiceMemoExplorer from './VoiceMemoExplorer';
+import FilesExplorer from './FilesExplorer';
 import CalendarExplorer from './CalendarExplorer';
 import BrowserHistoryExplorer from './BrowserHistoryExplorer';
 import RecordRecoveryView from './RecordRecoveryView';
@@ -36,6 +38,7 @@ import { UNFINISHED_MESSAGE } from '../../lib/foundBackups';
 import AskPanel, { type AskItems } from '../ask/AskPanel';
 import { askApi } from '../../lib/ask';
 import { missingFilesMessage, type BackupFilesCheck } from '../../lib/backupFiles';
+import type { MissingData } from '../../lib/missingData';
 import {
   availableData, missingKinds, sectionFor, SCOPED,
   type ExploreContext, type OpenOptions, type Tab,
@@ -52,7 +55,7 @@ interface Props {
 
 const FEEDBACK_AREAS = new Set<string>([
   'dashboard', 'people', 'timeline', 'year', 'messages', 'whatsapp', 'photos', 'contacts', 'calls', 'notes', 'voicemail',
-  'podcasts', 'voice_memos', 'calendar', 'browser_history', 'record_recovery', 'export',
+  'podcasts', 'voice_memos', 'calendar', 'files', 'browser_history', 'record_recovery', 'export',
 ]);
 
 /** The WhatsApp message a search result names ("whatsapp:<id>"), or null. */
@@ -70,6 +73,7 @@ function whatsappMessageId(select: OpenOptions['select']): number | null {
 export default function ExploreLayout({ udid, session, onBack, unfinished = false, onNewBackup }: Props) {
   // Ask, in builds that carry it: a panel beside the screens. It opens by itself, quietly (it starts and
   // sends nothing until it's used), until someone closes it; after that, only from the title bar.
+  const nickname = useNicknames();
   const ask = askApi();
   const [canAsk, setCanAsk] = useState(false);
   const [askOpen, setAskOpen] = useState<false | 'quiet' | 'asked for'>(false);
@@ -210,6 +214,19 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
   // A backup that didn't finish is missing files too; its own message says why.
   const bannerMessage = unfinished ? UNFINISHED_MESSAGE : missingFilesMessage(filesCheck);
 
+  // What the backup knows of but doesn't have, with how to get it (python/missing_data.py). Not for a
+  // backup that lost files of its own: the banner is about those, and these steps wouldn't help.
+  const [missingData, setMissingData] = useState<MissingData | null>(null);
+  useEffect(() => {
+    setMissingData(null);
+    let current = true;
+    sidecarCall<MissingData>('check_missing', { udid })
+      .then(result => { if (current) setMissingData(result); })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [udid]);
+  const notInBackup = bannerMessage ? null : missingData;
+
   const ctx: ExploreContext = {
     udid,
     session,
@@ -224,6 +241,8 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
     onBack,
     openSettings: () => setSettingsOpen(true),
     unfinished,
+    notInBackup,
+    onNewBackup,
   };
 
   // A screen opened from a search result remounts on the new record
@@ -325,12 +344,15 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
             query={screenQuery}
             selectId={select?.type === 'voicemail' ? select.id : undefined}
             backupDate={overview?.last_backup || null}
+            missing={notInBackup?.voicemail}
           />
         );
       case 'podcasts':
         return <PodcastExplorer udid={udid} query={screenQuery} />;
       case 'voice_memos':
         return <VoiceMemoExplorer udid={udid} query={screenQuery} />;
+      case 'files':
+        return <FilesExplorer udid={udid} query={screenQuery} />;
       case 'calendar':
         return <CalendarExplorer udid={udid} query={screenQuery} backupDate={overview?.last_backup || null} />;
       case 'browser_history':
@@ -353,7 +375,7 @@ export default function ExploreLayout({ udid, session, onBack, unfinished = fals
 
   const atHome = activeTab === 'home' && !searchingAll;
   const section = sectionFor(activeTab);
-  const deviceName = overview?.device_name ?? session?.name ?? 'This backup';
+  const deviceName = nickname(udid) ?? overview?.device_name ?? session?.name ?? 'This backup';
 
   const left = atHome ? (
     <button

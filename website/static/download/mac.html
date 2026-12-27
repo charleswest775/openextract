@@ -12,7 +12,19 @@
        on to /download/mac/file, which api/download.js redirects to
        the newest release's file on GitHub. Browsers stay on this page while the file
        downloads, so the pageview always gets recorded. -->
-  <meta http-equiv="refresh" content="1;url=/download/mac/file" />
+  <noscript><meta http-equiv="refresh" content="1;url=/download/mac/file" /></noscript>
+  <!-- While the Ask edition's beta has places left, the page offers a choice instead (js/ask-places.js, startChoice).
+       Until that's known, for a couple of seconds at most, nothing shows; if the script never runs, the regular
+       download starts all the same. -->
+  <style>.dl-wait [data-dl-view] { visibility: hidden; }</style>
+  <script>
+    document.documentElement.classList.add('dl-wait');
+    setTimeout(function () {
+      if (!document.documentElement.classList.contains('dl-wait')) return;
+      document.documentElement.classList.remove('dl-wait');
+      location.assign('/download/mac/file');
+    }, 4500);
+  </script>
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="/img/logo.svg" />
@@ -21,6 +33,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/site.css" />
+  <link rel="stylesheet" href="/css/ask.css" />
 </head>
 <body>
   <nav class="nav" aria-label="Primary">
@@ -41,21 +54,50 @@
     </div>
   </nav>
 
-  <header class="page-head">
+  <section class="dl-choice" data-dl-choice="mac" data-dl-view="choose" aria-labelledby="dl-choice-title" hidden>
+    <h1 id="dl-choice-title">Which one would you <span class="it">like</span>?</h1>
+    <p class="dl-choice__lede">Both are free to download, and both do everything OpenExtract does.</p>
+    <div class="dl-choice__cards">
+      <div class="dl-choice__card dl-choice__card--beta" data-dl-offer>
+        <p class="dl-choice__tag"><b>New beta</b> <span data-dl-left></span></p>
+        <h2>With Ask</h2>
+        <p>The whole free version, and you can ask your backup things like &ldquo;What trips have I taken?&rdquo; The answer comes from your own messages and photos.</p>
+        <button type="button" class="dl-choice__go" data-dl-beta><span data-ask-label>Download with Ask</span></button>
+        <p class="dl-choice__fine">Your first three questions are free, and buying more ($29 for 30) is up to you. Ask is AI: Claude, by Anthropic, gets your question and the parts of the backup it needs, only when you ask. New versions reach this one less often. <a href="/ask">See it in action</a></p>
+      </div>
+      <div class="dl-choice__card">
+        <p class="dl-choice__tag">Regular version</p>
+        <h2>Without AI</h2>
+        <p>OpenExtract as it&rsquo;s always been. No part of it uses AI, and it gets every update.</p>
+        <a class="dl-choice__go dl-choice__go--plain" href="/download/mac/file" data-dl-regular>Download without AI</a>
+      </div>
+    </div>
+    <p class="ask-get__error" data-ask-error role="alert" hidden></p>
+  </section>
+
+  <header class="page-head" data-dl-view="beta" hidden>
+    <div class="page-head__eyebrow">OpenExtract with Ask &middot; Beta</div>
+    <h1 data-dl-place>You have a place</h1>
+    <p class="page-head__lede">Your download is starting. If it doesn&rsquo;t, <a data-dl-again href="/ask">get the file here</a>; that doesn&rsquo;t use up another place.</p>
+  </header>
+
+  <header class="page-head" data-dl-view="regular">
     <div class="page-head__eyebrow">Apple Silicon · .dmg</div>
     <h1>Your download is<br /><span class="it">starting</span>.</h1>
     <p class="page-head__lede">OpenExtract for macOS is on its way from GitHub. If nothing happens in a few seconds, <a href="/download/mac/file">download the .dmg directly</a>.</p>
   </header>
 
-  <section class="prose">
+  <section class="prose" data-dl-view="regular beta">
     <div class="prose__inner">
       <h2>While it downloads</h2>
       <ol>
         <li>Open the <code>.dmg</code> and drag OpenExtract into Applications.</li>
         <li>Launch it from Applications and point it at a backup.</li>
         <li>No backup yet? Plug your iPhone in, open Finder (or iTunes on Windows), and click "Back up now." <a href="/how-it-works">How it works</a> walks through the rest.</li>
+        <li data-dl-view="beta" hidden>Ask opens beside your backup, with questions to start from. After the third answer it asks how it went: please tell me.</li>
       </ol>
-      <p>Every download comes straight from the <a href="https://github.com/charleswest775/openextract/releases/latest">GitHub release</a>, where you can also read the changelog and the source. OpenExtract runs entirely on your computer and never uploads your backup.</p>
+      <p data-dl-view="beta" hidden>Your backup is read on your computer. The only parts that leave it are the ones Ask needs for an answer, when you ask. <a href="/privacy#ask">What goes where</a></p>
+      <p data-dl-view="regular">Every download comes straight from the <a href="https://github.com/charleswest775/openextract/releases/latest">GitHub release</a>, where you can also read the changelog and the source. OpenExtract runs entirely on your computer and never uploads your backup.</p>
 
       <div class="pay-again">
         <h2>Before you start: the open value exchange</h2>
@@ -134,5 +176,6 @@
       </ul>
     </div>
   </footer>
+  <script src="/js/ask-places.js" defer></script>
 </body>
 </html>

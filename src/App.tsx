@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
+import { useNicknames } from './hooks/useNicknames';
 import { useBackup, type BackupInfo } from './hooks/useBackup';
 import HomeScreen from './components/HomeScreen';
 import ExploreLayout from './components/explore/ExploreLayout';
@@ -56,6 +57,7 @@ export default function App() {
     else if (screen === 'create-backup') window.openextract?.activity?.screen('create_backup');
   }, [screen]);
   const backup = useBackup();
+  const nickname = useNicknames();
   const [currentSession, setCurrentSession] = useState<RecentSession | null>(null);
   const [pendingOpen, setPendingOpen] = useState<PendingOpen | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -283,7 +285,7 @@ export default function App() {
 
       {pendingOpen && (
         <PasswordDialog
-          deviceName={pendingOpen.deviceName}
+          deviceName={nickname(pendingOpen.udid) ?? pendingOpen.deviceName}
           hint={pendingOpen.hint}
           error={passwordError}
           loading={unlocking}

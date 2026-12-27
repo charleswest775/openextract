@@ -8,13 +8,15 @@ import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStaging
 import { replaceFile, safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
 import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
-import { FeedbackReports } from './feedbackReports';
+import { FeedbackReports, fixesUpTo } from './feedbackReports';
 import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } from './installFolder';
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
 import { CHECK_OLDER_TIMEOUT_MS, takeMoveLock, trashBackup, trashOlderBackup } from './olderBackups';
 import { isBusinessAnswer, recordSave, shouldAskBusiness } from './businessUse';
 import { listedSessions } from './recentBackups';
+import { nicknameKey, readNicknames, withNickname } from './nicknames';
 import { SlowReads } from './slowReads';
+import { freeBytesAt, lastBackupFolder, suggestedBackupFolder } from './backupPlace';
 // ── Media in the window (videos, posters): only from the engine's copy folders ──
 const os = require('os');
 const { nativeImage } = require('electron');
@@ -31,6 +33,15 @@ const ASK_PREVIEW: boolean = (() => {
     return require('../package.json').openextractFlavor === 'ask-preview';
   } catch {
     return false;
+  }
+})();
+
+// What electron-builder wrote into the packaged app's package.json
+const packagedInfo: any = (() => {
+  try {
+    return require('../package.json');
+  } catch {
+    return null;
   }
 })();
 
@@ -145,6 +156,8 @@ const store = new JsonStore({
   // Settings > Text size: 'default', 'large' or 'larger'
   textSize: 'default',
   sessions: [],
+  // Nicknames for iPhones, by iPhone ID (nicknames.ts). Apart from sessions, which keeps only 20.
+  nicknames: {},
   stats: { totalExports: 0 },
   // null until the user answers the "check for updates automatically?" question.
   updatesAutoCheck: null,
@@ -643,6 +656,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('ask:standing', (_e: any, id: string) => ask?.standing(id));
   ipcMain.handle('ask:add-key', (_e: any, id: string, text: string) => ask?.addKey(id, text));
   ipcMain.handle('ask:read-notice', () => ask?.readNotice());
+  ipcMain.handle('ask:end-survey', (_e: any, how: unknown) => ask?.endSurvey(how));
   ipcMain.handle('ask:cancel', (_e: any, id: string) => ask?.cancel(id));
   ipcMain.handle('ask:stop', (_e: any, id: string) => ask?.stop(id));
 
@@ -658,6 +672,9 @@ app.whenReady().then(async () => {
     const awake = method === 'backup.start' ? keepAwakeDuringBackup(logPath) : null;
     if (method === 'backup.start') backupsRunning++;
     const started = Date.now();
+    // Asked over and over by itself while Back up my iPhone is open, not something the person did:
+    // a line for each would push everything else out of the activity log.
+    const byItself = method === 'backup.connected_devices' || (method === 'backup.list_devices' && params?.quiet === true);
     try {
       // Backups and saves send progress reports, and each one starts the time limit
       // over (sidecar.ts), so these limits are how long they may go without one.
@@ -672,7 +689,9 @@ app.whenReady().then(async () => {
         : method === 'backup.list_devices' ? LIST_DEVICES_TIMEOUT_MS
         : undefined;
       const result = await sidecar.call(method, params, timeoutMs);
-      noteCall(method, params, { ok: true, result }, Date.now() - started);
+      if (!byItself) noteCall(method, params, { ok: true, result }, Date.now() - started);
+      // Where the next one goes, unless another folder is chosen (backupPlace.ts)
+      if (method === 'backup.start' && typeof params?.output_dir === 'string') store.set('backupFolder', params.output_dir);
       if (method === 'open_backup' && (result as any)?.status !== 'password_required') {
         // Info.plist's ID when the engine has it: a newer backup beside an older one has a
         // dated folder name, but it's still the same iPhone.
@@ -696,7 +715,7 @@ app.whenReady().then(async () => {
       }
       return { success: true, data: result };
     } catch (error: any) {
-      console.error(`Sidecar call failed: ${method}`, error);
+      if (!byItself) console.error(`Sidecar call failed: ${method}`, error);
       let message = String(error?.message ?? error);
       if (awake?.slept() && LOST_CONNECTION.test(message)) {
         appendLog(logPath, `[Electron] backup.start failed after the computer slept: ${message.split('\n')[0]}`);
@@ -705,7 +724,7 @@ app.whenReady().then(async () => {
       // Space in OneDrive's online account doesn't count, which people expect it to (OE-212).
       // Said here, where the folder is known: a report shows the error but never the folder.
       if (method === 'backup.start') message = withSyncedFolderNote(message, syncedFolderAt(params?.output_dir));
-      noteCall(method, params, { ok: false, error: message }, Date.now() - started);
+      if (!byItself) noteCall(method, params, { ok: false, error: message }, Date.now() - started);
       if (slowReads.note(method, params, error)) {
         appendLog(logPath, `[Electron] ${method} ran out of time; the background read leaves that conversation out until the next version`);
       }
@@ -784,6 +803,11 @@ app.whenReady().then(async () => {
           return found;
         },
         confirm: askInWindow,
+        // The list showed the nickname, so the question has to name it too.
+        nickname: () => {
+          const row = (store.get('sessions', []) as any[]).find((s: any) => s?.backupDir === backupDir);
+          return typeof row?.id === 'string' ? readNicknames(store.get('nicknames', {}))[nicknameKey(row.id)] : undefined;
+        },
         release: async dir => {
           await sidecar.call('backup.release_folder', { backup_dir: dir });
         },
@@ -914,15 +938,25 @@ app.whenReady().then(async () => {
   // (electron/syncedFolder.ts). Looks only at the path, so it answers at once.
   ipcMain.handle('folder:syncedService', (_event: any, folder: unknown) => syncedFolderAt(folder));
 
+  // Where a backup goes and how much room there is: for the folder asked about, or, without one, the
+  // folder Back up my iPhone starts on (electron/backupPlace.ts).
+  ipcMain.handle('backup:place', async (_event: any, folder: unknown) => {
+    const place = typeof folder === 'string' && folder
+      ? { folder }
+      : await suggestedBackupFolder(await lastBackupFolder(store.get('backupFolder', null), store.get('sessions', [])), os.homedir());
+    return { ...place, freeBytes: await freeBytesAt(place.folder) };
+  });
+
   // Back up my iPhone and every export save through these two, so neither accepts a
   // place inside the program folder, which every update deletes (see installFolder.ts).
-  ipcMain.handle('dialog:saveFolder', async () => {
+  ipcMain.handle('dialog:saveFolder', async (_event: any, options?: { title?: string; startIn?: string }) => {
     return pickOutsideInstallFolder(
       async (retryIn) => {
+        const startIn = retryIn ?? options?.startIn;
         const result = await runPicker('a folder', () => dialog.showOpenDialog(mainWindow, {
           properties: ['openDirectory', 'createDirectory'],
-          title: 'Choose Export Location',
-          ...(retryIn ? { defaultPath: retryIn } : {}),
+          title: options?.title || 'Choose Export Location',
+          ...(startIn ? { defaultPath: startIn } : {}),
         }));
         return result.canceled ? null : result.filePaths[0];
       },
@@ -1005,6 +1039,14 @@ app.whenReady().then(async () => {
     store.set('sessions', sessions.filter((s: any) => s.id !== id));
   });
 
+  ipcMain.handle('nicknames:get', () => readNicknames(store.get('nicknames', {})));
+  // An empty name takes the nickname off. Returns them all, as they are now.
+  ipcMain.handle('nicknames:set', (_event: any, udid: unknown, name: unknown) => {
+    const names = withNickname(store.get('nicknames', {}), udid, name);
+    store.set('nicknames', names);
+    return names;
+  });
+
   ipcMain.handle('get-recent-sessions', () => {
     return store.get('sessions', []);
   });
@@ -1057,7 +1099,7 @@ app.whenReady().then(async () => {
 
   // Development builds can point the form at a local copy of the site's API.
   const feedbackSite = isDev && process.env.OPENEXTRACT_FEEDBACK_SITE ? process.env.OPENEXTRACT_FEEDBACK_SITE : undefined;
-  const reports = new FeedbackReports(store, (url: string, init: any) => net.fetch(url, init), app.getVersion(), feedbackSite);
+  const reports = new FeedbackReports(store, (url: string, init: any) => net.fetch(url, init), fixesUpTo(app.getVersion(), packagedInfo), feedbackSite);
 
   ipcMain.handle('feedback:send', (_event: any, input: any) => reports.send(input ?? {}));
   ipcMain.handle('feedback:saved-email', () => store.get('feedbackEmail', ''));

@@ -23,7 +23,7 @@ import {
   ALL_PHOTOS, albumCount, AlbumNode, albumTitle, hasSidebar, HIDDEN, isFolder, PhotoAlbum, photoSidebar, saveLabel, savedTitle,
 } from '../../lib/photoAlbums';
 import {
-  datesWords, hasDates, isVideo, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
+  datesWords, hasDates, isOfKind, isVideo, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
 } from '../../lib/photoSelection';
 import {
   PersonMatch, PhotoPerson, PhotoPersonFace, peopleSavedTitle, peopleShowing, peopleShown, personDescription,
@@ -382,7 +382,6 @@ export default function PhotoExplorer({ udid, open }: Props) {
         output_dir: outputDir,
         options: {
           include_videos: true,
-          include_live_photo_videos: false,
           format: 'original',
           jpeg_quality: 90,
           folder_structure: 'by_date',
@@ -412,7 +411,6 @@ export default function PhotoExplorer({ udid, open }: Props) {
         output_dir: outputDir,
         options: {
           include_videos: true,
-          include_live_photo_videos: false,
           format: 'original',
           jpeg_quality: 90,
           folder_structure: 'by_date',
@@ -549,10 +547,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
     });
   }
 
-  const filteredPhotos = photos.filter(p => {
-    if (kindFilter !== 'all' && p.kind !== kindFilter) return false;
-    return true;
-  });
+  const filteredPhotos = photos.filter(p => isOfKind(p, kindFilter));
   const pickedPhotos = filteredPhotos.filter(p => picked.has(p.file_hash));
   const selecting = picking || picked.size > 0;
   const dated = !!(range.from || range.to);
@@ -646,7 +641,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
         <p className="px-6 py-2 text-sm text-text-secondary border-b border-rule">{moreMissingFromFolder(missingFromFolder)}</p>
       )}
       {notInBackup > 0 && shownCount > 0 && (
-        <MissingFilesNote className="px-6 py-2 text-sm text-text-secondary border-b border-rule" line={moreOnlyInIcloud(notInBackup)} steps={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
+        <MissingFilesNote className="px-6 py-2 text-sm text-text-secondary border-b border-rule" line={moreOnlyInIcloud(notInBackup)} howTo={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
       )}
       {pickedPersons.length > 0 && (
         <div role="group" aria-label="People picked" className="px-6 py-2 border-b border-rule flex items-center gap-2 flex-wrap text-sm">
@@ -804,7 +799,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
               icon={CameraIcon}
               title={kindFilter !== 'all' ? 'None of this type here' : dated ? 'Nothing from these dates' : 'No photos in this backup'}
               detail={shownCount !== 0 ? undefined
-                : notInBackup > 0 ? <MissingFilesNote line={noPhotosHere(missingFromFolder, notInBackup) ?? ''} steps={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
+                : notInBackup > 0 ? <MissingFilesNote line={noPhotosHere(missingFromFolder, notInBackup) ?? ''} howTo={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
                 : noPhotosHere(missingFromFolder, notInBackup)}
               action={dated ? <button onClick={() => handleRange(ANY_DATE)} className="hearth-ghost-btn">Any date</button> : undefined}
             />

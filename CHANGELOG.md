@@ -8,6 +8,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Back up my iPhone: when no iPhone has shown up after 25 seconds, the screen now gives numbered steps to try: unlock it and tap Trust, another cable (some only charge), plugging straight into the computer, checking for it in Apple Devices (Windows) or Finder (Mac), then restarting both. It used to say only that it was waiting, for as long as you waited. The steps go as soon as an iPhone shows up (OE-360)
+
+### Fixed
+- Photos: Live Photos and screenshots are now told apart from other photos. Live Photos and Screenshots in the Show menu were always empty, whatever the backup held, because an iPhone marks all three as photos and OpenExtract didn't read the detail that says which is which. The backup's main page, the Timeline and a data bundle now say it too. Photos in the menu still means every picture, Live Photos and screenshots included, on screen and in a save. A Live Photo is saved as its still picture, as before, without its short video (OE-379)
+- Back up my iPhone: when the iPhone itself runs out of space partway through a backup, OpenExtract now says so, and how to free some up. It showed the iPhone's raw error ("SqliteErrorDomain error 13 - database or disk is full"), which read as if the drive were full, on one with 3 TB free (OE-377)
+- When one of OpenExtract's own files is missing, as after an update on a drive that filled up, it now says so, with what to do: free up a few GB, then install OpenExtract again. It said only "Python sidecar is not running", at every try (OE-378)
+
+## [0.27.6] - 2026-12-25
+
+### Added
+- What isn't in a backup, and how to get it: a backup's main page now lists what the iPhone knows of that didn't come with the backup, with the steps to bring each kind into the next one. Voicemails: how many calls left one that isn't there, with who called and when, and how to save them to Files on the iPhone so the next backup has them. Photos and files in Messages and WhatsApp chats, and photos that were only in iCloud. The Voicemail screen says it too, and marks a voicemail that has no recording in the backup. Which calls left a voicemail can only be told from an encrypted backup, as only those have call history
+
+### Changed
+- Back up my iPhone has a new screen: a large card each for the iPhone, where to save the backup, and the password, and one Start Backup button that's always in view and says what's left to do. The folder is filled in: the one your last backup went to, or "iPhone Backups" in your home folder the first time. It shows how much room the drive has, and says so when your iPhone holds more than that
+- Back up my iPhone finds your iPhone by itself. It shows up within a second or two of being plugged in, unlocked or trusted, and goes when it's unplugged, so there's no Refresh to click any more
+
+### Fixed
+- Windows: installing Apple Devices no longer fails at the first hiccup. The Microsoft Store can refuse an install that works moments later, and Windows may not have finished setting up the installer on a new PC. OpenExtract now tries several times before it says anything went wrong, and starts Apple's service again if it's slow, instead of asking you to restart your PC
+- Back up my iPhone: an iPhone that goes quiet partway through a search, which can happen when it's plugged back in, no longer stops OpenExtract from reading iPhones and backups. Everything then failed with "Python sidecar is not running" until the app was reopened
+
+## [0.27.5] - 2026-12-24
+
+### Added
+- Files: the files kept in the iPhone's Files app under On My iPhone, in a section of their own. See them by folder, with their size and date, find one by name, open it, or save them all with the same folders as on the iPhone. Files in Recently Deleted are listed apart. Files in iCloud Drive aren't kept in iPhone backups, and folders that other apps add to On My iPhone aren't shown yet
+- Nicknames for iPhones: give each one a name of your own, such as whose it is, to tell apart phones that share a name. Choose Nickname… in the ⋯ menu of a backup in Your backups, or "Give it a nickname" on the backup's main page. It shows for every backup of that iPhone, and on Back up my iPhone. Nicknames are kept on this computer; the iPhone, its backups and what you save from them still have the iPhone's own name
+
+## [0.27.4] - 2026-12-22
+
+### Added
 - Photos: "How to get them" after the count of photos that are only in iCloud opens the steps to bring them into a backup (Download and Keep Originals on the iPhone, then a new backup), or to download them from iCloud.com. The count said they weren't in the backup but not what to do about it
 - Messages and WhatsApp: in a chat's Media view, "How to get them" after the count of files that aren't in the backup says why they're missing and how to get one in: tap it in the chat on the iPhone to download it, then back up again. For WhatsApp it also says that WhatsApp can't always download an old file, or one deleted to free up space, and to ask whoever sent it to send it again
 - Fixes for common problems: WhatsApp photos, videos or documents that aren't in the backup, and how to get them into one

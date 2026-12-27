@@ -1,4 +1,8 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { nameBesideNickname } from '../../lib/nicknames';
+import { useNicknames } from '../../hooks/useNicknames';
+import NicknameDialog from '../shared/NicknameDialog';
+import MissingDataCard from './MissingDataCard';
 import {
   ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, NoteIcon, RecoverIcon, SearchIcon, VoicemailIcon,
 } from '../shared/Icons';
@@ -7,6 +11,7 @@ import type { BackupIndex } from '../../hooks/useTimeline';
 import { plural } from '../../lib/saveData';
 import { podcastsHomeLine } from '../../lib/podcasts';
 import { voiceMemosHomeLine } from '../../lib/voiceMemos';
+import { filesHomeLine } from '../../lib/files';
 import { calendarHomeLine } from '../../lib/calendar';
 import {
   DATA_SECTIONS, NEVER_MISSING, calendarUnreadable, podcastsUnreadable, voiceMemosUnreadable, whatsappChatsLeftOut, whatsappUnreadable,
@@ -65,6 +70,10 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
   const { overview, stats, hasBrowserHistory } = ctx;
   const has = (tab: Tab) => ctx.data.some(s => s.id === tab);
   const shortcut = window.openextract.platform === 'darwin' ? '⌘K' : 'Ctrl+K';
+  const ownName = overview?.device_name ?? ctx.session?.name;
+  const nickname = useNicknames()(ctx.udid);
+  const [naming, setNaming] = useState(false);
+  const closeNaming = useCallback(() => setNaming(false), []);
   const peopleCount = useMemo(() => peopleTileCount(ctx.index), [ctx.index]);
 
   const lines: Partial<Record<Tab, string>> = stats ? {
@@ -91,7 +100,11 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
     // And Voice Memos' and Calendar's: how much there is, or that it couldn't be read
     lines.voice_memos = voiceMemosHomeLine(overview);
     lines.calendar = calendarHomeLine(overview);
+    lines.files = filesHomeLine(overview);
   }
+  // Said on the tile too: the card with the steps is further down (MissingDataCard)
+  const leftOut = ctx.notInBackup?.voicemail?.calls.length ?? 0;
+  if (leftOut > 0) lines.voicemail = leftOut === 1 ? "1 more isn't in this backup" : `${leftOut.toLocaleString()} more aren't in this backup`;
 
   const tiles: Tile[] = [
     ...ctx.data.map(s => ({
@@ -102,6 +115,8 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
         : s.id === 'podcasts' && podcastsUnreadable(overview) ? undefined
         // Unreadable, or only recordings in Recently Deleted: no number of them to show
         : s.id === 'voice_memos' && (voiceMemosUnreadable(overview) || !overview?.total_voice_memos) ? undefined
+        // Only files in Recently Deleted: likewise
+        : s.id === 'files' && !overview?.total_files ? undefined
         // Unreadable, or only holidays and subscriptions: no number of the person's own events to show
         : s.id === 'calendar' && (calendarUnreadable(overview) || !overview?.total_calendar_events) ? undefined
         : s.count && overview ? s.count(overview) : undefined,
@@ -117,7 +132,9 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
         ? "Their files are missing from the backup's folder"
         : 'They may be only in iCloud';
       case 'calls': return overview && !overview.encrypted ? 'Only in encrypted backups' : 'None in this backup';
-      case 'voicemail': return 'Needs Visual Voicemail from the carrier';
+      case 'voicemail': return leftOut > 0
+        ? `${plural(leftOut, 'call')} left one: see below`
+        : 'Needs Visual Voicemail from the carrier';
       case 'calendar': return "No events in this iPhone's calendars";
       case 'browser_history': return 'No Safari or Firefox history found';
       default: return '';
@@ -150,9 +167,19 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
     <div className="h-full overflow-y-auto">
       <div className="max-w-6xl mx-auto px-8 py-8 flex flex-col gap-6">
         <div>
-          <h1 className="text-4xl text-text-primary">{overview?.device_name ?? ctx.session?.name}</h1>
+          <div className="flex items-baseline gap-3 flex-wrap">
+            <h1 className="text-4xl text-text-primary break-words min-w-0">{nickname ?? ownName}</h1>
+            {ownName && (
+              <button type="button" onClick={() => setNaming(true)} className="text-sm text-accent hover:underline">
+                {nickname ? 'Change nickname' : 'Give it a nickname'}
+              </button>
+            )}
+          </div>
+          {naming && ownName && (
+            <NicknameDialog udid={ctx.udid} ownName={ownName} nickname={nickname} onClose={closeNaming} />
+          )}
           <p className="text-base text-text-secondary mt-2">
-            {[backedUp && (ctx.unfinished ? `Backup started ${backedUp} and didn't finish` : `Backed up ${backedUp}`), overview?.ios_version && `iOS ${overview.ios_version}`, history && `history from ${history}`]
+            {[nameBesideNickname(nickname, ownName), backedUp && (ctx.unfinished ? `Backup started ${backedUp} and didn't finish` : `Backed up ${backedUp}`), overview?.ios_version && `iOS ${overview.ios_version}`, history && `history from ${history}`]
               .filter(Boolean).join(' · ')}
           </p>
           <button
@@ -208,6 +235,8 @@ export default function BackupHome({ ctx, onSearch }: { ctx: ExploreContext; onS
             );
           })}
         </div>
+
+        <MissingDataCard data={ctx.notInBackup} onNewBackup={ctx.onNewBackup} />
 
         {tasks.length > 0 && (
           <div className="flex flex-col gap-3">

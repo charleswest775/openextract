@@ -1,11 +1,12 @@
 import type { BackupStats } from '../../hooks/useBackupStats';
+import { useNicknames } from '../../hooks/useNicknames';
 import PageHeader from '../shared/PageHeader';
 import CountUp from '../shared/CountUp';
 import OrganicLoader from '../shared/OrganicLoader';
 import { moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere } from '../../lib/photoCounts';
 import { Info } from 'lucide-react';
 import {
-  LinesIcon, CameraIcon, ContactIcon, CallIcon, NoteIcon, VoicemailIcon, LockIcon, WhatsAppIcon, PodcastIcon, VoiceMemoIcon,
+  LinesIcon, CameraIcon, ContactIcon, CallIcon, NoteIcon, VoicemailIcon, LockIcon, WhatsAppIcon, PodcastIcon, VoiceMemoIcon, FileIcon,
   CalendarIcon,
 } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
@@ -199,6 +200,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
   onNavigate: (tab: string) => void;
   hasBrowserHistory: boolean;
 }) {
+  const nickname = useNicknames()(udid);
   const { overview, messages, photos, calls, notes, voicemails } = stats;
   // Library rows the backup has no file for (#106), and those whose file is missing from its
   // folder (OE-102), as the Photos screen counts them.
@@ -233,20 +235,22 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
     { tab: 'podcasts', icon: PodcastIcon, value: podcastCount, label: 'Podcasts' },
     { tab: 'voice_memos', icon: VoiceMemoIcon, value: voiceMemoCount, label: 'Voice Memos' },
     { tab: 'calendar', icon: CalendarIcon, value: calendarEvents, label: 'Calendar events' },
+    { tab: 'files', icon: FileIcon, value: overview.total_files ?? 0, label: 'Files' },
   ];
   const present = tiles.filter(t => t.value > 0);
-  // WhatsApp, Podcasts and Voice Memos aren't listed as missing: many iPhones don't use them.
+  // WhatsApp, Podcasts, Voice Memos and Files aren't listed as missing: many iPhones don't use them.
   // Calendar is, unless it has holidays or subscriptions, or couldn't be read.
   const calendarHasSome = subscribedEvents > 0 || calendarUnreadable;
   const missing = [
-    ...tiles.filter(t => t.value === 0 && t.tab !== 'whatsapp' && t.tab !== 'podcasts' && t.tab !== 'voice_memos'
+    ...tiles.filter(t => t.value === 0 && t.tab !== 'whatsapp' && t.tab !== 'podcasts' && t.tab !== 'voice_memos' && t.tab !== 'files'
       && !(t.tab === 'calendar' && calendarHasSome))
       .map(t => t.label === 'Photos & Videos' ? 'photos' : t.label.toLowerCase()),
     ...(hasBrowserHistory ? [] : ['web history']),
   ];
 
   const facts = [
-    overview.device_name,
+    nickname,
+    overview.device_name !== nickname && overview.device_name,
     overview.ios_version && `iOS ${overview.ios_version}`,
     overview.last_backup && `Backed up ${formatFullDate(overview.last_backup)}`,
     overview.size_gb > 0 && `${overview.size_gb.toFixed(1)} GB`,
@@ -439,6 +443,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
                           photo: SERIES.terracotta,
                           video: SERIES.ochre,
                           live_photo: SERIES.plum,
+                          screenshot: SERIES.sage,
                           other: SERIES.taupe,
                         };
                         const items = Object.entries(photos.by_kind).map(([kind, count]) => ({

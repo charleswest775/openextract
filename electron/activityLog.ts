@@ -20,7 +20,7 @@ const fs = require('fs');
 export const SCREENS = [
   'backups', 'create_backup',
   'home', 'dashboard', 'people', 'timeline', 'year', 'messages', 'whatsapp', 'photos', 'contacts', 'calls',
-  'notes', 'voicemail', 'podcasts', 'voice_memos', 'calendar', 'browser_history', 'record_recovery', 'export',
+  'notes', 'voicemail', 'podcasts', 'voice_memos', 'calendar', 'files', 'browser_history', 'record_recovery', 'export',
 ] as const;
 export type Screen = typeof SCREENS[number];
 
@@ -40,7 +40,7 @@ const SCREEN_NAMES: Record<Screen, string> = {
   backups: 'the list of backups', create_backup: 'Back up my iPhone',
   home: "the backup's main page", dashboard: 'Backup details', people: 'People', timeline: 'Timeline', year: 'Year',
   messages: 'Messages', whatsapp: 'WhatsApp', photos: 'Photos', contacts: 'Address book', calls: 'Calls',
-  notes: 'Notes', voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar',
+  notes: 'Notes', voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', files: 'Files',
   browser_history: 'Web history', record_recovery: 'Recover deleted', export: 'Save to computer',
 };
 
@@ -48,7 +48,7 @@ const SCREEN_NAMES: Record<Screen, string> = {
 export const KINDS = [
   'conversation', 'conversations', 'photos', 'voicemails', 'calls', 'notes', 'contacts', 'bundle', 'person',
   'browser_history', 'whatsapp_chat', 'whatsapp_chats', 'podcasts', 'voice_memos', 'calendar',
-  'recovered_messages', 'timeline', 'file', 'chat_media',
+  'recovered_messages', 'timeline', 'file', 'chat_media', 'phone_files',
 ] as const;
 export type Kind = typeof KINDS[number];
 
@@ -63,6 +63,7 @@ const KIND_NOUNS: Record<Kind, [string, string]> = {
   calendar: ['calendar event', 'calendar events'], recovered_messages: ['recovered message', 'recovered messages'],
   timeline: ['Timeline', 'Timelines'], file: ['file', 'files'],
   chat_media: ['file from a chat', 'files from chats'],
+  phone_files: ['file from the Files app', 'files from the Files app'],
 };
 
 export const FORMATS = ['pdf', 'csv', 'txt', 'html', 'json', 'vcf', 'ics', 'xlsx', 'md', 'zip', 'files'] as const;
@@ -194,14 +195,14 @@ const SAVE_KINDS: Record<string, Kind> = {
   export_bundle: 'bundle', export_person: 'person', export_browser_history: 'browser_history',
   export_whatsapp_chat: 'whatsapp_chat', export_whatsapp_chats: 'whatsapp_chats', export_podcasts: 'podcasts',
   export_voice_memos: 'voice_memos', export_calendar: 'calendar', export_recovered_messages: 'recovered_messages',
-  'pdf:page': 'timeline', write_file: 'file', save_chat_media: 'chat_media',
+  'pdf:page': 'timeline', write_file: 'file', save_chat_media: 'chat_media', export_files: 'phone_files',
 };
 
 // The params that list what was chosen to save: only how many there are is kept.
 const SELECTION_PARAMS = [
   'chat_ids', 'note_ids', 'call_ids', 'voicemail_ids', 'photo_ids', 'ids', 'memo_ids', 'episode_ids',
   'event_ids', 'message_ids', 'whatsapp_chat_ids', 'whatsapp_message_ids', 'contact_ids', 'visit_ids', 'recovery_ids', 'files',
-  'attachment_ids',
+  'attachment_ids', 'file_ids',
 ];
 
 // Counts in a save's result, by the names the engine uses, and the count each becomes.
@@ -250,7 +251,7 @@ function saveFormat(method: string, params: any): Format | undefined {
   // "Saved 168 voice memos" beside the audio files' save, as if both were recordings (OE-270).
   if (method === 'export_photos' || method === 'export_voicemails' || method === 'export_voice_memos'
       || method === 'export_podcasts') return f === 'csv' ? 'csv' : 'files';
-  if (method === 'save_chat_media') return 'files';
+  if (method === 'save_chat_media' || method === 'export_files') return 'files';
   return isOneOf(FORMATS, f) ? f : undefined;
 }
 

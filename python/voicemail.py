@@ -34,7 +34,17 @@ class VoicemailExtractor:
         self._inner = _CoreVoicemailExtractor()
 
     def list_voicemails(self, backup, contacts: dict, include_deleted: bool = False) -> dict:
-        return self._inner.list_voicemails(backup, contacts, include_deleted=include_deleted)
+        """The library's list, each voicemail with ``has_recording``: whether the backup has its
+        audio, so the screen can say so in the list rather than once someone presses play."""
+        result = self._inner.list_voicemails(backup, contacts, include_deleted=include_deleted)
+        if result.get("voicemails"):
+            try:
+                paths = {e["path"] for e in backup.list_files(domain="HomeDomain", path_like="Library/Voicemail/%.amr")}
+            except Exception:
+                return result  # not known: the screen then says so only when one is played
+            for vm in result["voicemails"]:
+                vm["has_recording"] = _recording_path(vm["id"]) in paths
+        return result
 
     def get_audio(self, backup, voicemail_id) -> dict:
         """Extract voicemail audio file as base64 (RPC ``get_voicemail_audio``)."""

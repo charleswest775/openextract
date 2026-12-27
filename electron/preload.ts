@@ -24,9 +24,11 @@ contextBridge.exposeInMainWorld('openextract', {
 
   // Native dialogs
   selectFolder: () => ipcRenderer.invoke('dialog:selectFolder'),
-  saveFolder: () => ipcRenderer.invoke('dialog:saveFolder'),
+  saveFolder: (options?: { title?: string; startIn?: string }) => ipcRenderer.invoke('dialog:saveFolder', options),
   // "OneDrive", "iCloud Drive", … when a chosen folder is in one, else null
   syncedFolder: (folder: string) => ipcRenderer.invoke('folder:syncedService', folder),
+  // The room where a backup would go; without a folder, the one Back up my iPhone starts on
+  backupPlace: (folder?: string) => ipcRenderer.invoke('backup:place', folder),
   saveFile: (options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) =>
     ipcRenderer.invoke('dialog:saveFile', options),
   writeFile: (filePath: string, content: string) =>
@@ -99,6 +101,11 @@ contextBridge.exposeInMainWorld('openextract', {
   setFirstLaunchCompleted: () => ipcRenderer.invoke('set-first-launch-completed'),
   addSession: (session: any) => ipcRenderer.invoke('add-session', session),
   removeSession: (id: string) => ipcRenderer.invoke('remove-session', id),
+  // Nicknames for iPhones, kept on this computer (electron/nicknames.ts)
+  nicknames: {
+    get: () => ipcRenderer.invoke('nicknames:get'),
+    set: (udid: string, name: string) => ipcRenderer.invoke('nicknames:set', udid, name),
+  },
   getRecentSessions: () => ipcRenderer.invoke('get-recent-sessions'),
   // `area` (e.g. 'calls') only labels the follow-up "did it come out right?" card.
   incrementExportCount: (area?: string) => ipcRenderer.invoke('increment-export-count', area),
@@ -173,6 +180,7 @@ contextBridge.exposeInMainWorld('openextract', {
     standing: (id: string) => ipcRenderer.invoke('ask:standing', id).catch(handlerSaid),
     addKey: (id: string, text: string) => ipcRenderer.invoke('ask:add-key', id, text).catch(handlerSaid),
     readNotice: () => ipcRenderer.invoke('ask:read-notice'),
+    endSurvey: (how: 'sent' | 'dismissed') => ipcRenderer.invoke('ask:end-survey', how),
     cancel: (id: string) => ipcRenderer.invoke('ask:cancel', id),
     stop: (id: string) => ipcRenderer.invoke('ask:stop', id),
     onEvent: (callback: (id: string, event: any) => void) => {

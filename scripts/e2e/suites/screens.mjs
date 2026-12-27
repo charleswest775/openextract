@@ -9,7 +9,7 @@ import { check, launch, num, sleep, timed, timing } from '../harness.mjs';
 export const SCREENS = {
   home: 'Backup home', dashboard: 'Backup details', people: 'People', timeline: 'Timeline', year: 'Year',
   messages: 'Messages', whatsapp: 'WhatsApp', photos: 'Photos', contacts: 'Address book', calls: 'Calls', notes: 'Notes',
-  voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', browser_history: 'Web history',
+  voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', files: 'Files', browser_history: 'Web history',
   record_recovery: 'Recover deleted messages', export: 'Save to this computer',
 };
 

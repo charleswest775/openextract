@@ -1,6 +1,8 @@
 import type { BackupInfo } from '../../hooks/useBackup';
 import { formatDate } from '../../lib/dates';
 import { whenLine } from '../../lib/foundBackups';
+import { useNicknames } from '../../hooks/useNicknames';
+import { nameBesideNickname } from '../../lib/nicknames';
 import UnfinishedLabel from '../shared/UnfinishedLabel';
 import { ChevronRightIcon, LockIcon, PhoneIcon, SearchIcon } from '../shared/Icons';
 
@@ -18,8 +20,9 @@ interface Props {
   looking?: boolean;
 }
 
-function subtitle(b: BackupInfo): string {
+function subtitle(b: BackupInfo, nickname?: string): string {
   return [
+    nameBesideNickname(nickname, b.device_name),
     b.product_version && b.product_version !== 'Unknown' && `iOS ${b.product_version}`,
     whenLine(b, formatDate),
     b.encrypted && 'Encrypted',
@@ -31,6 +34,7 @@ function subtitle(b: BackupInfo): string {
 export default function FoundBackupList({
   title, backups, onOpen, blockedFolder, onAllowAccess, lookFailed, onLookAgain, looking,
 }: Props) {
+  const nickname = useNicknames();
   if (backups.length === 0 && !blockedFolder && !lookFailed) return null;
 
   return (
@@ -50,11 +54,11 @@ export default function FoundBackupList({
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-base font-medium text-text-primary truncate">
-                  {b.device_name && b.device_name !== 'Unknown' ? b.device_name : 'iPhone backup'}
+                  {nickname(b.udid) ?? (b.device_name && b.device_name !== 'Unknown' ? b.device_name : 'iPhone backup')}
                 </span>
                 {b.unfinished && <UnfinishedLabel />}
               </div>
-              <div className="text-sm text-text-secondary leading-snug">{subtitle(b)}</div>
+              <div className="text-sm text-text-secondary leading-snug">{subtitle(b, nickname(b.udid))}</div>
             </div>
             <span className="hearth-ghost-btn flex-shrink-0 pointer-events-none">
               Open

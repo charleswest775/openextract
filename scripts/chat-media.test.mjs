@@ -71,18 +71,23 @@ test('the line about files the backup hasn\'t got', () => {
 });
 
 test('how to get a file that isn\'t in the backup: download it on the iPhone, then back up again', () => {
-  const whatsapp = notInBackupHowTo('whatsapp'), messages = notInBackupHowTo('messages');
-  for (const steps of [whatsapp, messages]) {
-    assert.match(steps, /^A backup has only the files that were on the iPhone\./);
-    assert.match(steps, /tap it in the (?:chat|conversation)[^.]* to download it, then back up the iPhone again\./);
+  const text = ({ why, steps, also = '' }) => [why, ...steps, also].join('\n');
+  for (const source of ['whatsapp', 'messages']) {
+    const { why, steps } = notInBackupHowTo(source);
+    assert.match(why, /^A backup has only the files that were on the iPhone\./);
+    assert.match(steps[0], /open the (?:chat|conversation) and tap .* to download it\.$/);
+    assert.match(steps.at(-1), /^Back up the iPhone again/);
   }
+  const whatsapp = text(notInBackupHowTo('whatsapp')), messages = text(notInBackupHowTo('messages'));
   // WhatsApp's own reason, and that it can't always download an old one, nor one deleted to free up
   // space; Messages' is iCloud.
-  assert.match(whatsapp, /in WhatsApp on the iPhone/);
+  assert.match(whatsapp, /In WhatsApp on the iPhone/);
   assert.match(whatsapp, /hasn't downloaded/);
   assert.match(whatsapp, /can't download it any more, because it's old or was deleted to free up space, ask whoever sent it/);
   assert.doesNotMatch(whatsapp, /iCloud/);
   assert.match(messages, /Messages in iCloud/);
+  // All at once, where the iPhone has the setting: thousands can be missing, too many to tap.
+  assert.match(messages, /If there's a Download Attachments setting, choose Download All/);
 });
 
 test('the viewer steps through the photos and videos the backup has', () => {

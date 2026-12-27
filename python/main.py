@@ -41,6 +41,13 @@ _LOG_PATH = os.environ.get('OPENEXTRACT_LOG_PATH') or os.path.join(tempfile.gett
 _OPEN_PROGRESS_SECONDS = 1.0
 
 
+# Calls the app makes every second while a screen is open: a log line each would bury the rest.
+_ASKED_EVERY_SECOND = {"backup.connected_devices"}
+
+# For a call whose error has no words of its own, as asyncio's CancelledError.
+_NO_WORDS = "OpenExtract couldn't finish that. Please try again."
+
+
 def _tlog(msg: str) -> None:
     """Append a timestamped line to the log file."""
     try:
@@ -148,6 +155,7 @@ from notes import NoteExtractor  # noqa: E402
 from browser_history import BrowserHistoryExtractor  # noqa: E402
 from whatsapp import WhatsAppExtractor  # noqa: E402
 from podcasts import PodcastExtractor  # noqa: E402
+from files_app import FilesExtractor  # noqa: E402
 from voice_memos import VoiceMemoExtractor  # noqa: E402
 from calendar_events import CalendarExtractor  # noqa: E402
 from message_recovery import MessageRecoveryExtractor  # noqa: E402
@@ -161,6 +169,7 @@ from chat_media import ChatMedia  # noqa: E402
 from save_files import SaveStopped, make_folder, new_page, out_of_space, write_error  # noqa: E402
 from stuck_stack import StackOnTimeout  # noqa: E402
 import backup_files  # noqa: E402
+import missing_data  # noqa: E402
 import older_backups  # noqa: E402
 import trash_backup  # noqa: E402
 import build_info  # noqa: E402
@@ -193,11 +202,13 @@ class SidecarServer:
         self.podcast_extractor = PodcastExtractor()
         self.voice_memo_extractor = VoiceMemoExtractor()
         self.calendar_extractor = CalendarExtractor()
+        self.files_extractor = FilesExtractor()
         self.message_recovery_extractor = MessageRecoveryExtractor()
         self.device_backup_manager = DeviceBackupManager()
         self.stats_computer = StatsComputer(
             self.photo_extractor, self.whatsapp_extractor, self.podcast_extractor,
             voice_memo_extractor=self.voice_memo_extractor, calendar_extractor=self.calendar_extractor,
+            files_extractor=self.files_extractor,
         )
         self.year_counter = YearCounter(
             self.message_extractor, self.photo_extractor, self.call_extractor,
@@ -238,6 +249,7 @@ class SidecarServer:
             "list_voicemails": self.list_voicemails,
             "get_voicemail_audio": self.get_voicemail_audio,
             "check_voicemail": self.check_voicemail,
+            "check_missing": self.check_missing,
             "list_calls": self.list_calls,
             "list_contacts": self.list_contacts,
             "list_notes": self.list_notes,
@@ -281,6 +293,10 @@ class SidecarServer:
             "list_calendars": self.list_calendars,
             "list_calendar_events": self.list_calendar_events,
             "export_calendar": self.export_calendar,
+            # Files: the Files app's own files (On My iPhone)
+            "list_files": self.list_files,
+            "get_file": self.get_file,
+            "export_files": self.export_files,
             # Record recovery
             "recover_messages": self.recover_messages,
             "export_recovered_messages": self.export_recovered_messages,
@@ -294,6 +310,7 @@ class SidecarServer:
             "get_messages_on_day": self.get_messages_on_day,
             # Live device backup
             "backup.list_devices": self.backup_list_devices,
+            "backup.connected_devices": self.backup_connected_devices,
             "backup.install_device_support": self.backup_install_device_support,
             "backup.pair_device": self.backup_pair_device,
             "backup.start": self.backup_start,
@@ -572,6 +589,17 @@ class SidecarServer:
         """
         backup = self.backup_manager.get_open_backup(params["udid"])
         return self.voicemail_extractor.check_voicemail(backup)
+
+    def check_missing(self, params):
+        """What the open backup knows of but doesn't have: voicemails, files sent in chats, and
+        photos only in iCloud (missing_data.py). Asked once the backup is open, so opening
+        doesn't wait for it.
+        """
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        contacts = self.contact_resolver.load_contacts(backup)
+        return missing_data.check_missing(
+            backup, contacts, voicemail=self.voicemail_extractor, messages=self.message_extractor,
+            whatsapp=self.whatsapp_extractor, photos=self.photo_extractor)
 
     def get_voicemail_audio(self, params):
         udid = params["udid"]
@@ -1008,6 +1036,27 @@ class SidecarServer:
         return self.calendar_extractor.export_calendar(backup, output_dir, fmt, calendar_id=calendar_id,
                                                        contacts=contacts, event_ids=params.get("event_ids"))
 
+    # ── Files ────────────────────────────────────────────────────────────────
+    # What's kept in the Files app under On My iPhone, listed from the backup's
+    # manifest. iCloud Drive's files are never in a backup.
+
+    def list_files(self, params):
+        return self.files_extractor.list_files(self.backup_manager.get_open_backup(params["udid"]))
+
+    def get_file(self, params):
+        """A copy of one file under its own name, to open in another app."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        return self.files_extractor.get_file(backup, params["file_id"], on_progress=self._open_progress("files"))
+
+    def export_files(self, params):
+        """Save into a "Files" folder with the iPhone's folders; with file_ids, just those (in that folder
+        with in_folder: what the screen shows)."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        return self.files_extractor.export_files(
+            backup, params["output_dir"], file_ids=params.get("file_ids"), in_folder=bool(params.get("in_folder")),
+            on_progress=self._export_progress("files"),
+        )
+
     # ── Record recovery ──────────────────────────────────────────────────────
 
     def recover_messages(self, params):
@@ -1088,6 +1137,14 @@ class SidecarServer:
         Each entry: { udid, name, ios_version, connection_type: "usb", trusted, ... }.
         """
         return self.device_backup_manager.list_devices()
+
+    def backup_connected_devices(self, params):
+        """
+        What's on the cable now, without asking the iPhones anything: { service, connected }.
+        Quick: the app asks every second while Back up my iPhone is open, and searches when it
+        changes (device_backup.py: connected_devices).
+        """
+        return self.device_backup_manager.connected_devices()
 
     def backup_install_device_support(self, params):
         """
@@ -1241,7 +1298,9 @@ class SidecarServer:
             t0 = time.perf_counter()
             with self._saving(method, params):
                 result = self.methods[method](params)
-            _tlog(f"{method} total={time.perf_counter()-t0:.3f}s")
+            took = time.perf_counter() - t0
+            if method not in _ASKED_EVERY_SECOND or took > 1:
+                _tlog(f"{method} total={took:.3f}s")
             return {"id": req_id, "result": result}
         except SaveStopped as e:
             # A save that stopped (no room, the folder gone or not allowed), already in words for people
@@ -1253,10 +1312,14 @@ class SidecarServer:
             # Every save stops on a full drive in plain words (save_files.py); this is in case one didn't
             _log_rpc_error(method, f"{type(e).__name__}: {e.strerror or e}")
             return {"id": req_id, "error": {"code": -32000, "message": write_error(e)}}
-        except Exception as e:
+        except (KeyboardInterrupt, SystemExit, GeneratorExit):
+            raise
+        except BaseException as e:
+            # Not only Exception: one call must never end the engine, and everything open in the app
+            # with it. asyncio's CancelledError, from a broken connection to an iPhone, isn't one.
             return self._failed(req_id, method, params, e)
 
-    def _failed(self, req_id, method, params, e: Exception) -> dict:
+    def _failed(self, req_id, method, params, e: BaseException) -> dict:
         """The error response for a call that failed, its traceback in the log."""
         import traceback
         err_str = traceback.format_exc()
@@ -1271,7 +1334,7 @@ class SidecarServer:
             "error": {"code": -32000, "message": self._error_message(params, e)},
         }
 
-    def _error_message(self, params, error: Exception) -> str:
+    def _error_message(self, params, error: BaseException) -> str:
         """What the app shows for a request that failed: the error's own words, except SQLite's "disk I/O error".
 
         That one means the drive the backup is on failed a read, and says
@@ -1280,7 +1343,7 @@ class SidecarServer:
         next try opens them again.
         """
         if not is_io_error(error):
-            return str(error)
+            return str(error) or _NO_WORDS
         self.message_extractor.close_databases()
         return self.backup_manager.read_error(params.get("udid") if isinstance(params, dict) else None)
 

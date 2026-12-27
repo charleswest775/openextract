@@ -3,6 +3,8 @@
 // iCloud only, and Shared Album items always are (#106). And for a video on its
 // way to the computer's video player (#297).
 
+import type { HowTo } from './missingData';
+
 /** Under the Photos title, when some of the photos in view aren't in the backup. */
 export function moreOnlyInIcloud(count: number): string {
   return count === 1
@@ -15,10 +17,15 @@ export function moreOnlyInIcloud(count: number): string {
  * pictures-only-in-icloud (website/static/api/_lib/known-fixes.js) says the same at more
  * length. On iOS 27 the setting is under iPhone Storage.
  */
-export const ICLOUD_PHOTOS_HOW_TO =
-  'Turn on Download and Keep Originals on the iPhone: Settings > your name > iCloud > Photos (on iOS 27, under ' +
-  "iPhone Storage there). The iPhone needs room for all of them. Once they've downloaded, back up the iPhone " +
-  'again and open the new backup. You can also download them from iCloud.com. Photos in Shared Albums are never in a backup.';
+export const ICLOUD_PHOTOS_HOW_TO: HowTo = {
+  why: 'With iCloud Photos, the iPhone can keep the full photos and videos only in iCloud, and a backup has only what was on the iPhone.',
+  steps: [
+    'On the iPhone, open Settings > your name > iCloud > Photos and choose Download and Keep Originals (on iOS 27, '
+      + "it's under iPhone Storage there). The iPhone needs room for all of them.",
+    "Once they've downloaded, back up the iPhone again and open the new backup.",
+  ],
+  also: 'You can also download them from iCloud.com. Photos in Shared Albums are never in a backup.',
+};
 
 /** In place of the grid, when none of the photos in view are in the backup. */
 export function allOnlyInIcloud(count: number): string {

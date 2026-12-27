@@ -20,9 +20,11 @@ declare global {
       /** Print a page the window built (the Timeline) to `<outputDir>/<baseName>.pdf`, never overwriting a file. */
       exportHtmlPdf: (html: string, outputDir: string, baseName: string) => Promise<{ success: boolean; data?: { file: string }; error?: string }>;
       selectFolder: () => Promise<string | null>;
-      saveFolder: () => Promise<string | null>;
+      saveFolder: (options?: { title?: string; startIn?: string }) => Promise<string | null>;
       /** "OneDrive", "iCloud Drive", "Dropbox", … when the folder is in one, else null (electron/syncedFolder.ts). */
       syncedFolder: (folder: string) => Promise<string | null>;
+      /** Where a backup goes and the room there; without a folder, the one Back up my iPhone starts on (electron/backupPlace.ts). */
+      backupPlace: (folder?: string) => Promise<import('./lib/backupSetup').BackupPlace>;
       saveFile: (options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) => Promise<string | null>;
       writeFile: (filePath: string, content: string) => Promise<void>;
       /** Never replaces a file: resolves to the path written, "<baseName> (2).<extension>" if the name was taken. */
@@ -87,6 +89,12 @@ declare global {
       setFirstLaunchCompleted: () => Promise<void>;
       addSession: (session: RecentSession) => Promise<void>;
       removeSession: (id: string) => Promise<void>;
+      /** Nicknames for iPhones, by ID, kept on this computer; src/lib/nicknames.ts reads and sets them. */
+      nicknames: {
+        get: () => Promise<Record<string, string>>;
+        /** An empty name takes it off. Returns them all. */
+        set: (udid: string, name: string) => Promise<Record<string, string>>;
+      };
       getRecentSessions: () => Promise<RecentSession[]>;
       /** `area` (e.g. 'calls') labels the follow-up "did it come out right?" card. */
       incrementExportCount: (area?: string) => Promise<number>;
@@ -183,7 +191,7 @@ export interface FeedbackDiagnostics {
 export type ActivityScreen =
   | 'backups' | 'create_backup'
   | 'home' | 'dashboard' | 'people' | 'timeline' | 'year' | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls'
-  | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
+  | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'files' | 'browser_history' | 'record_recovery' | 'export';
 
 /** Voicemail's list tabs (electron/activityLog.ts LISTS). */
 export type ActivityList = 'voicemail' | 'spam' | 'deleted';
@@ -227,6 +235,8 @@ export interface FeedbackSendInput {
   quote?: boolean;
   /** Thank-yous only: what OpenExtract was used for, from the activity log, when the sender included it. */
   activity?: string;
+  /** False for answers with nothing to fix ("Was Ask useful?"): the app doesn't check on them afterwards. */
+  followUp?: boolean;
 }
 
 export interface KnownFix {
@@ -313,7 +323,6 @@ export interface PhotoAlbum {
 
 export interface ExportOptions {
   include_videos: boolean;
-  include_live_photo_videos: boolean;
   format: 'original' | 'jpeg';
   jpeg_quality: number;          // 60–100
   folder_structure: 'flat' | 'by_date' | 'by_album';

@@ -14,7 +14,7 @@ export const BRIDGE = [
   // Conversations whose reading ran out of time, left out of the background read (electron/slowReads.ts)
   'slowReads',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
-  'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'incrementExportCount',
+  'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'nicknames.get', 'nicknames.set', 'incrementExportCount',
   'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
@@ -31,8 +31,10 @@ export const BRIDGE = [
   'trashBackup',
   // A backup folder in OneDrive or the like (BackupFlow.tsx, electron/syncedFolder.ts)
   'syncedFolder',
+  // Where a backup goes and the room there (BackupFlow.tsx, electron/backupPlace.ts)
+  'backupPlace',
   // Ask about the open backup (AskPanel.tsx, electron/ask.ts): only in a build that carries the ask server
-  'ask.available', 'ask.panelOpen', 'ask.setPanelOpen', 'ask.intro', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.cancel', 'ask.stop', 'ask.onEvent',
+  'ask.available', 'ask.panelOpen', 'ask.setPanelOpen', 'ask.intro', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.endSurvey', 'ask.cancel', 'ask.stop', 'ask.onEvent',
 ];
 
 export default {
@@ -93,6 +95,11 @@ export default {
       check('syncedFolder names OneDrive for a folder in it, and nothing for others',
         synced.value === 'OneDrive' && (await app.api('syncedFolder', scratch)).value === null, synced);
 
+      const suggested = await app.api('backupPlace');
+      const room = await app.api('backupPlace', path.join(scratch, 'not made yet', 'iPhone'));
+      check('backupPlace suggests a folder, and gives the room for one that isn\'t there yet',
+        path.basename(suggested.value?.folder ?? '') === 'iPhone Backups' && room.value?.folder.startsWith(scratch) && room.value.freeBytes > 0, { suggested, room });
+
       // Files.
       const file = path.join(scratch, 'ünïcode – 日本.txt');
       await app.api('writeFile', file, 'héllo\n🌲');
@@ -135,6 +142,10 @@ export default {
       await app.api('removeSession', 'e2e-2');
       check('removeSession / getRecentSessions', (await app.api('getRecentSessions')).value.map(s => s.id).join() === 'e2e-1');
       await app.api('removeSession', 'e2e-1');
+      const named = (await app.api('nicknames.set', 'E2E-1', 'Front desk')).value;
+      check('nicknames.set / nicknames.get, by iPhone ID', named?.e2e1 === 'Front desk'
+        && (await app.api('nicknames.get')).value?.e2e1 === 'Front desk', named);
+      check('an empty nickname is taken off', Object.keys((await app.api('nicknames.set', 'e2e-1', '')).value ?? { x: 1 }).length === 0);
 
       // Exports counter, the "Pay it forward" ask (introduction first) and the export check (once per run).
       await app.eval(() => {
@@ -289,6 +300,7 @@ export default {
       const askStanding = await app.api('ask.standing', 'no-such-conversation');
       const askKey = await app.api('ask.addKey', 'no-such-conversation', 'OEAI1-not-a-key');
       const askNotice = await app.api('ask.readNotice');
+      const askSurvey = await app.api('ask.endSurvey', 'dismissed');
       const askCancel = await app.api('ask.cancel', 'no-such-conversation');
       const askStop = await app.api('ask.stop', 'no-such-conversation');
       const askEvents = await app.eval(() => typeof window.openextract.ask.onEvent(() => {}) === 'function');
@@ -306,9 +318,9 @@ export default {
         : "ask: without the ask server it's unavailable, starts nothing and ends nothing",
         askAvailable.value === askCarried && (askCarried || /doesn't include Ask/.test(askStart.__error ?? ''))
           && /has ended/.test(askSend.__error ?? '') && /has ended/.test(askStanding.__error ?? '')
-          && /has ended/.test(askKey.__error ?? '') && !askNotice.__error
+          && /has ended/.test(askKey.__error ?? '') && !askNotice.__error && !askSurvey.__error
           && !askCancel.__error && !askStop.__error && askEvents === true,
-        { askCarried, askAvailable, askStart, askSend, askStanding, askKey, askNotice, askCancel, askStop, askEvents });
+        { askCarried, askAvailable, askStart, askSend, askStanding, askKey, askNotice, askSurvey, askCancel, askStop, askEvents });
 
       // relaunch and updates.check/download/install restart or reach the network, so they are
       // only checked for existence above. The updater's logic is unit tested in scripts/updater.test.mjs.

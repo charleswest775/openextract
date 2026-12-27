@@ -3,26 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
-
-const require = createRequire(import.meta.url);
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-found-test-'));
-
-/** Transpile one TS file to CommonJS in a temp dir and require it. */
-function load(rel) {
-  const src = fs.readFileSync(path.join(root, rel), 'utf-8');
-  const out = ts.transpileModule(src, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
-  }).outputText;
-  const file = path.join(tmp, rel.replace(/[\\/]/g, '_') + '.cjs');
-  fs.writeFileSync(file, out);
-  return require(file);
-}
+import { loadTs as load } from './test-helpers/load-ts.mjs';
+import { loadElectronModule, root } from './test-helpers/electron-env.mjs';
 
 const { notYetOpened, whenLine, UNFINISHED_MESSAGE } = load('src/lib/foundBackups.ts');
 
@@ -62,6 +45,18 @@ test('when looking for backups fails, the home screen says so in plain words', (
   for (const error of ['Python sidecar is not running', 'Sidecar exited with code 1']) {
     assert.match(lookFailedMessage(error), /engine stopped\. Quit and reopen OpenExtract to look again\.$/);
   }
+});
+
+test('a missing part of OpenExtract is said as it is: reopening would not bring it back (OE-378)', () => {
+  const { lookFailedMessage } = load('src/lib/foundBackups.ts');
+  const { partMissing } = load('src/lib/engineMissing.ts');
+  // electron/sidecar.ts's own words, so a change there has to keep the start this looks for.
+  const { PART_MISSING } = loadElectronModule('sidecar').module;
+  assert.ok(partMissing(PART_MISSING));
+  assert.equal(lookFailedMessage(PART_MISSING), PART_MISSING);
+  assert.match(PART_MISSING, /install it over this one\.$/);
+  assert.doesNotMatch(PART_MISSING, /sidecar|python|engine/i);
+  for (const other of ['Python sidecar is not running', 'Sidecar exited with code 1', '']) assert.equal(partMissing(other), false);
 });
 
 // A backup that stopped partway (OE-31). Its date is when the try started.

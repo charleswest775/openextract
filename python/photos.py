@@ -64,6 +64,21 @@ try:  # ios-backup-core with All Photos leaving hidden photos out; older ones li
 except ImportError:
     _CORE_LIBRARY = None
 
+try:  # What tells a Live Photo and a screenshot from other photos (OE-379); older ones only tell videos.
+    from ios_backup_core.extractors.photos import asset_kind
+except ImportError:
+    def asset_kind(kind, subtype=None) -> str:
+        return {None: "photo", 0: "photo", 1: "video"}.get(kind, "unknown")
+
+# The kinds that are a still picture. The Photos screen's "Photos" means all of them: most
+# photos an iPhone takes are Live Photos, so leaving those out would leave out most of a library.
+STILL_KINDS = ("photo", "live_photo", "screenshot")
+
+
+def is_of_kind(photo: dict, kind: str) -> bool:
+    """Whether a photo is one the Photos screen's Show menu lists under ``kind``."""
+    return photo.get("kind") in STILL_KINDS if kind == "photo" else photo.get("kind") == kind
+
 
 def not_hidden_filter(columns: set) -> str:
     """An asset-table condition that leaves out hidden photos, as All Photos does; "1 = 1" when it doesn't.
@@ -837,7 +852,7 @@ class PhotoExtractor:
 
             meta_cols = ", ".join([
                 _col_or_null("ZUUID"), _col_or_null("ZDIRECTORY"),
-                _col_or_null("ZFILENAME"), _col_or_null("ZKIND"),
+                _col_or_null("ZFILENAME"), _col_or_null("ZKIND"), _col_or_null("ZKINDSUBTYPE"),
                 _col_or_null("ZDATECREATED"), _renamed("ZMODIFICATIONDATE", "ZDATEMODIFIED"),
                 _col_or_null("ZWIDTH"), _col_or_null("ZHEIGHT"),
                 _col_or_null("ZDURATION"), _col_or_null("ZFAVORITE"),
@@ -1356,7 +1371,6 @@ class PhotoExtractor:
 
         Options:
           include_videos (bool)             - default True
-          include_live_photo_videos (bool)  - default True
           format (str)                      - "original" | "jpeg"
           jpeg_quality (int)                - 60-100, default 90
           folder_structure (str)            - "flat" | "by_date"
@@ -1369,7 +1383,8 @@ class PhotoExtractor:
                                               these dates (Unix seconds, date_to left out)
           person_ids (list), person_match   - save what list_photos lists for these people
                                               ("any", the default, or "all")
-          kind (str)                        - only photos of this kind ("video", ...)
+          kind (str)                        - only photos of this kind ("video", "live_photo", ...);
+                                              "photo" is every still picture (is_of_kind)
           uuids (list)                      - only these photos, whatever album_id, the
                                               people and the dates say: the ones someone
                                               picked. One the backup has no file for is an error
@@ -1378,6 +1393,7 @@ class PhotoExtractor:
         times a second at most (see export_progress.py).
         Every file it writes gets the photo's date taken as its modified time;
         one that was already there is left entirely as it was.
+        A Live Photo is saved as its still picture, without its moving part.
         No photo or .json is written over another file: see save_names.py.
         ``exported`` counts the photos now in the folder, ``already_there`` the ones
         among them an earlier save had put there, which weren't copied again.
@@ -1387,7 +1403,6 @@ class PhotoExtractor:
             options = {}
 
         include_videos = options.get("include_videos", True)
-        include_live = options.get("include_live_photo_videos", True)
         fmt = options.get("format", "original")
         jpeg_quality = max(60, min(100, int(options.get("jpeg_quality", 90))))
         folder_structure = options.get("folder_structure", "flat")
@@ -1425,7 +1440,7 @@ class PhotoExtractor:
                     break
                 offset += batch
         if only_kind:
-            all_photos = [p for p in all_photos if p.get("kind") == only_kind]
+            all_photos = [p for p in all_photos if is_of_kind(p, only_kind)]
 
         exported = 0
         already_there = 0
@@ -1435,8 +1450,7 @@ class PhotoExtractor:
         names = SaveNames()
         # Picked photos it couldn't find count as failed from the start, so they're in the total too.
         progress = ExportProgress(on_progress, errors + sum(
-            1 for p in all_photos
-            if (include_videos or p.get("kind") != "video") and (include_live or p.get("kind") != "live_photo")
+            1 for p in all_photos if include_videos or p.get("kind") != "video"
         ))
         # From an encrypted backup each photo is decrypted to a temp copy on this
         # computer's own drive. Each is dropped once saved, so the save needs room
@@ -1453,8 +1467,6 @@ class PhotoExtractor:
 
             kind = photo.get("kind", "photo")
             if kind == "video" and not include_videos:
-                continue
-            if kind == "live_photo" and not include_live:
                 continue
 
             source = None

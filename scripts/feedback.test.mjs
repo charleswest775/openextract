@@ -39,6 +39,7 @@ function load(rel) {
 
 const main = load('electron/feedback.ts');
 const lib = load('src/lib/feedback.ts');
+const { PART_MISSING } = load('electron/sidecar.ts');
 
 const secrets = new Map([
   ['/Users/jane', '~'],
@@ -962,6 +963,22 @@ const REAL_ERRORS = [
   },
   // electron/sidecar.ts call(), once the engine has stopped (#169).
   { fix: 'engine-did-not-start', os: WINDOWS, errors: [['list_backups', 'Python sidecar is not running']] },
+  // PyInstaller's launcher, when a file of the engine's isn't there (OE-378), up to 0.27.6 ...
+  {
+    fix: 'engine-files-missing',
+    os: WINDOWS,
+    errors: [['list_backups', 'Python sidecar is not running']],
+    log: "[STDERR] [PYI-4242:ERROR] Failed to load Python DLL 'C:\\Users\\jane\\AppData\\Local\\Programs\\openextract\\resources\\python\\\n[STDERR] _internal\\python311.dll'.\nLoadLibrary: The specified module could not be found.\n[EXIT] code 4294967295",
+  },
+  // ... and as electron/sidecar.ts PART_MISSING says it since.
+  { fix: 'engine-files-missing', os: WINDOWS, errors: [['open_backup', PART_MISSING]] },
+  // Windows refused the file, which is there: installing again wouldn't help.
+  {
+    fix: 'engine-did-not-start',
+    os: WINDOWS,
+    errors: [['list_backups', 'Python sidecar is not running']],
+    log: "[STDERR] [PYI-4242:ERROR] Failed to load Python DLL 'C:\\Users\\jane\\AppData\\Local\\Programs\\openextract\\resources\\python\\_internal\\python311.dll'.\nLoadLibrary: An Application Control policy has blocked this file.\n[EXIT] code 4294967295",
+  },
   // electron/sidecar.ts start(): the launch failed, written to the engine log.
   { fix: 'engine-did-not-start', log: '[ERROR STARTING] spawn /Applications/OpenExtract.app/Contents/Resources/engine/openextract-engine ENOENT' },
   // electron/main.ts: the window ended from Task Manager while Windows' folder picker was open
@@ -1028,6 +1045,19 @@ const REAL_ERRORS = [
     fix: 'iphone-full',
     area: 'create_backup',
     errors: [['backup.start', 'Your iPhone is too full to make a backup: it needs some free space of its own to prepare one. Free up space on the iPhone (Settings > General > iPhone Storage shows what takes the most), then try again.']],
+  },
+  // The iPhone filling up partway (OE-377): its own words, as the app showed them up to 0.27.6 ...
+  {
+    fix: 'iphone-full',
+    os: LINUX,
+    area: 'create_backup',
+    errors: [['backup.start', "The device reported an error: {'ErrorCode': 1, 'ErrorDescription': 'The operation couldn’t be completed. (SqliteErrorDomain error 13 - database or disk is full) (SqliteErrorDomain/13). Underlying error: The operation couldn’t be completed. No space left on device (NSPOSIXErrorDomain/28).', 'MessageName': 'Response'}."]],
+  },
+  // ... and python/device_backup.py _IPHONE_FILLED_UP since.
+  {
+    fix: 'iphone-full',
+    area: 'create_backup',
+    errors: [['backup.start', "Your iPhone ran out of free space while it was making the backup. The drive the backup goes to isn't the problem. Free up a few GB on the iPhone (Settings > General > iPhone Storage shows what takes the most), then try again."]],
   },
   // python/device_backup.py _disk_full_message() when the iPhone said how much room it needs.
   {
@@ -1301,6 +1331,18 @@ const REAL_ERRORS = [
     kind: 'missing',
     area: 'voicemail',
     details: 'The phone has dozens of voicemails but only 4 show up here',
+  },
+  {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
+    details: 'I can see around half of my voicemails, where is the rest?',
+  },
+  {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
+    details: 'Voicemail shows only half as many as the phone',
   },
   {
     fix: 'voicemails-differ-from-iphone',
@@ -1649,6 +1691,40 @@ test('compareVersions orders dotted versions numerically', () => {
   assert.equal(reports.compareVersions('0.9.10', '0.9.2'), 1);
   assert.equal(reports.compareVersions('0.9.1', '0.9.1'), 0);
   assert.equal(reports.compareVersions('0.9', '0.9.1'), -1);
+});
+
+test("the Ask edition's version (0.28.0-ask.1) comes after 0.27.x and before 0.28.0", async () => {
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.27.4'), 1);
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.28.0'), -1);
+  assert.equal(reports.compareVersions('0.28.0', '0.28.0-ask.1'), 1);
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.28.1'), -1);
+
+  // The app: a report fixed in 0.28.0 isn't fixed in it, one fixed in 0.27.4 is.
+  for (const [fixedIn, inThisVersion] of [['0.28.0', false], ['0.27.4', true]]) {
+    const store = memoryStore();
+    store.set('feedbackReports', [{ number: 1, reference: 'OE-1', token: 'a', summary: 's', sentAt: 't', status: 'fixed', fixedIn }]);
+    const app = new reports.FeedbackReports(store, async () => { throw new Error('not asked'); }, '0.28.0-ask.1');
+    assert.equal(app.fixedToAnnounce()[0].inThisVersion, inThisVersion, `fixed in ${fixedIn}`);
+  }
+
+  // The site: the same for the known fixes it answers with.
+  const report = { kind: 'broken', details: 'it broke', diagnostics: 'App: OpenExtract 0.28.0-ask.1 on macOS 15.1 (arm64)\nPython sidecar is not running' };
+  const fix = (id, fixedIn) => ({ id, title: id, text: id, match: /sidecar/, fixedIn });
+  assert.deepEqual(site.matchKnownFixes(report, [fix('has-it', '0.27.4'), fix('not-yet', '0.28.0')]).map(f => f.id), ['not-yet']);
+});
+
+test("the Ask edition says a fix is in it only up to the regular release it was made from", () => {
+  const { fixesUpTo } = reports;
+  assert.equal(fixesUpTo('0.27.4', { version: '0.27.4' }), '0.27.4');
+  assert.equal(fixesUpTo('0.27.4', null), '0.27.4');
+  assert.equal(fixesUpTo('0.28.0-ask.1', { openextractFixesUpTo: 'soon' }), '0.28.0-ask.1');
+  const made = fixesUpTo('0.28.0-ask.1', { openextractFixesUpTo: '0.27.4' });
+  for (const [fixedIn, inThisVersion] of [['0.27.4', true], ['0.27.5', false], ['0.28.0', false]]) {
+    const store = memoryStore();
+    store.set('feedbackReports', [{ number: 1, reference: 'OE-1', token: 'a', summary: 's', sentAt: 't', status: 'fixed', fixedIn }]);
+    const app = new reports.FeedbackReports(store, async () => { throw new Error('not asked'); }, made);
+    assert.equal(app.fixedToAnnounce()[0].inThisVersion, inThisVersion, `fixed in ${fixedIn}`);
+  }
 });
 
 test('the app turns failures into plain messages and keeps nothing', async () => {

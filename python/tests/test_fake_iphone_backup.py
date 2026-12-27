@@ -8,6 +8,7 @@ asserts what the app would get: the result or the error text it shows, the backu
 notifications, and what's left in the backup folder. See fake_iphone/README.md to add one.
 """
 
+import asyncio
 import errno
 import os
 import sqlite3
@@ -160,6 +161,24 @@ def test_connection_drops_partway(out):
     assert not (run.backup_dir / "Manifest.db").exists()
     arrived = sum((run.backup_dir / name).stat().st_size for name in run.files() if name.startswith("Snapshot/"))
     assert 0 < arrived <= 12 * MiB
+
+
+@pytest.mark.parametrize("unplugged", [False, True])
+def test_a_connection_that_was_given_up_on_is_an_error_in_plain_words(out, monkeypatch, unplugged):
+    # pymobiledevice3 can raise CancelledError for one (_close_connection), which no
+    # "except Exception" catches: it would end the engine, and the app would lose it mid-backup.
+    phone = FakeIPhone()
+
+    async def given_up_on(self, *args, **kwargs):
+        if unplugged:
+            phone.unplug()
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(module("pymobiledevice3.services.mobilebackup2").Mobilebackup2Service, "backup", given_up_on)
+    run = run_backup(phone, out)
+
+    assert run.result is None
+    assert run.error.startswith("DEVICE_DISCONNECTED:" if unplugged else TERMINATED), run.error
 
 
 def test_unplugged_partway(out):
@@ -448,6 +467,27 @@ def test_iphone_itself_is_full(out):
     }})
     run = run_backup(phone, out)
     assert run.error == device_backup._IPHONE_FULL
+
+
+def test_iphone_fills_up_during_the_backup(out):
+    # OE-377: after 3.5 hours, onto a drive with 3 TB free. It showed pymobiledevice3's raw
+    # words, with "Please report it at ..." a page of someone else's.
+    phone = FakeIPhone(refuse_attempts={0: {
+        "ErrorCode": 1,
+        "ErrorDescription": "The operation couldn\u2019t be completed. (SqliteErrorDomain error 13 - database or disk "
+                            "is full) (SqliteErrorDomain/13). Underlying error: The operation couldn\u2019t be "
+                            "completed. No space left on device (NSPOSIXErrorDomain/28).",
+    }})
+    run = run_backup(phone, out)
+    assert run.error == device_backup._IPHONE_FILLED_UP
+
+
+def test_only_the_iphones_own_words_mean_the_iphone_filled_up(out):
+    # Not another device error, nor the same words from anywhere but the iPhone's answer.
+    other = Exception("The device reported an error: {'ErrorCode': 1, 'ErrorDescription': "
+                      "'(SqliteErrorDomain/130) (NSPOSIXErrorDomain/2)'}")
+    assert device_backup._backup_error_message(other, out) is None
+    assert device_backup._backup_error_message(Exception("NSPOSIXErrorDomain/28"), out) is None
 
 
 # ── Files in use by another program ──────────────────────────────────────────

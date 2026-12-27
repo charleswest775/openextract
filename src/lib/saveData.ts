@@ -9,6 +9,8 @@ import { exportHtmlPdf, exportMessagesPdf, exportFolder, sidecarCall, type PdfEx
 import { chatName, type MediaSource } from './whatsapp';
 import { mediaSaveSummary, type ChatMediaSaveResult } from './chatMedia';
 import { voiceMemoSaveDetail } from './voiceMemos';
+import { filesSaveDetail } from './files';
+import type { FilesExportResult } from '../types/files';
 import { calendarSaveDetail } from './calendar';
 import { CSV_BOM, formatTimeline, FORMAT_FILTERS, type ExportFormat } from './timelineExport';
 import type { TimelineEntry } from '../types/timeline';
@@ -744,6 +746,32 @@ export async function saveVoiceMemos(
   return {
     title: one ? `Saved "${opts.name}"` : `Saved ${plural(result.count ?? 0, 'voice memo')}`,
     detail: voiceMemoSaveDetail(result, format),
+    path: result.path ?? result.files?.[0] ?? outputDir,
+  };
+}
+
+// ── Files ──────────────────────────────────────────────────────────────────────
+
+/**
+ * Save files from the iPhone's Files app into a folder the person picks: a
+ * "Files" folder with the iPhone's folders in it. With `fileIds`, just those:
+ * straight into the folder (one file's Save; `name` is what it's called), or
+ * with `inFolder` in the "Files" folder (the screen's Save of what it shows).
+ * The engine never overwrites a file.
+ */
+export async function saveFiles(
+  udid: string,
+  opts: { fileIds?: string[]; name?: string; inFolder?: boolean } = {},
+): Promise<SaveResult | null> {
+  const outputDir = await exportFolder();
+  if (!outputDir) return null;
+  const params: Record<string, unknown> = { udid, output_dir: outputDir };
+  if (opts.fileIds) params.file_ids = opts.fileIds;
+  if (opts.fileIds && opts.inFolder) params.in_folder = true;
+  const result = checkEngineResult(await sidecarCall<FilesExportResult>('export_files', params));
+  return {
+    title: opts.name ? `Saved "${opts.name}"` : `Saved ${plural(result.count ?? 0, 'file')}`,
+    detail: filesSaveDetail(result, !!opts.name),
     path: result.path ?? result.files?.[0] ?? outputDir,
   };
 }

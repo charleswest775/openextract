@@ -3,6 +3,7 @@
  * In dev mode without Electron, falls back to mock data.
  */
 import { askPriceFirst } from './payItForward';
+import type { BackupPlace } from './backupSetup';
 
 const isElectron = typeof window !== 'undefined' && window.openextract;
 
@@ -119,9 +120,19 @@ export async function selectFolder(): Promise<string | null> {
   return window.openextract.selectFolder();
 }
 
-export async function saveFolder(): Promise<string | null> {
+export async function saveFolder(options?: { title?: string; startIn?: string }): Promise<string | null> {
   if (!isElectron) return null;
-  return window.openextract.saveFolder();
+  return window.openextract.saveFolder(options);
+}
+
+/** Where a backup goes and the room there; without a folder, the one to start on. null when it can't be told. */
+export async function backupPlace(folder?: string): Promise<BackupPlace | null> {
+  if (!isElectron || !window.openextract.backupPlace) return null;
+  try {
+    return await window.openextract.backupPlace(folder);
+  } catch {
+    return folder ? { folder, freeBytes: null } : null; // the room is only shown: never in the way of the backup
+  }
 }
 
 /** The cloud storage app, such as "OneDrive", that syncs `folder`, or null. */

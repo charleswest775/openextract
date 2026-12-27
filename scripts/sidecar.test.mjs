@@ -297,6 +297,26 @@ test('an engine that dies while starting fails start(), and calls fail straight 
   assert.match(log, /ModuleNotFoundError/);
 });
 
+// The same wait: these engines are gone within it too.
+test('a part of the engine that is missing is said, with what to do (OE-378)', async () => {
+  const [missing, blocked] = [fakeSidecar('library-missing'), fakeSidecar('library-blocked')];
+  await Promise.all([missing, blocked].map(({ sidecar }) => assert.rejects(sidecar.start(), { message: 'Python sidecar failed to start' })));
+  await assert.rejects(missing.sidecar.call('list_backups'), { message: sidecarModule.PART_MISSING, code: sidecarModule.NOT_RUNNING });
+  // Windows refused a file that is there: installing again wouldn't help, so it isn't suggested.
+  await assert.rejects(blocked.sidecar.call('list_backups'), { message: 'Python sidecar is not running', code: sidecarModule.NOT_RUNNING });
+  // The log still has the launcher's own words, for a report.
+  assert.match(readLog(missing.logPath), /Failed to load Python DLL/);
+});
+
+test('an engine that starts after one with a missing part works, and its crash is just a crash', async () => {
+  const { sidecar } = fakeSidecar('library-missing');
+  await sidecar.start().catch(() => {});
+  sidecar.pythonArgs = [FAKE_ENGINE, 'normal']; // installed again
+  await sidecar.start();
+  await assert.rejects(sidecar.call('crash', { code: 3 }), { message: 'Sidecar exited with code 3' });
+  await assert.rejects(sidecar.call('echo'), { message: 'Python sidecar is not running' });
+});
+
 // Each of these starts its own engine (start() waits 500 ms), so they run side by side.
 describe('PythonSidecar engine lifecycle', { concurrency: true }, () => {
   test('Windows-style \\r\\n line endings parse, for answers and notifications', async () => {
@@ -382,7 +402,8 @@ describe('PythonSidecar engine lifecycle', { concurrency: true }, () => {
     const missing = path.join(freshDir('missing'), 'openextract-engine');
     const sidecar = new PythonSidecar(missing, [], logPath);
     await sidecar.start().catch(() => {});
-    await assert.rejects(sidecar.call('ping', {}, 600), { message: 'Python sidecar is not running' });
+    // The engine's program isn't there at all, which is a missing part too.
+    await assert.rejects(sidecar.call('ping', {}, 600), { message: sidecarModule.PART_MISSING });
   });
 
   test('stop() kills the engine, rejects what was pending, and later calls fail', async () => {

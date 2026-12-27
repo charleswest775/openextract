@@ -54,7 +54,7 @@ class StatsComputer:
     """Computes comprehensive backup statistics in a single call."""
 
     def __init__(self, photo_extractor=None, whatsapp_extractor=None, podcast_extractor=None, *,
-                 voice_memo_extractor=None, calendar_extractor=None):
+                 voice_memo_extractor=None, calendar_extractor=None, files_extractor=None):
         # The Photos screen's extractor, so the Overview counts photos the same
         # way and from the same per-backup cache.
         self._photo_extractor = photo_extractor
@@ -66,6 +66,8 @@ class StatsComputer:
         # The Voice Memos and Calendar screens' (their local_tz and stand-ins), likewise.
         self._voice_memo_extractor = voice_memo_extractor
         self._calendar_extractor = calendar_extractor
+        # The Files screen's
+        self._files_extractor = files_extractor
 
     def compute(self, backup, contacts: dict) -> dict:
         """Return all stats for a backup. Each section is independent — failures are isolated."""
@@ -205,6 +207,17 @@ class StatsComputer:
         overview["total_calendars"] = cal_stats["calendars"]
         overview["total_calendars_with_events"] = cal_stats["with_events"]
         overview["calendar_status"] = cal_stats["status"]
+
+        # Files (the Files app's own, On My iPhone): Recently Deleted counted apart, as the screen lists them
+        files = []
+        try:
+            files = self._files_extractor.list_files(backup)["files"] if self._files_extractor is not None else []
+        except Exception as e:
+            errors.append(f"files: {e}")
+        kept = [f for f in files if not f["is_deleted"]]
+        overview["total_files"] = len(kept)
+        overview["total_deleted_files"] = len(files) - len(kept)
+        overview["total_files_bytes"] = sum(f["size"] or 0 for f in kept)
 
         # Remove internal keys from sub-dicts
         msg_stats.pop("total", None)
@@ -416,7 +429,7 @@ class StatsComputer:
 
         try:
             c = conn.cursor()
-            from photos import asset_table, not_hidden_filter
+            from photos import asset_kind, asset_table, not_hidden_filter
             assets = asset_table(c)
 
             # Check which columns exist
@@ -435,18 +448,19 @@ class StatsComputer:
             # None means they couldn't be told apart, and the screen lists every row.
             in_backup = self._photos().ids_in_backup(backup)
 
-            kind_map = {0: "photo", 1: "video", 2: "live_photo", 3: "live_photo"}
             library_kinds = Counter()  # every library row, for total_photos/total_videos
             kinds = Counter()
             total_favorites = 0
             with_location = 0
             dates = []
             total_video_duration = 0.0
-            for pk, kind, favorite, latitude, longitude, created, duration in c.execute(
-                f"SELECT Z_PK, ZKIND, {column('ZFAVORITE')}, {column('ZLATITUDE')}, {column('ZLONGITUDE')}, "
-                f"{column('ZDATECREATED')}, {column('ZDURATION')} FROM {assets} {trash_filter}"
+            for pk, kind, subtype, favorite, latitude, longitude, created, duration in c.execute(
+                f"SELECT Z_PK, ZKIND, {column('ZKINDSUBTYPE')}, {column('ZFAVORITE')}, {column('ZLATITUDE')}, "
+                f"{column('ZLONGITUDE')}, {column('ZDATECREATED')}, {column('ZDURATION')} FROM {assets} {trash_filter}"
             ):
-                label = kind_map.get(kind if kind is not None else 0, "other")
+                label = asset_kind(kind, subtype)
+                if label == "unknown":
+                    label = "other"
                 library_kinds[label] += 1
                 if in_backup is not None and pk not in in_backup:
                     continue
@@ -462,8 +476,9 @@ class StatsComputer:
                 if kind == 1 and duration:
                     total_video_duration += float(duration)
 
-            # In ZKIND order, as the breakdown shows them.
-            by_kind = {label: kinds[label] for label in ("photo", "video", "live_photo", "other") if kinds[label]}
+            # In the order the breakdown shows them.
+            by_kind = {label: kinds[label] for label in ("photo", "live_photo", "screenshot", "video", "other")
+                       if kinds[label]}
             total_videos = library_kinds["video"]
             total_photos = sum(library_kinds.values()) - total_videos
             earliest = _apple_ts_to_iso(min(dates)) if dates else None

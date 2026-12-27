@@ -418,7 +418,7 @@ function PhotoThumb({ fileHash, udid, kind, onClick }: { fileHash: string; udid:
   const ref = useRef<HTMLDivElement>(null);
   // The engine answers one call at a time: ask only for thumbnails about to be seen
   const near = useNearScreen(ref);
-  const isVideo = kind === 'video' || kind === 'live_photo';
+  const isVideo = kind === 'video'; // a Live Photo's file is its still picture
   const isClickable = !isVideo && !!onClick;
 
   useEffect(() => {
@@ -707,7 +707,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage, withDat
             fileHash={fileHash}
             udid={udid}
             kind={kind}
-            onClick={kind !== 'video' && kind !== 'live_photo' ? () => setLightboxOpen(true) : undefined}
+            onClick={kind !== 'video' ? () => setLightboxOpen(true) : undefined}
           />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
