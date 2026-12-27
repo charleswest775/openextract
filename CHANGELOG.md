@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 - Back up my iPhone: when no iPhone has shown up after 25 seconds, the screen now gives numbered steps to try: unlock it and tap Trust, another cable (some only charge), plugging straight into the computer, checking for it in Apple Devices (Windows) or Finder (Mac), then restarting both. It used to say only that it was waiting, for as long as you waited. The steps go as soon as an iPhone shows up (OE-360)
 
+### Changed
+- Photos: after a save, the notice now says where the photos went. Every Photos save puts them in folders by year and month inside the folder you chose, and the notice said only how many were saved, so opening that folder showed just a "2026" folder and the save looked like it hadn't worked (OE-359). Now it says, for example, "22 exported. Inside the folder you chose, they're in 2026/12.", or the range of months for a bigger save, and Unknown Date for photos with no date. When they're all in one month, Show in folder shows that month's folder
+
 ### Fixed
 - Photos: Live Photos and screenshots are now told apart from other photos. Live Photos and Screenshots in the Show menu were always empty, whatever the backup held, because an iPhone marks all three as photos and OpenExtract didn't read the detail that says which is which. The backup's main page, the Timeline and a data bundle now say it too. Photos in the menu still means every picture, Live Photos and screenshots included, on screen and in a save. A Live Photo is saved as its still picture, as before, without its short video (OE-379)
 - Back up my iPhone: when the iPhone itself runs out of space partway through a backup, OpenExtract now says so, and how to free some up. It showed the iPhone's raw error ("SqliteErrorDomain error 13 - database or disk is full"), which read as if the drive were full, on one with 3 TB free (OE-377)

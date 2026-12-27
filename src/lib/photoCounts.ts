@@ -72,6 +72,8 @@ export interface PhotoExportResult {
   errors: number;
   not_in_backup?: number;
   missing_from_folder?: number;
+  /** The subfolders they're in, relative to the folder chosen: "2026/12", "Unknown Date". */
+  folders?: string[];
 }
 
 /**
@@ -94,6 +96,44 @@ export function photoExportSummary(result: PhotoExportResult): string {
     parts.push(`${result.errors.toLocaleString()} couldn't be copied`);
   }
   return parts.join(' · ');
+}
+
+const NO_DATE = 'Unknown Date';
+
+/**
+ * Where a save put the photos. Every Photos save goes into year and month folders inside the
+ * folder chosen, so someone who opened that folder saw only "2026" and thought nothing was
+ * saved (OE-359). "Inside the folder you chose, they're in 2026/12." Undefined when the save
+ * used no subfolders.
+ */
+export function photoSaveWhere(result: PhotoExportResult): string | undefined {
+  const folders = result.folders ?? [];
+  if (folders.length === 0) return undefined;
+  const dated = folders.filter(f => f !== NO_DATE).sort();
+  const undated = folders.includes(NO_DATE);
+  const they = result.exported === 1 ? "it's" : "they're";
+  const start = `Inside the folder you chose, ${they} in`;
+  if (dated.length === 0) return `${start} ${NO_DATE}, as ${result.exported === 1 ? 'it has' : 'they have'} no date.`;
+  const where = dated.length === 1 ? dated[0]
+    : `folders by year and month, ${dated[0]} to ${dated[dated.length - 1]}`;
+  return `${start} ${where}${undated ? `, and in ${NO_DATE} for those with no date` : ''}.`;
+}
+
+/** The notice's detail after a Photos save: the counts, then where they are. */
+export function photoSaveDetail(result: PhotoExportResult): string {
+  const where = photoSaveWhere(result);
+  return where ? `${photoExportSummary(result)}. ${where}` : photoExportSummary(result);
+}
+
+/**
+ * What the notice's Show in folder shows: the one folder they're all in, else the folder chosen.
+ * Joined with the separator the chosen folder's path uses, so Windows gets backslashes.
+ */
+export function photoSavePath(outputDir: string, result: PhotoExportResult): string {
+  const folders = result.folders ?? [];
+  if (folders.length !== 1) return outputDir;
+  const sep = outputDir.includes('\\') && !outputDir.includes('/') ? '\\' : '/';
+  return `${outputDir.replace(/[\\/]+$/, '')}${sep}${folders[0].split('/').join(sep)}`;
 }
 
 /** "Saving 1,234 of 5,678 photos and videos…", counting the file it's on. */
