@@ -80,7 +80,7 @@ test('every page with the top bar has "Pay what it\'s worth" in it, next to GitH
   for (const f of withNav) {
     const html = read(`${site}/${f}`);
     assert.match(html, /<a class="nav__pay" href="\/support" aria-label="[^"]+"><svg[^>]*aria-hidden="true">.*?<\/svg><span class="nav__pay-label">[^<]+<\/span><\/a>\s*<a class="nav__gh"/, `${f} top bar`);
-    if (!/^(de|es|fr|it|ja|pt)\//.test(f)) {
+    if (!/^(de|es|fr|it|ja|pt|ru)\//.test(f)) {
       assert.match(html, /<a class="nav__pay" href="\/support" aria-label="Pay what it's worth">.*?<span class="nav__pay-label">Pay what it's worth<\/span>/, `${f} top bar label`);
     }
   }
@@ -123,7 +123,7 @@ test('the download pages and the support page state the open value exchange befo
 test('"free" stays where people search for it', () => {
   // Charles, 2026-12-08: "Free" is kept, as a double meaning, and for search.
   assert.match(read(`${site}/index.html`), /<title>[^<]*Free[^<]*<\/title>/);
-  for (const f of pages.filter(f => !/^(de|es|fr|it|ja|pt)\//.test(f))) {
+  for (const f of pages.filter(f => !/^(de|es|fr|it|ja|pt|ru)\//.test(f))) {
     const html = read(`${site}/${f}`);
     if (html.includes('class="nav__cta"')) assert.match(html, /class="nav__cta"[^>]*>Get it free</, `${f}: the nav button says "Get it free"`);
   }
@@ -134,7 +134,7 @@ test('the English site makes none of the old "free, no strings" promises', () =>
   // alternative" are fine; these promises aren't. The pages in other languages are checked by hand.
   const banned = [/no strings/i, /only if (you|they) can/i, /if you can.t, it.s yours/i, /paid for by those who can/i,
     /free for everyone/i, /(cover|covers|covering) someone who can.t/i, /hard feelings/i, /Pay it forward/];
-  const files = [...pages.filter(f => !/^(de|es|fr|it|ja|pt)\//.test(f)), 'llms.txt', 'js/home.js'];
+  const files = [...pages.filter(f => !/^(de|es|fr|it|ja|pt|ru)\//.test(f)), 'llms.txt', 'js/home.js'];
   for (const f of files) {
     const text = read(`${site}/${f}`);
     for (const re of banned) assert.doesNotMatch(text, re, `${f} still says ${re}`);
