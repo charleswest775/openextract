@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sidecarCall } from '../lib/ipc';
 import {
-  LOOK_EVERY_MS, LOOK_EVERY_WITHOUT_SERVICE_MS, markNotAnswering, pluggedIn, searchAgainAfter, searchFailedMessage,
+  LOOK_EVERY_MS, LOOK_EVERY_WITHOUT_SERVICE_MS, markNotAnswering, noIphoneHelpAfter, pluggedIn, searchAgainAfter, searchFailedMessage,
   type Connected, type DeviceInfo, type LastSearch,
 } from '../lib/deviceSearch';
 
@@ -127,5 +127,16 @@ export function useIphones(paused: boolean) {
     };
   }, [devices, search, paused]);
 
-  return { devices, error, looked, search, untrusted, pairState };
+  // No iPhone for a while though the search works: time for steps to try. An iPhone, an error or a
+  // backup starts the wait again.
+  const helpAfter = noIphoneHelpAfter({ devices, error, looked });
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    setWaitedLong(false);
+    if (helpAfter === null || paused) return;
+    const timer = setTimeout(() => setWaitedLong(true), helpAfter);
+    return () => clearTimeout(timer);
+  }, [helpAfter, paused]);
+
+  return { devices, error, looked, needsHelp: helpAfter !== null && waitedLong, search, untrusted, pairState };
 }
