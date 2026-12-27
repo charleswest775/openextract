@@ -195,23 +195,27 @@ class ExportPhotosProgressTests(unittest.TestCase):
             )
 
     def test_reports_each_file_against_the_total_it_will_save(self):
-        # As the app saves: no Live Photo videos, so 5 to save
-        result = self._export(0, include_live_photo_videos=False)
-        self.assertEqual((result["exported"], result["errors"]), (4, 1))
+        result = self._export(0)
+        self.assertEqual((result["exported"], result["errors"]), (5, 1))
         self.assertEqual(self.sent, [
-            (0, 5, 0), (1, 5, 0), (2, 5, 0), (3, 5, 0),
-            (3, 5, 0),  # the Live Photo, left out, doesn't move it
-            (4, 5, 0),
-            (5, 5, 1),  # the missing file
+            (0, 6, 0), (1, 6, 0), (2, 6, 0), (3, 6, 0), (4, 6, 0), (5, 6, 0),
+            (6, 6, 1),  # the missing file
         ])
+
+    def test_a_live_photo_is_always_saved(self):
+        # The app used to ask for no Live Photo videos, which left out the Live Photo itself. It
+        # never showed, as nothing was listed as one until OE-379.
+        result = self._export(0, include_videos=False, include_live_photo_videos=False)
+        self.assertEqual((result["exported"], result["errors"]), (4, 1))
+        self.assertIn("IMG_0003.JPG", os.listdir(os.path.join(self.root, "out")))
 
     def test_total_counts_what_the_options_leave_in(self):
         self._export(0)
         self.assertEqual({total for _, total, _ in self.sent}, {6})
         self.sent.clear()
-        self._export(0, include_videos=False, include_live_photo_videos=False)
-        self.assertEqual({total for _, total, _ in self.sent}, {4})
-        self.assertEqual(self.sent[-1], (4, 4, 1))
+        self._export(0, include_videos=False)
+        self.assertEqual({total for _, total, _ in self.sent}, {5})
+        self.assertEqual(self.sent[-1], (5, 5, 1))
 
     def test_a_quick_save_sends_only_the_first_and_last(self):
         self._export(3600)

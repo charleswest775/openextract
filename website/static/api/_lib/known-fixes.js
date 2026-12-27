@@ -81,6 +81,18 @@ const KNOWN_FIXES = [
     text: 'Quit OpenExtract and open it again. If it still can\'t open backups, download the latest version from openextract.app and install it over this one. On Windows, security software (Windows Security, Smart App Control or an antivirus) can stop part of OpenExtract from running: check it for a recent alert about OpenExtract.',
   },
   {
+    id: 'engine-files-missing',
+    title: 'Part of OpenExtract is missing from the computer',
+    area: 'app',
+    seen: ['Part of OpenExtract is missing from this computer'],
+    // PyInstaller's launcher couldn't load Python's library, in the engine log: the file wasn't there,
+    // on a Windows PC with 0.1 GB free (OE-378). Versions after 0.27.6 say it (electron/sidecar.ts
+    // PART_MISSING). Not when Windows refused a file that is there: then engine-did-not-start applies.
+    match: /Failed to load Python (?:DLL|shared library)(?![\s\S]{0,400}?Application Control policy)|Part of OpenExtract is missing from this computer/,
+    hides: ['engine-did-not-start'],
+    text: "One of OpenExtract's own files isn't on the computer, so it can't open or make backups. Up to 0.27.6 it says only \"Python sidecar is not running\". It can happen when the drive fills up while OpenExtract is being installed or updated, or when security software removes a file. Free up a few GB on the drive OpenExtract is on first, because installing again on a full drive can fail the same way. Then download the latest version from openextract.app and install it over this one. If it happens again, check your security software (on Windows: Windows Security > Virus & threat protection > Protection history) for a recent alert about OpenExtract.",
+  },
+  {
     id: 'saving-timed-out',
     title: 'Saving stopped after 5 minutes in 0.10.2 and earlier',
     area: 'app',
@@ -169,11 +181,13 @@ const KNOWN_FIXES = [
     id: 'iphone-full',
     title: 'Your iPhone needs free space to make a backup',
     area: 'backup',
-    seen: ['Your iPhone is too full to make a backup'],
+    seen: ['Your iPhone is too full to make a backup', 'Your iPhone ran out of free space while it was making the backup'],
     // The iPhone's own refusal (MBErrorDomain/105), in the engine log; up to 0.10.1 the app
     // blamed the backup drive for it (OE-10). Later versions say "Your iPhone is too full …".
-    match: /Failed to create snapshot|iPhone is too full to make a backup/,
-    text: 'Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings > General > iPhone Storage, delete or offload what you don\'t need, then try the backup again.',
+    // It can also run out partway, even near the end (OE-377): its own SqliteErrorDomain/13 and
+    // NSPOSIXErrorDomain/28, which up to 0.27.6 the app showed as they came.
+    match: /Failed to create snapshot|iPhone is too full to make a backup|iPhone ran out of free space while|SqliteErrorDomain(?:\/| error )13\b|NSPOSIXErrorDomain(?:\/| error )28\b/,
+    text: 'Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one, and it can run out partway, even near the end. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings > General > iPhone Storage, delete or offload what you don\'t need, then try the backup again.',
   },
   {
     id: 'backup-drive-full',
@@ -531,7 +545,7 @@ const KNOWN_FIXES = [
     // line's own store (OE-79, OE-85, OE-135). The newest ones missing is most often an older
     // backup opened (OE-291), which the Voicemail screen now dates. Some iPhones list voicemails that no backup holds
     // (OE-79); where they're kept isn't known, so the text doesn't say. Not "voice memos".
-    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few)\b|\bdon['’]?t match\b|\bdifferent\b|\bnot (?:these|the same)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some)(?: of)?(?: my)?(?: \w+)?)[^\n]{0,20}?\bvoice ?mails?\b|\b(?:most recent|recent|newest|latest|newer|new) voice ?mails?\b[^\n]*?\b(?:missing|not|no|aren['’]?t|isn['’]?t|don['’]?t|can['’]?t)\b)`, 'im'),
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few|(?:about |around )?half|part)\b|\bdon['’]?t match\b|\bdifferent\b|\bnot (?:these|the same)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some|(?:about |around )?half)(?: of)?(?: my)?(?: \w+)?|half of)[^\n]{0,20}?\bvoice ?mails?\b|\b(?:most recent|recent|newest|latest|newer|new) voice ?mails?\b[^\n]*?\b(?:missing|not|no|aren['’]?t|isn['’]?t|don['’]?t|can['’]?t)\b)`, 'im'),
     text: "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files, and choose On My iPhone rather than iCloud Drive. Back up the iPhone again, and OpenExtract 0.27.5 or later shows it in the new backup's Files section. You can also send it to yourself from Share.",
   },
   {

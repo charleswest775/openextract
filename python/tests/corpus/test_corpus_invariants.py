@@ -441,6 +441,24 @@ def test_photo_details_agree_with_list(ctx):
     assert not problems, "\n".join(problems)
 
 
+def test_live_photos_and_screenshots_match_photos_db(ctx):
+    """Each listed still is the kind Photos.sqlite says: a Live Photo, a screenshot or neither (OE-379)."""
+    ctx.require_open()
+    conn = ctx.raw.connect(*PHOTOS)
+    if conn is None or ctx.photos_result.get("source") != "photos_sqlite":
+        pytest.skip("no Photos.sqlite listing to compare against")
+    table = _asset_table(ctx.raw, conn)
+    if "ZKINDSUBTYPE" not in ctx.raw.columns(conn, table):
+        pytest.skip("Photos.sqlite doesn't record it in this backup")
+    rows = conn.execute(f"SELECT ZUUID, ZKIND, ZKINDSUBTYPE FROM {table}").fetchall()
+    conn.close()
+    subtypes = {2: "live_photo", 10: "screenshot"}
+    expected = {r["ZUUID"]: subtypes.get(r["ZKINDSUBTYPE"], "photo") for r in rows if r["ZKIND"] == 0}
+    wrong = {(expected[p["uuid"]], p["kind"]) for p in ctx.photos_result["photos"]
+             if p["uuid"] in expected and p["kind"] != expected[p["uuid"]]}
+    assert not wrong, f"(Photos.sqlite, list_photos) kinds that differ: {sorted(wrong)}"
+
+
 def test_albums_match_photos_db(ctx):
     """Every album the Photos app shows is listed, and the albums it keeps for itself aren't.
 

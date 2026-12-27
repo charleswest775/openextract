@@ -2,6 +2,7 @@
  * The iPhone search on Back up my iPhone (backup.list_devices, python/device_backup.py) and
  * how its results read on screen (src/components/backup/BackupFlow.tsx).
  */
+import { partMissing } from './engineMissing';
 
 /** One iPhone or iPad the search found. */
 export interface DeviceInfo {
@@ -119,7 +120,7 @@ export interface LastSearch {
 export function searchAgainAfter({ devices, error, connected }: LastSearch): number | null {
   // The engine may still be stuck on the last one, or has stopped: only reopening the app helps, as
   // the message says.
-  if (error === SEARCH_TIMED_OUT || error === SEARCH_STOPPED) return null;
+  if (error === SEARCH_TIMED_OUT || error === SEARCH_STOPPED || (error && partMissing(error))) return null;
   // Apple Devices not installed yet, or its service not answering: carry on once that changes.
   if (error) return 10_000;
   if (devices.some(d => d.answering === false)) return 15_000;

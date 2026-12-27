@@ -4,6 +4,7 @@
  */
 import type { BackupInfo } from '../hooks/useBackup';
 import type { RecentSession } from './appState';
+import { partMissing } from './engineMissing';
 
 /** What list_backups returns when called without a folder. */
 export interface FoundBackups {
@@ -34,6 +35,7 @@ export function notYetOpened(found: BackupInfo[], sessions: RecentSession[]): Ba
  * `error` is the failed list_backups call's message.
  */
 export function lookFailedMessage(error: string): string {
+  if (partMissing(error)) return error;
   // The engine has exited (it used to on an iOS 6 backup's photos) and the app
   // doesn't start it again by itself, so only reopening it helps.
   if (/sidecar is not running|sidecar exited/i.test(error)) {

@@ -8,7 +8,7 @@ import { loadTs } from './test-helpers/load-ts.mjs';
 import { enUS, onlyIn, rerunInTimeZones } from './test-helpers/time-zones.mjs';
 
 const {
-  pickPhoto, pickedWords, pickingHint, photoDates, hasDates, datesWords, savedNarrowedTitle, isVideo,
+  pickPhoto, pickedWords, pickingHint, photoDates, hasDates, datesWords, savedNarrowedTitle, isVideo, isOfKind,
 } = loadTs('src/lib/photoSelection.ts');
 const { saveLabel, albumTitle, ALL_PHOTOS, FAVORITES } = loadTs('src/lib/photoAlbums.ts');
 
@@ -55,6 +55,16 @@ test('what is picked, in words', () => {
   assert.equal(pickedWords([photo('video', 12), photo('video', 3)]), '2 videos');
   assert.equal(pickedWords([photo('photo'), photo('photo'), photo('video', 3)]), '2 photos and 1 video');
   assert.equal(pickedWords([]), '0 photos');
+});
+
+test('the Show menu: Photos is every still picture, and the others are just themselves (OE-379)', () => {
+  const all = ['photo', 'live_photo', 'screenshot', 'video', 'unknown'];
+  const listed = kind => all.filter(k => isOfKind(photo(k), kind));
+  assert.deepEqual(listed('all'), all);
+  assert.deepEqual(listed('photo'), ['photo', 'live_photo', 'screenshot']);
+  assert.deepEqual(listed('live_photo'), ['live_photo']);
+  assert.deepEqual(listed('screenshot'), ['screenshot']);
+  assert.deepEqual(listed('video'), ['video']);
 });
 
 test('anything with a length counts as a video, as the grid draws it', () => {

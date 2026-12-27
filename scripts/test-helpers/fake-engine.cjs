@@ -7,6 +7,8 @@
 //   normal         announce {"status":"ready"} like the engine, then serve requests
 //   crlf           the same, but end every line with \r\n (Windows text-mode stdout)
 //   crash-on-start write to stderr and exit with code 7 before serving anything
+//   library-missing, library-blocked
+//                  exit as PyInstaller's launcher does when it can't load Python's library
 //   close-stdin    close stdin straight away but keep running
 'use strict';
 
@@ -22,6 +24,17 @@ setInterval(() => {}, 60_000);
 const out = text => process.stdout.write(text);
 const line = obj => out(JSON.stringify(obj) + EOL);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+if (mode === 'library-missing' || mode === 'library-blocked') {
+  // In two writes, ending in the middle of the path, as OE-378's log had it.
+  const why = mode === 'library-missing' ? 'The specified module could not be found.'
+    : 'An Application Control policy has blocked this file.';
+  process.stderr.write("[PYI-1:ERROR] Failed to load Python DLL 'C:\\OpenExtract\\resources\\python\\");
+  setTimeout(() => {
+    process.stderr.write(`_internal\\python311.dll'.\nLoadLibrary: ${why}\n`, () => process.exit(255));
+  }, 30);
+  return;
+}
 
 if (mode === 'crash-on-start') {
   process.stderr.write('Traceback (most recent call last):\nModuleNotFoundError: No module named fake\n');
