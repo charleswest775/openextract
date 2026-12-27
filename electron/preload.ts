@@ -122,6 +122,8 @@ contextBridge.exposeInMainWorld('openextract', {
     status: () => ipcRenderer.invoke('support:status'),
     snooze: () => ipcRenderer.invoke('support:snooze'),
     markPaid: () => ipcRenderer.invoke('support:paid'),
+    // May the share card show now? At most once a month. `shown`: the share buttons just showed elsewhere.
+    offerShare: (shown?: boolean) => ipcRenderer.invoke('support:offer-share', shown),
     // "Using it for paid work?": 'work' or 'personal'.
     answerBusiness: (answer: 'work' | 'personal') => ipcRenderer.invoke('support:business-answer', answer),
   },
@@ -166,7 +168,7 @@ contextBridge.exposeInMainWorld('openextract', {
     clear: () => ipcRenderer.invoke('activity:clear'),
   },
 
-  // Clipboard (used by the share prompt's Copy link and the feedback form)
+  // Clipboard (used by the share buttons and the feedback form)
   copyText: (text: string) => ipcRenderer.invoke('clipboard:writeText', text),
 
   // Ask about the open backup (builds that carry the ask server; available() is false in the rest)

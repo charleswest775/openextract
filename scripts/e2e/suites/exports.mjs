@@ -73,6 +73,7 @@ export default {
       let shareSeen = null;
       let thanksOpened = null;
       let exportCheckSeen = 0;
+      let shareCard = null;
       const prompts = async () => {
         const t = await app.text();
         // The "Pay it forward" card after an export: its buttons, in order (it shouldn't come in this
@@ -89,7 +90,24 @@ export default {
           thanksOpened = await app.waitFor(() => document.getElementById('feedback-title')?.textContent, null, 5_000);
           await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
         }
-        if (/Did that come out right/i.test(t)) exportCheckSeen++;
+        if (/Did that come out right/i.test(t)) {
+          exportCheckSeen++;
+          // The price step was this run's ask, so "Looks right" leads to the share card. Its links are
+          // recorded, not opened (App.opened()).
+          if (!shareCard) {
+            await app.eval(() => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Looks right')?.click());
+            const card = await app.waitFor(() => {
+              const box = [...document.querySelectorAll('.fixed [role=status]')].find(x => /Know someone who needs this/.test(x.textContent));
+              return box ? [...box.querySelectorAll('[role=group] button')].map(b => b.textContent.trim()) : null;
+            }, null, 5_000);
+            await app.opened();
+            for (const name of ['Facebook', 'WhatsApp', 'X', 'Reddit']) {
+              await app.eval(n => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === n)?.click(), name);
+            }
+            await sleep(300);
+            shareCard = { buttons: card, links: (await app.opened()).map(([, url]) => url) };
+          }
+        }
         await app.eval(() => [...document.querySelectorAll('button')].filter(b => /^(Not now|Close|Dismiss|No thanks|×)$/.test(b.textContent.trim()) && b.closest('.fixed')).forEach(b => b.click()));
       };
 
@@ -290,6 +308,16 @@ export default {
           headerCard?.join() === 'Say thanks,Pay $5' && thanks === 'Say thanks to Charles', { headerCard, thanks });
       }
       check('"Did this export come out right?" showed at most once', exportCheckSeen <= 1, exportCheckSeen);
+      check('"Looks right" leads to the share card, whose links hold only the site\'s address',
+        JSON.stringify(shareCard) === JSON.stringify({
+          buttons: ['Facebook', 'WhatsApp', 'X', 'Reddit', 'Copy link'],
+          links: [
+            'https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fwww.openextract.app',
+            'https://api.whatsapp.com/send?text=https%3A%2F%2Fwww.openextract.app',
+            'https://x.com/intent/tweet?url=https%3A%2F%2Fwww.openextract.app',
+            'https://www.reddit.com/submit?url=https%3A%2F%2Fwww.openextract.app',
+          ],
+        }), shareCard);
 
       // ── One conversation, every format, and saving twice keeps both files ──
       await app.open('Messages', /\d+ conversations/);

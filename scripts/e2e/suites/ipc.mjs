@@ -15,7 +15,7 @@ export const BRIDGE = [
   'slowReads',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
   'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'nicknames.get', 'nicknames.set', 'incrementExportCount',
-  'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid',
+  'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid', 'support.offerShare',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
   'feedback.markAnnounced', 'feedback.onFixed', 'feedback.optOutOfExportCheck',
@@ -174,6 +174,8 @@ export default {
       check('support.snooze quiets the ask; support.markPaid is remembered', before?.paid === false && after?.paid === true && quiet === 2,
         { before, after, quiet });
       await app.api('feedback.optOutOfExportCheck');
+      const offers = [(await app.api('support.offerShare')).value, (await app.api('support.offerShare')).value];
+      check('support.offerShare: yes on a fresh profile, then not again', offers[0] === true && offers[1] === false, offers);
 
       // "Using it for paid work?" needs saves from 6 different iPhones (scripts/main-ipc.test.mjs
       // covers that); here: the listener registers, and an answer goes through.
