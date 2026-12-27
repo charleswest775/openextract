@@ -109,6 +109,9 @@ declare global {
         snooze: () => Promise<void>;
         /** "I've paid" / "Already paid? Stop asking": no more asks after exports, ever. */
         markPaid: () => Promise<void>;
+        /** Whether the share card may show now: at most once a month, and a yes counts as showing it.
+         *  `shown`: the share buttons just showed on the thank-you screen, so the month starts again. */
+        offerShare: (shown?: boolean) => Promise<boolean>;
         /** "Using it for paid work?": what the person answered. Kept on this computer. */
         answerBusiness: (answer: 'work' | 'personal') => Promise<void>;
       };
@@ -133,7 +136,8 @@ declare global {
         optOutOfExportCheck: () => Promise<void>;
         /**
          * Shown at most once per run after an export. `offerAsk` says whether
-         * "Looks right" leads to the "Pay it forward" card. Returns a cleanup function.
+         * "Looks right" leads to the "Pay it forward" card (if not, it can lead to the
+         * share card, see support.offerShare). Returns a cleanup function.
          */
         onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => () => void;
       };

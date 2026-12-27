@@ -29,7 +29,7 @@ const EXPECTED_CHANNELS = [
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
   'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
-  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
+  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:offer-share', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
   'updates:download', 'updates:get-state', 'updates:install', 'updates:set-auto-check',
   // Media in the window (electron/localMedia.ts)
   'media:thumbnail',
@@ -395,6 +395,21 @@ describe('shell:openExternal', () => {
       await assert.doesNotReject(m.invoke('shell:openExternal', url), String(url));
     }
     assert.deepEqual(m.env.callsTo('shell.openExternal'), []);
+  });
+
+  test('a link that fails to open is logged by its site only, never with the words in it', async () => {
+    const m = await loadMain();
+    const lines = [];
+    const warn = console.warn;
+    console.warn = (...args) => lines.push(args.join(' '));
+    try {
+      m.env.electron.shell.openExternal = async url => { throw new Error(`Failed to open ${url}`); };
+      await assert.doesNotReject(m.invoke('shell:openExternal', 'https://x.com/intent/tweet?text=My%20private%20note'));
+      await flush();
+    } finally {
+      console.warn = warn;
+    }
+    assert.deepEqual(lines, ['[shell:openExternal] could not open a link to x.com']);
   });
 
   test('the app links the renderer uses are the ones main allows', async () => {
@@ -1039,6 +1054,34 @@ describe('after an export: "Pay it forward" and the export check', () => {
     const run2 = await loadMain({ userData });
     for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'photos');
     assert.deepEqual(run2.env.senderSent, [['export-check:show', 'photos', false]]);
+  });
+
+  test('the share card: yes the first time, then not for 30 days, over restarts too', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const userData = freshDir('main-userdata');
+    const run1 = await loadMain({ userData });
+    assert.equal(await run1.invoke('support:offer-share'), true);
+    assert.ok(Math.abs(run1.readState().shareShownAt - Date.now()) < 60_000, 'a yes counts as showing it');
+    assert.equal(await run1.invoke('support:offer-share'), false);
+    const run2 = await loadMain({ userData });
+    assert.equal(await run2.invoke('support:offer-share'), false);
+
+    const shownAt = Date.now() - 29 * DAY;
+    const early = await loadMain({ state: { shareShownAt: shownAt } });
+    assert.equal(await early.invoke('support:offer-share'), false);
+    assert.equal(early.readState().shareShownAt, shownAt, 'a no leaves the date alone: weekly saves must not put it off for ever');
+    const due = await loadMain({ state: { shareShownAt: Date.now() - 31 * DAY } });
+    assert.equal(await due.invoke('support:offer-share'), true);
+    const clockSetBack = await loadMain({ state: { shareShownAt: Date.now() + 400 * DAY } });
+    assert.equal(await clockSetBack.invoke('support:offer-share'), true);
+  });
+
+  test('share buttons on the thank-you screen start the share card\'s month again', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const m = await loadMain({ state: { shareShownAt: Date.now() - 29 * DAY } });
+    await m.invoke('support:offer-share', true);
+    assert.ok(Date.now() - m.readState().shareShownAt < 60_000);
+    assert.equal(await m.invoke('support:offer-share'), false);
   });
 
   test('people who saw the older Say thanks card, or already sent thanks, get the introduction once', async () => {

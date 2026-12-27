@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Heart, MessageSquare, X } from 'lucide-react';
 import {
-  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, SITE_URL, diagnosticsWithActivity, formatDiagnostics, fullReport,
+  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, diagnosticsWithActivity, formatDiagnostics, fullReport,
   githubIssueUrl, newReportToken, usableEmail,
   type DetailPart, type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
 } from '../../lib/feedback';
 import { SUPPORT_PAY_URL, onOpenThanks, showAsk } from '../../lib/payItForward';
 import { activityText, summaryText } from '../../lib/activity';
 import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
+import ShareButtons from './ShareButtons';
 import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
 
 /**
@@ -106,6 +107,8 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   const [done, setDone] = useState<Done | null>(null);
   const [copied, setCopied] = useState(false);
   const [quote, setQuote] = useState(false);
+  // On the thank-you screen: start a post with the note they just wrote. Off until they choose it.
+  const [shareNote, setShareNote] = useState(false);
   // The activity log (see the comment above), whether to include it, and lines taken out of it.
   const [log, setLog] = useState<ActivityState | null>(null);
   const [includeActivity, setIncludeActivity] = useState(request.kind !== 'thanks');
@@ -193,8 +196,11 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     setSendError(null);
     try {
       const result = await window.openextract.feedback.send({ ...form, email: address, token });
-      if (result.ok) setDone({ via: 'app', reference: result.reference, knownFixes: result.knownFixes });
-      else setSendError(result.error);
+      if (result.ok) {
+        setDone({ via: 'app', reference: result.reference, knownFixes: result.knownFixes });
+        // The thank-you screen has the share buttons, so the share card can wait its month.
+        if (thanks) window.openextract.support?.offerShare?.(true).catch(() => {});
+      } else setSendError(result.error);
     } catch {
       setSendError(thanks
         ? "Your thanks couldn't be sent just now. Please try again in a little while."
@@ -236,26 +242,23 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
           Hearing that OpenExtract helped is what keeps it going. If you know someone who could use it,
           passing on the link helps them find it.
         </p>
+        <div className="mb-4">
+          <ShareButtons note={shareNote ? details : ''} />
+          {details.trim() && (
+            <label className="flex items-start gap-2 mt-2.5 text-[13px] text-text-secondary cursor-pointer">
+              <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={shareNote} onChange={e => setShareNote(e.target.checked)} />
+              <span>Start my post with the note I just wrote</span>
+            </label>
+          )}
+          <p className="text-xs text-text-tertiary leading-relaxed mt-2">
+            These open in your browser with the link filled in. Nothing goes out until you send it.
+          </p>
+        </div>
         <p className="text-sm text-text-secondary leading-relaxed mb-5">
           And if it was worth something to you and you can afford it, pay what it was worth. If you
           can't, your thank-you is plenty. <span className="text-text-primary whitespace-nowrap">— Charles</span>
         </p>
         <div className="flex justify-end gap-2">
-          <button
-            className="hearth-ghost-btn"
-            aria-live="polite"
-            onClick={async () => {
-              try {
-                await window.openextract.copyText(SITE_URL);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2500);
-              } catch {
-                // Clipboard unavailable: leave the button as it was.
-              }
-            }}
-          >
-            {copied ? 'Link copied' : 'Copy link'}
-          </button>
           <button className="hearth-ghost-btn" onClick={onClose}>Done</button>
           <button
             className="hearth-primary-btn"

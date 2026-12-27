@@ -174,6 +174,9 @@ const store = new JsonStore({
   exportCheckOptOut: false,
   // True once a thank-you was sent from the feedback form; the ask then drops its Say thanks button.
   thanksSent: false,
+  // When the share buttons last showed (ms), on the card after a save or the thank-you screen:
+  // the card comes at most once a month. 0 = never. What was clicked isn't kept.
+  shareShownAt: 0,
   // "Using it for paid work?" (businessUse.ts): hashed iPhone IDs → when something was last
   // saved from each, for the past year only; whether the question has shown (it shows once);
   // and the answer, 'work' or 'personal' (null if the card was closed without one).
@@ -223,6 +226,9 @@ if (!(process as any)[ERROR_HOOK]) {
 
 // Asks about open feedback reports this long after startup, if a check is due.
 const FEEDBACK_CHECK_DELAY_MS = 15_000;
+
+// "Know someone who needs this?" waits this long before it shows again.
+const SHARE_CARD_GAP_MS = 30 * 24 * 60 * 60 * 1000;
 
 // The export check shows at most once per run, and never on the same export as the ask.
 let exportCheckShownThisRun = false;
@@ -896,7 +902,11 @@ app.whenReady().then(async () => {
       console.warn('[shell:openExternal] rejected URL with disallowed scheme:', url);
       return;
     }
-    shell.openExternal(parsed.href);
+    // A failure would otherwise be logged with the whole link, and problem reports attach that
+    // log: a share link can hold the person's own note (src/lib/share.ts).
+    shell.openExternal(parsed.href).catch(() => {
+      console.warn('[shell:openExternal] could not open a link to', parsed.host || parsed.protocol);
+    });
   });
 
   // Used after the user grants macOS Full Disk Access, which only takes effect
@@ -1128,6 +1138,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('support:paid', () => {
     store.set('paidItForward', true);
   });
+  // Whether the share card may show now ("Looks right" in a run where the pay ask is over, or
+  // after "I've paid"). A yes counts as showing it. `shown`: the same buttons just showed on the
+  // thank-you screen, so the month starts again. A no leaves the date alone, or someone who
+  // saves every week would never see the card again. A date ahead of the clock (it was set
+  // back) doesn't hold it up.
+  ipcMain.handle('support:offer-share', (_event: any, shown?: unknown) => {
+    const now = Date.now();
+    const last = Number(store.get('shareShownAt', 0)) || 0;
+    const due = last > now || now - last >= SHARE_CARD_GAP_MS;
+    if (due || shown === true) store.set('shareShownAt', now);
+    return due;
+  });
   // "Using it for paid work?": 'work' or 'personal'. Kept on this computer only.
   ipcMain.handle('support:business-answer', (_event: any, answer: unknown) => {
     if (isBusinessAnswer(answer)) store.set('businessUse', answer);
@@ -1142,7 +1164,8 @@ app.whenReady().then(async () => {
     //  - First export: "Pay it forward" with Charles's introduction, unless the price step
     //    in the Save window already asked in this run.
     //  - Once per run: "Did this export come out right?", which catches exports that finish
-    //    without an error but come out empty or wrong. "Looks right" leads to the ask.
+    //    without an error but come out empty or wrong. "Looks right" leads to the ask, or,
+    //    when that's over for this run or for good, to the share card (support:offer-share).
     //  - Every other export: the shorter ask.
     // Dismissing the ask quiets it until the app is opened again; "I've paid" ends it.
     const exportArea = typeof area === 'string' ? area : undefined;
