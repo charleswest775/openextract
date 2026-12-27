@@ -19,7 +19,7 @@ const opened = bridge => bridge.calls.filter(([m]) => m === 'openExternal').map(
 // ── The links ────────────────────────────────────────────────────────────────
 
 test('without a note, every network gets the site\'s plain address and nothing else', () => {
-  assert.deepEqual(SHARE_NETWORKS.map(n => n.label), ['Facebook', 'WhatsApp', 'X (Twitter)']);
+  assert.deepEqual(SHARE_NETWORKS.map(n => n.label), ['Facebook', 'WhatsApp', 'X', 'Reddit']);
   const params = id => {
     const { url, pasteNote } = shareLink(id);
     assert.equal(pasteNote, false);
@@ -29,16 +29,18 @@ test('without a note, every network gets the site\'s plain address and nothing e
   assert.deepEqual(params('facebook'), ['https://www.facebook.com/sharer/sharer.php', { u: SITE }]);
   assert.deepEqual(params('whatsapp'), ['https://api.whatsapp.com/send', { text: SITE }]);
   assert.deepEqual(params('x'), ['https://x.com/intent/tweet', { url: SITE }]);
+  assert.deepEqual(params('reddit'), ['https://www.reddit.com/submit', { url: SITE }]);
 });
 
-test('a note goes along word for word where the network takes words; Facebook\'s has to be pasted', () => {
+test('a note goes along word for word where the network takes words; for Facebook and Reddit it has to be pasted', () => {
   const x = shareLink('x', `  ${NOTE}\n`);
   assert.deepEqual([new URL(x.url).searchParams.get('text'), new URL(x.url).searchParams.get('url'), x.pasteNote], [NOTE, SITE, false]);
   const wa = shareLink('whatsapp', NOTE);
   assert.deepEqual([new URL(wa.url).searchParams.get('text'), wa.pasteNote], [`${NOTE}\n\n${SITE}`, false]);
   assert.doesNotMatch(x.url + wa.url, /\+/, 'spaces as %20: WhatsApp can show a + as it is');
-  const fb = shareLink('facebook', NOTE);
-  assert.deepEqual([fb.url, fb.pasteNote], [shareLink('facebook').url, true]);
+  for (const id of ['facebook', 'reddit']) {
+    assert.deepEqual(shareLink(id, NOTE), { url: shareLink(id).url, pasteNote: true });
+  }
 });
 
 test('a note of only spaces is no note', () => {
@@ -77,9 +79,18 @@ test('a share button opens the post window in the browser, and copies nothing', 
   assert.ok(!b.bridge.calls.some(([m]) => m === 'copyText'));
 });
 
+test('every button has a logo of its own that screen readers skip, and a name in words', t => {
+  const page = html(buttons(t).render());
+  const drawn = [...page.matchAll(/<button[^>]*>(.*?)<\/button>/gs)].map(([, inside]) => inside);
+  assert.equal(drawn.length, SHARE_NETWORKS.length + 1);
+  for (const inside of drawn) assert.match(inside, /<svg[^>]*aria-hidden="true"/);
+  assert.equal(new Set(drawn.map(d => d.match(/ d="([^"]+)"/)[1])).size, drawn.length, 'no logo used twice');
+  assert.deepEqual(drawn.map(d => d.replace(/<[^>]*>/g, '')), [...SHARE_NETWORKS.map(n => n.label), 'Copy link']);
+});
+
 test('Copy link copies the address, never the note', async t => {
   const b = buttons(t, { note: NOTE });
-  assert.match(await b.click('Copy link'), />Link copied<\/button>/);
+  assert.match(await b.click('Copy link'), />Copied<\/button>/);
   assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'copyText'), [['copyText', SITE]]);
   assert.deepEqual(opened(b.bridge), []);
 });
@@ -89,7 +100,7 @@ test('Facebook with a note: the note is copied before the browser opens, and it 
   assert.match(await b.click('Facebook'), /Your note is copied, so you can paste it into your post\./);
   assert.deepEqual(b.bridge.calls.filter(([m]) => m === 'copyText' || m === 'openExternal'),
     [['copyText', NOTE], ['openExternal', shareLink('facebook').url]]);
-  assert.doesNotMatch(await b.click('X (Twitter)'), /is copied/, 'X took the note, so the line goes');
+  assert.doesNotMatch(await b.click('X'), /is copied/, 'X took the note, so the line goes');
 });
 
 test('when the clipboard fails, it still opens and never says it copied', async t => {
@@ -130,7 +141,7 @@ test('"Looks right" with the pay ask over: the share card, with no pay button an
   assert.match(page, /Know someone who needs this\?/);
   assert.match(page, /Nothing goes out until you send it\./);
   for (const { label } of SHARE_NETWORKS) assert.ok(page.includes(`aria-label="Share on ${label}"`), label);
-  assert.match(page, />Copy link</);
+  assert.match(page, /Copy link</);
   assert.doesNotMatch(page, /Pay|\$|messages/);
   assert.deepEqual(c.asks, []);
   c.render().props.onClose();

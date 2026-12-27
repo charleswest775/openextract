@@ -7,12 +7,15 @@ import { SITE_URL } from './feedback';
  * window in the browser with the link filled in, and the person writes and posts it there. The
  * only words ever filled in are their own thank-you note, when they choose it, and never
  * anything about what they saved. The link is the plain site address, the same for everyone.
+ *
+ * Instagram isn't here because it has no post window to open from a computer: other apps can
+ * only hand it a photo or video, on a phone.
  */
 export const SHARE_NETWORKS = [
   { id: 'facebook', label: 'Facebook' },
   { id: 'whatsapp', label: 'WhatsApp' },
-  // Not just "X": next to a card's × that reads as another way to close it.
-  { id: 'x', label: 'X (Twitter)' },
+  { id: 'x', label: 'X' },
+  { id: 'reddit', label: 'Reddit' },
 ] as const;
 export type ShareNetwork = (typeof SHARE_NETWORKS)[number]['id'];
 
@@ -26,12 +29,16 @@ function link(base: string, params: Record<string, string>): string {
 
 /**
  * Where a share button goes. `pasteNote` is true when there's a note the link can't carry
- * (Facebook takes only an address; a long note doesn't fit), so it has to be pasted in.
+ * (Facebook takes only an address, a Reddit link post only that and a title; a long note
+ * doesn't fit), so it has to be pasted in.
  */
 export function shareLink(network: ShareNetwork, note = ''): { url: string; pasteNote: boolean } {
   const words = note.trim();
   if (network === 'facebook') {
     return { url: link('https://www.facebook.com/sharer/sharer.php', { u: SITE_URL }), pasteNote: words !== '' };
+  }
+  if (network === 'reddit') {
+    return { url: link('https://www.reddit.com/submit', { url: SITE_URL }), pasteNote: words !== '' };
   }
   // Not the shorter wa.me: its redirect turns every emoji into "\uFFFD" (seen 2026-12-27).
   const withWords = (text: string) => (network === 'whatsapp'

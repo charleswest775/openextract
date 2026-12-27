@@ -98,10 +98,10 @@ export default {
             await app.eval(() => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Looks right')?.click());
             const card = await app.waitFor(() => {
               const box = [...document.querySelectorAll('.fixed [role=status]')].find(x => /Know someone who needs this/.test(x.textContent));
-              return box ? [...box.querySelectorAll('.hearth-ghost-btn, .hearth-primary-btn')].map(b => b.textContent.trim()) : null;
+              return box ? [...box.querySelectorAll('[role=group] button')].map(b => b.textContent.trim()) : null;
             }, null, 5_000);
             await app.opened();
-            for (const name of ['Facebook', 'WhatsApp', 'X (Twitter)']) {
+            for (const name of ['Facebook', 'WhatsApp', 'X', 'Reddit']) {
               await app.eval(n => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === n)?.click(), name);
             }
             await sleep(300);
@@ -310,11 +310,12 @@ export default {
       check('"Did this export come out right?" showed at most once', exportCheckSeen <= 1, exportCheckSeen);
       check('"Looks right" leads to the share card, whose links hold only the site\'s address',
         JSON.stringify(shareCard) === JSON.stringify({
-          buttons: ['Facebook', 'WhatsApp', 'X (Twitter)', 'Copy link'],
+          buttons: ['Facebook', 'WhatsApp', 'X', 'Reddit', 'Copy link'],
           links: [
             'https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fwww.openextract.app',
             'https://api.whatsapp.com/send?text=https%3A%2F%2Fwww.openextract.app',
             'https://x.com/intent/tweet?url=https%3A%2F%2Fwww.openextract.app',
+            'https://www.reddit.com/submit?url=https%3A%2F%2Fwww.openextract.app',
           ],
         }), shareCard);
 
