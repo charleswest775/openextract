@@ -114,7 +114,7 @@ test('the free iMazing alternative has every language, with English as x-default
   const page = clustered.find(([url]) => url === en)?.[1];
   assert.ok(page, `${en} has no hreflang links`);
   const codes = new Map(page.alternates);
-  for (const code of ['en', 'de', 'es', 'fr', 'pt', 'it', 'ja']) assert.ok(codes.has(code), `no hreflang="${code}" on ${en}`);
+  for (const code of ['en', 'de', 'es', 'fr', 'pt', 'it', 'ja', 'ru']) assert.ok(codes.has(code), `no hreflang="${code}" on ${en}`);
   assert.equal(codes.get('x-default'), en);
   assert.equal(codes.get('en'), en);
 });
