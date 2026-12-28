@@ -177,6 +177,8 @@ const store = new JsonStore({
   // When the share buttons last showed (ms), on the card after a save or the thank-you screen:
   // the card comes at most once a month. 0 = never. What was clicked isn't kept.
   shareShownAt: 0,
+  // True once the user picks "Don't show this again" on that card.
+  shareCardOptOut: false,
   // "Using it for paid work?" (businessUse.ts): hashed iPhone IDs → when something was last
   // saved from each, for the past year only; whether the question has shown (it shows once);
   // and the answer, 'work' or 'personal' (null if the card was closed without one).
@@ -1138,17 +1140,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('support:paid', () => {
     store.set('paidItForward', true);
   });
-  // Whether the share card may show now ("Looks right" in a run where the pay ask is over, or
-  // after "I've paid"). A yes counts as showing it. `shown`: the same buttons just showed on the
-  // thank-you screen, so the month starts again. A no leaves the date alone, or someone who
-  // saves every week would never see the card again. A date ahead of the clock (it was set
-  // back) doesn't hold it up.
+  // Whether the share card may show now (after "Looks right", or a save with no other card, in a
+  // run where the pay ask is over or after "I've paid"). A yes counts as showing it. `shown`: the
+  // same buttons just showed on the thank-you screen, so the month starts again. A no leaves the
+  // date alone, or someone who saves every week would never see the card again. A date ahead of
+  // the clock (it was set back) doesn't hold it up.
   ipcMain.handle('support:offer-share', (_event: any, shown?: unknown) => {
     const now = Date.now();
     const last = Number(store.get('shareShownAt', 0)) || 0;
-    const due = last > now || now - last >= SHARE_CARD_GAP_MS;
+    const due = !store.get('shareCardOptOut', false) && (last > now || now - last >= SHARE_CARD_GAP_MS);
     if (due || shown === true) store.set('shareShownAt', now);
     return due;
+  });
+  ipcMain.handle('support:share-opt-out', () => {
+    store.set('shareCardOptOut', true);
   });
   // "Using it for paid work?": 'work' or 'personal'. Kept on this computer only.
   ipcMain.handle('support:business-answer', (_event: any, answer: unknown) => {
@@ -1166,7 +1171,9 @@ app.whenReady().then(async () => {
     //  - Once per run: "Did this export come out right?", which catches exports that finish
     //    without an error but come out empty or wrong. "Looks right" leads to the ask, or,
     //    when that's over for this run or for good, to the share card (support:offer-share).
-    //  - Every other export: the shorter ask.
+    //  - Every other export: the shorter ask, or, when that's over, the share card if it's due
+    //    (the window checks with support:offer-share). So the card also reaches people who turned
+    //    the check off, or closed it without answering.
     // Dismissing the ask quiets it until the app is opened again; "I've paid" ends it.
     const exportArea = typeof area === 'string' ? area : undefined;
     const paid = store.get('paidItForward', false) === true;
@@ -1189,6 +1196,8 @@ app.whenReady().then(async () => {
       event.sender.send('export-check:show', exportArea, !paid && !askSnoozedThisRun);
     } else if (!paid && !askSnoozedThisRun) {
       event.sender.send('share-prompt:show', exportArea, false);
+    } else {
+      event.sender.send('share-card:offer');
     }
     return stats.totalExports;
   });

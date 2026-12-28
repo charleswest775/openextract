@@ -162,6 +162,13 @@ body.ask-open .notice-stack {
   right: calc(440px + 1.5rem);
 }
 
+/* One card at a time. The ones that follow a save come first in the stack (App.tsx), and the rest
+   wait their turn: behind the first card, and while a notice is up on its own (Notices.tsx). */
+.notice-stack > * ~ *,
+body:has(.save-notices > *) .notice-stack {
+  display: none;
+}
+
 /* Back up my iPhone has Start Backup in the same corner (StartBar in SetupCards.tsx), and a
    notice would cover it: on a first run, "Keep OpenExtract up to date?" did. Notices wait until
    the backup starts or the person leaves the screen. */

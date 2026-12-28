@@ -74,6 +74,7 @@ export default {
       let thanksOpened = null;
       let exportCheckSeen = 0;
       let shareCard = null;
+      let onScreen = null;
       const prompts = async () => {
         const t = await app.text();
         // The "Pay it forward" card after an export: its buttons, in order (it shouldn't come in this
@@ -92,6 +93,9 @@ export default {
         }
         if (/Did that come out right/i.test(t)) {
           exportCheckSeen++;
+          // One thing on screen after a save: the card, with the save's own notice inside it.
+          onScreen ??= await app.eval(() => [...document.querySelectorAll('.save-notices > *, .notice-stack > *')]
+            .filter(x => x.getClientRects().length).map(x => x.innerText.replace(/\s+/g, ' ')));
           // The price step was this run's ask, so "Looks right" leads to the share card. Its links are
           // recorded, not opened (App.opened()).
           if (!shareCard) {
@@ -308,6 +312,7 @@ export default {
           headerCard?.join() === 'Say thanks,Pay $5' && thanks === 'Say thanks to Charles', { headerCard, thanks });
       }
       check('"Did this export come out right?" showed at most once', exportCheckSeen <= 1, exportCheckSeen);
+      check('a save brings one card, with its "Saved" notice inside', onScreen?.length === 1 && /Saved.*Did that come out right\?/.test(onScreen[0]), onScreen);
       check('"Looks right" leads to the share card, whose links hold only the site\'s address',
         JSON.stringify(shareCard) === JSON.stringify({
           buttons: ['Facebook', 'WhatsApp', 'X', 'Reddit', 'Copy link'],

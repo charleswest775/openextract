@@ -112,6 +112,11 @@ declare global {
         /** Whether the share card may show now: at most once a month, and a yes counts as showing it.
          *  `shown`: the share buttons just showed on the thank-you screen, so the month starts again. */
         offerShare: (shown?: boolean) => Promise<boolean>;
+        /** After a save that brought no other card (the ask is over, and the export check came already
+         *  or is turned off): the share card may come, if offerShare agrees. Returns a cleanup function. */
+        onOfferShare: (callback: () => void) => () => void;
+        /** "Don't show this again" on the share card. */
+        optOutOfShareCard: () => Promise<void>;
         /** "Using it for paid work?": what the person answered. Kept on this computer. */
         answerBusiness: (answer: 'work' | 'personal') => Promise<void>;
       };
