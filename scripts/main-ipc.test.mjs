@@ -29,7 +29,7 @@ const EXPECTED_CHANNELS = [
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
   'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
-  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:offer-share', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
+  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:offer-share', 'support:paid', 'support:share-opt-out', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
   'updates:download', 'updates:get-state', 'updates:install', 'updates:set-auto-check',
   // Media in the window (electron/localMedia.ts)
   'media:thumbnail',
@@ -1013,8 +1013,8 @@ describe('after an export: "Pay it forward" and the export check', () => {
     await run1.invoke('support:snooze');
     await run1.invoke('increment-export-count', 'calls');
     await run1.invoke('increment-export-count', 'notes');
-    // The export check still comes, but "Looks right" won't lead to the ask.
-    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'messages', true], ['export-check:show', 'calls', false]]);
+    // The export check still comes, but "Looks right" won't lead to the ask. After that, sharing is offered.
+    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'messages', true], ['export-check:show', 'calls', false], ['share-card:offer']]);
 
     const run2 = await loadMain({ userData });
     await run2.invoke('increment-export-count', 'calls');
@@ -1032,7 +1032,8 @@ describe('after an export: "Pay it forward" and the export check', () => {
     await run1.invoke('increment-export-count', 'messages');
     await run1.invoke('increment-export-count', 'calls');
     await run1.invoke('increment-export-count', 'notes');
-    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false]], 'no introduction, and "Looks right" won\'t ask');
+    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false], ['share-card:offer'], ['share-card:offer']],
+      'no introduction, and "Looks right" won\'t ask');
     assert.equal(run1.readState().payIntroShown, false, 'the introduction is still owed to a run with no step');
 
     // Next run: the step may ask again.
@@ -1048,12 +1049,32 @@ describe('after an export: "Pay it forward" and the export check', () => {
     assert.deepEqual(await run1.invoke('support:status'), { paid: true, thanksSent: false, snoozed: false });
     await run1.invoke('increment-export-count', 'messages');
     await run1.invoke('increment-export-count', 'calls');
-    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false]]);
+    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false], ['share-card:offer']]);
     assert.equal(run1.readState().paidItForward, true);
 
     const run2 = await loadMain({ userData });
     for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'photos');
-    assert.deepEqual(run2.env.senderSent, [['export-check:show', 'photos', false]]);
+    assert.deepEqual(run2.env.senderSent, [['export-check:show', 'photos', false], ['share-card:offer'], ['share-card:offer']]);
+  });
+
+  // Charles's own settings when he tested 0.27.7-rc.2: "Don't ask again" clicked long ago, so the
+  // only way to the share buttons after a save never came.
+  test('with the export check turned off, a save after the price step offers sharing', async () => {
+    const m = await loadMain({ state: { payIntroShown: true, exportCheckOptOut: true, stats: { totalExports: 27 } } });
+    await m.invoke('support:snooze');
+    await m.invoke('increment-export-count', 'contacts');
+    assert.deepEqual(m.env.senderSent, [['share-card:offer']]);
+    assert.equal(m.readState().shareShownAt, 0, 'offering isn\'t showing: the window asks support:offer-share first');
+    assert.equal(await m.invoke('support:offer-share'), true);
+  });
+
+  test('"Don\'t show this again" on the share card ends it for good', async () => {
+    const userData = freshDir('main-userdata');
+    const run1 = await loadMain({ userData });
+    await run1.invoke('support:share-opt-out');
+    assert.equal(await run1.invoke('support:offer-share'), false);
+    const run2 = await loadMain({ userData });
+    assert.equal(await run2.invoke('support:offer-share'), false);
   });
 
   test('the share card: yes the first time, then not for 30 days, over restarts too', async () => {
@@ -1107,7 +1128,7 @@ describe('after an export: "Pay it forward" and the export check', () => {
     const run2 = await loadMain({ userData });
     await run2.invoke('support:paid');
     for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'messages');
-    assert.deepEqual(run2.env.senderSent, []);
+    assert.deepEqual(run2.env.senderSent, [['share-card:offer'], ['share-card:offer'], ['share-card:offer']], 'never the check');
     assert.equal(run2.readState().stats.totalExports, 4);
   });
 });

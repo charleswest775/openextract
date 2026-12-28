@@ -17,8 +17,10 @@ export function useSaveAction(area: FeedbackArea) {
     try {
       const result = await save();
       if (!result) return;
-      window.openextract.incrementExportCount(area);
       announceExport();
+      // The main process picks the card that follows, if any, before it answers. Waiting for that
+      // puts the notice straight into the card, instead of showing it on its own for a moment.
+      await Promise.resolve(window.openextract.incrementExportCount(area)).catch(() => {});
       notify({ kind: 'success', ...result });
     } catch (err: any) {
       notify({ kind: 'error', title: "Couldn't save", detail: err?.message || String(err), area });

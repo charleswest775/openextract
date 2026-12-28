@@ -1,6 +1,6 @@
 // Tests for sharing OpenExtract (src/lib/share.ts, ShareButtons.tsx): the post windows the buttons
 // open, that only the link is filled in unless the person chose to use their own note, the share card
-// "Looks right" leads to (ExportCheckPrompt.tsx), and the same buttons on the thank-you screen.
+// "Looks right" or a later save leads to (ExportCheckPrompt.tsx), and the same buttons on the thank-you screen.
 // Run with: node --test scripts/share.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -118,21 +118,30 @@ async function exportCheck(t, { offerAsk, offer }) {
   const bridge = fakeBridge({ openExternal: () => {}, copyText: async () => {} });
   bridge.api.feedback = { onExportCheck: cb => { show = cb; return () => {}; }, optOutOfExportCheck: async () => {} };
   const offers = [];
-  bridge.api.support = offer === undefined ? {} : { offerShare: async (...args) => { offers.push(args); if (offer === 'fails') throw new Error('gone'); return offer; } };
+  const optOuts = [];
+  let save = null;
+  bridge.api.support = offer === undefined ? {} : {
+    offerShare: async (...args) => { offers.push(args); if (offer === 'fails') throw new Error('gone'); return offer; },
+    onOfferShare: cb => { save = cb; return () => {}; },
+    optOutOfShareCard: async () => { optOuts.push(true); },
+  };
   t.after(bridge.restore);
   const { R, mount } = hooksRuntime();
   const asks = [];
   const feedback = [];
+  let closeOld = null;
   const Prompt = loadTs('src/components/shared/ExportCheckPrompt.tsx', { stubs: {
     react: R,
     './Feedback': { useFeedback: () => ({ openFeedback: req => feedback.push(req) }) },
-    '../../lib/payItForward': { showAsk: req => asks.push(req) },
+    '../../lib/payItForward': { showAsk: req => asks.push(req), onExport: cb => { closeOld = cb; return () => {}; } },
   } }).default;
   const render = mount(Prompt, {});
   render();
-  show('messages', offerAsk);
+  if (offerAsk !== undefined) show('messages', offerAsk);
   const page = () => { const out = render(); return out ? html(out) : null; };
-  return { asks, offers, feedback, page, show, async click(name) { buttonNamed(render(), name).props.onClick(); await settle(); return page(); }, render };
+  /** A save that brought no other card (share-card:offer). */
+  const plainSave = async () => { closeOld(); save(); await settle(); return page(); };
+  return { asks, offers, optOuts, feedback, page, show, plainSave, async click(name) { buttonNamed(render(), name).props.onClick(); await settle(); return page(); }, render };
 }
 
 test('"Looks right" with the pay ask over: the share card, with no pay button and nothing about what was saved', async t => {
@@ -174,6 +183,44 @@ test('"Something\'s wrong" and "Don\'t ask again" never lead to sharing; the nex
   assert.match(await c.click('Looks right'), /Know someone/);
   c.show('calls', false);
   assert.match(c.page(), /Did that come out right\?/);
+});
+
+test('a save that brings no other card shows the share card by itself, with the check turned off or closed', async t => {
+  const off = await exportCheck(t, { offer: true });
+  assert.equal(off.page(), null);
+  assert.match(await off.plainSave(), /Know someone who needs this\?/);
+  off.render().props.onClose();
+  assert.equal(off.page(), null, 'the × closes it');
+
+  const closed = await exportCheck(t, { offerAsk: false, offer: true });
+  closed.render().props.onClose();
+  assert.equal(closed.page(), null);
+  assert.match(await closed.plainSave(), /Know someone who needs this\?/);
+
+  const ignored = await exportCheck(t, { offerAsk: false, offer: true });
+  const page = await ignored.plainSave();
+  assert.match(page, /Know someone who needs this\?/, 'still open from the save before');
+  assert.doesNotMatch(page, /Did that come out right/);
+});
+
+test('a save shows nothing when the share card isn\'t due, or once they said a save came out wrong', async t => {
+  for (const offer of [false, 'fails']) {
+    const c = await exportCheck(t, { offer });
+    assert.equal(await c.plainSave(), null, String(offer));
+  }
+  const ignored = await exportCheck(t, { offerAsk: false, offer: false });
+  assert.equal(await ignored.plainSave(), null, "a question about the save before last isn't left up");
+  const wrong = await exportCheck(t, { offerAsk: false, offer: true });
+  await wrong.click("Something's wrong");
+  assert.equal(await wrong.plainSave(), null);
+  assert.deepEqual(wrong.offers, [], 'not even asked, so the month isn\'t used up');
+});
+
+test('"Don\'t show this again" closes the share card and remembers it', async t => {
+  const c = await exportCheck(t, { offer: true });
+  await c.plainSave();
+  assert.equal(await c.click("Don't show this again"), null);
+  assert.deepEqual(c.optOuts, [true]);
 });
 
 // ── The thank-you screen ─────────────────────────────────────────────────────

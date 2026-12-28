@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Heart } from 'lucide-react';
 import NoticeCard from './NoticeCard';
+import { useSavedNotice } from './Notices';
 import { useFeedback } from './Feedback';
 import { FEEDBACK_AREAS, type FeedbackArea } from '../../lib/feedback';
-import { SUPPORT_AMOUNTS_URL, SUPPORT_PAY_URL, onAsk, whatWasSaved, type AskRequest } from '../../lib/payItForward';
+import { SUPPORT_AMOUNTS_URL, SUPPORT_PAY_URL, onAsk, onExport, whatWasSaved, type AskRequest } from '../../lib/payItForward';
 
 type Stage = 'ask' | 'opened' | 'paid';
 
@@ -23,8 +24,11 @@ type Stage = 'ask' | 'opened' | 'paid';
 export default function PayItForwardPrompt() {
   const [request, setRequest] = useState<AskRequest | null>(null);
   const [stage, setStage] = useState<Stage>('ask');
+  const stageNow = useRef(stage);
+  stageNow.current = stage;
   const [status, setStatus] = useState({ paid: false, thanksSent: false });
   const { openFeedback } = useFeedback();
+  const saved = useSavedNotice();
 
   useEffect(() => {
     // Status first, so the card opens with its final buttons: once a thank-you went out
@@ -44,9 +48,12 @@ export default function PayItForwardPrompt() {
       show({ mode: intro ? 'intro' : 'repeat', area: known ? (a as FeedbackArea) : undefined });
     });
     const offAsk = onAsk(show);
+    // The next save brings its own card or none. "I've paid" stays, for someone back from paying.
+    const offExport = onExport(() => { if (stageNow.current === 'ask') setRequest(null); });
     return () => {
       offIpc?.();
       offAsk();
+      offExport();
     };
   }, []);
 
@@ -74,7 +81,7 @@ export default function PayItForwardPrompt() {
 
   if (stage === 'paid') {
     return (
-      <NoticeCard title="Thank you, truly" icon={<Heart size={16} fill="currentColor" />} onClose={() => setRequest(null)}>
+      <NoticeCard title="Thank you, truly" icon={<Heart size={16} fill="currentColor" />} onClose={() => setRequest(null)} afterSave>
         <p className="text-xs text-text-secondary leading-relaxed mb-3">
           You just helped keep OpenExtract free for someone who can't pay. I won't ask again.
         </p>
@@ -88,7 +95,7 @@ export default function PayItForwardPrompt() {
 
   if (stage === 'opened') {
     return (
-      <NoticeCard title="Thank you" icon={<Heart size={16} fill="currentColor" />} onClose={snooze}>
+      <NoticeCard title="Thank you" icon={<Heart size={16} fill="currentColor" />} onClose={snooze} afterSave>
         <p className="text-xs text-text-secondary leading-relaxed mb-3">
           The payment page is open in your browser. Pay what it was worth to you; any amount helps.
           Once you've paid, let me know here and I'll stop asking.
@@ -101,7 +108,8 @@ export default function PayItForwardPrompt() {
     );
   }
 
-  const title = request.mode === 'header' ? 'Pay it forward'
+  // With the save's own notice at the top of the card, the title needn't say it's saved again.
+  const title = request.mode === 'header' || (saved && request.mode !== 'checked') ? 'Pay it forward'
     : request.mode === 'checked' ? 'Glad it worked'
     : request.area ? `Your ${noun} ${plural ? 'are' : 'is'} saved`
     : 'Your file is saved';
@@ -117,7 +125,7 @@ export default function PayItForwardPrompt() {
     + (canThank ? "If you can't pay, say thank you instead." : "If you can't, it's yours.");
 
   return (
-    <NoticeCard title={title} icon={<Heart size={16} fill="currentColor" />} onClose={snooze} highlight>
+    <NoticeCard title={title} icon={<Heart size={16} fill="currentColor" />} onClose={snooze} highlight afterSave>
       {introduce && (
         <p className="text-xs text-text-secondary leading-relaxed mb-2">
           Hi, I'm Charles. OpenExtract is free for everyone, no strings.
