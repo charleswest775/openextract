@@ -107,6 +107,20 @@ def test_a_time_zone_resolves_here():
     assert self_check.zone_problem() is None
 
 
+def test_a_voicemail_converts_here():
+    assert self_check.mp3_problem() is None
+
+
+def test_fails_when_a_voicemail_cant_be_converted(made_up, capsys, monkeypatch):
+    # An engine built without PyAV's FFmpeg libraries: every voicemail would be saved as AMR only.
+    site, source = made_up
+    _package(site, "oe_selfcheck_mp3", "VALUE = 1\n")
+    (source / "feature.py").write_text("def use():\n    from oe_selfcheck_mp3 import VALUE\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "av", None)
+    assert self_check.run(source) == 1
+    assert "can't be made into an MP3" in capsys.readouterr().err
+
+
 def test_fails_when_time_zones_dont_resolve(made_up, capsys, monkeypatch):
     # A Windows engine built without the tzdata package's files: every zone name fails.
     import zoneinfo

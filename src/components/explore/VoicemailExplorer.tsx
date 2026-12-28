@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import BenzAMRRecorder from 'benz-amr-recorder';
 import { ChevronDown } from 'lucide-react';
 import { exportFolder, sidecarCall } from '../../lib/ipc';
-import { VoicemailIcon } from '../shared/Icons';
+import { CheckIcon, VoicemailIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
 import { formatDate, formatDateTime, formatDuration } from '../../lib/dates';
 import { displayName } from '../../lib/people';
@@ -15,7 +15,9 @@ import { VOICEMAIL_HOW_TO, missingVoicemails, voicemailLine, type MissingData } 
 import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { checkEngineResult, plural } from '../../lib/saveData';
+import { pickPhoto } from '../../lib/photoSelection';
 import { matches } from '../../lib/search';
+import { voicemailPickingHint, voicemailSaveDetail, type VoicemailSaveResult } from '../../lib/voicemailSave';
 import Highlight from '../shared/Highlight';
 
 /** The list the Phone app shows a voicemail in. */
@@ -85,6 +87,10 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
   const [expanded, setExpanded] = useState<VoicemailId | null>(null);
   const [audioCache, setAudioCache] = useState<Record<string, AudioInfo>>({});
   const [playerStates, setPlayerStates] = useState<Record<string, PlayerState>>({});
+  // Picking voicemails to save, as on Photos: Select was clicked, and the ids picked (as text)
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const anchorRef = useRef<string | null>(null);
   const { busy, run } = useSaveAction('voicemail');
   const [error, setError] = useState<string | null>(null);
   const [emptyReason, setEmptyReason] = useState<string | null>(null);
@@ -108,6 +114,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
     setLoading(true);
     setError(null);
     setEmptyReason(null);
+    clearPicks();
     try {
       const res = await window.openextract.call('list_voicemails', { udid, include_deleted: true });
       if (!res.success) {
@@ -217,31 +224,24 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
     }
   }
 
-  // Save saves what the screen shows (the list open, the search); Save all every voicemail,
+  // Save saves the voicemails picked, else what the screen shows (the list open, the search); Save all every voicemail,
   // spam and deleted too (SaveButtons). Before, Save all on Voicemail saved the deleted ones.
   const [savingScope, setSavingScope] = useState<SaveScope>('shown');
 
   function handleSave(scope: SaveScope) {
-    const ids = scope === 'shown' && narrowed ? shown.map(vm => String(vm.id)) : undefined;
-    const apart = ids ? (folder === 'voicemail' ? '' : folder === 'spam' ? 'Spam' : 'Deleted') : null;
+    const ids = scope === 'all' ? undefined
+      : picked.size > 0 ? inFolder.map(vm => String(vm.id)).filter(id => picked.has(id))
+        : narrowed ? shown.map(vm => String(vm.id)) : undefined;
     setSavingScope(scope);
     run(async () => {
       const outputDir = await exportFolder();
       if (!outputDir) return null;
-      const result = checkEngineResult(await sidecarCall<{ exported: number; path?: string; no_recording?: number }>(
+      const result = checkEngineResult(await sidecarCall<VoicemailSaveResult>(
         'export_voicemails', ids ? { udid, output_dir: outputDir, voicemail_ids: ids } : { udid, output_dir: outputDir },
       ));
-      const where = apart ? `Audio files, in a ${apart} folder`
-        : apart === null && (counts.spam || counts.deleted) ? 'Audio files, with spam and deleted ones in their own folders'
-          : 'Audio files';
-      // A voicemail can be in the backup without its recording; it's saved as a line in the list
-      // only (OE-342/343). Saying so, rather than letting "Saved N voicemails" stand for every recording.
-      const missing = result.no_recording ?? 0;
       return {
         title: `Saved ${plural(result.exported, 'voicemail')}`,
-        detail: missing
-          ? `${where}. ${missing.toLocaleString()} had no recording in the backup, so ${missing === 1 ? "it's" : "they're"} in voicemails.csv without audio.`
-          : where,
+        detail: voicemailSaveDetail(result),
         path: result.path ?? outputDir,
       };
     });
@@ -268,9 +268,41 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
       try { playersRef.current[expanded].stop(); } catch {}
     }
     setExpanded(null);
+    clearPicks(); // they were picked from the other list
     setFolder(next);
     window.openextract?.activity?.screen('voicemail', next);
   }
+
+  const selecting = picking || picked.size > 0;
+  const hiddenPicks = picked.size - shown.filter(vm => picked.has(String(vm.id))).length;
+
+  function clearPicks() {
+    setPicked(new Set());
+    setPicking(false);
+    anchorRef.current = null;
+  }
+
+  // A click picks the voicemail once Select is on, or with Shift, Cmd or Ctrl held; otherwise it opens it.
+  function handleRowClick(vm: Voicemail, e: React.MouseEvent) {
+    if (!(selecting || e.shiftKey || e.metaKey || e.ctrlKey)) {
+      toggleExpand(vm.id);
+      return;
+    }
+    const id = String(vm.id);
+    const order = shown.map(v => String(v.id));
+    // Read now: React runs the update later, by when another click may have moved the anchor
+    const anchor = anchorRef.current;
+    setPicked(prev => pickPhoto(prev, order, id, anchor, e.shiftKey));
+    if (!e.shiftKey || anchor === null) anchorRef.current = id;
+  }
+
+  // Escape stops picking
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') clearPicks(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selecting]);
 
   const folderTabs = FOLDERS.filter(f => f.id === 'voicemail' || counts[f.id] > 0);
   const folderNote = FOLDERS.find(f => f.id === folder)?.note;
@@ -284,7 +316,26 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
         count={inFolder.length > 0
           ? (query ? `${shown.length} of ${plural(inFolder.length, noun)}` : plural(inFolder.length, noun))
           : undefined}
-        actions={<SaveButtons onSave={handleSave} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={shown.length === 0} />}
+        actions={
+          <>
+            <button
+              onClick={() => (selecting ? clearPicks() : setPicking(true))}
+              disabled={!selecting && shown.length === 0}
+              aria-pressed={selecting}
+              className="hearth-ghost-btn"
+            >
+              {selecting ? 'Cancel' : 'Select'}
+            </button>
+            <SaveButtons
+              onSave={handleSave}
+              narrowed={narrowed || picked.size > 0}
+              busy={busy}
+              busyScope={savingScope}
+              disabled={picked.size === 0 && shown.length === 0}
+              label={picked.size > 0 ? `Save ${picked.size.toLocaleString()} selected` : 'Save'}
+            />
+          </>
+        }
       />
       {!loading && folderTabs.length > 1 && (
         <div className="px-6 py-3 border-b border-rule">
@@ -306,6 +357,11 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
           {folderNote && <div className="mt-2 text-sm text-text-tertiary">{folderNote}</div>}
         </div>
       )}
+      {selecting && (
+        <p role="status" className={`px-6 py-2 text-sm border-b border-rule ${picked.size > 0 ? 'text-text-primary font-medium' : 'text-text-secondary'}`}>
+          {voicemailPickingHint(picked.size, hiddenPicks)}
+        </p>
+      )}
       {/* A backup holds what was on the iPhone the day it was made. In-app report OE-291 looked
           for the newest voicemails in a backup older than them, and nothing said its date. */}
       {!loading && voicemails.length > 0 && backupDate && formatDate(backupDate) && (
@@ -313,7 +369,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
           From the backup made {formatDate(backupDate)}. Voicemails that came in after that aren't in it.
         </p>
       )}
-      <div className="flex-1 overflow-y-auto">
+      <div className={`flex-1 overflow-y-auto ${selecting ? 'select-none' : ''}`}>
         {!loading && missingLine && (
           <MissingFilesNote
             className="px-6 py-3 text-sm text-text-secondary border-b border-rule"
@@ -357,18 +413,30 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
         {shown.map((vm) => {
           const ps = playerStates[vm.id];
           const progress = ps && ps.duration > 0 ? (ps.currentTime / ps.duration) * 100 : 0;
+          const on = picked.has(String(vm.id));
 
           return (
             <div
               key={vm.id}
               ref={`voicemail:${vm.id}` === selectId ? el => el?.scrollIntoView({ block: 'center' }) : undefined}
-              className={`border-b border-rule ${`voicemail:${vm.id}` === selectId ? 'bg-accent-wash' : ''}`}
+              className={`border-b border-rule ${on || `voicemail:${vm.id}` === selectId ? 'bg-accent-wash' : ''}`}
             >
               <button
-                onClick={() => toggleExpand(vm.id)}
-                aria-expanded={expanded === vm.id}
+                onClick={(e) => handleRowClick(vm, e)}
+                aria-expanded={selecting ? undefined : expanded === vm.id}
+                aria-pressed={selecting ? on : undefined}
                 className="w-full px-6 py-3.5 flex items-center gap-4 text-left hover:bg-surface transition-colors"
               >
+                {selecting && (
+                  <span
+                    aria-hidden="true"
+                    className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                      on ? 'bg-accent border-accent text-white' : 'border-text-tertiary text-transparent'
+                    }`}
+                  >
+                    <CheckIcon size={14} />
+                  </span>
+                )}
                 <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
                   vm.is_read ? 'bg-sand text-text-secondary' : 'bg-accent-wash text-accent'
                 }`}>

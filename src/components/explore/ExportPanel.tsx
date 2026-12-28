@@ -19,6 +19,7 @@ import type { VoiceMemoSaveFormat } from '../../types/voiceMemos';
 import type { CalendarSaveFormat } from '../../types/calendar';
 import type { BackupStatsOverview } from '../../hooks/useBackupStats';
 import { useSaveAction } from '../../hooks/useSaveAction';
+import { voicemailSaveDetail, type VoicemailSaveResult } from '../../lib/voicemailSave';
 import { useChatSaveProgress, useExportProgress } from '../../hooks/useExportProgress';
 import PageHeader from '../shared/PageHeader';
 import SaveDialog, { CHAT_FORMAT_NOTES, ConversationModeChoice, FORMATS, SaveButton, SaveProgress, type SaveFormat } from '../shared/SaveDialog';
@@ -85,7 +86,7 @@ const KINDS: KindInfo[] = [
   },
   {
     id: 'voicemail', label: 'Voicemail', icon: VoicemailIcon, count: o => o.total_voicemails,
-    what: n => `${n != null ? plural(n, 'voicemail') : 'Every voicemail'}, as audio you can play anywhere`,
+    what: n => `${n != null ? plural(n, 'voicemail') : 'Every voicemail'}, as MP3s you can play anywhere`,
     formats: [FORMATS.audio],
   },
   {
@@ -278,10 +279,14 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
         return { title: 'Saved photos and videos', detail: photoExportSummary(result), path: outputDir + '/Photos' };
       }
       case 'voicemail': {
-        const result = checkEngineResult(await sidecarCall<{ exported: number; path?: string }>(
+        const result = checkEngineResult(await sidecarCall<VoicemailSaveResult>(
           'export_voicemails', { udid, output_dir: outputDir + '/Voicemails' },
         ));
-        return { title: `Saved ${plural(result.exported, 'voicemail')}`, path: result.path ?? outputDir + '/Voicemails' };
+        return {
+          title: `Saved ${plural(result.exported, 'voicemail')}`,
+          detail: result.exported ? voicemailSaveDetail(result) : undefined,
+          path: result.path ?? outputDir + '/Voicemails',
+        };
       }
       default:
         return null;

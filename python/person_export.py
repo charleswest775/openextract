@@ -13,9 +13,9 @@ Formats (``FORMATS``):
 
   * ``html``: ``<base>.html`` and ``<base>_attachments/`` beside it holding
     every original file. Photos show in their bubbles (HEIC and TIFF get a
-    JPEG copy beside the original), videos and playable audio get a player,
-    everything else (voicemail recordings included) links to its file. The
-    links are relative, so the page and its folder can be moved together.
+    JPEG copy beside the original), videos, playable audio and voicemail get
+    a player, everything else links to its file. The links are relative, so
+    the page and its folder can be moved together.
   * ``pdf_source``: the same page, print-ready, for Electron to turn into a
     PDF (electron/pdfExport.ts). Images are drawn from JPEG copies in
     ``attachments/`` beside the page; videos, audio and other files are
@@ -33,8 +33,10 @@ primary keys, for chats and attachments alike. So the chat ids come in two
 lists, and each source has its own file writer: a writer remembers the files
 it copied by attachment id, and a shared one would hand WhatsApp's attachment
 5 the Messages photo 5. Files are named "<id>-<name>" (Messages),
-"wa<id>-<name>" (WhatsApp) and "vm<id>-<caller> <day>.amr" (voicemail), so
-they never collide in the one folder.
+"wa<id>-<name>" (WhatsApp), so they never collide in the one folder. Voicemail
+recordings go in a folder of their own inside it, ``Voicemails``: an MP3 of
+each, named "<date> <time> <caller>", and the iPhone's own files in
+``Voicemails/Original AMR`` (voicemail_audio.py).
 
 Reaction rows (a tapback is its own row in sms.db) are left out, as People
 leaves them out, so the counts match the screen. A part that can't be read
@@ -44,7 +46,6 @@ leaves them out, so the counts match the screen. A part that can't be read
 import csv
 import heapq
 import os
-import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -56,7 +57,6 @@ from local_dates import csv_date, format_day, format_time, local_datetime, reada
 from messages import (
     EXPORT_FOOTER_HTML,
     MessageExtractor,
-    _FILE_NAME_UNSAFE,
     _HtmlAttachmentWriter,
     _PrintAttachmentWriter,
     _nothing_known,
@@ -66,6 +66,7 @@ from messages import (
     _without_lone_surrogates,
 )
 from save_files import NO_ROOM, NO_ROOM_FOR_PDF, SaveStopped, stops_save, write_error as _write_error
+from voicemail_audio import ORIGINALS_FOLDER, RecordingSaver
 from whatsapp import (
     _StoreProblem,
     _WhatsAppHtmlMedia,
@@ -285,17 +286,6 @@ def _messages_label(att: dict, status: Optional[str] = None) -> str:
     return f"{kind}: {name}" if name else kind
 
 
-def _safe_part(text, limit: int = 60) -> str:
-    """Text for part of a file name: nothing Windows refuses, not too long."""
-    cleaned = " ".join(re.sub(_FILE_NAME_UNSAFE, " ", str(text or "")).split())
-    return cleaned[:limit].strip(" .")
-
-
-def _safe_id(value) -> str:
-    """An id for a file name: "52", or an account store's "A-0B1C…-4D.38" as "A-0B1C…-4D_38"."""
-    return re.sub(r"[^A-Za-z0-9_-]", "_", str(value))[:64] or "x"
-
-
 # ── One item of the stream ────────────────────────────────────────────────────
 
 class _Item:
@@ -428,17 +418,22 @@ class _WhatsAppFiles(_TalliedCopy, _WhatsAppHtmlMedia):
 
 
 class _VoicemailFiles:
-    """Voicemail recordings (AMR, as the iPhone keeps them), copied as "vm<id>-<caller> <day>.amr"."""
+    """Voicemail recordings, in ``Voicemails`` inside the save's folder: an MP3 of each, and
+    the iPhone's own file in ``Voicemails/Original AMR``. One that can't be converted has only that."""
+
+    FOLDER = "Voicemails"
 
     def __init__(self, voicemail_extractor, backup, local_tz=None):
         self._extractor = voicemail_extractor
         self._backup = backup
         self._local_tz = local_tz
+        self._saver = RecordingSaver()
         self._dir = ""
         self._rel = ""
         self._written: dict = {}
         self._status: dict = {}
         self.tally = dict.fromkeys(_TALLY_KEYS, 0)
+        self.not_converted = 0  # copied, but only as the iPhone's own file
 
     def begin(self, page_path: str) -> None:
         """Use the folder beside ``page_path``, as the attachment writers do."""
@@ -447,7 +442,7 @@ class _VoicemailFiles:
         self._dir = os.path.join(os.path.dirname(page_path), self._rel)
 
     def href(self, name: str) -> str:
-        return _esc(quote(f"{self._rel}/{name}"))
+        return _esc(quote(self.rel_path(name)))
 
     def rel_path(self, name: str) -> str:
         return f"{self._rel}/{name}"
@@ -455,37 +450,35 @@ class _VoicemailFiles:
     def status(self, vm: dict) -> Optional[str]:
         return self._status.get(str(vm.get("id")))
 
-    def _file_name(self, vm: dict) -> str:
-        dt = local_datetime(vm.get("date_received"), self._local_tz)
-        caller = _safe_part(vm.get("contact_name") or vm.get("phone_number") or "")
-        label = " ".join(p for p in (caller, dt.date().isoformat() if dt else "") if p) or "voicemail"
-        return f"vm{_safe_id(vm.get('id'))}-{label}.amr"
-
-    def copy(self, vm: dict) -> Optional[str]:
+    def copy(self, vm: dict) -> Optional[tuple]:
+        """Save it, once: (the file to open, the iPhone's own file), both from the save's folder
+        ("Voicemails/2024-03-01 12.05 Mom.mp3") and the same file when it couldn't be
+        converted; or None (``status`` says why)."""
         key = str(vm.get("id"))
         if key in self._written:
             return self._written[key]
-        name, status = None, "not_in_backup"
+        names, status = None, "not_in_backup"
         try:
             src = self._extractor._inner.get_audio_path(self._backup, vm.get("id"))
         except Exception as e:
             _log(f"couldn't read voicemail {key} from the backup: {e}")
             src, status = None, "failed"
         if src and os.path.exists(src):
-            dest = os.path.join(self._dir, self._file_name(vm))
+            folder = os.path.join(self._dir, self.FOLDER)
             try:
-                os.makedirs(self._dir, exist_ok=True)
-                shutil.copyfile(src, dest)
-                name, status = os.path.basename(dest), "copied"
+                saved = self._saver.save(src, vm, folder, os.path.join(folder, ORIGINALS_FOLDER), self._local_tz)
+                names = tuple(os.path.relpath(p, self._dir).replace(os.sep, "/") for p in (saved.best, saved.original))
+                status = "copied"
+                self.not_converted += saved.mp3 is None
             except OSError as e:
                 if stops_save(e, self._dir):
                     raise
                 _log(f"couldn't copy voicemail {key}: {e}")
                 status = "failed"
-        self._written[key] = name
+        self._written[key] = names
         self._status[key] = status
         self.tally[status] += 1
-        return name
+        return names
 
 
 class _PdfMedia:
@@ -596,7 +589,9 @@ class PersonExporter:
         ``message``, ``whatsapp``, ``call`` and ``voicemail``; ``media`` has
         ``copied``, ``not_in_backup`` and ``failed`` (``note`` too, with notes);
         ``errors`` names each
-        part that couldn't be read (the rest is still saved). Nothing found at
+        part that couldn't be read (the rest is still saved), and
+        ``not_converted``, when it isn't none, is how many voicemail recordings
+        were saved only as the iPhone's own file. Nothing found at
         all is ``{error, errors}``, and so is a folder that can't be written
         to (whatever was half-written is removed).
         """
@@ -665,6 +660,8 @@ class PersonExporter:
             "media": writers.tally(),
             "errors": errors,
         }
+        if writers.voicemail is not None and writers.voicemail.not_converted:
+            result["not_converted"] = writers.voicemail.not_converted
         if folder and os.path.isdir(folder):
             result["media_folder"] = folder
         return result
@@ -905,9 +902,11 @@ class PersonExporter:
         """[(label, saved path or None)] for an item's files, copying each into the folder."""
         if it.kind == "voicemail":
             files = writers.voicemail
-            name = files.copy(it.data)
-            if name:
-                return [("Recording", files.rel_path(name))]
+            names = files.copy(it.data)
+            if names:
+                name, original = names
+                label = "Recording" if name != original else "Recording, as the iPhone's AMR file"
+                return [(label, files.rel_path(name))]
             failed = files.status(it.data) == "failed"
             return [("Recording couldn't be read" if failed else "Recording not in this backup", None)]
         if it.kind not in ("message", "whatsapp"):
@@ -1103,14 +1102,21 @@ class PersonExporter:
         if files is None:  # a PDF without a media folder: it can't hold audio
             parts.append('<div class="attachment-label">[Audio: voicemail recording]</div>')
         else:
-            name = files.copy(vm)
+            names = files.copy(vm)
+            name, original = names or (None, None)
             if name and fmt == "pdf_source":
                 parts.append(f'<div class="attachment-link">Recording saved as {_esc(name)} in the '
                              f'“{_esc(folder_name)}” folder</div>')
+            elif name and name != original:
+                parts.append(f'<audio controls preload="none" src="{files.href(name)}"></audio>'
+                             f'<div class="attachment-link"><a href="{files.href(name)}">'
+                             f'{_esc(os.path.basename(name))}</a> · '
+                             f'<a href="{files.href(original)}">iPhone\'s original (AMR)</a></div>')
             elif name:
                 # AMR: no browser plays it, so a link that opens it in another app.
-                parts.append(f'<div class="attachment-link"><a href="{files.href(name)}" title="AMR audio">'
-                             f'Recording: {_esc(name)}</a></div>')
+                parts.append(f'<div class="attachment-link">This recording couldn\'t be made into an MP3. '
+                             f'<a href="{files.href(name)}">iPhone\'s original (AMR)</a> '
+                             f'opens in players such as VLC.</div>')
             elif files.status(vm) == "failed":
                 parts.append('<div class="attachment-label">Recording couldn\'t be read</div>')
             else:
@@ -1224,6 +1230,7 @@ _PERSON_CSS = """body { font-family: -apple-system, "Segoe UI", sans-serif; max-
 .log-detail { font-size: 12px; color: #666; }
 .transcript { margin-top: 4px; font-size: 13px; font-style: italic; text-align: left; }
 .note-body { margin-top: 4px; font-size: 13px; text-align: left; white-space: pre-wrap; }
+.log-box audio { display: block; width: 300px; max-width: 100%; margin: 6px auto 4px; }
 .log-box a { color: inherit; }
 @media print {
   body { background: #fff; max-width: none; }

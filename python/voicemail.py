@@ -17,10 +17,10 @@ from ios_backup_core.extractors.voicemail import (
     VoicemailExtractor as _CoreVoicemailExtractor,
 )
 
-from local_dates import csv_date, local_datetime
+from local_dates import csv_date
 from record_document import unused_path, wanted_ids
 from save_files import SaveStopped, make_folder, new_page, saving_into
-from save_names import SaveNames, copy_new, same_file
+from voicemail_audio import ORIGINALS_FOLDER, RecordingSaver
 
 
 class VoicemailExtractor:
@@ -137,28 +137,32 @@ class VoicemailExtractor:
 
     def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None) -> dict:
         """Every voicemail, spam and deleted ones too: a CSV saying which list each
-        is in, and the audio in audio/ (spam in audio/Spam, deleted in audio/Deleted).
-        With ``voicemail_ids``, just those: what the screen shows (one list, a
-        search). Ids are compared as text, as the app holds them.
+        is in, and the audio as MP3s in audio/ (spam in audio/Spam, deleted in
+        audio/Deleted). The iPhone's own files are in audio/Original AMR, sorted the
+        same way (voicemail_audio.py). With ``voicemail_ids``, just those: what the
+        screen shows (one list, a search), or the ones picked. Ids are compared as
+        text, as the app holds them.
 
         The CSV names the caller twice: Contact is their address-book name (the
         number when they aren't in it), Phone Number is always the number, so a
         saved contact's number isn't lost. Spam is True for every voicemail
         marked spam, including one that was then deleted (its List is Deleted).
         Dates are in the computer's time zone, as message saves are: the CSV's
-        as ISO 8601 with the offset, the audio file names by the local day, so
-        a voicemail left in the evening isn't filed under the next day.
+        as ISO 8601 with the offset, the audio file names by the local day and
+        time, so a voicemail left in the evening isn't filed under the next day.
+        Audio File says which file is whose, from the folder the CSV is in.
 
         Nothing already in the folder is replaced: a list saved again is
-        "voicemails (2).csv", a different recording of the same name "... (2).amr",
-        and the same recording isn't copied again.
+        "voicemails (2).csv", a different recording of the same name "... (2).mp3",
+        and the same recording isn't saved again.
 
         ``exported`` counts the voicemails in the list, recording or not. ``lists``
         says how many of them are in each list (Voicemail, Spam, Deleted), and
         ``no_recording`` how many had no recording in the backup, so only their
         line in the list was saved. The app says so after the save and in its
         activity log (OE-342/343: "Saved N voicemails" didn't say whether each
-        one's audio came too).
+        one's audio came too). ``not_converted`` is how many recordings couldn't be
+        made into an MP3, so only the original was saved.
         """
         voicemails_data = self.list_voicemails(backup, contacts, include_deleted=True)
         if "error" in voicemails_data:
@@ -174,11 +178,12 @@ class VoicemailExtractor:
             return {"status": "success", "exported": 0}
 
         audio_dir = os.path.join(output_dir, "audio")
-        names = SaveNames()
+        recordings = RecordingSaver()
         exported_count = 0
         copied = 0
         lists = {name: 0 for name in _LIST_NAMES}
         no_recording = 0
+        not_converted = 0
 
         try:
             make_folder(audio_dir)
@@ -191,6 +196,26 @@ class VoicemailExtractor:
 
                 for vm in voicemails:
                     folder = vm.get("folder", "voicemail")
+                    lists[folder] = lists.get(folder, 0) + 1
+                    audio_file = ""
+                    # Save its recording if present
+                    src = self._inner.get_audio_path(backup, vm["id"])
+                    if not (src and os.path.exists(src)):
+                        no_recording += 1
+                    else:
+                        try:
+                            # No room, the folder gone or not allowed stops the save (SaveStopped)
+                            with saving_into(output_dir):
+                                apart = [] if folder == "voicemail" else [_LIST_NAMES[folder]]
+                                saved = recordings.save(src, vm, os.path.join(audio_dir, *apart),
+                                                        os.path.join(audio_dir, ORIGINALS_FOLDER, *apart), self.local_tz)
+                        except OSError as e:
+                            # One recording's own problem, which new_page mustn't take for the drive's
+                            raise _RecordingNotCopied(e.strerror or str(e)) from e
+                        copied += saved.new
+                        not_converted += saved.mp3 is None
+                        audio_file = os.path.relpath(saved.best, output_dir).replace(os.sep, "/")
+
                     writer.writerow([
                         vm["id"],
                         _LIST_NAMES.get(folder, folder),
@@ -201,33 +226,14 @@ class VoicemailExtractor:
                         bool(vm.get("is_spam", folder == "spam")),
                         vm["duration"],
                         vm["is_read"],
-                        vm["transcript"]
+                        vm["transcript"],
+                        audio_file,
                     ])
-
-                    lists[folder] = lists.get(folder, 0) + 1
-                    # Copy audio file if present
-                    src = self._inner.get_audio_path(backup, vm["id"])
-                    if not (src and os.path.exists(src)):
-                        no_recording += 1
-                    else:
-                        try:
-                            # No room, the folder gone or not allowed stops the save (SaveStopped)
-                            with saving_into(output_dir):
-                                dest_dir = audio_dir if folder == "voicemail" else os.path.join(audio_dir, _LIST_NAMES[folder])
-                                os.makedirs(dest_dir, exist_ok=True)
-                                name = _safe_name(f"{vm['contact_name']}_{self._file_day(vm['date_received'])}_{vm['id']}")
-                                dest, there = names.place(dest_dir, f"{name}.amr", lambda p: same_file(p, src))
-                                if not there:
-                                    copy_new(src, dest)
-                                    copied += 1
-                        except OSError as e:
-                            # One recording's own problem, which new_page mustn't take for the drive's
-                            raise _RecordingNotCopied(e.strerror or str(e)) from e
 
                     exported_count += 1
 
             return {"status": "success", "exported": exported_count, "path": output_dir,
-                    "lists": lists, "no_recording": no_recording}
+                    "lists": lists, "no_recording": no_recording, "not_converted": not_converted}
         except SaveStopped as e:
             # The recordings copied before it are whole; the list, cut short, was taken back
             return {"error": str(e.after(copied, "voicemail recording"))}
@@ -242,11 +248,6 @@ class VoicemailExtractor:
         """ISO 8601 in local time with its offset, e.g. "2024-07-05T17:48:12-07:00":
         the same moment as the library's UTC value, and the clock time people expect."""
         return csv_date(iso, self.local_tz)
-
-    def _file_day(self, iso) -> str:
-        """The local day, "2024-07-05", for an audio file's name."""
-        dt = local_datetime(iso, self.local_tz)
-        return dt.date().isoformat() if dt is not None else (iso or "")[:10]
 
 
 _LIST_NAMES = {"voicemail": "Voicemail", "spam": "Spam", "deleted": "Deleted"}
@@ -290,9 +291,6 @@ def _deleted_table_rows(backup, stores) -> int:
 class _RecordingNotCopied(Exception):
     """One recording couldn't be copied for a reason of its own (not the drive's)."""
 
-CSV_HEADER = ["ID", "List", "Date", "Contact", "Phone Number", "Spam", "Duration", "Is Read", "Transcript"]
+CSV_HEADER = ["ID", "List", "Date", "Contact", "Phone Number", "Spam", "Duration", "Is Read", "Transcript",
+              "Audio File"]
 
-
-def _safe_name(name: str) -> str:
-    """A file name that works on Windows, macOS and Linux."""
-    return "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in name).strip(" .") or "voicemail"

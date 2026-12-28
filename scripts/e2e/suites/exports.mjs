@@ -201,8 +201,12 @@ export default {
             const shown = tiles.Calls;
             pass = one.length === 1 && files.length === 1 && (rows === null || rows === shown); detail = { files, rows, shown };
           }
-          // Every list's voicemails, deleted ones too, each whose audio is in the backup
-          if (kind === 'voicemail') { const audio = files.filter(f => /\.(amr|m4a|wav|mp3|caf)$/i.test(f)); pass = audio.length === key.voicemails.filter(v => v.audio_available ?? true).length; detail = { audio: audio.length }; }
+          // Every list's voicemails, deleted ones too, each whose audio is in the backup: an MP3 and the iPhone's original
+          if (kind === 'voicemail') {
+            const mp3s = files.filter(f => ext(f) === 'mp3'), originals = files.filter(f => /\/Original AMR\/.*\.amr$/.test(f));
+            const want = key.voicemails.filter(v => v.audio_available ?? true).length;
+            pass = mp3s.length === want && originals.length === want; detail = { mp3s: mp3s.length, originals: originals.length, want };
+          }
           if (kind === 'podcasts' && format === 'opml') {
             const opml = files.filter(f => ext(f) === 'opml');
             const outlines = opml.length === 1 ? (fs.readFileSync(path.join(dir, opml[0]), 'utf-8').match(/<outline\b[^>]*xmlUrl=/g) || []).length : -1;

@@ -948,12 +948,17 @@ def case_export_voicemails(ctx):
     assert result["status"] == "success" and result["exported"] == len(m.voicemails) > 0
     assert same_path(result["path"], out)
     rows = read_csv(out / "voicemails.csv")
-    assert rows[0] == ["ID", "List", "Date", "Contact", "Phone Number", "Spam", "Duration", "Is Read", "Transcript"]
+    assert rows[0] == ["ID", "List", "Date", "Contact", "Phone Number", "Spam", "Duration", "Is Read", "Transcript",
+                       "Audio File"]
     assert sorted(int(row[0]) for row in rows[1:]) == sorted(v["id"] for v in m.voicemails)
     assert {row[1] for row in rows[1:]} == {"Voicemail"}
     audio = files_under(out / "audio")
-    assert len(audio) == len(m.voicemails)
-    assert all(p.suffix == ".amr" and p.read_bytes().startswith(AMR_MAGIC) for p in audio)
+    mp3s = [p for p in audio if p.suffix == ".mp3"]
+    originals = [p for p in audio if p.suffix == ".amr"]
+    assert len(mp3s) == len(originals) == len(m.voicemails) and len(audio) == 2 * len(mp3s)
+    assert result["not_converted"] == 0
+    assert all(p.parent.name == "Original AMR" and p.read_bytes().startswith(AMR_MAGIC) for p in originals)
+    assert {row[-1] for row in rows[1:]} == {p.relative_to(out).as_posix() for p in mp3s}
 
 
 @contract("export_bundle")
@@ -1564,7 +1569,7 @@ def case_export_person(ctx):
         assert (folder / f"wa{wb.ATT_IMAGE}-abcd-image.jpg").read_bytes() == s.image_bytes
         assert (folder / f"wa{wb.ATT_DOCUMENT}-{wb.DOCUMENT_TITLE}").read_bytes() == wb.PDF_BYTES
         assert (folder / f"wa{wb.ATT_VOICE_NOTE}-voice.opus").read_bytes() == wb.VOICE_BYTES
-        assert [r.read_bytes() for r in folder.glob("vm*.amr")] == [plan.voicemail_audio[1]]
+        assert [r.read_bytes() for r in folder.glob("Voicemails/Original AMR/*.amr")] == [plan.voicemail_audio[1]]
 
     base = None
     for fmt, suffix in (("html", ".html"), ("csv", ".csv"), ("txt", ".txt")):

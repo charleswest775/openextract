@@ -1,0 +1,165 @@
+"""
+Voicemail recordings saved as MP3s, with the iPhone's own file kept (python/voicemail_audio.py, OE-385).
+
+The recordings are made here: silence in AMR frames, as an iPhone's voicemail holds sound.
+"""
+
+import csv
+import io
+import os
+import sys
+import tempfile
+import unittest
+from datetime import timezone
+from unittest import mock
+
+import av
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from voicemail import VoicemailExtractor  # noqa: E402
+from voicemail_audio import NotConverted, RecordingSaver, mp3_of, recording_name  # noqa: E402
+
+FRAME = b"\x3c" + bytes(31)  # 20 ms at 12.2 kbit/s
+
+
+def amr(seconds: float) -> bytes:
+    return b"#!AMR\n" + FRAME * round(seconds * 50)
+
+
+def files_in(folder: str) -> dict:
+    found = {}
+    for d, _, names in os.walk(folder):
+        for name in names:
+            path = os.path.join(d, name)
+            with open(path, "rb") as f:
+                found[os.path.relpath(path, folder).replace(os.sep, "/")] = f.read()
+    return found
+
+
+class Mp3Test(unittest.TestCase):
+    def test_an_mp3_as_long_as_the_recording(self):
+        with av.open(io.BytesIO(mp3_of(amr(3)))) as sound:
+            stream = sound.streams.audio[0]
+            self.assertEqual((sound.format.name, stream.rate, stream.channels), ("mp3", 16_000, 1))
+            seconds = sum(frame.samples for frame in sound.decode(audio=0)) / stream.rate
+        self.assertAlmostEqual(seconds, 3, delta=0.2)
+
+    def test_what_cant_be_converted_says_so(self):
+        for what, data in {
+            "empty": b"",
+            "not a recording": b"not a recording at all" * 20,
+            "no sound in it": b"#!AMR\n",
+            "cut off inside a frame": amr(1)[:-10],
+        }.items():
+            with self.subTest(what), self.assertRaises(NotConverted):
+                mp3_of(data)
+
+    def test_an_engine_without_the_converter(self):
+        with mock.patch.dict(sys.modules, {"av": None}), self.assertRaises(NotConverted):
+            mp3_of(amr(1))
+
+
+class NamesTest(unittest.TestCase):
+    def name(self, **vm):
+        return recording_name({"date_received": "2024-07-05T21:05:09+00:00", **vm}, timezone.utc)
+
+    def test_the_date_and_time_first(self):
+        self.assertEqual(self.name(contact_name="Mum", phone_number="+15550000001"), "2024-07-05 21.05 Mum")
+        self.assertEqual(self.name(contact_name="", phone_number="+15550000001"), "2024-07-05 21.05 +15550000001")
+        self.assertEqual(self.name(), "2024-07-05 21.05 Unknown caller")
+        self.assertEqual(self.name(contact_name="Mum", date_received=None), "Unknown date Mum")
+
+    def test_names_every_system_takes(self):
+        self.assertEqual(self.name(contact_name='A/B\\C: "home"?\n.'), "2024-07-05 21.05 A B C home")
+        self.assertLess(len(self.name(contact_name="x" * 500)), 100)
+
+
+class SaverTest(unittest.TestCase):
+    VM = {"contact_name": "Mum", "date_received": "2024-07-05T21:05:09+00:00"}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.out = os.path.join(self.tmp, "out")
+
+    def save(self, data: bytes, saver=None):
+        source = os.path.join(self.tmp, "recording.amr")
+        with open(source, "wb") as f:
+            f.write(data)
+        return (saver or RecordingSaver()).save(source, self.VM, self.out, os.path.join(self.out, "Original AMR"),
+                                                timezone.utc)
+
+    def test_two_from_one_person_in_one_minute_keep_their_own_files(self):
+        saver = RecordingSaver()
+        self.save(amr(1), saver)
+        self.save(amr(2), saver)
+        self.assertEqual(files_in(self.out), {
+            "2024-07-05 21.05 Mum.mp3": mp3_of(amr(1)), "Original AMR/2024-07-05 21.05 Mum.amr": amr(1),
+            "2024-07-05 21.05 Mum (2).mp3": mp3_of(amr(2)), "Original AMR/2024-07-05 21.05 Mum (2).amr": amr(2),
+        })
+
+    def test_saved_again_nothing_is_added_even_by_another_versions_encoder(self):
+        self.assertTrue(self.save(amr(1)).new)
+        before = files_in(self.out)
+        with mock.patch("voicemail_audio.mp3_of", return_value=b"the same sound in other bytes"):
+            again = self.save(amr(1))
+        self.assertFalse(again.new)
+        self.assertEqual(os.path.basename(again.mp3), "2024-07-05 21.05 Mum.mp3")
+        self.assertEqual(files_in(self.out), before)
+
+    def test_a_missing_mp3_is_made_when_saved_again(self):
+        with mock.patch("voicemail_audio.mp3_of", side_effect=NotConverted("no converter")):
+            self.assertIsNone(self.save(amr(1)).mp3)
+        self.assertIsNotNone(self.save(amr(1)).mp3)
+        self.assertEqual(sorted(files_in(self.out)), ["2024-07-05 21.05 Mum.mp3", "Original AMR/2024-07-05 21.05 Mum.amr"])
+
+    def test_someone_elses_file_of_that_name_is_left_alone(self):
+        os.makedirs(self.out)
+        with open(os.path.join(self.out, "2024-07-05 21.05 Mum.mp3"), "wb") as f:
+            f.write(b"theirs")
+        self.save(amr(1))
+        saved = files_in(self.out)
+        self.assertEqual(saved["2024-07-05 21.05 Mum.mp3"], b"theirs")
+        self.assertEqual(saved["2024-07-05 21.05 Mum (2).mp3"], mp3_of(amr(1)))
+
+
+class VoicemailSaveTest(unittest.TestCase):
+    """The Voicemail screen's save, with one recording of three that can't be converted and one not there."""
+
+    def test_the_damaged_one_is_kept_and_counted(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        recordings = {1: amr(1), 2: b"damaged", 3: amr(2)}
+        paths = {}
+        for vm_id, data in recordings.items():
+            paths[vm_id] = os.path.join(tmp.name, f"{vm_id}.amr")
+            with open(paths[vm_id], "wb") as f:
+                f.write(data)
+        voicemails = [{"id": n, "folder": folder, "date_received": f"2024-07-0{n}T12:00:00+00:00", "contact_name": "Mum",
+                       "phone_number": "+15550000001", "duration": 1, "is_read": True, "transcript": ""}
+                      for n, folder in ((1, "voicemail"), (2, "voicemail"), (3, "spam"), (4, "deleted"))]
+        extractor = VoicemailExtractor()
+        extractor.local_tz = timezone.utc
+        extractor._inner = mock.Mock(**{"list_voicemails.return_value": {"voicemails": voicemails},
+                                        "get_audio_path.side_effect": lambda backup, vm_id: paths.get(vm_id)})
+        out = os.path.join(tmp.name, "out")
+        result = extractor.export_voicemails(None, {}, out)
+        self.assertEqual((result["exported"], result["no_recording"], result["not_converted"]), (4, 1, 1))
+        saved = files_in(out)
+        listed = saved.pop("voicemails.csv")
+        self.assertEqual(saved, {
+            "audio/2024-07-01 12.00 Mum.mp3": mp3_of(recordings[1]),
+            "audio/Original AMR/2024-07-01 12.00 Mum.amr": recordings[1],
+            "audio/Original AMR/2024-07-02 12.00 Mum.amr": b"damaged",
+            "audio/Spam/2024-07-03 12.00 Mum.mp3": mp3_of(recordings[3]),
+            "audio/Original AMR/Spam/2024-07-03 12.00 Mum.amr": recordings[3],
+        })
+        rows = list(csv.DictReader(io.StringIO(listed.decode("utf-8-sig"))))
+        self.assertEqual([r["Audio File"] for r in rows], [
+            "audio/2024-07-01 12.00 Mum.mp3", "audio/Original AMR/2024-07-02 12.00 Mum.amr",
+            "audio/Spam/2024-07-03 12.00 Mum.mp3", ""])
+
+
+if __name__ == "__main__":
+    unittest.main()

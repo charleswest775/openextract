@@ -87,6 +87,7 @@ export const COUNTS = {
   spam: 'in Spam',
   deleted: 'in Deleted',
   no_recording: 'had no recording in the backup',
+  not_converted: "couldn't be made into an MP3",
 } as const;
 export type CountKey = keyof typeof COUNTS;
 
@@ -215,6 +216,7 @@ const RESULT_COUNTS: Record<string, CountKey> = {
   errors: 'failed', failed: 'failed',
   parts: 'parts',
   no_recording: 'no_recording',
+  not_converted: 'not_converted',
 };
 
 function lengthOf(v: unknown): number | undefined {
@@ -379,6 +381,7 @@ const LEFT_OVER = {
   unreadable: ["couldn't be read from the backup", "couldn't be read from the backup"],
   failed: ["couldn't be saved", "couldn't be saved"],
   no_recording: ['had no recording in the backup', 'had no recording in the backup'],
+  not_converted: ["couldn't be made into an MP3", "couldn't be made into an MP3"],
 } as const;
 
 /**

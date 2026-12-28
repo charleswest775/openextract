@@ -66,6 +66,14 @@
       {
         "from": "build/ask-server",
         "to": "ask-server"
+      },
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "licenses",
+        "to": "licenses"
       }
     ],
     "publish": {
