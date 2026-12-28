@@ -1570,6 +1570,7 @@ def case_export_person(ctx):
         assert (folder / f"wa{wb.ATT_DOCUMENT}-{wb.DOCUMENT_TITLE}").read_bytes() == wb.PDF_BYTES
         assert (folder / f"wa{wb.ATT_VOICE_NOTE}-voice.opus").read_bytes() == wb.VOICE_BYTES
         assert [r.read_bytes() for r in folder.glob("Voicemails/Original AMR/*.amr")] == [plan.voicemail_audio[1]]
+        assert len(list(folder.glob("Voicemails/*.mp3"))) == 1
 
     base = None
     for fmt, suffix in (("html", ".html"), ("csv", ".csv"), ("txt", ".txt")):
@@ -1631,7 +1632,7 @@ def case_export_person(ctx):
     assert {f"attachments/{wb.ATT_IMAGE}.jpg", f"attachments/wa{wb.ATT_IMAGE}.jpg"} <= images
     for rel in images:
         assert (staging / rel).read_bytes()[:3] == JPEG_MAGIC
-    assert f"Saved as {wb.ATT_DOCUMENT}-clip.mov" in page and "Recording saved as vm1-" in page
+    assert f"Saved as {wb.ATT_DOCUMENT}-clip.mov" in page and "Recording saved as Voicemails/" in page
     assert "<video" not in page and "<audio" not in page
     assert (chosen / f"{base}.pdf").read_bytes() == b"%PDF-1.4 saved earlier"
 
