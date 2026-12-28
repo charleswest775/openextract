@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { backupPlace, saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
-import { formatCopied } from '../../lib/backupProgress';
+import { formatCopied, formatQuiet, quietFor } from '../../lib/backupProgress';
 import { canBackUp, type DeviceInfo } from '../../lib/deviceSearch';
 import { nextStep, roomWarning, type BackupPlace } from '../../lib/backupSetup';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon } from '../shared/Icons';
@@ -114,6 +114,17 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
     return () => clearInterval(timer);
   }, [waitingStep]);
 
+  // When the engine last said anything. It says nothing when nothing arrives, so a backup that has
+  // gone quiet while copying is noticed by this screen's own clock.
+  const [lastHeard, setLastHeard] = useState(() => Date.now());
+  const copying = status === 'running' && phase === 'backing_up';
+  useEffect(() => {
+    if (!copying) return;
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, [copying]);
+  const quiet = copying ? quietFor({ phase, bytesDone: progress?.bytes_done, lastHeard, now }) : null;
+
   // Only one device, as on anyone's first backup: select it, so there's nothing to pick.
   // A device that has gone from the list (unplugged) is no longer selected.
   // One still there is replaced by its new entry, which may now trust this computer or
@@ -160,6 +171,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
       const cleanup = window.openextract.onNotification((notification: any) => {
         if (notification.method === 'backup.progress') {
           setProgress(notification.params as BackupProgress);
+          setLastHeard(Date.now());
         }
       });
       unsubscribeRef.current = cleanup;
@@ -341,7 +353,15 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
                       style={{ width: `${Math.max(2, progress.percent)}%` }}
                     />
                   </div>
-                  <p className="text-xs text-text-tertiary mt-2">{phaseHint(progress.phase)}</p>
+                  {/* Nothing has arrived for a while: takes the hint's place. It can't tell why, so it doesn't say it failed. */}
+                  {quiet !== null ? (
+                    <p className="text-sm text-gray-700 mt-2" role="status" data-backup-quiet>
+                      Nothing new has arrived from your iPhone for {formatQuiet(quiet)}. The backup may still carry on by itself.
+                      Check that your iPhone is on, unlocked and still plugged in. Unplugging it ends this try, and you'd have to start the backup again.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-text-tertiary mt-2">{phaseHint(progress.phase)}</p>
+                  )}
                 </>
               )}
             </div>
