@@ -19,7 +19,7 @@ name: CI
 # macOS runs all of its layers in one job, e2e (macos-latest), so each run asks for one macOS
 # runner instead of three. GitHub's macOS arm64 runners are short on capacity, and a job that
 # waits too long for one is dropped ("The job was not acquired by Runner of type hosted"),
-# which failed PRs whose code was fine.
+# which failed PRs whose code was fine. retry-dropped-jobs.yml runs a dropped job again.
 
 on:
   pull_request:
