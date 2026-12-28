@@ -1116,7 +1116,7 @@ class PersonExporter:
                 # AMR: no browser plays it, so a link that opens it in another app.
                 parts.append(f'<div class="attachment-link">This recording couldn\'t be made into an MP3. '
                              f'<a href="{files.href(name)}">iPhone\'s original (AMR)</a> '
-                             f'opens in players such as VLC.</div>')
+                             f'may still open in a player such as VLC.</div>')
             elif files.status(vm) == "failed":
                 parts.append('<div class="attachment-label">Recording couldn\'t be read</div>')
             else:
