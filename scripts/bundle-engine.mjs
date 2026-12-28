@@ -43,8 +43,10 @@ const tzdata = process.platform === 'win32' || hasTzdata ? ['--collect-all', 'tz
 const built = run('pyinstaller', [
   '--onedir', '--noconfirm', '--name', 'openextract-engine',
   '--recursive-copy-metadata', 'pymobiledevice3',
+  // The voicemail converter is a program inside a package, which PyInstaller only takes when asked
+  '--collect-data', 'openextract_ffmpeg_audio',
   // Their licenses, which come with their metadata (THIRD_PARTY_NOTICES.md)
-  '--copy-metadata', 'av', '--copy-metadata', 'pillow_heif',
+  '--copy-metadata', 'openextract-ffmpeg-audio', '--copy-metadata', 'pillow_heif',
   ...tzdata,
   // SOURCE<sep>DEST, with the OS's own separator (";" on Windows), which every PyInstaller accepts
   '--add-data', `build_info.json${path.delimiter}.`,

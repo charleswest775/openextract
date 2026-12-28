@@ -19,9 +19,9 @@ It also checks that the built engine can resolve a time zone name: Calendar read
 zone with zoneinfo, which on Windows needs the tzdata package's files bundled
 (scripts/bundle-engine.mjs). Without them every timed event would quietly read as UTC.
 
-And it makes an MP3 of a short silent voicemail: PyAV's FFmpeg libraries are files beside its
-modules, and without them, or without the AMR decoder or MP3 encoder in them, every voicemail
-would quietly be saved only as the iPhone's own AMR file (voicemail_audio.py).
+And it makes an MP3 of a short silent voicemail: the converter is a program among the engine's
+files, and without it, or if it can't run, every voicemail would quietly be saved only as the
+iPhone's own AMR file (voicemail_audio.py).
 """
 
 import ast

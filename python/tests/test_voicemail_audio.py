@@ -13,8 +13,6 @@ import unittest
 from datetime import timezone
 from unittest import mock
 
-import av
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from voicemail import VoicemailExtractor  # noqa: E402
 from voicemail_audio import NotConverted, RecordingSaver, mp3_of, recording_name  # noqa: E402
@@ -24,6 +22,13 @@ FRAME = b"\x3c" + bytes(31)  # 20 ms at 12.2 kbit/s
 
 def amr(seconds: float) -> bytes:
     return b"#!AMR\n" + FRAME * round(seconds * 50)
+
+
+def seconds_of(test, mp3: bytes) -> float:
+    """How long an MP3 is, checking every frame is 32 kbit/s, 16 kHz and mono: 144 bytes, 576 samples."""
+    frames = [mp3[i:i + 144] for i in range(0, len(mp3), 144)]
+    test.assertEqual({(f[0], f[1] | 1, f[2] & 0xFC, f[3] >> 6) for f in frames}, {(0xFF, 0xF3, 0x48, 3)})
+    return len(frames) * 576 / 16_000
 
 
 def files_in(folder: str) -> dict:
@@ -38,11 +43,12 @@ def files_in(folder: str) -> dict:
 
 class Mp3Test(unittest.TestCase):
     def test_an_mp3_as_long_as_the_recording(self):
-        with av.open(io.BytesIO(mp3_of(amr(3)))) as sound:
-            stream = sound.streams.audio[0]
-            self.assertEqual((sound.format.name, stream.rate, stream.channels), ("mp3", 16_000, 1))
-            seconds = sum(frame.samples for frame in sound.decode(audio=0)) / stream.rate
-        self.assertAlmostEqual(seconds, 3, delta=0.2)
+        self.assertAlmostEqual(seconds_of(self, mp3_of(amr(3))), 3, delta=0.2)
+
+    def test_silence_the_network_left_out(self):
+        # A phone network sends pauses as one short frame, then empty ones
+        pause = (b"\x44" + bytes(5) + b"\x7c" * 7) * 25
+        self.assertAlmostEqual(seconds_of(self, mp3_of(amr(1) + pause + FRAME * 50)), 6, delta=0.2)
 
     def test_what_cant_be_converted_says_so(self):
         for what, data in {
@@ -55,7 +61,13 @@ class Mp3Test(unittest.TestCase):
                 mp3_of(data)
 
     def test_an_engine_without_the_converter(self):
-        with mock.patch.dict(sys.modules, {"av": None}), self.assertRaises(NotConverted):
+        with mock.patch.dict(sys.modules, {"openextract_ffmpeg_audio": None}), self.assertRaises(NotConverted):
+            mp3_of(amr(1))
+
+
+    def test_a_converter_that_cant_start(self):
+        with mock.patch("openextract_ffmpeg_audio.PROGRAM", os.path.join(os.path.dirname(__file__), "not there")), \
+                self.assertRaises(NotConverted):
             mp3_of(amr(1))
 
 

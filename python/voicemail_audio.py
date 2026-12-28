@@ -11,15 +11,15 @@ each recording here:
   * ``<originals>/2024-03-01 14.05 Riley Sample.amr``: the iPhone's file, byte for byte.
 
 The original is always kept. A recording that can't be converted (a damaged file, or an
-engine without PyAV, as OpenExtract AI's build may be) is saved as the .amr alone, and
+engine without the converter, as OpenExtract AI's build may be) is saved as the .amr alone, and
 the save says so.
 
-PyAV is FFmpeg as a Python package. It's imported only when there's something to convert.
+The converter is a small FFmpeg of our own (ffmpeg-audio/README.md), run once a recording.
 """
 
-import io
 import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Optional
@@ -33,6 +33,7 @@ ORIGINALS_FOLDER = "Original AMR"
 # (8 kHz is the rarely used MPEG 2.5), and 32 kbit/s keeps all there is to hear.
 _MP3_RATE = 16_000
 _MP3_BIT_RATE = 32_000
+_LONGEST_CONVERSION_S = 60  # a 90-second voicemail takes a fraction of a second
 
 _FILE_NAME_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _LONGEST_CALLER = 60
@@ -45,30 +46,26 @@ class NotConverted(Exception):
 def mp3_of(recording: bytes) -> bytes:
     """The recording as an MP3, or NotConverted. A damaged recording isn't cut short: it fails."""
     try:
-        import av
-        from av.audio.resampler import AudioResampler
+        from openextract_ffmpeg_audio import PROGRAM
     except ImportError as e:
         raise NotConverted(f"no converter ({e})") from e
-    out = io.BytesIO()
-    samples = 0
     try:
-        with av.open(io.BytesIO(recording)) as source, av.open(out, "w", format="mp3") as mp3:
-            stream = mp3.add_stream("libmp3lame", rate=_MP3_RATE)
-            stream.layout = "mono"
-            stream.bit_rate = _MP3_BIT_RATE
-            resampler = AudioResampler("s16p", "mono", _MP3_RATE)
-            for frame in source.decode(audio=0):
-                samples += frame.samples
-                for ready in resampler.resample(frame):
-                    mp3.mux(stream.encode(ready))
-            for ready in resampler.resample(None):
-                mp3.mux(stream.encode(ready))
-            mp3.mux(stream.encode(None))
-    except Exception as e:  # noqa: BLE001  FFmpeg's errors are of many types; none may stop the save
+        # Through pipes: the sound never goes into a temp file. -write_xing 0: that header holds
+        # the length, which is only known at the end, when a pipe can't go back to write it.
+        done = subprocess.run(
+            [PROGRAM, "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-i", "pipe:0",
+             "-ac", "1", "-ar", str(_MP3_RATE), "-b:a", str(_MP3_BIT_RATE), "-map_metadata", "-1",
+             "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "pipe:1"],
+            input=recording, capture_output=True, timeout=_LONGEST_CONVERSION_S,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as e:
         raise NotConverted(type(e).__name__) from e
-    if not samples:
+    if done.returncode:
+        said = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise NotConverted(said[0][:200] if said else f"exit code {done.returncode}")
+    if not done.stdout:
         raise NotConverted("no sound in it")
-    return out.getvalue()
+    return done.stdout
 
 
 def recording_name(vm: dict, tz=None) -> str:

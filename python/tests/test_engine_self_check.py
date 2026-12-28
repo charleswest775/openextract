@@ -112,11 +112,11 @@ def test_a_voicemail_converts_here():
 
 
 def test_fails_when_a_voicemail_cant_be_converted(made_up, capsys, monkeypatch):
-    # An engine built without PyAV's FFmpeg libraries: every voicemail would be saved as AMR only.
+    # An engine built without the converter: every voicemail would be saved as AMR only.
     site, source = made_up
     _package(site, "oe_selfcheck_mp3", "VALUE = 1\n")
     (source / "feature.py").write_text("def use():\n    from oe_selfcheck_mp3 import VALUE\n", encoding="utf-8")
-    monkeypatch.setitem(sys.modules, "av", None)
+    monkeypatch.setitem(sys.modules, "openextract_ffmpeg_audio", None)
     assert self_check.run(source) == 1
     assert "can't be made into an MP3" in capsys.readouterr().err
 
