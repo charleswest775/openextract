@@ -311,11 +311,54 @@ def _device_service_error() -> RuntimeError:
     elif sys.platform == "darwin":
         detail = ("OpenExtract can't reach the part of macOS that talks to iPhones (usbmuxd). "
                   "Restart your Mac, then open OpenExtract again.")
+    elif _usbmuxd_installed():
+        detail = ("usbmuxd, the service that talks to iPhones, isn't running. Unplug your iPhone and plug "
+                  "it back in, which starts it. If that doesn't help, restart your computer. "
+                  "OpenExtract finds your iPhone by itself.")
     else:
         detail = ("OpenExtract can't reach usbmuxd, the service that talks to iPhones. Install it "
                   "(on Ubuntu or Debian: sudo apt install usbmuxd), then plug in your iPhone. "
                   "OpenExtract finds it by itself.")
     return RuntimeError(f"{DEVICE_SERVICE_PREFIX} {detail}")
+
+
+# On Linux usbmuxd normally runs only while an iPhone is plugged in: its udev rules start it for the
+# first one and stop it after the last ("Exit usbmuxd when the last device is removed"). So not
+# reaching it usually means no iPhone, not that it isn't installed, which is what the app told
+# someone whose iPhone had just dropped off after 57.7 GB (OE-386), and anyone who opened Back up my
+# iPhone before plugging in.
+_USBMUXD_FOLDERS = ("/usr/sbin", "/usr/bin", "/usr/local/sbin", "/usr/local/bin", "/sbin")  # often not on PATH
+_USB_DEVICES = "/sys/bus/usb/devices"
+# The products usbmuxd's own udev rule is for: 12[9a]x, and 8600 for some newer ones.
+_IPHONE_USB_PRODUCT_RE = re.compile(r"12[9a][0-9a-f]|8600")
+_USBMUXD_START_WAIT_S = 5  # from an iPhone being plugged in to usbmuxd answering
+
+
+def _usbmuxd_installed() -> bool:
+    folders = [os.environ.get("PATH", ""), *_USBMUXD_FOLDERS]
+    return shutil.which("usbmuxd", path=os.pathsep.join(folders)) is not None
+
+
+def _iphone_on_usb() -> Optional[bool]:
+    """Whether Linux itself sees an iPhone or iPad on USB; None when that can't be read."""
+    def read(device: str, name: str) -> str:
+        try:
+            with open(os.path.join(_USB_DEVICES, device, name), encoding="ascii") as f:
+                return f.read().strip().lower()
+        except (OSError, ValueError):
+            return ""  # a hub's port has none, and one being unplugged is gone by now
+
+    try:
+        devices = os.listdir(_USB_DEVICES)
+    except OSError:
+        return None
+    return any(read(d, "idVendor") == "05ac" and _IPHONE_USB_PRODUCT_RE.fullmatch(read(d, "idProduct"))
+               for d in devices)
+
+
+def _usbmuxd_idle() -> bool:
+    """On Linux, whether usbmuxd can't be reached only because no iPhone is plugged in."""
+    return sys.platform.startswith("linux") and _usbmuxd_installed() and _iphone_on_usb() is False
 
 
 # The Microsoft Store's Apple Devices app has no Windows service. Its usbmuxd
@@ -839,11 +882,14 @@ def _device_connected(udid: str) -> bool:
     False once usbmuxd no longer lists the iPhone on the cable, as after it's unplugged. An
     iPhone with Wi-Fi syncing on stays listed over Wi-Fi, which doesn't count (_on_wifi).
     """
+    from pymobiledevice3.exceptions import ConnectionFailedToUsbmuxdError
     from pymobiledevice3.usbmux import list_devices
 
     try:
         return any(dev.serial == udid and not _on_wifi(dev) for dev in asyncio.run(list_devices()))
     except Exception as e:
+        if isinstance(e, ConnectionFailedToUsbmuxdError) and _usbmuxd_idle():
+            return False  # unplugged, and usbmuxd stopped with it
         _dev_log(f"couldn't check whether {udid} is still connected: {e!r}")
         return True  # can't tell, so leave the other explanations to the caller
 
@@ -1196,12 +1242,15 @@ class DeviceBackupManager:
         try:
             usb_devs = _usbmux_devices()
         except ConnectionFailedToUsbmuxdError:
-            status = _start_apple_devices() if sys.platform == "win32" else "missing"
-            if status == "missing":
-                raise _device_service_error() from None
-            if status == "failed":
-                raise RuntimeError(_APPLE_DEVICES_DID_NOT_START) from None
-            usb_devs = _usbmux_devices()
+            if sys.platform.startswith("linux"):
+                usb_devs = self._once_usbmuxd_starts(_usbmux_devices, ConnectionFailedToUsbmuxdError)
+            else:
+                status = _start_apple_devices() if sys.platform == "win32" else "missing"
+                if status == "missing":
+                    raise _device_service_error() from None
+                if status == "failed":
+                    raise RuntimeError(_APPLE_DEVICES_DID_NOT_START) from None
+                usb_devs = _usbmux_devices()
         usb_devs = [dev for dev in usb_devs if not _on_wifi(dev)]
 
         # Every iPhone is asked at once, so one that doesn't answer holds up no other. Each
@@ -1245,6 +1294,24 @@ class DeviceBackupManager:
 
         return {"devices": devices}
 
+    @staticmethod
+    def _once_usbmuxd_starts(usbmux_devices: Callable[[], list], unreachable: type[Exception]) -> list:
+        """
+        The device list on Linux when usbmuxd couldn't be reached: empty when that's only because no
+        iPhone is plugged in. One just plugged in starts it, which takes a moment, so wait for that.
+        """
+        deadline = time.monotonic() + _USBMUXD_START_WAIT_S
+        while True:
+            if _usbmuxd_idle():
+                return []
+            if not _usbmuxd_installed() or time.monotonic() >= deadline:
+                raise _device_service_error() from None
+            time.sleep(0.25)
+            try:
+                return usbmux_devices()
+            except unreachable:
+                pass
+
     def connected_devices(self) -> dict:
         """
         What's on the cable now, without asking the iPhones anything: { "service": bool,
@@ -1255,17 +1322,20 @@ class DeviceBackupManager:
         `attach` is usbmuxd's number for this time it was plugged in: one unplugged and plugged
         back in between two looks has a new one. `service` is False when usbmuxd can't be reached
         or doesn't answer; list_devices then says why. Never raises, and doesn't start Apple's
-        service on Windows: list_devices does.
+        service on Windows: list_devices does. On Linux it's True with nothing connected when
+        usbmuxd has stopped because no iPhone is plugged in (_usbmuxd_idle).
         """
         try:
+            from pymobiledevice3.exceptions import ConnectionFailedToUsbmuxdError
             from pymobiledevice3.usbmux import list_devices
 
             async def _list():
                 return await asyncio.wait_for(list_devices(), _CONNECTED_TIMEOUT_S)
 
             devs = _run_bounded(_list, _CONNECTED_TIMEOUT_S + 1)
-        except Exception:
-            return {"service": False, "connected": []}
+        except Exception as e:
+            idle = isinstance(e, ConnectionFailedToUsbmuxdError) and _usbmuxd_idle()
+            return {"service": idle, "connected": []}
         return {"service": True, "connected": [
             {"udid": dev.serial, "attach": getattr(dev, "devid", 0)} for dev in devs if not _on_wifi(dev)
         ]}

@@ -6,8 +6,12 @@ These tests use unittest.mock to isolate the code under test from pymobiledevice
 module can be imported even when pymobiledevice3 is not installed.
 """
 
+import contextlib
+import os
 import re
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -333,8 +337,10 @@ class TestListDevices(unittest.TestCase):
                 new_callable=AsyncMock,
                 side_effect=_stub.exceptions.ConnectionFailedToUsbmuxdError(),
             ),
-            # On Windows the engine would otherwise look for Apple Devices on this machine.
+            # The engine would otherwise look for Apple Devices (Windows) or usbmuxd (Linux) on
+            # this machine.
             patch("device_backup._start_apple_devices", return_value="missing"),
+            patch("device_backup._usbmuxd_installed", return_value=False),
         ):
             with self.assertRaises(RuntimeError) as ctx:
                 self.manager.list_devices()
@@ -346,7 +352,8 @@ class TestListDevices(unittest.TestCase):
             ("darwin", "Restart your Mac"),
             ("linux", "sudo apt install usbmuxd"),
         ]:
-            with patch.object(sys, "platform", platform):
+            with (patch.object(sys, "platform", platform),
+                  patch("device_backup._usbmuxd_installed", return_value=False)):
                 message = str(_device_service_error())
             self.assertTrue(message.startswith("DEVICE_SERVICE_REQUIRED: "), platform)
             self.assertIn(fix, message, platform)
@@ -570,6 +577,97 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Test: backup.start
 # ---------------------------------------------------------------------------
+
+class TestUsbmuxdOnLinux(unittest.TestCase):
+    """
+    Linux runs usbmuxd only while an iPhone is plugged in, so not reaching it isn't "not installed"
+    (OE-386: "Install it" the moment an iPhone dropped off after 57.7 GB).
+    """
+
+    def setUp(self):
+        self.manager = DeviceBackupManager()
+
+    def _linux(self, usbmux_results, installed=True, on_usb=False):
+        """A Linux computer where usbmuxd answers with `usbmux_results`, one a look."""
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.object(sys, "platform", "linux"))
+        stack.enter_context(patch("device_backup._usbmuxd_installed", return_value=installed))
+        stack.enter_context(patch("device_backup._iphone_on_usb", **(
+            {"side_effect": on_usb} if isinstance(on_usb, list) else {"return_value": on_usb})))
+        stack.enter_context(patch.object(device_backup, "_USBMUXD_START_WAIT_S", 0.6))
+        stack.enter_context(patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock,
+                                  side_effect=usbmux_results))
+        stack.enter_context(patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock,
+                                  return_value=_make_lockdown_mock("DEV-1")))
+        return stack
+
+    def test_no_iphone_plugged_in_is_no_iphone_not_a_setup_step(self):
+        with self._linux(_no_usbmuxd()):
+            self.assertEqual(self.manager.list_devices(), {"devices": []})
+            self.assertEqual(self.manager.connected_devices(), {"service": True, "connected": []})
+
+    def test_not_installed_is_still_the_setup_step(self):
+        for on_usb in (False, True, None):
+            with self._linux(_no_usbmuxd(), installed=False, on_usb=on_usb):
+                with self.assertRaises(RuntimeError) as ctx:
+                    self.manager.list_devices()
+                self.assertFalse(self.manager.connected_devices()["service"])
+            self.assertTrue(str(ctx.exception).startswith("DEVICE_SERVICE_REQUIRED: "))
+            self.assertIn("sudo apt install usbmuxd", str(ctx.exception))
+
+    def test_just_plugged_in_waits_for_usbmuxd_to_start(self):
+        with self._linux([_no_usbmuxd(), _no_usbmuxd(), [_make_usbmux_device("DEV-1")]], on_usb=True):
+            devices = self.manager.list_devices()["devices"]
+        self.assertEqual([d["udid"] for d in devices], ["DEV-1"])
+
+    def test_unplugged_while_waiting_is_no_iphone(self):
+        with self._linux(_no_usbmuxd(), on_usb=[True, False]):
+            self.assertEqual(self.manager.list_devices(), {"devices": []})
+
+    def test_plugged_in_but_not_running_doesnt_say_to_install_it(self):
+        with self._linux(_no_usbmuxd(), on_usb=True):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.manager.list_devices()
+            self.assertFalse(self.manager.connected_devices()["service"])
+        self.assertTrue(str(ctx.exception).startswith("DEVICE_SERVICE_REQUIRED: "))
+        self.assertIn("isn't running", str(ctx.exception))
+        self.assertNotIn("install", str(ctx.exception).lower())
+
+    def test_unplugged_during_a_backup_is_disconnected(self):
+        """usbmuxd stops with the last iPhone: that's an answer, not "can't tell"."""
+        with self._linux(_no_usbmuxd()):
+            self.assertFalse(device_backup._device_connected("DEV-1"))
+        with self._linux(_no_usbmuxd(), on_usb=True):
+            self.assertTrue(device_backup._device_connected("DEV-1"))
+        with self._linux(_no_usbmuxd(), on_usb=None):
+            self.assertTrue(device_backup._device_connected("DEV-1"))
+
+    def test_other_systems_never_count_as_idle(self):
+        for platform in ("darwin", "win32"):
+            with self._linux(_no_usbmuxd()), patch.object(sys, "platform", platform):
+                self.assertFalse(device_backup._usbmuxd_idle())
+                self.assertFalse(self.manager.connected_devices()["service"])
+
+    def test_iphones_are_told_from_other_usb_devices(self):
+        def usb(*devices):
+            folder = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+            os.mkdir(os.path.join(folder, "1-0_1.0"))  # a hub's port: no vendor or product
+            for i, (vendor, product) in enumerate(devices):
+                os.mkdir(os.path.join(folder, f"1-{i}"))
+                for name, value in (("idVendor", vendor), ("idProduct", product)):
+                    with open(os.path.join(folder, f"1-{i}", name), "w") as f:
+                        f.write(value + "\n")
+            return patch.object(device_backup, "_USB_DEVICES", folder)
+
+        keyboard, iphone = ("05ac", "024f"), ("05ac", "12a8")
+        with usb(keyboard, ("1d6b", "0002")):
+            self.assertIs(device_backup._iphone_on_usb(), False)
+        with usb(keyboard, iphone):
+            self.assertIs(device_backup._iphone_on_usb(), True)
+        with patch.object(device_backup, "_USB_DEVICES", "/nowhere/at/all"):
+            self.assertIsNone(device_backup._iphone_on_usb())
+
 
 class TestPairDevice(unittest.TestCase):
     """backup.pair_device: one Trust prompt per iPhone, however often the app asks."""
@@ -1235,6 +1333,7 @@ class TestStartBackup(unittest.TestCase):
         with (
             patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock, side_effect=no_service),
             patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock, side_effect=no_service),
+            patch("device_backup._usbmuxd_idle", return_value=False),
         ):
             with self.assertRaises(RuntimeError) as ctx:
                 self.manager.start_backup(
