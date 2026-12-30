@@ -9,8 +9,8 @@ import {
   type BundleChoice, type BundleResult,
 } from '../../lib/bundle';
 import {
-  checkEngineResult, contactsToCsv, contactsToVcard, plural, saveBrowserHistory, saveFiles, saveCalendar, saveCalls,
-  saveConversations, saveNotes, savePodcasts, saveTextFile, saveVoiceMemos, saveWhatsAppChats,
+  checkEngineResult, plural, saveBrowserHistory, saveFiles, saveCalendar, saveCalls, saveContacts,
+  saveConversations, saveNotes, savePodcasts, saveVoiceMemos, saveWhatsAppChats,
   type ContactRecord, type ConversationFormat, type NotesFormat, type RecordFormat, type SaveResult,
 } from '../../lib/saveData';
 import type { WhatsAppChatsResult } from '../../types/whatsapp';
@@ -204,14 +204,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
       }
       case 'contacts': {
         const { contacts } = await sidecarCall<{ contacts: ContactRecord[] }>('list_contacts', { udid });
-        const vcf = format === 'vcf';
-        const path = await saveTextFile({
-          title: 'Save contacts',
-          defaultName: vcf ? 'Contacts.vcf' : 'Contacts.csv',
-          filter: vcf ? { name: 'vCard', extensions: ['vcf'] } : { name: 'CSV', extensions: ['csv'] },
-          content: vcf ? contactsToVcard(contacts) : contactsToCsv(contacts),
-        });
-        return path ? { title: `Saved ${plural(contacts.length, 'contact')}`, path } : null;
+        return saveContacts(contacts, format as 'vcf' | 'csv');
       }
       case 'notes':
         // Every note in one file, written by the engine

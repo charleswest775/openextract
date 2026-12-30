@@ -16,6 +16,7 @@ export const BRIDGE = [
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
   'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'nicknames.get', 'nicknames.set', 'incrementExportCount',
   'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid', 'support.offerShare',
+  'support.onOfferShare', 'support.optOutOfShareCard',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
   'feedback.markAnnounced', 'feedback.onFixed', 'feedback.optOutOfExportCheck',
@@ -166,6 +167,7 @@ export default {
         && prompts.check[0]?.[1] === true && prompts.share[1]?.[0] === 'notes' && prompts.share[1]?.[1] === false, prompts);
       const before = (await app.api('support.status')).value;
       await app.api('support.snooze');
+      await app.eval(() => { window.__offered = 0; window.openextract.support.onOfferShare(() => window.__offered++); });
       await app.api('incrementExportCount', 'calls');
       await app.api('support.markPaid');
       const after = (await app.api('support.status')).value;
@@ -174,8 +176,14 @@ export default {
       check('support.snooze quiets the ask; support.markPaid is remembered', before?.paid === false && after?.paid === true && quiet === 2,
         { before, after, quiet });
       await app.api('feedback.optOutOfExportCheck');
-      const offers = [(await app.api('support.offerShare')).value, (await app.api('support.offerShare')).value];
-      check('support.offerShare: yes on a fresh profile, then not again', offers[0] === true && offers[1] === false, offers);
+      // With the ask quieted, that last save had no other card to bring, so the window put up the
+      // share card itself, which uses up the month.
+      const offered = await app.eval(() => ({ times: window.__offered,
+        card: [...document.querySelectorAll('.notice-stack > *')].some(x => /Know someone who needs this/.test(x.textContent)) }));
+      check('support.onOfferShare: a save with no other card brings the share card', offered.times === 1 && offered.card, offered);
+      const again = (await app.api('support.offerShare')).value;
+      await app.api('support.optOutOfShareCard');
+      check('support.offerShare: not again within the month; optOutOfShareCard goes through', again === false && (await app.api('support.offerShare')).value === false, again);
 
       // "Using it for paid work?" needs saves from 6 different iPhones (scripts/main-ipc.test.mjs
       // covers that); here: the listener registers, and an answer goes through.

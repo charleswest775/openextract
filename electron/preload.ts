@@ -124,6 +124,13 @@ contextBridge.exposeInMainWorld('openextract', {
     markPaid: () => ipcRenderer.invoke('support:paid'),
     // May the share card show now? At most once a month. `shown`: the share buttons just showed elsewhere.
     offerShare: (shown?: boolean) => ipcRenderer.invoke('support:offer-share', shown),
+    // A save that brought no other card: the share card may come, if offerShare agrees.
+    onOfferShare: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('share-card:offer', listener);
+      return () => ipcRenderer.removeListener('share-card:offer', listener);
+    },
+    optOutOfShareCard: () => ipcRenderer.invoke('support:share-opt-out'),
     // "Using it for paid work?": 'work' or 'personal'.
     answerBusiness: (answer: 'work' | 'personal') => ipcRenderer.invoke('support:business-answer', answer),
   },

@@ -123,6 +123,35 @@ test('Voicemail: a save says which list it held and how many had no recording (O
   assert.equal(log.describeEvent(plain), 'Saved 1,293 voicemails');
 });
 
+test("One person's history: what was saved, not how many ids were sent (OE-396)", () => {
+  const ids = { chat_ids: [4], call_ids: Array.from({ length: 39 }, (_, i) => String(i)), voicemail_ids: [], note_ids: [] };
+  const result = { message_count: 2310, media: { copied: 210, not_in_backup: 3, failed: 1 }, media_folder: '/Users/jane/Jane Appleseed_attachments' };
+  const whole = log.describeCall('pdf:export_person', { udid: 'u', display_name: 'Jane Appleseed', ...ids }, { ok: true, result }, 8000);
+  assertNoPrivate(whole);
+  assert.deepEqual(whole.n, { saved: 2310, files_not_in_backup: 3, files_failed: 1 });
+  assert.equal(log.describeEvent(whole),
+    "Saved a person's history as a PDF, with 2,310 items; 3 files weren't in the backup, 1 file couldn't be read (took 8 seconds)");
+  // Dates, a search or the Photos chip picked some of it out
+  const part = log.describeCall('export_person', { udid: 'u', format: 'csv', ...ids, message_ids: [1, 2], whatsapp_message_ids: [] },
+    { ok: true, result: { message_count: 2 } });
+  assert.equal(log.describeEvent(part), "Saved part of a person's history as a spreadsheet (CSV), with 2 items");
+  // Entries kept from an older version have only the ids' count: say nothing of it
+  assert.equal(log.describeEvent({ t: 1, e: 'saved', kind: 'person', format: 'pdf', ok: true, n: { selected: 40 } }),
+    "Saved a person's history as a PDF");
+  assert.equal(log.describeEvent(log.describeCall('export_person', { udid: 'u', ...ids }, { ok: false, error: 'x' })),
+    "Tried to save people's histories, but it didn't work");
+});
+
+test('A conversation as a PDF: how many messages, and the photos it could only label (OE-393)', () => {
+  const ev = log.describeCall('pdf:export_conversation', { udid: 'u', chat_id: 3, display_name: 'Jane Appleseed' },
+    { ok: true, result: { files: ['/Users/jane/Jane Appleseed.pdf'], message_count: 8412, failed_files: 2, files_not_in_backup: 140 } }, 1_630_800);
+  assertNoPrivate(ev);
+  assert.equal(log.describeEvent(ev),
+    "Saved a conversation as a PDF, with 8,412 messages; 140 files weren't in the backup, 2 files couldn't be read (took 27 minutes)");
+  const clean = log.describeCall('export_whatsapp_chat', { udid: 'u', format: 'html' }, { ok: true, result: { file: 'x', message_count: 1, failed_files: 0 } });
+  assert.equal(log.describeEvent(clean), 'Saved a WhatsApp chat as a webpage, with 1 message');
+});
+
 test('Voicemail: counting its lists, and the list tab opened (OE-342/343)', () => {
   const checked = log.describeCall('check_voicemail', { udid: '00008030-001A2B3C4D5E6F70' }, {
     ok: true,

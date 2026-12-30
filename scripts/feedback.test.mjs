@@ -543,6 +543,7 @@ test('Voicemail counts go in the facts as numbers and extensions only (OE-342/34
     result: {
       lists: { voicemail: 40, spam: 3, deleted: 1250 }, no_recording: { voicemail: 0, spam: 0, deleted: 180 },
       recordings: 1113, stores: 2, unlisted_stores: 1, deleted_table: 5,
+      recording_only: 62, recording_only_named: 40,
       // Only short lower-case extensions (and "other") are names the engine gives; anything else is dropped
       other_files: { '.plist': 2, '.summary': 6, 'Jane Appleseed': 4, '.WAV': 1, '.m4a': -3 },
     },
@@ -550,10 +551,11 @@ test('Voicemail counts go in the facts as numbers and extensions only (OE-342/34
   const d = rec.diagnostics();
   assert.deepEqual(d.backup.voicemail, {
     lists: { voicemail: 40, spam: 3, deleted: 1250 }, noRecording: { voicemail: 0, spam: 0, deleted: 180 },
-    recordings: 1113, stores: 2, unlistedStores: 1, deletedTable: 5, otherFiles: { '.plist': 2, '.summary': 6 },
+    recordings: 1113, stores: 2, unlistedStores: 1, deletedTable: 5,
+    recordingOnly: 62, recordingOnlyNamed: 40, otherFiles: { '.plist': 2, '.summary': 6 },
   });
   const text = lib.formatDiagnostics(d);
-  assert.match(text, /^Voicemail: 40 Voicemail, 3 Spam, 1250 Deleted · 180 with no recording in the backup \(Deleted 180\) · 1113 recordings · 2 voicemail\.db \(1 not read\) · 5 in its deleted table · other files: 2 \.plist, 6 \.summary$/m);
+  assert.match(text, /^Voicemail: 40 Voicemail, 3 Spam, 1250 Deleted · 180 with no recording in the backup \(Deleted 180\) · 1113 recordings · 2 voicemail\.db \(1 not read\) · 62 of the Deleted are only a recording \(40 with who and when\) · 5 in its deleted table · other files: 2 \.plist, 6 \.summary$/m);
   assert.doesNotMatch(text, /Jane/);
   // Left out with the rest of the backup's details
   assert.doesNotMatch(lib.formatDiagnostics(d, new Set(['backup'])), /Voicemail:/);

@@ -246,15 +246,16 @@ export class App {
     return true;
   }
 
-  // In-app notices: role=status for "Saved …", role=alert for errors. Successes fade after a
+  // In-app notices: role=status for "Saved …", role=alert for errors. A save's notice is on its own
+  // or at the top of the card that follows the save (no role: the card has it). Successes fade after a
   // few seconds, so trackNotices() records each one as it appears and waitNotice() reads that.
   notices() {
-    return this.page.evaluate(() => [...document.querySelectorAll('[aria-live] > [role=status], [aria-live] > [role=alert]')]
-      .map(n => ({ kind: n.getAttribute('role'), text: n.innerText.trim() })));
+    return this.page.evaluate(() => [...document.querySelectorAll('[data-save-notice]')]
+      .map(n => ({ kind: n.getAttribute('role') ?? 'status', text: n.innerText.trim() })));
   }
 
   clearNotices() {
-    return this.page.evaluate(() => document.querySelectorAll('[aria-live] button[aria-label=Dismiss]').forEach(b => b.click()));
+    return this.page.evaluate(() => document.querySelectorAll('[data-save-notice] button[aria-label=Dismiss]').forEach(b => b.click()));
   }
 
   /** From now on, record every notice that appears (window.__seenNotices). */
@@ -263,10 +264,10 @@ export class App {
       window.__seenNotices = [];
       window.__noticeObserver?.disconnect();
       const seen = new Set();
-      const scan = () => document.querySelectorAll('[aria-live] > [role=status], [aria-live] > [role=alert]').forEach(n => {
+      const scan = () => document.querySelectorAll('[data-save-notice]').forEach(n => {
         if (seen.has(n)) return;
         seen.add(n);
-        window.__seenNotices.push({ kind: n.getAttribute('role'), text: n.innerText.trim() });
+        window.__seenNotices.push({ kind: n.getAttribute('role') ?? 'status', text: n.innerText.trim() });
       });
       window.__noticeObserver = new MutationObserver(scan);
       window.__noticeObserver.observe(document.body, { childList: true, subtree: true });

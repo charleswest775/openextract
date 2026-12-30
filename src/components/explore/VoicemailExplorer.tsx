@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { exportFolder, sidecarCall } from '../../lib/ipc';
 import { VoicemailIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
-import { formatDate, formatDateTime, formatDuration } from '../../lib/dates';
+import { formatDate } from '../../lib/dates';
 import { displayName } from '../../lib/people';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
@@ -16,6 +16,7 @@ import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { checkEngineResult, plural } from '../../lib/saveData';
 import { matches } from '../../lib/search';
+import { recordingsOnlyNote, voicemailWhen } from '../../lib/voicemailRow';
 import Highlight from '../shared/Highlight';
 
 /** The list the Phone app shows a voicemail in. */
@@ -35,6 +36,9 @@ interface Voicemail {
   folder?: Folder;
   /** false when the backup has no recording of it; an older engine doesn't say. */
   has_recording?: boolean;
+  /** A recording with no entry in the iPhone's own list (OE-389), and its file's date when it has no other. */
+  recording_only?: boolean;
+  file_date?: string;
 }
 
 interface AudioInfo {
@@ -273,7 +277,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
   }
 
   const folderTabs = FOLDERS.filter(f => f.id === 'voicemail' || counts[f.id] > 0);
-  const folderNote = FOLDERS.find(f => f.id === folder)?.note;
+  const folderNote = [FOLDERS.find(f => f.id === folder)?.note, recordingsOnlyNote(inFolder)].filter(Boolean).join(' ');
   const missingLine = voicemailLine(missing);
   const noun = folder === 'voicemail' ? 'voicemail' : folder === 'spam' ? 'spam voicemail' : 'deleted voicemail';
 
@@ -380,7 +384,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
                     {!vm.is_read && <span className="ml-2 text-xs font-medium text-accent">Unheard</span>}
                   </div>
                   <div className="text-sm text-text-secondary">
-                    {formatDateTime(vm.date_received)} · {formatDuration(vm.duration)}
+                    {voicemailWhen(vm)}
                     {vm.has_recording === false && <span className="text-text-tertiary"> · No recording in this backup</span>}
                   </div>
                 </div>

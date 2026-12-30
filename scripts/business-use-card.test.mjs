@@ -61,7 +61,11 @@ function card(t) {
   };
   t.after(bridge.restore);
   const { R, mount } = hooksRuntime();
-  const Prompt = loadTs('src/components/shared/BusinessUsePrompt.tsx', { stubs: { react: R } }).default;
+  const Prompt = loadTs('src/components/shared/BusinessUsePrompt.tsx', { stubs: {
+    react: R,
+    // The save's own notice at the top of a card is notices.test.mjs's
+    './Notices': { useSavedNotice: () => null, useHostSavedNotice: () => {}, NoticeBody: () => null },
+  } }).default;
   const probe = mount(Prompt);
   return { bridge, probe, show(n) { show(n); return probe.rerender(); } };
 }

@@ -75,6 +75,9 @@ export interface PdfExportResult {
   count?: number;
   /** Where export_person copied a person's photos and files (it's given media_dir). */
   media_folder?: string;
+  /** Conversations and chats: photos the PDFs only label, as they couldn't be read or aren't in the backup. */
+  failed_files?: number;
+  files_not_in_backup?: number;
   /** export_person: how many files were copied, weren't in the backup, or couldn't be copied. */
   media?: { copied: number; not_in_backup: number; failed: number };
   /** export_person: the parts that couldn't be read (e.g. WhatsApp), in plain words, by kind. */
@@ -577,6 +580,8 @@ async function runJob(
       message_count: result?.message_count ?? 0,
       extra: {
         ...(typeof result?.count === 'number' ? { count: result.count } : {}),
+        ...(typeof result?.failed_files === 'number' ? { failed_files: result.failed_files } : {}),
+        ...(typeof result?.files_not_in_backup === 'number' ? { files_not_in_backup: result.files_not_in_backup } : {}),
         ...(typeof result?.media_folder === 'string' ? { media_folder: result.media_folder } : {}),
         ...(mediaCounts(result?.media) ? { media: mediaCounts(result?.media) } : {}),
         ...(partErrors(result?.errors) ? { errors: partErrors(result?.errors) } : {}),
@@ -593,6 +598,15 @@ async function runJob(
       console.warn('[pdf-export] could not remove temporary folder', staging, err);
     }
   }
+}
+
+/** The counts that go for a whole save, over the PDFs it has printed so far. */
+function addedUp(a: JobResult['extra'], b: JobResult['extra']): Pick<PdfExportResult, 'failed_files' | 'files_not_in_backup'> {
+  const sums: Pick<PdfExportResult, 'failed_files' | 'files_not_in_backup'> = {};
+  for (const key of ['failed_files', 'files_not_in_backup'] as const) {
+    if (a[key] !== undefined || b[key] !== undefined) sums[key] = (a[key] ?? 0) + (b[key] ?? 0);
+  }
+  return sums;
 }
 
 /** A failed call's error in words for people: never "Sidecar call timed out". */
@@ -689,7 +703,7 @@ export async function exportMessagesPdf(
         (page, pages) => report({ file: i + page, files: jobs.length + pages - 1 }));
       files.push(...done.files);
       messageCount += done.message_count;
-      extra = { ...extra, ...done.extra };
+      extra = { ...extra, ...done.extra, ...addedUp(extra, done.extra) };
       stillOnIt = null;
     } catch (err: any) {
       if (separately) onFailed?.(job.method, String(err?.message ?? err));

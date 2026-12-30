@@ -23,6 +23,11 @@ function hooksRuntime() {
       const s = c.slots[k];
       return [s.value, v => { s.value = typeof v === 'function' ? v(s.value) : v; }];
     },
+    useRef(value) {
+      const c = current, k = c.i++;
+      if (!(k in c.slots)) c.slots[k] = { current: value };
+      return c.slots[k];
+    },
     useEffect(fn, deps) {
       const c = current, k = c.i++;
       const prev = c.slots[k];
@@ -74,6 +79,7 @@ const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(r => 
 function card(t, status = { paid: false, thanksSent: false }) {
   let fromExport = null;
   let fromAsk = null;
+  let nextSave = null;
   const bridge = fakeBridge({
     onSharePrompt: cb => { fromExport = cb; return () => {}; },
     openExternal: () => {},
@@ -91,7 +97,9 @@ function card(t, status = { paid: false, thanksSent: false }) {
   const stubs = {
     react: R,
     './Feedback': { useFeedback: () => ({ openFeedback: req => feedback.push(req) }) },
-    '../../lib/payItForward': { ...payItForward, onAsk: cb => { fromAsk = cb; return () => {}; } },
+    '../../lib/payItForward': { ...payItForward, onAsk: cb => { fromAsk = cb; return () => {}; }, onExport: cb => { nextSave = cb; return () => {}; } },
+    // The save's own notice at the top of a card is notices.test.mjs's
+    './Notices': { useSavedNotice: () => null, useHostSavedNotice: () => {}, NoticeBody: () => null },
   };
   const PayItForwardPrompt = loadTs('src/components/shared/PayItForwardPrompt.tsx', { stubs }).default;
   const probe = mount(PayItForwardPrompt, {});
@@ -105,6 +113,8 @@ function card(t, status = { paid: false, thanksSent: false }) {
     async afterExport(area, intro) { fromExport(area, intro); await settle(); return probe.rerender(); },
     /** As the header's "Pay it forward" button and Settings do. */
     async ask(request) { fromAsk(request); await settle(); return probe.rerender(); },
+    /** Another save finishes (announceExport). */
+    nextSave() { nextSave(); return probe.rerender(); },
   };
 }
 
@@ -192,4 +202,16 @@ test('once a thank-you went out from this computer, the card asks only to pay, a
   // Still dismissable
   out.props.onClose();
   assert.ok(c.bridge.calls.some(([m]) => m === 'support.snooze'));
+});
+
+test('the next save clears an unanswered ask, but not "I\'ve paid" for someone back from paying', async t => {
+  const c = card(t);
+  await c.afterExport('photos', false);
+  assert.equal(c.nextSave(), null);
+  assert.ok(!c.bridge.calls.some(([m]) => m === 'support.snooze'), "it wasn't dismissed, so the ask isn't quieted");
+
+  const out = await c.afterExport('photos', false);
+  button(out, 'Pay $5').props.onClick();
+  c.probe.rerender();
+  assert.deepEqual(buttons(c.nextSave()), ['Close', "I've paid"]);
 });
