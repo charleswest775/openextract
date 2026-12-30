@@ -780,7 +780,7 @@ class _WhatsAppExport(MessageExtractor):
             return self._export_merged(backup, chat_ids, names, contacts, fmt, output_dir,
                                        date_from=date_from, date_to=date_to, query=query, part=part,
                                        progress=progress)
-        files, total, failed_files = [], 0, 0
+        files, total, failed_files, not_in_backup = [], 0, 0, 0
         for index, chat_id in enumerate(chat_ids):
             progress.start_chat(index)
             try:
@@ -798,8 +798,10 @@ class _WhatsAppExport(MessageExtractor):
             files.append(result["file"])
             total += result["message_count"]
             failed_files += result.get("failed_files", 0)
+            not_in_backup += result.get("files_not_in_backup", 0)
         return {"files": files, "message_count": total,
-                **({"failed_files": failed_files} if fmt == "html" else {})}
+                **({"failed_files": failed_files} if fmt in ("html", "pdf_source") else {}),
+                **({"files_not_in_backup": not_in_backup} if fmt == "pdf_source" else {})}
 
     def _export_merged(self, backup, chat_ids, conversation_names, contacts, fmt, output_dir,
                        date_from=None, date_to=None, query=None, part=None, progress=None):
@@ -1203,6 +1205,10 @@ class _WhatsAppPrintMedia(_PrintAttachmentWriter):
             # that happens to be a picture (a camera's RAW file) keeps the
             # label every other document gets.
             unreadable = msg.get("message_type") != "document"
+            if unreadable:
+                self._failed_photos.add(key)
+        elif self._is_image(att):
+            self._missing_photos.add(key)
         still = None
         if (self._is_image(att) or is_video) and _thumb_src(att):
             still = self._jpeg(f"{key}-thumb", _thumb_src(att))

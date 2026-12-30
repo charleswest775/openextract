@@ -182,6 +182,7 @@ export interface FeedbackDiagnostics {
       lists: { voicemail: number; spam: number; deleted: number };
       noRecording: { voicemail: number; spam: number; deleted: number };
       recordings: number; stores: number; unlistedStores: number; deletedTable: number;
+      recordingOnly: number; recordingOnlyNamed: number;
       otherFiles: Record<string, number>;
     };
   } | null;

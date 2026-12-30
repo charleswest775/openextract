@@ -179,6 +179,29 @@ export function contactsToVcard(contacts: ContactRecord[]): string {
   }).join('\r\n') + '\r\n';
 }
 
+/**
+ * What a contact cards save says, since it's one file with every card in it: programs that open
+ * it can show only the first card, and it looks as if the rest weren't saved (OE-348, OE-394).
+ */
+function oneFileOfCards(count: number): string | undefined {
+  if (count < 2) return undefined;
+  return `All ${count.toLocaleString()} are in this one file. Opening it on a Windows PC, or in Outlook, can show only the first. `
+    + 'To get them all, import the file at contacts.google.com or icloud.com/contacts, or open it on a Mac.';
+}
+
+/** Save contacts to one file the person names: contact cards or a spreadsheet. */
+export async function saveContacts(contacts: ContactRecord[], format: 'vcf' | 'csv'): Promise<SaveResult | null> {
+  const vcf = format === 'vcf';
+  const path = await saveTextFile({
+    title: 'Save contacts',
+    defaultName: vcf ? 'Contacts.vcf' : 'Contacts.csv',
+    filter: vcf ? { name: 'vCard', extensions: ['vcf'] } : { name: 'CSV', extensions: ['csv'] },
+    content: vcf ? contactsToVcard(contacts) : contactsToCsv(contacts),
+  });
+  if (!path) return null;
+  return { title: `Saved ${plural(contacts.length, 'contact')}`, path, ...noted(vcf ? oneFileOfCards(contacts.length) : undefined) };
+}
+
 // ── Records: notes, calls, web history, recovered messages ─────────────────────
 
 /** The core formats, in the order every Save dialog lists them (RECORD_FORMATS in SaveDialog.tsx). */
@@ -440,6 +463,7 @@ interface ManySaved {
   message_count: number;
   splits?: PdfSplit[];
   failed_files?: number;
+  files_not_in_backup?: number;
   not_saved?: string[];
   not_saved_why?: string;
 }
@@ -452,6 +476,7 @@ async function exportMany(methods: ExportMethods, params: Record<string, unknown
   const files: string[] = Array.isArray(result?.files) ? result.files : result?.file ? [result.file] : [];
   return {
     files, message_count: result?.message_count ?? 0, splits: result?.splits, failed_files: result?.failed_files,
+    files_not_in_backup: result?.files_not_in_backup,
     not_saved: result?.not_saved, not_saved_why: result?.not_saved_why,
   };
 }
@@ -543,6 +568,23 @@ function failedFilesNote(failed: number | undefined): string | undefined {
     : `${plural(failed, 'file')} couldn't be copied from the backup and are marked where they appear. They may still be in the backup, so keep the backup.`;
 }
 
+/**
+ * The same for a PDF, whose photos are only drawn in it: "[Image couldn't be read: IMG_1.HEIC]"
+ * on a page read as an error in the PDF (OE-393). `inPdf` is false for the other formats.
+ */
+function failedNote(failed: number | undefined, inPdf: boolean): string | undefined {
+  if (!failed || !inPdf) return failedFilesNote(failed);
+  return failed === 1
+    ? "1 photo couldn't be read from the backup, so the PDF has a label where it would be. It may still be in the backup, so keep the backup."
+    : `${plural(failed, 'photo')} couldn't be read from the backup, so the PDF has a label where each would be. They may still be in the backup, so keep the backup.`;
+}
+
+/** "1,204 messages", and how many of a PDF's photos the backup never had. */
+function withMissingPhotos(detail: string, missing: number | undefined): string {
+  if (!missing) return detail;
+  return `${detail}. ${plural(missing, 'photo')} ${missing === 1 ? "isn't" : "aren't"} in this backup, so the PDF has a label where ${missing === 1 ? 'it' : 'each'} would be`;
+}
+
 /** A one-conversation save's notice already says whose it is. */
 function unnamed(splits: PdfSplit[] | undefined): PdfSplit[] | undefined {
   return splits?.map(s => ({ ...s, name: null }));
@@ -572,9 +614,10 @@ export async function saveConversation(
   const files: string[] = result?.files ?? (result?.file ? [result.file] : []);
   return {
     title: `Saved your conversation with ${convo.display_name || convo.chat_identifier}`,
-    detail: result?.message_count != null ? messagesIn(result.message_count, files) : undefined,
+    detail: result?.message_count != null
+      ? withMissingPhotos(messagesIn(result.message_count, files), result?.files_not_in_backup) : undefined,
     path: files.length === 1 ? files[0] : outputDir,
-    ...noted(failedFilesNote(result?.failed_files) ?? pdfSplitNote(unnamed(result?.splits), 'conversation')),
+    ...noted(notes(failedNote(result?.failed_files, format === 'pdf'), pdfSplitNote(unnamed(result?.splits), 'conversation'))),
   };
 }
 
@@ -597,11 +640,12 @@ export async function saveConversations(
   const result = await exportMany(MESSAGES_EXPORT, params, format);
   return {
     title: `Saved ${plural(result.message_count, 'message')}`,
-    detail: `${savedOf(convos.length, result.not_saved, 'conversation')} in ${plural(result.files.length, 'file')}`,
+    detail: withMissingPhotos(`${savedOf(convos.length, result.not_saved, 'conversation')} in ${plural(result.files.length, 'file')}`, result.files_not_in_backup),
     path: result.files.length === 1 ? result.files[0] : outputDir,
     ...noted(notes(
       notSavedNote(result.not_saved, result.not_saved_why, 'conversation'),
-      failedFilesNote(result.failed_files) ?? pdfSplitNote(result.splits, 'conversation'),
+      failedNote(result.failed_files, format === 'pdf'),
+      pdfSplitNote(result.splits, 'conversation'),
     )),
   };
 }
@@ -621,9 +665,10 @@ export async function saveWhatsAppChat(
   const files: string[] = result?.files ?? (result?.file ? [result.file] : []);
   return {
     title: `Saved your WhatsApp chat with ${chatName(chat)}`,
-    detail: result?.message_count != null ? messagesIn(result.message_count, files) : undefined,
+    detail: result?.message_count != null
+      ? withMissingPhotos(messagesIn(result.message_count, files), result?.files_not_in_backup) : undefined,
     path: files.length === 1 ? files[0] : outputDir,
-    ...noted(failedFilesNote(result?.failed_files) ?? pdfSplitNote(unnamed(result?.splits), 'chat')),
+    ...noted(notes(failedNote(result?.failed_files, format === 'pdf'), pdfSplitNote(unnamed(result?.splits), 'chat'))),
   };
 }
 
@@ -646,11 +691,12 @@ export async function saveWhatsAppChats(
   const result = await exportMany(WHATSAPP_EXPORT, params, format);
   return {
     title: `Saved ${plural(result.message_count, 'WhatsApp message')}`,
-    detail: `${savedOf(chats.length, result.not_saved, 'chat')} in ${plural(result.files.length, 'file')}`,
+    detail: withMissingPhotos(`${savedOf(chats.length, result.not_saved, 'chat')} in ${plural(result.files.length, 'file')}`, result.files_not_in_backup),
     path: result.files.length === 1 ? result.files[0] : outputDir,
     ...noted(notes(
       notSavedNote(result.not_saved, result.not_saved_why, 'chat'),
-      failedFilesNote(result.failed_files) ?? pdfSplitNote(result.splits, 'chat'),
+      failedNote(result.failed_files, format === 'pdf'),
+      pdfSplitNote(result.splits, 'chat'),
     )),
   };
 }

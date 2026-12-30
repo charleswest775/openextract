@@ -1006,6 +1006,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
         files = []
         total_count = 0
         failed_files = 0
+        not_in_backup = 0
         for index, chat_id in enumerate(chat_ids):
             progress.start_chat(index)
             try:
@@ -1022,8 +1023,10 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                 files.append(result["file"])
                 total_count += result["message_count"]
                 failed_files += result.get("failed_files", 0)
+                not_in_backup += result.get("files_not_in_backup", 0)
         return {"files": files, "message_count": total_count,
-                **({"failed_files": failed_files} if fmt == "html" else {})}
+                **({"failed_files": failed_files} if fmt in ("html", "pdf_source") else {}),
+                **({"files_not_in_backup": not_in_backup} if fmt == "pdf_source" else {})}
 
     def _collect_messages_for_chat(self, backup, chat_id, contacts,
                                    date_from=None, date_to=None, query=None, part=None, progress=None,
@@ -1239,6 +1242,9 @@ class _PrintAttachmentWriter:
         self._problems: dict = {}
         self.images_written = 0
         self.images_missing = 0
+        # The photos with a label in their place: in the backup but not readable, or not in it
+        self._failed_photos: set = set()
+        self._missing_photos: set = set()
 
     def begin(self, html_path: str) -> None:
         """Nothing to set up: images go into ``attachments/`` beside the page."""
@@ -1247,8 +1253,9 @@ class _PrintAttachmentWriter:
         """Nothing to take back: Electron deletes the temporary folder."""
 
     def outcome(self) -> dict:
-        """Nothing to add to the save's result."""
-        return {}
+        """What the save's result says about its photos, each counted once: a PDF only labels them
+        (OE-393 read those labels as errors, and nothing after the save explained them)."""
+        return {"failed_files": len(self._failed_photos), "files_not_in_backup": len(self._missing_photos)}
 
     @staticmethod
     def _is_image(att: dict) -> bool:
@@ -1330,7 +1337,9 @@ class _PrintAttachmentWriter:
                 self._written[att_id] = rel
 
         if rel is None:
-            return self._label(att, missing=True, problem=self._problems.get(_att_key(att)))
+            problem = self._problems.get(_att_key(att))
+            (self._failed_photos if problem else self._missing_photos).add(_att_key(att))
+            return self._label(att, missing=True, problem=problem)
         alt = MessageExtractor._html_escape(_visible(att.get("transfer_name") or "") or "Image")
         return f'<img src="{rel}" alt="{alt}">'
 

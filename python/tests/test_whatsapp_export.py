@@ -450,7 +450,9 @@ class TestMedia(WhatsAppExportCase):
             _msg(3, 3, D(3), message_type="image", attachments=[_att(23, self.GONE, "image/jpeg")]),
             _msg(4, 4, D(4), message_type="image", attachments=[_att(24, "", "image/jpeg", available=False)]),
         ]})
-        page = self.read(self.export("pdf_source", display_name="Riley"))
+        result = self.export("pdf_source", display_name="Riley")
+        self.assertEqual((result["failed_files"], result["files_not_in_backup"]), (2, 1))
+        page = self.read(result)
         labels = re.findall(r'<div class="attachment-label">([^<]+)</div>', page)
         self.assertEqual(labels, ["Photo couldn&#x27;t be read: damaged.jpg",
                                   "Document: IMG_1.CR2",  # like any other document in a PDF
