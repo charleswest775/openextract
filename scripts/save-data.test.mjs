@@ -338,6 +338,25 @@ test('every chat save sends the date filter as date_from, and nothing without on
   }
 });
 
+// Contact cards are one file with every card in it, and programs that open it can show only
+// the first (OE-348, OE-394): the notice says they're all there and how to get them.
+test('saving contacts: cards say all of them are in the one file, a spreadsheet needs no word', async t => {
+  let picked = '/tmp/out/Contacts.vcf';
+  const { lib: save, calls } = loadWith(t, { saveFile: async () => picked, writeFile: async () => {} });
+  const card = (id, name) => ({ id, first_name: name, last_name: '', display_name: name, organization: '', phones: [], emails: [], note: '' });
+  const two = [card(1, 'Ann'), card(2, 'Ben')];
+
+  const cards = await save.saveContacts(two, 'vcf');
+  assert.deepEqual([cards.title, cards.path], ['Saved 2 contacts', '/tmp/out/Contacts.vcf']);
+  assert.match(cards.note, /^All 2 are in this one file\. .*only the first\. .*contacts\.google\.com or icloud\.com\/contacts/);
+  assert.equal(calls.find(c => c[0] === 'writeFile')[2].match(/BEGIN:VCARD/g).length, 2);
+
+  assert.equal('note' in await save.saveContacts([two[0]], 'vcf'), false);
+  assert.deepEqual(await save.saveContacts(two, 'csv'), { title: 'Saved 2 contacts', path: '/tmp/out/Contacts.vcf' });
+  picked = null;
+  assert.equal(await save.saveContacts(two, 'vcf'), null);
+});
+
 // Files the engine couldn't copy for a web page (python/save_files.py): the notice says so, and stays up.
 test('every web-page save of conversations and chats says when files could not be copied', async t => {
   let failed = 0;
@@ -364,6 +383,35 @@ test('every web-page save of conversations and chats says when files could not b
     assert.equal((await run()).note, "1 file couldn't be copied from the backup and is marked where it appears. It may still be in the backup, so keep the backup.");
     failed = 3;
     assert.equal((await run()).note, "3 files couldn't be copied from the backup and are marked where they appear. They may still be in the backup, so keep the backup.");
+  }
+});
+
+// A PDF draws its photos, so one it can't draw has a label in its place (OE-393)
+test('every PDF save of conversations and chats says how many photos are only labels, and why', async t => {
+  let data = {};
+  const { lib: save } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    exportPdf: async () => ({ success: true, data: { files: ['/tmp/out/one.pdf'], message_count: 2, splits: [], ...data } }),
+  });
+  const riley = { chat_id: 42, display_name: 'Riley Chen', handle: '+15035550101' };
+  const saves = [
+    [() => save.saveConversation('u', MOM, 'pdf'), '2 messages'],
+    [() => save.saveConversations('u', [MOM], 'pdf', 'merged'), '1 conversation in 1 file'],
+    [() => save.saveWhatsAppChat('u', riley, 'pdf'), '2 messages'],
+    [() => save.saveWhatsAppChats('u', [riley], 'pdf', 'separate'), '1 chat in 1 file'],
+  ];
+  for (const [run, detail] of saves) {
+    data = { failed_files: 0, files_not_in_backup: 0 };
+    const clean = await run();
+    assert.deepEqual([clean.detail, 'note' in clean], [detail, false]);
+    data = { failed_files: 0, files_not_in_backup: 1 };
+    assert.equal((await run()).detail, `${detail}. 1 photo isn't in this backup, so the PDF has a label where it would be`);
+    data = { failed_files: 3, files_not_in_backup: 140 };
+    const both = await run();
+    assert.equal(both.detail, `${detail}. 140 photos aren't in this backup, so the PDF has a label where each would be`);
+    assert.equal(both.note, "3 photos couldn't be read from the backup, so the PDF has a label where each would be. They may still be in the backup, so keep the backup.");
+    data = { failed_files: 1, splits: [{ ...SPLIT, name: null }] };
+    assert.match((await run()).note, /^1 photo couldn't be read .* keep the backup\. .*split by year/);
   }
 });
 

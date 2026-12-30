@@ -588,7 +588,7 @@ class SidecarServer:
         log and into a problem report about Voicemail, never anything else.
         """
         backup = self.backup_manager.get_open_backup(params["udid"])
-        return self.voicemail_extractor.check_voicemail(backup)
+        return self.voicemail_extractor.check_voicemail(backup, leftovers=True)
 
     def check_missing(self, params):
         """What the open backup knows of but doesn't have: voicemails, files sent in chats, and

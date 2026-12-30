@@ -44,6 +44,9 @@ export interface VoicemailFacts {
   unlistedStores: number;
   /** Rows of voicemail.db's own `deleted` table, which aren't listed. */
   deletedTable: number;
+  /** Recordings with no row in voicemail.db, listed in Deleted (OE-389), and how many of them have a caller and date. */
+  recordingOnly: number;
+  recordingOnlyNamed: number;
   /** Other files in the voicemail folder, by extension (".plist": 2). */
   otherFiles: Record<string, number>;
 }
@@ -69,6 +72,8 @@ export function voicemailFacts(result: any): VoicemailFacts | undefined {
     stores: num(result.stores),
     unlistedStores: num(result.unlisted_stores),
     deletedTable: num(result.deleted_table),
+    recordingOnly: num(result.recording_only),
+    recordingOnlyNamed: num(result.recording_only_named),
     otherFiles,
   };
 }

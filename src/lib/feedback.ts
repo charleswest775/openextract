@@ -140,6 +140,8 @@ function voicemailLine(vm: VoicemailFacts): string {
       : 'every one has its recording',
     `${vm.recordings} ${vm.recordings === 1 ? 'recording' : 'recordings'}`,
     `${vm.stores} voicemail.db${vm.unlistedStores ? ` (${vm.unlistedStores} not read)` : ''}`,
+    vm.recordingOnly
+      ? `${vm.recordingOnly} of the Deleted are only a recording (${vm.recordingOnlyNamed} with who and when)` : undefined,
     vm.deletedTable ? `${vm.deletedTable} in its deleted table` : undefined,
     other ? `other files: ${other}` : undefined,
   ].filter(Boolean).join(' · ');

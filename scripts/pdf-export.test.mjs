@@ -295,6 +295,19 @@ describe('exportMessagesPdf', () => {
     assert.deepEqual(stagingDirsIn(temp), []);
   });
 
+  test('photos the PDFs only label are added up over the whole save (OE-393)', async () => {
+    const { pdf, outputDir } = setup();
+    const counts = { 3: [2, 10], 4: [1, 0] };
+    const engine = fakeEngine([], { onCall: ({ chat_id, output_dir }) => ({
+      file: writePage(output_dir, `chat ${chat_id}.html`), message_count: 5,
+      failed_files: counts[chat_id][0], files_not_in_backup: counts[chat_id][1],
+    }) });
+    const all = await pdf.exportMessagesPdf(engine, 'export_conversations', { udid: 'u', chat_ids: [3, 4], output_dir: outputDir });
+    assert.deepEqual([all.failed_files, all.files_not_in_backup], [3, 10]);
+    const one = await pdf.exportMessagesPdf(engine, 'export_conversation', { udid: 'u', chat_id: 4, output_dir: outputDir });
+    assert.deepEqual([one.failed_files, one.files_not_in_backup], [1, 0]);
+  });
+
   test('never overwrites: an existing Mom.pdf makes the next one Mom (2).pdf, then Mom (3).pdf', async () => {
     const { pdf, outputDir } = setup();
     fs.writeFileSync(path.join(outputDir, 'Mom.pdf'), 'the first one');

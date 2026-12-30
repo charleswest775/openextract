@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - Photos: after a save, the notice now says where the photos went. Every Photos save puts them in folders by year and month inside the folder you chose, and the notice said only how many were saved, so opening that folder showed just a "2026" folder and the save looked like it hadn't worked (OE-359). Now it says, for example, "22 exported. Inside the folder you chose, they're in 2026/12.", or the range of months for a bigger save, and Unknown Date for photos with no date. When they're all in one month, Show in folder shows that month's folder
+- Address book: after saving contact cards, the notice now says every card is in the one file, and how to get them all into another program. Opening that file on a Windows PC, or in Outlook, can show only the first card, so it looked as if one contact had been saved (OE-348, OE-394)
+- Messages and WhatsApp: after a PDF save, the notice now says how many photos the PDF only has a label for, and whether they weren't in the backup or couldn't be read from it. Before, "Image not in this backup" on a page was the only sign, and it read like an error in the PDF (OE-393)
+- The activity log now says what a save of one person's history held ("Saved a person's history as a PDF, with 2,310 items"), and when dates, a search or Photos had picked out part of it. It counted something else and called it people's histories, even for one person (OE-396). Conversation saves now say how many messages, and how many files weren't in the backup or couldn't be read. These are numbers only
 
 ### Fixed
 - Back up my iPhone on Linux: with no iPhone plugged in, it no longer tells you to install usbmuxd when you have it. Linux runs usbmuxd only while an iPhone is plugged in, and OpenExtract took "not running" for "not installed", both before you plugged in and right after an iPhone dropped off partway through a backup (OE-386). It now waits for your iPhone, and an unplugged one is called unplugged. If usbmuxd really isn't running with an iPhone plugged in, it says what to do about that
@@ -21,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Back up my iPhone: when the iPhone itself runs out of space partway through a backup, OpenExtract now says so, and how to free some up. It showed the iPhone's raw error ("SqliteErrorDomain error 13 - database or disk is full"), which read as if the drive were full, on one with 3 TB free (OE-377)
 - When one of OpenExtract's own files is missing, as after an update on a drive that filled up, it now says so, with what to do: free up a few GB, then install OpenExtract again. It said only "Python sidecar is not running", at every try (OE-378)
 - One card after a save, not two. The "Saved" notice and the card that can follow it, such as "Did that come out right?", came up at the same moment, one partly covering the other. They're now one card, and other cards wait their turn
+- Voicemail: recordings that are in the backup but missing from the iPhone's own voicemail list are now shown, in Deleted, and can be played and saved. OpenExtract listed only what the iPhone's list had, so a backup could hold many more recordings than the screen showed (OE-389). Where the iPhone's records of removed voicemails clearly match, each one has its caller and date; otherwise it says they aren't known, with the date of the recording's file
 
 ## [0.27.6] - 2026-12-25
 
