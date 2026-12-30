@@ -29,7 +29,8 @@ SPAM_MARK = hasattr(_core_voicemail, "is_spam")
 
 UDID = "00008030-0000000000000001"
 ACCOUNT = "A-0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D"
-AMR = b"#!AMR\n" + (b"\x3c" + bytes(31)) * 5  # a tenth of a second of silence
+AMR_FRAME = b"\x3c" + bytes(31)
+AMR = b"#!AMR\n" + AMR_FRAME * 5  # a tenth of a second of silence
 
 # Made-up flag words: the bits the reader knows (0x1 heard, 0x8 deleted, 0x80 spam) and
 # two it gives no meaning to (0x40000, 0x200000), which it ignores.
@@ -244,7 +245,7 @@ class VoicemailCountsTest(unittest.TestCase):
             "Library/Voicemail/1.amr": AMR,
             "Library/Voicemail/3.amr": AMR,
             f"Library/Voicemail/{ACCOUNT}/418.amr": AMR,
-            "Library/Voicemail/99.amr": AMR,  # a recording no voicemail lists
+            "Library/Voicemail/99.amr": AMR + AMR_FRAME,  # a recording with no row: listed in Deleted (OE-389)
             "Library/Voicemail/1.transcript": b"",
             "Library/Voicemail/3.summary": b"",
             f"Library/Voicemail/{OTHER_FOLDER}/Account.plist": b"",
@@ -257,11 +258,35 @@ class VoicemailCountsTest(unittest.TestCase):
     def test_save_says_each_list_and_the_ones_without_a_recording(self):
         out = os.path.join(self.tmp.name, "all")
         result = VoicemailExtractor().export_voicemails(self.backup, {}, out)
-        self.assertEqual(result["exported"], 5)
-        self.assertEqual(result["lists"], {"voicemail": 2, "spam": 1, "deleted": 2})
+        self.assertEqual(result["exported"], 6)
+        self.assertEqual(result["lists"], {"voicemail": 2, "spam": 1, "deleted": 3})
         self.assertEqual(result["no_recording"], 2)
         audio = [f for _, _, fs in os.walk(out) for f in fs if f.endswith(".amr")]
-        self.assertEqual(len(audio), 3)
+        self.assertEqual(len(audio), 4)
+
+    def test_a_recording_with_no_row_is_listed_played_and_saved(self):
+        """OE-389: the backup had many more recordings than the screen listed."""
+        extractor = VoicemailExtractor()
+        listed = extractor.list_voicemails(self.backup, {}, include_deleted=True)["voicemails"]
+        [left] = [vm for vm in listed if vm["recording_only"]]
+        self.assertEqual((left["id"], left["folder"], left["has_recording"]), (99, "deleted", True))
+        self.assertEqual((left["contact_name"], left["date_received"]), ("Unknown", ""))
+        self.assertNotIn("error", extractor.get_audio(self.backup, 99))
+        # Not in what the Timeline and the counts read, as no deleted voicemail is
+        self.assertNotIn(99, [vm["id"] for vm in extractor.list_voicemails(self.backup, {})["voicemails"]])
+
+        out = os.path.join(self.tmp.name, "one")
+        result = extractor.export_voicemails(self.backup, {}, out, voicemail_ids=["99"])
+        self.assertEqual((result["exported"], result["no_recording"]), (1, 0))
+        with open(os.path.join(out, "voicemails.csv"), encoding="utf-8-sig", newline="") as f:
+            [row] = list(csv.DictReader(f))
+        self.assertEqual((row["List"], row["Date"], row["Contact"]), ("Deleted", "", "Unknown"))
+        # An MP3 like any other's (OE-385), with the original beside it, though no date or caller is known
+        self.assertEqual(result["not_converted"], 0)
+        self.assertEqual(row["Audio File"], "audio/Deleted/Unknown date Unknown.mp3")
+        self.assertTrue(os.path.getsize(os.path.join(out, *row["Audio File"].split("/"))) > 0)
+        with open(os.path.join(out, "audio", "Original AMR", "Deleted", "Unknown date Unknown.amr"), "rb") as f:
+            self.assertEqual(f.read(), AMR + AMR_FRAME)
 
     def test_save_of_one_list_counts_that_list(self):
         out = os.path.join(self.tmp.name, "deleted")
@@ -280,8 +305,13 @@ class VoicemailCountsTest(unittest.TestCase):
             "other_files": {".plist": 1, ".summary": 1},
         })
 
+    def test_check_counts_recordings_without_a_row_when_asked(self):
+        counts = VoicemailExtractor().check_voicemail(self.backup, leftovers=True)
+        self.assertEqual(counts["lists"], {"voicemail": 2, "spam": 1, "deleted": 3})
+        self.assertEqual((counts["recording_only"], counts["recording_only_named"]), (1, 0))
+
     def test_check_holds_no_names_numbers_or_ids(self):
-        text = repr(VoicemailExtractor().check_voicemail(self.backup))
+        text = repr(VoicemailExtractor().check_voicemail(self.backup, leftovers=True))
         for secret in ("+1555", "418", ACCOUNT, OTHER_FOLDER, "Account"):
             self.assertNotIn(secret, text)
 

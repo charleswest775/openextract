@@ -7,7 +7,7 @@ import Highlight from '../shared/Highlight';
 import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { useGrowingList } from '../../hooks/useGrowingList';
-import { contactsToCsv, contactsToVcard, formatAddress, plural, saveTextFile } from '../../lib/saveData';
+import { formatAddress, plural, saveContacts } from '../../lib/saveData';
 import { matches } from '../../lib/search';
 import { gatherPeople, linkCards } from '../people/gather';
 import type { ExploreContext } from './sections';
@@ -49,16 +49,7 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
     setChoosing(null);
     setSavingScope(scope);
     const list = scope === 'shown' ? filtered : contacts;
-    run(async () => {
-      const vcf = format === 'vcf';
-      const path = await saveTextFile({
-        title: 'Save contacts',
-        defaultName: vcf ? 'Contacts.vcf' : 'Contacts.csv',
-        filter: vcf ? { name: 'vCard', extensions: ['vcf'] } : { name: 'CSV', extensions: ['csv'] },
-        content: vcf ? contactsToVcard(list) : contactsToCsv(list),
-      });
-      return path ? { title: `Saved ${plural(list.length, 'contact')}`, path } : null;
-    });
+    run(() => saveContacts(list, format));
   }
 
   return (

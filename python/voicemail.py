@@ -68,7 +68,7 @@ class VoicemailExtractor:
 
     # ── openextract-only: how the backup keeps voicemail, as counts ─────────
 
-    def check_voicemail(self, backup) -> dict:
+    def check_voicemail(self, backup, leftovers: bool = False) -> dict:
         """How the backup keeps its voicemail, as counts only, for the activity log and a
         problem report about Voicemail (RPC ``check_voicemail``).
 
@@ -83,6 +83,10 @@ class VoicemailExtractor:
           ``unlisted_stores``: of those, ones the list doesn't read (a folder without the
           "A-" of a line's own store).
         - ``deleted_table``: rows of voicemail.db's own ``deleted`` table, which aren't listed.
+        - ``recording_only``, with ``leftovers``: the recordings with no row in voicemail.db
+          (OE-389), which the list shows in Deleted, so ``lists`` counts them there too.
+          ``recording_only_named`` is how many of them the ``deleted`` table says who and when
+          for. Finding them reads each one, so this isn't asked while a backup opens.
         - ``other_files``: other files in the voicemail folder, by extension (".plist": 2).
 
         No names, numbers, dates or ids. A backup without voicemail gives its
@@ -131,6 +135,11 @@ class VoicemailExtractor:
         }
         if "empty_reason" in result:
             counts["empty_reason"] = result["empty_reason"]
+        elif leftovers:
+            left = self._inner.recordings_without_a_row(backup)
+            lists["deleted"] += len(left)
+            counts["recording_only"] = len(left)
+            counts["recording_only_named"] = sum(1 for row in left if row["date"])
         return counts
 
     # ── openextract-only: bulk export to disk (CSV + audio folder) ───────────

@@ -88,6 +88,9 @@ export const COUNTS = {
   deleted: 'in Deleted',
   no_recording: 'had no recording in the backup',
   not_converted: "couldn't be made into an MP3",
+  messages: 'messages',
+  files_not_in_backup: "files weren't in the backup",
+  files_failed: "files couldn't be read",
 } as const;
 export type CountKey = keyof typeof COUNTS;
 
@@ -217,6 +220,8 @@ const RESULT_COUNTS: Record<string, CountKey> = {
   parts: 'parts',
   no_recording: 'no_recording',
   not_converted: 'not_converted',
+  // A conversation's save, and the files in it that it couldn't copy or draw (OE-393)
+  message_count: 'messages', failed_files: 'files_failed', files_not_in_backup: 'files_not_in_backup',
 };
 
 function lengthOf(v: unknown): number | undefined {
@@ -274,6 +279,21 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
   const kind = SAVE_KINDS[saveMethod];
   if (kind) {
     const n: Partial<Record<CountKey, number>> = ok ? resultCounts(result) : {};
+    if (kind === 'person') {
+      // The ids sent are chats, calls and voicemails mixed, so how many says nothing. What was saved
+      // is the count of items, and `selected` is there only when the dates, a search or Photos
+      // picked some of them out: "only the latest month was saved" could be either (OE-396).
+      const items = n.messages;
+      delete n.messages;
+      const media = ok ? result?.media : undefined;
+      return safeEvent({
+        t, e: 'saved', kind, format: saveFormat(method, params), ok, ms, method: ok ? undefined : method,
+        n: {
+          ...n, saved: items, selected: params?.message_ids || params?.whatsapp_message_ids ? items : undefined,
+          files_not_in_backup: media?.not_in_backup, files_failed: media?.failed,
+        },
+      });
+    }
     for (const key of SELECTION_PARAMS) {
       const len = lengthOf(params?.[key]);
       if (len !== undefined) n.selected = (n.selected ?? 0) + len;
@@ -382,6 +402,8 @@ const LEFT_OVER = {
   failed: ["couldn't be saved", "couldn't be saved"],
   no_recording: ['had no recording in the backup', 'had no recording in the backup'],
   not_converted: ["couldn't be made into an MP3", "couldn't be made into an MP3"],
+  files_not_in_backup: ["file wasn't in the backup", "files weren't in the backup"],
+  files_failed: ["file couldn't be read", "files couldn't be read"],
 } as const;
 
 /**
@@ -407,17 +429,27 @@ function savedSentence(ev: ActivityEvent): string {
     return `Tried to save ${ev.kind ? KIND_NOUNS[ev.kind][1] : 'something'}${as}, but it didn't work${took(ev.ms)}`;
   }
   const c = ev.n ?? {};
+  const extras = (Object.keys(LEFT_OVER) as (keyof typeof LEFT_OVER)[])
+    .filter(k => c[k])
+    .map(k => `${n(c[k]!)} ${LEFT_OVER[k][c[k] === 1 ? 0 : 1]}`);
+  const rest = `${extras.length ? `; ${extras.join(', ')}` : ''}${took(ev.ms)}`;
+  // One person's history: the count is the messages, calls and so on in it, not people. A log
+  // from 0.27.6 or earlier has only `selected`, which counted ids: "Saved 40 people's
+  // histories" was one person's (OE-396).
+  if (ev.kind === 'person') {
+    const what = c.saved !== undefined && c.selected !== undefined ? "part of a person's history" : "a person's history";
+    return `Saved ${what}${as}${c.saved ? `, with ${n(c.saved)} ${c.saved === 1 ? 'item' : 'items'}` : ''}${rest}`;
+  }
+  const held = c.messages ? `, with ${n(c.messages)} ${c.messages === 1 ? 'message' : 'messages'}` : '';
   const saved = c.saved;
   const chosen = c.selected;
   let what: string;
   if (saved !== undefined && chosen !== undefined && chosen !== saved) what = `${n(saved)} of ${n(chosen)} ${noun(ev.kind, chosen)}`;
   else if (saved !== undefined) what = `${n(saved)} ${noun(ev.kind, saved)}`;
   else if (chosen !== undefined) what = `${n(chosen)} ${noun(ev.kind, chosen)}`;
-  else what = ev.kind === 'timeline' ? 'the Timeline' : ev.kind ? `${KIND_NOUNS[ev.kind][1]}` : 'a file';
-  const extras = (Object.keys(LEFT_OVER) as (keyof typeof LEFT_OVER)[])
-    .filter(k => c[k])
-    .map(k => `${n(c[k]!)} ${LEFT_OVER[k][c[k] === 1 ? 0 : 1]}`);
-  return `Saved ${what}${listsWords(c)}${as}${extras.length ? `; ${extras.join(', ')}` : ''}${took(ev.ms)}`;
+  else what = ev.kind === 'timeline' ? 'the Timeline' : ev.kind === 'conversation' ? 'a conversation'
+    : ev.kind === 'whatsapp_chat' ? 'a WhatsApp chat' : ev.kind ? `${KIND_NOUNS[ev.kind][1]}` : 'a file';
+  return `Saved ${what}${listsWords(c)}${as}${held}${rest}`;
 }
 
 const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {

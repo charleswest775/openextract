@@ -140,6 +140,20 @@ class TestPdfSourceExport(unittest.TestCase):
         self.assertIn("[Image couldn&#x27;t be read: broken.jpg]", content)
         self.assertFalse(os.path.exists(os.path.join(self.out_dir.name, "attachments", "5.jpg")))
 
+    def test_the_result_counts_the_photos_that_are_only_labels(self):
+        """OE-393 read the labels as errors: the notice after the save says how many there are, and why."""
+        bad = os.path.join(self.src_dir.name, "broken.jpg")
+        with open(bad, "wb") as f:
+            f.write(b"not an image")
+        good = self._image("IMG_0001.png")
+        backup = FakeBackup({"Library/SMS/Attachments/broken.jpg": bad, "Library/SMS/Attachments/IMG_0001.png": good})
+        broken = _att(5, "~/Library/SMS/Attachments/broken.jpg", "image/jpeg")
+        gone = [_att(n, f"~/Library/SMS/Attachments/gone{n}.heic", "image/heic") for n in (6, 7)]
+        fine = _att(8, "~/Library/SMS/Attachments/IMG_0001.png", "image/png")
+        clip = _att(9, "~/Library/SMS/Attachments/clip.mov", "video/quicktime")  # a label in every PDF
+        result, _, _ = self._export([_msg(1, "", [broken, *gone, fine, clip]), _msg(2, "", [broken, gone[0]])], backup)
+        self.assertEqual((result["failed_files"], result["files_not_in_backup"]), (1, 2))
+
     def test_video_audio_and_files_get_labels_without_lookups(self):
         backup = FakeBackup({})
         messages = [_msg(1, "", [
