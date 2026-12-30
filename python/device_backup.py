@@ -489,9 +489,13 @@ _APPLE_DEVICES_DID_NOT_START = (
 # pymobiledevice3 itself, and there the pip hint is right. Anything else is a broken install or
 # engine build that pip can't fix: 0.15.0 told everyone to install pymobiledevice3 when its own
 # copy couldn't load pyimg4 (OE-50, OE-51, OE-54). The traceback stays in the engine log.
+# "Install the latest version" was no help to someone who had it, with one file gone after an
+# update (OE-398), so it says to install over this one, as PART_MISSING does (electron/sidecar.ts).
 _DEVICE_CODE_DID_NOT_LOAD = (
     "OpenExtract couldn't load the part it uses to talk to your iPhone, so it can't make a "
-    "backup. Install the latest version from openextract.app, then try again."
+    "backup. One of its files may be missing: an update that didn't finish or security software "
+    "can cause that. Download OpenExtract from openextract.app and install it over this one, "
+    "even if you already have the latest version. Your backups stay where they are."
 )
 
 
