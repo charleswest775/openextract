@@ -2,7 +2,7 @@
 // calls and web history), checked against the generator's answer key: the home tile, the
 // screen's own count, and something you can click on each screen. WhatsApp is checked
 // against the key's "whatsapp" section when maren has one.
-import { check, launch, num, sleep, timed, timing } from '../harness.mjs';
+import { check, launch, localDay, num, sleep, timed, timing } from '../harness.mjs';
 
 // The screens a backup has, as ExploreLayout names its tabs. scripts/e2e-coverage.test.mjs
 // fails if a tab is added there without being added here.
@@ -83,6 +83,58 @@ export default {
         const filtered = await app.eval(() => [...document.querySelectorAll('button')].filter(b => /messages$/.test(b.textContent.trim())).length);
         check('typing in it narrows the list', filtered >= 1 && filtered < key.conversations.length, filtered);
         await filterBox.fill('');
+        await sleep(500);
+      }
+      // From and to under Filter (OE-403): the list, the counts and the open conversation are
+      // those days' only, on this computer's clock
+      {
+        const inDays = (from, to) => m => localDay(m.date) >= from && localDay(m.date) <= to;
+        const of = id => key.messages.filter(m => m.chat_identifier === id);
+        const KARIN = '+14065550107';
+        const rows = () => app.eval(() => [...document.querySelectorAll('button')]
+          .map(b => b.textContent.match(/([\d,]+) messages? from these dates/)?.[1]).filter(Boolean).map(n => Number(n.replace(/,/g, ''))));
+        const header = () => app.eval(() => document.body.innerText.match(/^[\d,]+ messages? (?:from|on|up to) .*$/m)?.[0] ?? null);
+        await app.click('Karin Lindqvist');
+        check('Filter opens', await app.click('Filter'));
+        const spring = inDays('2026-01-01', '2026-03-31');
+        const want = key.conversations.map(c => of(c.chat_identifier).filter(spring).length).filter(n => n > 0).sort((a, z) => z - a);
+        await app.pickDates('2026-01-01', '2026-03-31');
+        await app.waitFor(n => [...document.querySelectorAll('button')].filter(b => /messages? from these dates/.test(b.textContent)).length === n || null, want.length, 15_000);
+        const got = (await rows()).sort((a, z) => z - a);
+        check(`From and to keep the ${want.length} conversations with messages from those dates, each with how many`, got.join() === want.join(), { got, want });
+        const karin = of(KARIN).filter(spring);
+        const says = await app.waitForText(new RegExp(`${karin.length} messages from Jan 1, 2026 to Mar 31, 2026`), 10_000);
+        const bubbles = await app.waitFor(n => document.querySelectorAll('[data-message-id]').length === n ? n : null, karin.filter(m => !m.is_reaction).length, 10_000);
+        check('the open conversation shows only its messages from them', !!says && !!bubbles, { header: await header(), bubbles, want: karin.length });
+        await shot('messages-dates');
+        await app.eval(() => [...document.querySelectorAll('button')].find(b => /^Save \d+ messages$/.test(b.textContent.trim()))?.click());
+        await app.saveFormats();
+        await shot('messages-dates-save');
+        await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+
+        // Dates with nothing at all, then with Karin's messages again: back to Karin
+        await app.pickDates('2001-01-01', '2001-01-02');
+        check('dates with nothing say so', !!(await app.waitForText(/No conversations with messages from Jan 1, 2001 to Jan 2, 2001/, 10_000)));
+        await app.pickDates('2026-03-30', '2026-03-30');
+        const day = of(KARIN).filter(inDays('2026-03-30', '2026-03-30')).length;
+        check('one day shows that day, in the conversation that was being read', !!(await app.waitForText(new RegExp(`Karin Lindqvist\\s+${day} messages? on Mar 30, 2026`), 10_000)), await header());
+
+        // A message far back in the longest conversation, found while an end date hides many newer ones
+        const long = [...key.conversations].sort((a, z) => z.message_count - a.message_count)[0];
+        const texts = of(long.chat_identifier);
+        const end = localDay(texts[texts.length - 121].date);
+        const words = t => (t ?? '').toLowerCase();
+        const old = texts.slice(0, 10).find(m => !m.is_reaction && m.text?.length > 20 && !/["|]/.test(m.text)
+          && key.messages.filter(x => words(x.text).includes(words(m.text))).length === 1);
+        if (check('the answer key has an old message to find', !!old && texts.filter(inDays('2001-01-01', end)).length > 200) && filterBox) {
+          await app.pickDates('', end);
+          await filterBox.fill(`"${old.text}"`);
+          const found = await app.waitFor(t => [...document.querySelectorAll('[data-message-id]')].some(e => e.textContent.includes(t)) || null, old.text, 15_000);
+          check('a search opens the conversation at an old message with an end date set', !!found, { end, text: old.text, header: await header() });
+          await filterBox.fill('');
+        }
+        await app.click('Any date');
+        check('Any date shows every conversation again', !!(await app.waitFor(n => [...document.querySelectorAll('button')].filter(b => /\d messages?( · .*)?$/.test(b.textContent)).length >= n || null, key.conversations.length, 10_000)));
       }
 
       // ── WhatsApp ──

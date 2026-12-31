@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { loadTs } from './test-helpers/load-ts.mjs';
 import { rerunInTimeZones, onlyIn } from './test-helpers/time-zones.mjs';
 
-const { formatDate, formatTime, formatDateTime, formatRelative, formatDuration, formatSavedDateTime, localDayStart } = loadTs('src/lib/dates.ts');
+const { formatDate, formatTime, formatDateTime, formatRelative, formatDuration, formatSavedDateTime, localDay, daysInOrder, daysWords } = loadTs('src/lib/dates.ts');
 
 // An instant at this local wall-clock time, as the engine would send it
 const local = (y, mo, d, h = 0, mi = 0, s = 0, ms = 0) => new Date(y, mo - 1, d, h, mi, s, ms);
@@ -21,14 +21,26 @@ const TRICKY_DAYS = [
   [2024, 10, 6], [2024, 10, 27], [2024, 11, 3], [2024, 12, 31], [2025, 1, 1], [2023, 2, 28],
 ];
 
-test('localDayStart is local midnight of that day, with this computer\'s offset', () => {
+test('localDay is the first moment of that day, or of one some days later', () => {
   for (const [y, m, d] of TRICKY_DAYS) {
     const day = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const iso = localDayStart(day);
-    assert.match(iso, /^\d{4}-\d{2}-\d{2}T00:00:00[+-]\d{2}:\d{2}$/, day);
-    assert.equal(new Date(iso).getTime(), local(y, m, d).getTime(), day);
+    assert.equal(localDay(day).getTime(), local(y, m, d).getTime(), day);
+    assert.equal(localDay(day, 1).getTime(), local(y, m, d + 1).getTime(), `the day after ${day}`);
   }
-  for (const bad of ['', '2025-3-1', 'yesterday', null, undefined]) assert.equal(localDayStart(bad), null, String(bad));
+  assert.equal(localDay('0099-01-02').getFullYear(), 99, 'not 1999');
+  for (const bad of ['', '2025-3-1', '2025-02-29', 'yesterday', null, undefined]) assert.equal(localDay(bad), null, String(bad));
+});
+
+test('two days are put in order, and said in words', () => {
+  assert.deepEqual(daysInOrder('2024-07-31', '2024-07-01'), ['2024-07-01', '2024-07-31']);
+  assert.deepEqual(daysInOrder('', '2024-07-01'), ['', '2024-07-01']);
+  assert.deepEqual(daysInOrder('2024-02-30', '2024-07-01'), ['', '2024-07-01'], 'a day that does not exist is no limit');
+  const say = day => `<${day}>`;
+  assert.equal(daysWords('2024-07-31', '2024-07-01', say), 'from <2024-07-01> to <2024-07-31>');
+  assert.equal(daysWords('2024-07-01', '2024-07-01', say), 'on <2024-07-01>');
+  assert.equal(daysWords('2024-07-01', '', say), 'from <2024-07-01> on');
+  assert.equal(daysWords('', '2024-07-01', say), 'up to <2024-07-01>');
+  assert.equal(daysWords('', '', say), '');
 });
 
 test('nothing to show gives an empty string', () => {

@@ -237,6 +237,7 @@ class SidecarServer:
             "get_messages": self.get_messages,
             "get_attachment": self.get_attachment,
             "get_message_offset": self.get_message_offset,
+            "count_messages": self.count_messages,
             "search_messages": self.search_messages,
             "list_albums": self.list_albums,
             "list_photos": self.list_photos,
@@ -271,6 +272,7 @@ class SidecarServer:
             "list_whatsapp_chats": self.list_whatsapp_chats,
             "get_whatsapp_messages": self.get_whatsapp_messages,
             "get_whatsapp_message_offset": self.get_whatsapp_message_offset,
+            "count_whatsapp_messages": self.count_whatsapp_messages,
             "search_whatsapp_messages": self.search_whatsapp_messages,
             "get_whatsapp_attachment": self.get_whatsapp_attachment,
             "export_whatsapp_chat": self.export_whatsapp_chat,
@@ -486,6 +488,26 @@ class SidecarServer:
         udid = params["udid"]
         backup = self.backup_manager.get_open_backup(udid)
         return self.message_extractor.get_message_offset(backup, params["chat_id"], params["message_id"])
+
+    def count_messages(self, params):
+        """How many messages each of ``chat_ids`` has from date_from to date_to (see _count_in_dates)."""
+        return self._count_in_dates(self.message_extractor, params)
+
+    def _count_in_dates(self, extractor, params):
+        """``{"counts": {chat_id: messages}}`` for the dates the screen shows.
+
+        A chat list knows a chat's last date and its whole count, which don't say whether it
+        has anything between two dates (OE-403). Each count is the total a page of that chat
+        gives for the same dates, so the list, the open chat and a save of it agree. A chat
+        that couldn't be counted is left out.
+        """
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        counts = {}
+        for chat_id in params["chat_ids"]:
+            page = extractor.get_messages(backup, chat_id, {}, 0, 0, params.get("date_from"), params.get("date_to"))
+            if not page.get("error") and page.get("total") is not None:
+                counts[chat_id] = page["total"]
+        return {"counts": counts}
 
     def search_messages(self, params):
         udid = params["udid"]
@@ -819,6 +841,10 @@ class SidecarServer:
         udid = params["udid"]
         backup = self.backup_manager.get_open_backup(udid)
         return self.whatsapp_extractor.get_message_offset(backup, params["chat_id"], params["message_id"])
+
+    def count_whatsapp_messages(self, params):
+        """How many messages each of ``chat_ids`` has from date_from to date_to (see _count_in_dates)."""
+        return self._count_in_dates(self.whatsapp_extractor, params)
 
     def search_whatsapp_messages(self, params):
         udid = params["udid"]

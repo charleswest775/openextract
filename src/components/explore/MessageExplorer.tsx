@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type ComponentType, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { sidecarCall } from '../../lib/ipc';
-import { formatDate, formatRelative, localDayStart } from '../../lib/dates';
+import { ANY_DATE, chatDates, inDates, saveWords, type ChatDates, type DateFilter } from '../../lib/chatDates';
+import { formatRelative } from '../../lib/dates';
 import { formatPhone } from '../../lib/people';
 import { countOthers, otherConversations, type OtherConversation } from '../../lib/splitConversations';
 import { groupByDay, isOffDay } from '../../lib/dayGroups';
@@ -9,6 +10,7 @@ import { LinesIcon } from '../shared/Icons';
 import ChatBubble, { type AttachmentProps, type BubbleMessage, type MapPreviewProps } from './ChatBubble';
 import SplitConversationNote from './SplitConversationNote';
 import { MessagesAttachment } from './MediaAttachment';
+import DateRange from '../shared/DateRange';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
@@ -61,7 +63,7 @@ export interface ChatSource {
   area: 'messages' | 'whatsapp';
   title: string;
   icon: Icon;
-  rpc: { list: string; page: string; offset: string };
+  rpc: { list: string; page: string; offset: string; count: string };
   /** This source's entries in the shared index, for the "still reading" note. */
   entryType: TimelineEntryType;
   stillReading: string;
@@ -100,10 +102,10 @@ export interface ChatSource {
   splitConversations?: boolean;
   saveOneLabel: string;
   saveOneTitle: (name: string) => string;
-  /** `since` is the date filter's start (localDayStart): only the messages the screen shows are saved. */
-  saveOne: (udid: string, c: ChatListItem, format: ConversationFormat, since?: string | null) => Promise<SaveResult | null>;
+  /** `dates`: only the messages from them, as the screen shows (chatDates.ts); left out, the whole chat. */
+  saveOne: (udid: string, c: ChatListItem, format: ConversationFormat, dates?: DateFilter) => Promise<SaveResult | null>;
   saveMany: (
-    udid: string, cs: ChatListItem[], format: ConversationFormat, mode: 'separate' | 'merged', since?: string | null,
+    udid: string, cs: ChatListItem[], format: ConversationFormat, mode: 'separate' | 'merged', dates?: DateFilter,
   ) => Promise<SaveResult | null>;
   /**
    * The whole screen when there are no chats at all: why, calmly, or the
@@ -137,7 +139,7 @@ export const MESSAGES_SOURCE: ChatSource = {
   area: 'messages',
   title: 'Messages',
   icon: LinesIcon,
-  rpc: { list: 'list_conversations', page: 'get_messages', offset: 'get_message_offset' },
+  rpc: { list: 'list_conversations', page: 'get_messages', offset: 'get_message_offset', count: 'count_messages' },
   entryType: 'message',
   stillReading: 'Still reading messages, more may match…',
   hitsByChat: messageHits,
@@ -191,9 +193,10 @@ export function readChatList(result: ChatListResult | null | undefined): {
 
 /** What the list says when it shows no chats and hasn't failed. */
 export function emptyListText(o: {
-  nouns: string; total: number; query: string; unreadableNote: string | null;
+  nouns: string; total: number; query: string; unreadableNote: string | null; dates?: string;
 }): string {
   if (o.total === 0) return o.unreadableNote ?? `No ${o.nouns} in this backup`;
+  if (o.dates && !o.query) return `No ${o.nouns} with messages ${o.dates}`;
   return o.query ? `No messages match "${o.query}"` : `No ${o.nouns} match`;
 }
 
@@ -202,7 +205,8 @@ export function emptyListText(o: {
  * row matches, and the chat opened from elsewhere (a search result, People)
  * for as long as the search it was opened with stays, so the screen doesn't
  * move away from the message it was asked to show while the index is still
- * being read. The filters apply to every chat.
+ * being read. The filters apply to every chat: with dates, only the chats that have
+ * messages from them, and "at least" counts those messages.
  */
 export function visibleChats(conversations: ChatListItem[], o: {
   query: string;
@@ -210,19 +214,35 @@ export function visibleChats(conversations: ChatListItem[], o: {
   listMatchFields: (c: ChatListItem) => (string | null | undefined)[];
   keptChat: number | null;
   minMessageCount: number;
-  activeSince: string;
-}): ChatListItem[] {
-  const since = o.activeSince ? new Date(o.activeSince + 'T00:00:00') : null;
+} & ShownDates): ChatListItem[] {
   return conversations.filter((c) => {
     if (o.query && c.chat_id !== o.keptChat && !o.hitsByChat.has(c.chat_id)
       && !matches(o.query, ...o.listMatchFields(c))) return false;
-    if (o.minMessageCount > 0 && c.message_count < o.minMessageCount) return false;
-    if (since) {
-      if (!c.last_message_date) return false;
-      if (new Date(c.last_message_date) < since) return false;
-    }
-    return true;
+    const shown = messagesShown(c, o);
+    if (o.minMessageCount > 0 && (shown ?? c.message_count) < o.minMessageCount) return false;
+    if (shown === 0) return false;
+    // Not counted yet: a chat whose last message is from before the dates has none from them
+    return shown !== null || inDates(c.last_message_date, { date_from: o.dates.filter.date_from });
   });
+}
+
+/** The dates a chat screen shows, and how many messages each chat has from them (null until they're counted). */
+export interface ShownDates {
+  dates: ChatDates;
+  counts: Map<number, number> | null;
+}
+
+/** How many of a chat's messages the screen shows: all of them, or those from the dates; null while that isn't known. */
+export function messagesShown(c: ChatListItem, { dates, counts }: ShownDates): number | null {
+  return dates.words ? counts?.get(c.chat_id) ?? null : c.message_count;
+}
+
+/** How many messages a save of these chats writes, or null while that isn't known for all of them. */
+export function messagesToSave(chats: ChatListItem[], shown: ShownDates): number | null {
+  return chats.reduce<number | null>((sum, c) => {
+    const n = messagesShown(c, shown);
+    return sum === null || n === null ? null : sum + n;
+  }, 0);
 }
 
 /**
@@ -235,30 +255,30 @@ export function chatAfterSearch(visible: ChatListItem[], activeChat: number | nu
 }
 
 /**
- * Whether a message's date is on or after the date filter's start. With no filter, every
- * message; a message with no date is never in a dated view (the engine leaves it out too).
+ * The chat to open once the dates change: the one the person was reading if it has messages
+ * from them, else the one open now, else the first that has any. Null when none has.
  */
-export function onOrAfter(date: string | null | undefined, since: string | null): boolean {
-  if (!since) return true;
-  if (!date) return false;
-  const t = Date.parse(date);
-  return Number.isFinite(t) && t >= Date.parse(since);
+export function chatForDates(visible: ChatListItem[], reading: number | null, activeChat: number | null): number | null {
+  const has = (id: number | null) => visible.some(c => c.chat_id === id);
+  return has(reading) ? reading : has(activeChat) ? activeChat : visible[0]?.chat_id ?? null;
 }
 
 /**
  * The chats a Select-mode save writes: the ticked ones the list still shows for the filters
- * (a chat with nothing since the date has nothing on screen to save). The search box doesn't
+ * (a chat with nothing from the dates has nothing on screen to save). The search box doesn't
  * narrow it: a ticked chat stays ticked while you search for the next one.
  */
 export function chatsToSave(conversations: ChatListItem[], selected: Set<number>, o: {
   listMatchFields: (c: ChatListItem) => (string | null | undefined)[];
   minMessageCount: number;
-  activeSince: string;
-}): ChatListItem[] {
+} & ShownDates): ChatListItem[] {
   return visibleChats(conversations.filter(c => selected.has(c.chat_id)), {
     ...o, query: '', hitsByChat: new Map(), keptChat: null,
   });
 }
+
+// In the Save dialog while no dates are set: a chat with years of photos can be a file nothing opens (OE-403)
+const ONLY_SOME_DATES = 'To save only some dates, set them under Filter first.';
 
 const PAGE_SIZE = 200;
 const LOAD_MORE_SIZE = 200;
@@ -301,19 +321,23 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   // A page of the open conversation couldn't be read
   const [pageError, setPageError] = useState<string | null>(null);
   const [minMessageCount, setMinMessageCount] = useState(0);
-  const [convDateFilter, setConvDateFilter] = useState('');
+  const [range, setRange] = useState({ from: '', to: '' });
+  // How many messages each chat has from the dates picked, once the engine has counted them
+  const [counted, setCounted] = useState<{ key: string; counts: Map<number, number> } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedChats, setSelectedChats] = useState<Set<number>>(new Set());
-  // Which Save dialog is open: the conversation on screen, or the ones ticked in Select mode
-  const [choosing, setChoosing] = useState<'one' | 'selected' | null>(null);
+  // Which Save dialog is open: what the open conversation shows, all of it whatever the dates, or
+  // the ones ticked in Select mode
+  const [choosing, setChoosing] = useState<SaveScope | 'selected' | null>(null);
+  const [saveScope, setSaveScope] = useState<SaveScope>('shown');
   const [bulkExportMode, setBulkExportMode] = useState<'merged' | 'separate'>('separate');
   // The match being shown, as a message id
   const [currentHit, setCurrentHit] = useState<number | null>(openMessageId ?? null);
   // The chat opened from elsewhere (a search result, People): kept in the list until the search changes
   const [keptChat, setKeptChat] = useState<number | null>(openChatId ?? null);
   // The open conversation's person's other conversations, counted for the dates shown
-  const [others, setOthers] = useState<{ chatId: number; since: string | null; list: OtherConversation<ChatListItem>[] } | null>(null);
+  const [others, setOthers] = useState<{ chatId: number; dates: string; list: OtherConversation<ChatListItem>[] } | null>(null);
   const { busy: exporting, run } = useSaveAction(source.area);
   const saving = useChatSaveProgress(source.area === 'whatsapp' ? 'whatsapp' : 'messages', exporting);
   // The open chat's messages, or every photo, video and file sent in it (ChatMediaView)
@@ -325,6 +349,9 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   const mediaProgress = useExportProgress('chat_media', mediaSave.busy);
   // A message to show once the Media view has given way to the messages ("Show in chat")
   const showAfterMedia = useRef<number | null>(null);
+  // The chat the person chose to read. Dates it has no messages from open another one; it comes
+  // back once the dates have some, as when From is set and to isn't yet
+  const reading = useRef<number | null>(null);
 
   // Offsets count from the newest message: [newest, oldest) is what's loaded
   const offsetRef = useRef(0);
@@ -338,12 +365,13 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
 
   // ── What the search box matches ──────────────────────────────────────────
   const terms = useMemo(() => parseQuery(query), [query]);
-  // The date filter: only messages from the start of that day on are shown, matched and saved
-  const since = useMemo(() => localDayStart(convDateFilter), [convDateFilter]);
+  // The date filter: only messages from these days are shown, matched and saved
+  const dates = useMemo(() => chatDates(range.from, range.to), [range.from, range.to]);
+  const inFilter = dates.filter;
   // Message ids that match, per conversation, in reading order
   const indexHits = useMemo(
-    () => source.hitsByChat(since ? index.entries.filter(e => onOrAfter(e.timestamp, since)) : index.entries, terms),
-    [index.entries, terms, source, since],
+    () => source.hitsByChat(dates.words && terms.length > 0 ? index.entries.filter(e => inDates(e.timestamp, inFilter)) : index.entries, terms),
+    [index.entries, terms, source, dates.key],
   );
 
   // Too many messages for the index to hold: the engine searches every chat as well
@@ -370,9 +398,9 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   const searchedAll = capped && found !== null && found.query === query ? found : null;
   const hitsByChat = useMemo(
     () => (fullSearch && searchedAll?.results
-      ? fullSearch.merge(indexHits, searchedAll.results.filter(r => onOrAfter(r.date, since)), terms)
+      ? fullSearch.merge(indexHits, searchedAll.results.filter(r => inDates(r.date, inFilter)), terms)
       : indexHits),
-    [fullSearch, searchedAll, indexHits, terms, since],
+    [fullSearch, searchedAll, indexHits, terms, dates.key],
   );
 
   const hits = activeChat !== null ? hitsByChat.get(activeChat) ?? [] : [];
@@ -381,6 +409,25 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   useEffect(() => {
     loadConversations();
   }, [udid]);
+
+  // The list knows a chat's last date, not whether it has anything between two: the engine counts
+  const countKey = `${udid}:${dates.key}`;
+  useEffect(() => {
+    if (!dates.words || conversations.length === 0) return;
+    let live = true;
+    countMessages(conversations.map(c => c.chat_id), inFilter).then(
+      counts => { if (live) setCounted({ key: countKey, counts }); },
+      () => {}, // the list then goes by each chat's last date
+    );
+    return () => { live = false; };
+  }, [conversations, countKey]);
+  const counts = counted?.key === countKey ? counted.counts : null;
+
+  /** How many messages each of these chats has from some dates; a chat that couldn't be counted isn't in it. */
+  async function countMessages(chatIds: number[], filter: DateFilter): Promise<Map<number, number>> {
+    const r = await sidecarCall<{ counts: Record<string, number> }>(source.rpc.count, { udid, chat_ids: chatIds, ...filter });
+    return new Map(Object.entries(r?.counts ?? {}).map(([id, n]) => [Number(id), n]));
+  }
 
   async function loadConversations() {
     setLoading(true);
@@ -396,6 +443,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
       if (read.listError) setListError(read.listError);
       // Open on the asked-for conversation, else the most recent one rather than an empty pane
       const first = list.find(c => c.chat_id === openChatId) ?? list[0];
+      reading.current = first?.chat_id ?? null;
       if (first) openChat(first.chat_id, first.chat_id === openChatId ? openMessageId ?? undefined : undefined);
     } catch (e) {
       setConversations([]);
@@ -455,13 +503,20 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
           const pos = await sidecarCall<{ offset: number; found: boolean }>(
             source.rpc.offset, { udid, chat_id: chatId, message_id: atMessage },
           );
-          if (pos?.found) start = Math.max(0, pos.offset - PAGE_SIZE / 2);
+          // It counts back from the chat's newest message; the pages start at the newest from the dates
+          const later = pos?.found && dates.later ? (await countMessages([chatId], dates.later)).get(chatId) ?? 0 : 0;
+          if (pos?.found) start = Math.max(0, pos.offset - later - PAGE_SIZE / 2);
         } catch {
           // Open at the newest instead
         }
         if (epochRef.current !== epoch) return;
       }
-      const result = await readPage(chatId, start, PAGE_SIZE);
+      let result = await readPage(chatId, start, PAGE_SIZE);
+      if (atMessage != null && dates.words && !result.messages.some(m => m.message_id === atMessage)) {
+        // Not from the dates shown (a reply to an older message): open at the newest that is
+        atMessage = undefined;
+        if (start > 0) result = await readPage(chatId, start = 0, PAGE_SIZE);
+      }
       if (epochRef.current !== epoch) return;
       newestRef.current = start;
       offsetRef.current = result.next_offset ?? start + result.messages.length;
@@ -481,7 +536,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   /** One page, or an error saying why it couldn't be read (the engine reports some in the result). */
   async function readPage(chatId: number, offset: number, limit: number): Promise<PageResult> {
     const result = await sidecarCall<PageResult>(
-      source.rpc.page, { udid, chat_id: chatId, offset, limit, ...(since ? { date_from: since } : {}) },
+      source.rpc.page, { udid, chat_id: chatId, offset, limit, ...inFilter },
     );
     const page = Array.isArray(result?.messages) ? result.messages : [];
     if (result?.error && page.length === 0) throw new Error(result.error);
@@ -554,32 +609,39 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
     showMessage(hits[hits.length - 1]);
   }, [query, activeChat, hits, messages.length, loading]);
 
+  // Save writes the messages from the dates shown; Save all, the whole conversation
   function saveOne(format: ConversationFormat) {
+    const scope = choosing === 'all' ? 'all' : 'shown';
     setChoosing(null);
+    setSaveScope(scope);
     const convo = activeConvo;
-    if (convo) run(() => source.saveOne(udid, convo, format, since));
+    if (convo) run(() => source.saveOne(udid, convo, format, scope === 'all' ? {} : inFilter));
   }
 
   const filteredConversations = useMemo(() => visibleChats(conversations, {
-    query, hitsByChat, listMatchFields: source.listMatchFields, keptChat, minMessageCount, activeSince: convDateFilter,
-  }), [conversations, query, hitsByChat, source, keptChat, minMessageCount, convDateFilter]);
+    query, hitsByChat, listMatchFields: source.listMatchFields, keptChat, minMessageCount, dates, counts,
+  }), [conversations, query, hitsByChat, source, keptChat, minMessageCount, dates, counts]);
 
-  // A new date: the open chat again from that date on, or the first chat that has messages since
-  const lastSince = useRef(since);
+  // New dates: the open chat again, only its messages from them. Once the chats are counted, one
+  // with none gives way to the first that has some
+  const lastDates = useRef(dates.key);
+  const lastCounts = useRef(counts);
   useEffect(() => {
-    if (lastSince.current === since) return;
-    lastSince.current = since;
-    const next = filteredConversations.find(c => c.chat_id === activeChat) ?? filteredConversations[0];
-    if (next) {
-      jumpPending.current = true;
-      openChat(next.chat_id);
-    } else {
+    const newDates = lastDates.current !== dates.key;
+    if (!newDates && lastCounts.current === counts) return;
+    lastDates.current = dates.key;
+    lastCounts.current = counts;
+    const next = chatForDates(filteredConversations, reading.current, activeChat);
+    if (next === null) {
       epochRef.current += 1;
       setActiveChat(null);
       setMessages([]);
       stopLoading();
+    } else if (newDates || next !== activeChat) {
+      jumpPending.current = true;
+      openChat(next);
     }
-  }, [since, filteredConversations]);
+  }, [dates.key, counts, filteredConversations]);
 
   // A search that hides the open conversation opens the first one that matches
   useEffect(() => {
@@ -606,7 +668,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
 
   function saveSelected(format: ConversationFormat) {
     setChoosing(null);
-    if (toSave.length > 0) run(() => source.saveMany(udid, toSave, format, bulkExportMode, since));
+    if (toSave.length > 0) run(() => source.saveMany(udid, toSave, format, bulkExportMode, inFilter));
   }
 
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
@@ -632,26 +694,27 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
     let live = true;
     const chatId = activeConvo.chat_id;
     countOthers(siblings, activeConvo, async c => Number((await sidecarCall<PageResult>(
-      source.rpc.page, { udid, chat_id: c.chat_id, offset: 0, limit: 1, ...(since ? { date_from: since } : {}) },
+      source.rpc.page, { udid, chat_id: c.chat_id, offset: 0, limit: 1, ...inFilter },
     ))?.total)).then(list => {
-      if (live) setOthers({ chatId, since, list });
+      if (live) setOthers({ chatId, dates: dates.key, list });
     });
     return () => { live = false; };
-  }, [udid, activeChat, siblingIds, since]);
+  }, [udid, activeChat, siblingIds, dates.key]);
 
   /** Open one of the other conversations, kept in the list while a search would hide it. */
   function openOther(chatId: number) {
+    reading.current = chatId;
     setKeptChat(chatId);
     openChat(chatId);
   }
   const toSave = useMemo(() => chatsToSave(conversations, selectedChats, {
-    listMatchFields: source.listMatchFields, minMessageCount, activeSince: convDateFilter,
-  }), [conversations, selectedChats, source, minMessageCount, convDateFilter]);
-  // "from 3 Nov 2026 on": what the header, the rows and the Save dialog say while a date is set
-  const sinceLabel = convDateFilter ? `from ${formatDate(convDateFilter)} on` : '';
+    listMatchFields: source.listMatchFields, minMessageCount, dates, counts,
+  }), [conversations, selectedChats, source, minMessageCount, dates, counts]);
+  // The open chat shows less than everything in it: its Save says how many, and there's a Save all
+  const narrowed = !!activeConvo && !!dates.words && totalMessages < activeConvo.message_count;
 
   // ── The Media view ───────────────────────────────────────────────────────
-  const media = useChatMedia(udid, source.area, activeChat, since, view === 'media');
+  const media = useChatMedia(udid, source.area, activeChat, dates, view === 'media');
   const mediaByKind = useMemo(() => sortByKind(media.items, source.area), [media.items, source]);
   const mediaKind = pickedKind ?? firstKind(mediaByKind);
   const mediaShown = mediaByKind[mediaKind];
@@ -676,16 +739,16 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
     const chat = { chat_id: convo.chat_id, name: source.name(convo) };
     const ids = mediaShown.map(i => i.attachment.attachment_id);
     mediaSave.run(() => saveChatMedia(udid, source.area, chat,
-      scope === 'all' ? {} : { attachmentIds: ids, since }));
+      scope === 'all' ? {} : { attachmentIds: ids, dates: inFilter }));
   }
-  const mediaNarrowed = !!since || mediaShown.length < media.items.length;
+  const mediaNarrowed = !!dates.words || mediaShown.length < media.items.length;
 
   // Group messages by day (memoized to avoid recalculating on every render)
   const groupedMessages = useMemo(() => groupByDay(messages), [messages]);
   const noun = source.noun;
   const nouns = `${noun}s`;
 
-  const activeFilters = (minMessageCount > 0 ? 1 : 0) + (convDateFilter ? 1 : 0);
+  const activeFilters = (minMessageCount > 0 ? 1 : 0) + (dates.words ? 1 : 0);
   const allSelected = filteredConversations.length > 0 && filteredConversations.every(c => selectedChats.has(c.chat_id));
 
   // A source with its own empty screen (WhatsApp) uses the whole page to say why there's nothing
@@ -726,7 +789,14 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
               label={saveShownLabel(mediaKind, mediaShown.length)}
             />
           ) : (
-            <SaveButton onClick={() => setChoosing('one')} busy={exporting} disabled={!activeConvo} label={source.saveOneLabel} />
+            <SaveButtons
+              onSave={setChoosing}
+              narrowed={narrowed}
+              busy={exporting}
+              busyScope={saveScope}
+              disabled={!activeConvo || (narrowed && totalMessages === 0)}
+              label={narrowed && totalMessages > 0 ? `Save ${plural(totalMessages, 'message')}` : source.saveOneLabel}
+            />
           )
         }
       />
@@ -787,27 +857,12 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 />
                 <span>messages</span>
               </label>
-              <label className="flex items-center gap-2 text-sm text-text-secondary">
-                <span className="w-28 flex-shrink-0">Messages from</span>
-                <input
-                  type="date"
-                  value={convDateFilter}
-                  onChange={(e) => setConvDateFilter(e.target.value)}
-                  className="flex-1 min-w-0 px-2 py-1 text-sm bg-surface rounded-md border border-rule focus:outline-none focus:border-accent"
-                />
-                {convDateFilter && (
-                  <button
-                    onClick={() => setConvDateFilter('')}
-                    className="text-text-tertiary hover:text-text-primary text-lg leading-none"
-                    aria-label="Clear date"
-                  >
-                    &times;
-                  </button>
-                )}
-              </label>
-              {convDateFilter && (
+              <div role="group" aria-label="Messages from these dates">
+                <DateRange from={range.from} to={range.to} onChange={setRange} stacked />
+              </div>
+              {dates.words && (
                 <p className="text-xs text-text-tertiary">
-                  Chats show and save only their messages {sinceLabel}.
+                  Chats show and save only their messages {dates.words}.
                 </p>
               )}
             </div>
@@ -841,6 +896,9 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
             const name = source.name(c);
             const isOn = selectMode ? selectedChats.has(c.chat_id) : activeChat === c.chat_id;
             const matched = hitsByChat.get(c.chat_id)?.length ?? 0;
+            const shown = messagesShown(c, { dates, counts });
+            // Its last message can be from after the dates: then neither it nor its date is shown
+            const lastShown = !dates.words || inDates(c.last_message_date, inFilter);
             return (
               <button
                 key={c.chat_id}
@@ -849,6 +907,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                   else {
                     setCurrentHit(null);
                     jumpPending.current = true;
+                    reading.current = c.chat_id;
                     openChat(c.chat_id);
                   }
                 }}
@@ -879,19 +938,22 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 <span className="flex-1 min-w-0">
                   <span className="flex items-center justify-between gap-2">
                     <span className="text-sm font-medium text-text-primary truncate"><Highlight text={name} query={query} /></span>
-                    <span className="text-xs text-text-tertiary flex-shrink-0">{formatRelative(c.last_message_date)}</span>
+                    <span className="text-xs text-text-tertiary flex-shrink-0">{lastShown && formatRelative(c.last_message_date)}</span>
                   </span>
                   {query ? (
                     <span className="block text-xs text-accent font-medium mt-0.5">
                       {matched > 0 ? plural(matched, 'match', 'matches')
                         : matches(query, ...source.listMatchFields(c)) ? 'Name matches' : 'Opened from search'}
                     </span>
-                  ) : (
+                  ) : lastShown && (
                     <span className="block text-xs text-text-secondary truncate mt-0.5">{c.last_message_preview}</span>
                   )}
                   <span className="block text-xs text-text-tertiary mt-0.5">
-                    {/* The count is the whole chat's: while a date is set the row says so instead */}
-                    {[convDateFilter ? `Messages ${sinceLabel}` : plural(c.message_count, 'message'), ...source.rowDetails(c)].join(' · ')}
+                    {[
+                      shown === null ? 'Messages from these dates'
+                        : `${plural(shown, 'message')}${dates.words ? ' from these dates' : ''}`,
+                      ...source.rowDetails(c),
+                    ].join(' · ')}
                   </span>
                 </span>
               </button>
@@ -906,7 +968,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
               </div>
             ) : (
               <div className="p-4 text-sm text-text-secondary text-center">
-                {emptyListText({ nouns, total: conversations.length, query, unreadableNote })}
+                {emptyListText({ nouns, total: conversations.length, query, unreadableNote, dates: dates.words })}
               </div>
             )
           )}
@@ -936,7 +998,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 </div>
                 <div className="text-xs text-text-secondary truncate">
                   {plural(totalMessages, 'message')}
-                  {sinceLabel && ` ${sinceLabel}`}
+                  {dates.words && ` ${dates.words}`}
                   {source.headerDetails(activeConvo).map(d => ` · ${d}`).join('')}
                 </div>
               </div>
@@ -986,18 +1048,18 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
                 icon={source.icon}
                 chatName={source.name(activeConvo)}
                 isGroup={activeConvo.is_group}
-                sinceLabel={sinceLabel}
+                datesLabel={dates.words}
                 media={media}
                 kind={mediaKind}
                 onKind={setPickedKind}
                 onShowInChat={showInChat}
               />
             )}
-            {view === 'messages' && others && others.chatId === activeConvo.chat_id && others.since === since && (
+            {view === 'messages' && others && others.chatId === activeConvo.chat_id && others.dates === dates.key && (
               <SplitConversationNote
                 name={formatPhone(source.name(activeConvo))}
                 others={others.list}
-                since={sinceLabel}
+                dates={dates.words}
                 onOpen={openOther}
                 onOpenPerson={onOpenPerson ? () => onOpenPerson(activeConvo.chat_identifier) : undefined}
               />
@@ -1064,7 +1126,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
       </div>
       </div>
 
-      {choosing === 'one' && activeConvo && (
+      {(choosing === 'shown' || choosing === 'all') && activeConvo && (
         <SaveDialog
           title={source.saveOneTitle(source.name(activeConvo))}
           formats={RECORD_FORMATS}
@@ -1072,7 +1134,10 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
           onSave={saveOne}
           onCancel={() => setChoosing(null)}
         >
-          {sinceLabel && <p className="text-sm text-text-secondary">Only the messages {sinceLabel}, as shown.</p>}
+          <p className="text-sm text-text-secondary">
+            {choosing === 'all' || !dates.words ? saveWords(activeConvo.message_count, ANY_DATE) : saveWords(totalMessages, dates)}
+            {!dates.words && ` ${ONLY_SOME_DATES}`}
+          </p>
         </SaveDialog>
       )}
       {choosing === 'selected' && (
@@ -1083,7 +1148,10 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
           onSave={saveSelected}
           onCancel={() => setChoosing(null)}
         >
-          {sinceLabel && <p className="text-sm text-text-secondary">Only the messages {sinceLabel}, as shown.</p>}
+          <p className="text-sm text-text-secondary">
+            {saveWords(messagesToSave(toSave, { dates, counts }), dates)}
+            {!dates.words && ` ${ONLY_SOME_DATES}`}
+          </p>
           {toSave.length > 1 && <ConversationModeChoice mode={bulkExportMode} onChange={setBulkExportMode} noun={noun} />}
         </SaveDialog>
       )}

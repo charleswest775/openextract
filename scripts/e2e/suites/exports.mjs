@@ -6,7 +6,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { check, csvRows, launch, looksValid, num, pdfStats, sleep, timing } from '../harness.mjs';
+import { check, csvRows, launch, localDay, looksValid, num, pdfStats, sleep, timing } from '../harness.mjs';
 
 // Every kind on "Save to this computer" (ExportPanel's KINDS) with every format it offers, in
 // the order its dialog lists them: the kind's own format first, then PDF, web page, spreadsheet,
@@ -32,7 +32,7 @@ const escapeHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/
 // Rows in a saved record page (python/record_document.py: a heading row, then one per record),
 // and lines in its plain text (one per record, starting with its date in brackets).
 const pageRows = file => (fs.readFileSync(file, 'utf-8').match(/<tr>/g) || []).length - 1;
-const textRecords = file => fs.readFileSync(file, 'utf-8').split('\n').filter(l => l.startsWith('[')).length;
+const textRecords = file => fs.readFileSync(file, 'utf-8').replace(/^\uFEFF/, '').split('\n').filter(l => l.startsWith('[')).length;
 const PANEL_LABELS = {
   messages: 'Messages', whatsapp: 'WhatsApp', photos: 'Photos & videos', contacts: 'Address book', calls: 'Call history',
   voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', notes: 'Notes', files: 'Files',
@@ -371,6 +371,93 @@ export default {
         await prompts();
       }
 
+      // ── Only some dates (OE-403): one conversation, several, and a WhatsApp chat ──
+      {
+        const KARIN = '+14065550107', THEO = [...key.conversations].sort((a, z) => z.message_count - a.message_count)[0].chat_identifier;
+        const [from, to] = ['2026-01-01', '2026-03-31'];
+        const inDates = m => localDay(m.date) >= from && localDay(m.date) <= to;
+        const count = id => key.messages.filter(m => m.chat_identifier === id && inDates(m)).length;
+        const whole = key.messages.filter(m => m.chat_identifier === KARIN).length;
+        const want = count(KARIN);
+        // How many messages a saved file holds; a PDF's are only in the notice
+        const held = file => file.endsWith('.csv') ? csvRows(file) : file.endsWith('.txt') ? textRecords(file)
+          : file.endsWith('.html') ? (fs.readFileSync(file, 'utf-8').match(/<div class="msg /g) || []).length : null;
+        const pages = res => res.files.filter(f => !f.includes('/')).map(f => path.join(res.dir, f));
+        const saved = (res, n) => {
+          const held_ = pages(res).map(held);
+          return { pass: new RegExp(`\\b${n} (?:WhatsApp )?messages?\\b`).test(res.notice?.text ?? '') && (held_.includes(null) || held_.reduce((a, x) => a + x, 0) === n), detail: { want: n, held: held_ } };
+        };
+        const button = re => () => app.eval(src => {
+          const el = [...document.querySelectorAll('button')].find(b => new RegExp(src).test(b.textContent.trim()) && !b.disabled);
+          el?.click();
+          return !!el;
+        }, re.source);
+        const dialogSays = async open => {
+          await open();
+          await app.saveFormats();
+          const says = await app.eval(() => document.querySelector('[role=dialog]')?.innerText ?? '');
+          await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+          return says;
+        };
+
+        await app.open('Messages', /\d+ conversations/);
+        await app.click('Karin Lindqvist');
+        await sleep(1000);
+        const wholeSays = await dialogSays(button(/^Save conversation$/));
+        check('with no dates, the Save dialog says it saves everything, and where to set some',
+          wholeSays.includes(`All ${whole} messages.`) && /set them under Filter/.test(wholeSays), wholeSays.slice(-200));
+        await app.click('Filter');
+        await app.pickDates(from, to);
+        const these = button(new RegExp(`^Save ${want} messages$`));
+        await app.waitFor(n => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === `Save ${n} messages`) || null, want, 15_000);
+        const says = await dialogSays(these);
+        check('the Save dialog says how many messages, and from which dates', says.includes(`${want} messages from Jan 1, 2026 to Mar 31, 2026`), says.slice(-200));
+        for (const format of RECORD) {
+          const res = await run(path.join(root, `dates-${format}`), these, format);
+          ok(`a conversation's ${want} messages from January to March as ${format}`, res, saved(res, want));
+          await prompts();
+        }
+        const all = await run(path.join(root, 'dates-all'), 'Save all', 'csv');
+        ok(`Save all saves all ${whole} of them, whatever the dates`, all, saved(all, whole));
+        await prompts();
+
+        await app.click('Select');
+        await sleep(300);
+        for (const n of ['Karin Lindqvist', 'Theo Navarro']) await app.click(n);
+        await sleep(300);
+        const both = want + count(THEO);
+        const picked = button(/^Save 2 conversations$/);
+        const bothSay = await dialogSays(picked);
+        check('the Save dialog says how many messages the picked conversations have from those dates', bothSay.includes(`${both.toLocaleString('en-US')} messages from Jan 1, 2026 to Mar 31, 2026`), bothSay.slice(-300));
+        for (const [format, mode] of [['csv', 'separate'], ['txt', 'merged'], ['html', 'merged'], ['pdf', 'separate']]) {
+          const res = await run(path.join(root, `dates-bulk-${format}-${mode}`), picked, format, { mode });
+          ok(`2 conversations' ${both} messages from those dates as ${format}, ${mode}`, res, saved(res, both));
+          await prompts();
+        }
+        await app.click('Done');
+        await app.click('Any date');
+
+        // WhatsApp: a chat from the day after its first message to the day before its last
+        const waMessages = c => waKey.messages.filter(m => m.chat === c.chat);
+        const chat = waKey && [...waKey.chats].sort((a, z) => z.message_count - a.message_count)[0];
+        const days = chat ? [...new Set(waMessages(chat).map(m => localDay(m.date)))].sort() : [];
+        if (days.length > 2) {
+          const [first, last] = [days[1], days.at(-2)];
+          const n = waMessages(chat).filter(m => localDay(m.date) >= first && localDay(m.date) <= last).length;
+          await app.open('WhatsApp', /\d+ chats?/);
+          await app.click(chat.name);
+          await app.click('Filter');
+          await app.pickDates(first, last);
+          await app.waitFor(n => [...document.querySelectorAll('button')].some(b => new RegExp(`^Save ${n} messages?$`).test(b.textContent.trim())) || null, n, 15_000);
+          for (const format of RECORD) {
+            const res = await run(path.join(root, `dates-whatsapp-${format}`), button(new RegExp(`^Save ${n} messages?$`)), format);
+            ok(`a WhatsApp chat's ${n} messages from ${first} to ${last} as ${format}`, res, format === 'html' ? { pass: new RegExp(`\\b${n} messages?\\b`).test(res.notice?.text ?? '') } : saved(res, n));
+            await prompts();
+          }
+          await app.click('Any date');
+        }
+      }
+
       // ── A conversation's Media view: Save writes its photos into "<name> media", and again copies nothing ──
       {
         await app.open('Messages', /\d+ conversations/);
@@ -558,20 +645,11 @@ export default {
       }
       // Photos: only those from some dates. From the 11th photo's day to the 31st's, in this computer's time zone.
       {
-        const day = iso => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
         const shown = key.photos.filter(p => !p.trashed);
-        const days = shown.map(p => day(p.date)).sort();
+        const days = shown.map(p => localDay(p.date)).sort();
         const [from, to] = [days[10], days[30]];
         const want = days.filter(d => d >= from && d <= to).length;
-        await app.eval(([from, to]) => {
-          const set = (el, v) => {
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-          };
-          const [a, b] = document.querySelectorAll('input[type=date]');
-          set(a, from);
-          set(b, to);
-        }, [from, to]);
+        await app.pickDates(from, to);
         const header = await app.waitForText(new RegExp(`\\b${want.toLocaleString('en-US')} photos? (?:and videos|or video) from these dates`), 15_000);
         const count = num((await app.text()).match(/([\d,]+) photos? (?:and videos|or video) from these dates/)?.[1]);
         check(`Photos: ${from} to ${to} shows its ${want}`, !!header && count === want, { count, want });

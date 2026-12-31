@@ -76,17 +76,17 @@ export async function countOthers<T extends SplitChat>(
 
 /**
  * The header's note, or null when there's nothing to say (no other conversation,
- * or none with messages in the dates shown). `since` is what the header says
- * after its count when the date filter is set ("from 3 Nov 2026 on"), so the
- * note counts the same dates.
+ * or none with messages in the dates shown). `dates` is what the header says
+ * after its count when the date filter is set ("from Jan 1, 2026 to Mar 31, 2026"),
+ * so the note counts the same dates.
  *   "38 more messages with Avery Quinn in another conversation (email)"
- *   "52 more messages from 3 Nov 2026 on with Avery Quinn in 2 other conversations"
+ *   "52 more messages from Nov 3, 2026 on with Avery Quinn in 2 other conversations"
  */
-export function splitNote(name: string, others: OtherConversation[], since = ''): string | null {
+export function splitNote(name: string, others: OtherConversation[], dates = ''): string | null {
   const shown = others.filter(o => o.messages > 0);
   if (shown.length === 0) return null;
   const total = shown.reduce((n, o) => n + o.messages, 0);
-  const count = `${plural(total, 'more message', 'more messages')}${since ? ` ${since}` : ''}`;
+  const count = `${plural(total, 'more message', 'more messages')}${dates ? ` ${dates}` : ''}`;
   const where = shown.length === 1 ? `another conversation (${shown[0].where})` : `${shown.length} other conversations`;
   return `${count} with ${name} in ${where}`;
 }
