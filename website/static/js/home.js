@@ -143,7 +143,7 @@
       press('voicemail', 'Save all', 'You choose the folder. Or save one voicemail from its own row.'),
       file('The audio files', 'voicemail', 'One audio file per voicemail',
         'Named by who called and when, plus a spreadsheet of them all.',
-        'The saved Voicemail folder: nine audio files named by caller and date, with lengths and sizes, and voicemails.csv.')
+        'The saved Voicemail folder: nine audio files named by caller and date, with lengths and sizes, and a spreadsheet.')
     ],
     'web-history': [
       press('web-history', 'Save', 'Pick a spreadsheet, a PDF, a web page or plain text. Every visit goes into one file.',

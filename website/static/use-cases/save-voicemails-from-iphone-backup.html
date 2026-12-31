@@ -24,7 +24,7 @@
     "description": "A gentle, step-by-step guide to finding a loved one's voicemails in an old iPhone backup and saving the audio to your computer, for free.",
     "url": "https://www.openextract.app/use-cases/save-voicemails-from-iphone-backup",
     "datePublished": "2026-11-03",
-    "dateModified": "2026-11-19",
+    "dateModified": "2026-12-31",
     "image": "https://www.openextract.app/img/og-image.png",
     "isPartOf": {
       "@type": "WebSite",
@@ -93,7 +93,7 @@
         "name": "Are the transcripts included?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes, when the iPhone made one. OpenExtract 0.18.0 and later show the transcript the Phone app shows under each voicemail, search finds words in it, and Save all puts it in the Transcript column of voicemails.csv. Older versions left that column empty."
+          "text": "Yes, when the iPhone made one. OpenExtract 0.18.0 and later show the transcript the Phone app shows under each voicemail, search finds words in it, and Save all puts it in the Transcript column of Voicemails.csv. Older versions left that column empty."
         }
       },
       {
@@ -194,7 +194,8 @@
       <div class="uc-step__num" style="color: var(--coral);">05</div>
       <div>
         <h2>Save them to a folder</h2>
-        <p>At the top right of the Voicemail screen, click <strong>Save all</strong> and choose a folder. OpenExtract saves an <code>audio</code> folder with one file per voicemail, named with the caller and the date, and a <code>voicemails.csv</code> list with the date, caller, phone number, length and transcript of each one, which list it was in, and whether it was marked as spam. Spam and deleted voicemails are saved too, in <code>audio/Spam</code> and <code>audio/Deleted</code>. The dates in the file names and the list are in your computer's time zone, so each voicemail is filed under the day it was left.</p>
+        <p>At the top right of the Voicemail screen, click <strong>Save all</strong> and choose a folder. OpenExtract makes a <code>Voicemails</code> folder there. Open <code>Voicemails.html</code> in it: every voicemail is on that page, newest first, with a player, who called, the date and the transcript. You can search it, or show only one caller or only the deleted ones. Beside it are an <code>MP3</code> folder with the recordings, an <code>Original AMR</code> folder with the iPhone's own files, and <code>Voicemails.csv</code>, the same list as a spreadsheet.</p>
+        <p>The files are named with the date, the time and the caller, in your computer's time zone, so each is filed under the day it was left. Spam and deleted ones say so in their names. To save only some, click <strong>Select</strong> first and pick them.</p>
       </div>
     </div>
     <div class="uc-step">
@@ -214,13 +215,12 @@
         <li><strong>Encrypted backups need the password.</strong> There's no way around it, for us or for Apple. A notebook, a password manager or a note on the computer is worth checking.</li>
         <li><strong>No iCloud.</strong> OpenExtract reads backups on a computer, not iCloud backups.</li>
         <li><strong>No backup, no voicemails.</strong> If the phone was never backed up to a computer, there's nothing on the computer to open.</li>
-        <li><strong>Some players won't open the files.</strong> The audio is saved as <code>.amr</code> files. If your usual player won't open one, a free player such as VLC usually can. OpenExtract doesn't convert audio to other formats.</li>
       </ul>
       <h2>Common questions</h2>
       <p><strong>Do I need their phone or their Apple ID?</strong> No. You need the backup folder. If the backup is encrypted, you also need the backup password.</p>
       <p><strong>Will listening or saving change the backup?</strong> No. OpenExtract only reads it. The backup stays exactly as it was.</p>
       <p><strong>Can I get back voicemails that were deleted?</strong> Sometimes. If a voicemail deleted on the iPhone was still in the phone's Deleted Messages list when the backup was made, OpenExtract shows it under Deleted, where you can play it and save it. An older backup may have voicemails a newer one doesn't, so it's worth opening each backup you have.</p>
-      <p><strong>Are the transcripts included?</strong> Yes, when the iPhone made one. OpenExtract 0.18.0 and later show the transcript the Phone app shows under each voicemail, search finds words in it, and <strong>Save all</strong> puts it in the Transcript column of <code>voicemails.csv</code>. Older versions left that column empty.</p>
+      <p><strong>Are the transcripts included?</strong> Yes, when the iPhone made one. OpenExtract 0.18.0 and later show the transcript the Phone app shows under each voicemail, search finds words in it, and <strong>Save all</strong> puts it in the Transcript column of <code>Voicemails.csv</code>. Older versions left that column empty.</p>
       <p><strong>Can I copy the backup to my own computer first?</strong> Yes. Copy the whole backup folder, then on OpenExtract's start screen choose to open a backup folder and pick the copy.</p>
       <p><strong>Does anything get uploaded?</strong> No. OpenExtract reads the backup on your own computer and doesn't send it anywhere. It goes online only when you let it: to check for a new version, if you allow it (you can turn that off in Settings); to send a problem report or a thank-you, when you click Send; and on Windows, to install Apple's free Apple Devices app from Microsoft, if you ask it to, for backing up an iPhone. Nothing from inside your backup goes with any of them.</p>
       <p><strong>Is it really free?</strong> Yes. OpenExtract is free to use, with no paid tier and no account, and it&#x27;s open source under the MIT license. It runs on an <a href="/support">open value exchange</a>: if it gets you what you came for, the expectation is that you&#x27;ll pay what it was worth to you, and nobody will hold you to it. <a href="https://github.com/charleswest775/openextract">The code is on GitHub</a>.</p>
