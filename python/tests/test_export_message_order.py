@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import timezone
 from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -34,6 +35,7 @@ class TestExportMessageOrder(unittest.TestCase):
     def setUp(self):
         self.ext = MessageExtractor.__new__(MessageExtractor)
         self.ext._inner = MagicMock()
+        self.ext.local_tz = timezone.utc  # the days these messages are on differ in Hawaii
 
     def test_sort_messages_chronologically(self):
         # Newer page chunk first (as if concatenated from get_messages pages).
