@@ -4,6 +4,7 @@ import { whenLine } from '../../lib/foundBackups';
 import { useNicknames } from '../../hooks/useNicknames';
 import { nameBesideNickname } from '../../lib/nicknames';
 import UnfinishedLabel from '../shared/UnfinishedLabel';
+import BackupFolderPath from './BackupFolderPath';
 import { ChevronRightIcon, LockIcon, PhoneIcon, SearchIcon } from '../shared/Icons';
 
 interface Props {
@@ -30,7 +31,7 @@ function subtitle(b: BackupInfo, nickname?: string): string {
 }
 
 // Backups in the folders Finder, iTunes and Apple Devices use, so most people
-// never need the folder picker. The folder path is in the tooltip.
+// never need the folder picker. Each says its folder (OE-404).
 export default function FoundBackupList({
   title, backups, onOpen, blockedFolder, onAllowAccess, lookFailed, onLookAgain, looking,
 }: Props) {
@@ -45,7 +46,6 @@ export default function FoundBackupList({
           <button
             key={b.backup_dir}
             onClick={() => onOpen(b)}
-            title={b.backup_dir}
             className="hearth-card px-5 py-4 flex items-center gap-4 hover:bg-[var(--bg-elevated)] transition-colors text-left w-full"
           >
             <div className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 bg-accent-wash">
@@ -59,6 +59,7 @@ export default function FoundBackupList({
                 {b.unfinished && <UnfinishedLabel />}
               </div>
               <div className="text-sm text-text-secondary leading-snug">{subtitle(b, nickname(b.udid))}</div>
+              <BackupFolderPath path={b.backup_dir} />
             </div>
             <span className="hearth-ghost-btn flex-shrink-0 pointer-events-none">
               Open

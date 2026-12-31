@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('openextract', {
 
   // Reveal a saved file or folder in Finder / Explorer
   showInFolder: (filePath: string) => ipcRenderer.invoke('shell:showItemInFolder', filePath),
+  // Show what a save wrote: a file in its folder, or the folder itself, opened
+  showSaved: (path: string) => ipcRenderer.invoke('shell:showSaved', path),
 
   // Ask to move an older backup to the Trash; the main process checks, asks and does it
   trashOlderBackup: (udid: string, backupDir: string) => ipcRenderer.invoke('backup:trashOlder', udid, backupDir),

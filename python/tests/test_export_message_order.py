@@ -2,7 +2,8 @@
 Tests for export message ordering (GitHub issue #82).
 
 get_messages returns newest-first *pages*. Concatenating those pages without
-sorting puts newer days before older ones in TXT/CSV/HTML exports.
+sorting mixes the days up in TXT/CSV/HTML exports. A save is newest first throughout
+(save_order.py).
 """
 
 import os
@@ -28,7 +29,7 @@ def _msg(message_id: int, date: str, text: str = "") -> dict:
 
 
 class TestExportMessageOrder(unittest.TestCase):
-    """Single-conversation export must be oldest → newest across all pages."""
+    """A conversation is read oldest first across all pages, and written newest first."""
 
     def setUp(self):
         self.ext = MessageExtractor.__new__(MessageExtractor)
@@ -48,7 +49,7 @@ class TestExportMessageOrder(unittest.TestCase):
             [1, 2, 3, 4],
         )
 
-    def test_export_html_is_chronological_across_pages(self):
+    def test_export_html_is_newest_first_across_pages(self):
         # Simulate two get_messages pages: newest day first, then older day.
         page_new = [
             _msg(3, "2026-01-02T10:00:00+00:00", "day2-a"),
@@ -89,10 +90,11 @@ class TestExportMessageOrder(unittest.TestCase):
             with open(result["file"], encoding="utf-8") as f:
                 html = f.read()
 
-        # Day 1 content must appear before day 2 in the exported HTML.
-        self.assertLess(html.index("day1-a"), html.index("day1-b"))
-        self.assertLess(html.index("day1-b"), html.index("day2-a"))
-        self.assertLess(html.index("day2-a"), html.index("day2-b"))
+        # Newest first throughout, each day under one heading
+        self.assertLess(html.index("day2-b"), html.index("day2-a"))
+        self.assertLess(html.index("day2-a"), html.index("day1-b"))
+        self.assertLess(html.index("day1-b"), html.index("day1-a"))
+        self.assertEqual(html.count('<div class="day">'), 2)
 
 
 if __name__ == "__main__":

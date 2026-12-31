@@ -436,7 +436,7 @@ class TestRecoveredDocument(unittest.TestCase):
         self.assertEqual([s.heading for s in doc.sections], ["Book club", "+15035550199"])
         self.assertEqual(doc.sections[0].meta, "Recently Deleted · Group · 2 messages recovered")
         self.assertEqual(doc.sections[1].meta, "Left behind · original chat deleted · 1 message recovered")
-        self.assertEqual(doc.sections[0].rows[1], ["Jul 5, 2024, 9:10 AM", "Me", "me too", "Jul 5, 2024, 5:48 PM"])
+        self.assertEqual(doc.sections[0].rows[0], ["Jul 5, 2024, 9:10 AM", "Me", "me too", "Jul 5, 2024, 5:48 PM"])
         self.assertEqual(doc.sections[1].rows[0][1:], ["", "lost", ""])
         text = rd.document_text(doc)
         self.assertIn("[Jul 5, 2024, 9:10 AM] Karin: See you at 7 (deleted Jul 5, 2024, 5:48 PM)", text)

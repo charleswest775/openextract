@@ -20,6 +20,7 @@ import { freeBytesAt, lastBackupFolder, suggestedBackupFolder } from './backupPl
 // ── Media in the window (videos, posters): only from the engine's copy folders ──
 const os = require('os');
 const { nativeImage } = require('electron');
+import { showSaved } from './showSaved';
 import { handleLocalMedia, mediaThumbnail } from './localMedia';
 import { AskRunner, type AskBackup } from './ask';
 
@@ -931,6 +932,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('shell:showItemInFolder', (_event: any, filePath: string) => {
     if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
   });
+  ipcMain.handle('shell:showSaved', (_event: any, filePath: unknown) => showSaved(filePath, shell, runsCode));
 
   // A video's poster frame, from a copy the engine made (get_attachment / get_whatsapp_attachment
   // with as_file): a JPEG data: URL, or null (Linux, a path outside the copy folders, or a file the

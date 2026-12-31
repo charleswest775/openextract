@@ -273,12 +273,12 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
       }
       case 'voicemail': {
         const result = checkEngineResult(await sidecarCall<VoicemailSaveResult>(
-          'export_voicemails', { udid, output_dir: outputDir + '/Voicemails' },
+          'export_voicemails', { udid, output_dir: outputDir },
         ));
         return {
           title: `Saved ${plural(result.exported, 'voicemail')}`,
           detail: result.exported ? voicemailSaveDetail(result) : undefined,
-          path: result.path ?? outputDir + '/Voicemails',
+          path: result.file ?? result.path ?? outputDir,
         };
       }
       default:

@@ -56,7 +56,7 @@ export function NoticeBody({ notice: n, onClose }: { notice: Notice; onClose?: (
         {n.note && <p className="text-xs text-text-secondary mt-1.5">{n.note}</p>}
         {n.path && (
           <button
-            onClick={() => window.openextract.showInFolder(n.path!)}
+            onClick={() => window.openextract.showSaved(n.path!)}
             className="text-xs text-accent hover:underline mt-1"
           >
             Show in folder

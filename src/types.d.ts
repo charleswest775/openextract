@@ -33,6 +33,8 @@ declare global {
       openPath: (filePath: string) => Promise<string>;
       /** Reveal a file or folder in Finder / Explorer. */
       showInFolder: (filePath: string) => Promise<void>;
+      /** Show what a save wrote: a file picked out in its folder, or a folder opened (electron/showSaved.ts). */
+      showSaved: (path: string) => Promise<void>;
       /**
        * Move one of backup.list_older's backups to the Trash (Recycle Bin on Windows), after the
        * engine's checks and the main process's own question. Never deletes.

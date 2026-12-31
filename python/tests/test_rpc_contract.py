@@ -946,16 +946,16 @@ def case_export_voicemails(ctx):
     out = ctx.out("voicemail")
     result = m.rpc("export_voicemails", output_dir=str(out))
     assert result["status"] == "success" and result["exported"] == len(m.voicemails) > 0
-    assert same_path(result["path"], out)
-    rows = read_csv(out / "voicemails.csv")
+    out = out / "Voicemails"
+    assert same_path(result["path"], out) and same_path(result["file"], out / "Voicemails.html")
+    rows = read_csv(out / "Voicemails.csv")
     assert rows[0] == ["ID", "List", "Date", "Contact", "Phone Number", "Spam", "Duration", "Is Read", "Transcript",
                        "Audio File"]
     assert sorted(int(row[0]) for row in rows[1:]) == sorted(v["id"] for v in m.voicemails)
     assert {row[1] for row in rows[1:]} == {"Voicemail"}
-    audio = files_under(out / "audio")
-    mp3s = [p for p in audio if p.suffix == ".mp3"]
-    originals = [p for p in audio if p.suffix == ".amr"]
-    assert len(mp3s) == len(originals) == len(m.voicemails) and len(audio) == 2 * len(mp3s)
+    mp3s, originals = files_under(out / "MP3"), files_under(out / "Original AMR")
+    assert len(mp3s) == len(originals) == len(m.voicemails) and len(files_under(out)) == 2 * len(mp3s) + 2
+    assert (out / "Voicemails.html").read_text(encoding="utf-8").count("<audio ") == len(mp3s)
     assert result["not_converted"] == 0
     assert all(p.parent.name == "Original AMR" and p.read_bytes().startswith(AMR_MAGIC) for p in originals)
     assert {row[-1] for row in rows[1:]} == {p.relative_to(out).as_posix() for p in mp3s}
@@ -1455,9 +1455,9 @@ def case_export_whatsapp_chat(ctx):
             text = path.read_text(encoding="utf-8-sig")
             lines = text.splitlines()
             assert len(lines) == count
-            assert "Messages and calls are end-to-end encrypted." in lines[0] and ": " not in lines[0].split("] ", 1)[1]
+            assert "Messages and calls are end-to-end encrypted." in lines[-1] and ": " not in lines[-1].split("] ", 1)[1]
             assert f"me: [Replying to {wb.RILEY_NAME}: {wb.HELLO_TEXT}] {wb.REPLY_TEXT}" in text
-            assert text.index(wb.DOCUMENT_TITLE) < text.index(wb.LAST_TEXT)  # arrival order, not dates
+            assert text.index(wb.LAST_TEXT) < text.index(wb.DOCUMENT_TITLE)  # newest arrival first, not dates
         elif fmt == "csv":
             rows = read_csv(path)
             assert rows[0] == ["Date", "Sender", "Sender Phone", "Text", "Is From Me", "Has Attachments", "Type",
@@ -1596,9 +1596,9 @@ def case_export_person(ctx):
             assert re.search(r'<audio controls[^>]*voice\.opus', page)
             assert re.search(r'<video controls[^>]*clip\.mov', page)
             assert "Image not in this backup: IMG_0009.heic" in page
-            # Merged by date: WhatsApp's chat (Mar 1, 2024), the calls (Mar 2 and 3), a voicemail (Mar 4),
-            # then the newest text message, which has the attachments (May 2024)
-            marks = [wb.HELLO_TEXT, "Outgoing call", "Missed FaceTime audio call", "Call me back", "clip.mov"]
+            # Merged by date, newest first: the newest text message, which has the attachments (May 2024),
+            # a voicemail (Mar 4), the calls (Mar 3 and 2), then WhatsApp's chat (Mar 1, 2024)
+            marks = ["clip.mov", "Call me back", "Missed FaceTime audio call", "Outgoing call", wb.HELLO_TEXT]
             assert [page.index(m) for m in marks] == sorted(page.index(m) for m in marks)
             assert page.count('<span class="src">WhatsApp</span>') == counts["whatsapp"]
         elif fmt == "csv":

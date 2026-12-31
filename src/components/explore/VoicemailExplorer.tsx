@@ -246,7 +246,7 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate, m
       return {
         title: `Saved ${plural(result.exported, 'voicemail')}`,
         detail: voicemailSaveDetail(result),
-        path: result.path ?? outputDir,
+        path: result.file ?? result.path ?? outputDir,
       };
     });
   }

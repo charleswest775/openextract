@@ -6,6 +6,7 @@ import { nameBesideNickname } from '../../lib/nicknames';
 import { useNicknames } from '../../hooks/useNicknames';
 import NicknameDialog from '../shared/NicknameDialog';
 import UnfinishedLabel from '../shared/UnfinishedLabel';
+import BackupFolderPath from './BackupFolderPath';
 
 interface Props {
   sessions: RecentSession[];
@@ -115,9 +116,9 @@ function RowMenu({ session, name, busy, onNickname, onMove, onRemove }: {
   );
 }
 
-// Every remembered backup (the app keeps the last 20), newest first. The folder
-// path is in the tooltip rather than on screen. A backup deleted since is left out
-// by the main process (electron/recentBackups.ts).
+// Every remembered backup (the app keeps the last 20), newest first, each with its folder:
+// backups of one iPhone on different drives look the same otherwise (OE-404). A backup
+// deleted since is left out by the main process (electron/recentBackups.ts).
 export default function RecentSessionList({ sessions, onOpenSession, onChanged }: Props) {
   // Which backup is being checked or moved, what went wrong with which, and whether one moved.
   const [working, setWorking] = useState<string | null>(null);
@@ -170,7 +171,6 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
           <div className="hearth-card flex items-center hover:bg-[var(--bg-elevated)] transition-colors">
             <button
               onClick={() => onOpenSession(session.id)}
-              title={session.backupDir}
               disabled={working === session.id}
               className="px-5 py-4 flex items-center gap-4 text-left flex-1 min-w-0"
             >
@@ -193,6 +193,7 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
                   {session.unfinished && <UnfinishedLabel />}
                 </div>
                 <div className="text-sm text-text-secondary truncate">{formatSubtitle(session, nameBesideNickname(nickname(session.id), session.name))}</div>
+                <BackupFolderPath path={session.backupDir} />
               </div>
               {session.exportCount > 0 && (
                 <span className="text-sm text-text-tertiary flex-shrink-0">

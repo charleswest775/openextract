@@ -59,6 +59,7 @@ from local_dates import (
 )
 import pdf_parts
 from export_progress import ChatSaveProgress
+from save_order import newest_first, with_days_newest_first
 from save_files import (
     CANT_READ,
     NO_ROOM,
@@ -702,7 +703,8 @@ class MessageExtractor:
 
     @staticmethod
     def _sort_messages_chronologically(messages: list) -> list:
-        """Oldest-first order for exports.
+        """Oldest-first order, which file names and PDF parts go by (the writers turn it
+        round: save_order.py).
 
         ``get_messages`` returns pages of the *newest* remaining rows (each page
         is chronological within itself). Concatenating those pages without a
@@ -826,18 +828,11 @@ class MessageExtractor:
         return csv_date(iso, self.local_tz)
 
     def _with_day_and_time(self, messages):
-        """Yield (msg, day, time) for an HTML export: day is "Jul 5, 2024" on
-        the first message of each local day and "" on the rest, time is
+        """[(msg, day, time)] for an HTML export, newest first: day is "Jul 5, 2024"
+        on the first one written of each local day and "" on the rest, time is
         "9:10 AM". A message without a readable date gets its raw date."""
-        last_day = None
-        for msg in messages:
-            dt = self._local_datetime(msg.get("date"))
-            if dt is None:
-                yield msg, "", msg.get("date") or ""
-                continue
-            day = self._format_day(dt)
-            yield msg, ("" if day == last_day else day), self._format_time(dt)
-            last_day = day
+        return with_days_newest_first(messages, lambda m: self._local_datetime(m.get("date")),
+                                      lambda m: m.get("date") or "")
 
     def _get_filename_for_message_export(self, display_name, messages) -> str:
         """File name, without extension, saying who a conversation is with and
@@ -892,7 +887,7 @@ class MessageExtractor:
         filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".txt")
         filepath = os.path.join(output_dir, filename)
         with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
-            for msg in messages:
+            for msg in newest_first(messages):
                 date = self._readable_date(msg["date"])
                 sender = msg["sender"]
                 text = self._message_text(msg) or "[No content]"
@@ -906,7 +901,7 @@ class MessageExtractor:
         with new_page(filepath, newline="", encoding="utf-8-sig") as f:  # named once whole
             write = _csv_row_writer(f)
             write(["Date", "Sender", "Sender Phone/Email", "Text", "Is From Me", "Has Attachments"])
-            for msg in messages:
+            for msg in newest_first(messages):
                 write([
                     self._csv_date(msg["date"]), msg["sender"], _sender_address(msg), self._message_text(msg),
                     msg["is_from_me"], msg["has_attachments"]
@@ -964,7 +959,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
 """)
             if safe_name:
                 f.write(f'<h1 class="conv-title">{safe_name}</h1>\n')
-            for msg, day, time in self._with_day_and_time(progress.saving(messages)):
+            for msg, day, time in progress.saving(self._with_day_and_time(messages)):
                 css_class = "sent" if msg["is_from_me"] else "received"
                 text = self._message_html(msg, attachments)
                 if day:
@@ -991,7 +986,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
         """Export multiple conversations.
 
         mode="separate" — one file per conversation.
-        mode="merged"   — all messages in a single file, sorted by timestamp,
+        mode="merged"   — all messages in a single file, newest first,
                           with explicit sender/recipient context on each line.
         ``part`` is one file of a PDF save split by year (pdf_parts.py).
         """
@@ -1156,7 +1151,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
     def _export_merged_txt(self, messages, output_dir):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, "all_conversations", ".txt"))
         with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
-            for msg in messages:
+            for msg in newest_first(messages):
                 date = self._readable_date(msg["date"])
                 sender = msg["sender"]
                 conv = msg["_conversation"]
@@ -1171,7 +1166,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
             write = _csv_row_writer(f)
             write(["Date", "Conversation", "Direction", "Sender", "Sender Phone/Email", "Text",
                    "Is From Me", "Has Attachments"])
-            for msg in messages:
+            for msg in newest_first(messages):
                 direction = "Sent" if msg["is_from_me"] else "Received"
                 write([
                     self._csv_date(msg["date"]), msg["_conversation"], direction,
@@ -1202,7 +1197,7 @@ body { font-family: -apple-system, sans-serif; max-width: 700px; margin: 0 auto;
 """ + _ATTACHMENT_CSS + """</style></head><body>
 <h2>Merged Conversations</h2>
 """)
-            for msg, day, time in self._with_day_and_time(progress.saving(messages)):
+            for msg, day, time in progress.saving(self._with_day_and_time(messages)):
                 css_class = "sent" if msg["is_from_me"] else "received"
                 text = self._message_html(msg, attachments)
                 conv = self._html_escape(msg["_conversation"])

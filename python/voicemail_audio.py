@@ -69,12 +69,15 @@ def mp3_of(recording: bytes) -> bytes:
 
 
 def recording_name(vm: dict, tz=None) -> str:
-    """"2024-03-01 14.05 Riley Sample", in local time: a name that sorts by date and works everywhere."""
+    """"2024-03-01 14.05 Riley Sample", in local time: a name that sorts by date and works everywhere.
+    A spam or deleted one ends in "(spam)" or "(deleted)"."""
     dt = local_datetime(vm.get("date_received"), tz)
     when = dt.strftime("%Y-%m-%d %H.%M") if dt is not None else "Unknown date"
     caller = _FILE_NAME_UNSAFE.sub(" ", str(vm.get("contact_name") or vm.get("phone_number") or ""))
     caller = " ".join(caller.split())[:_LONGEST_CALLER].strip(" .")
-    return f"{when} {caller or 'Unknown caller'}"
+    # Said in the name, as the files of every list are kept together
+    folder = {"spam": " (spam)", "deleted": " (deleted)"}.get(vm.get("folder"), "")
+    return f"{when} {caller or 'Unknown caller'}{folder}"
 
 
 @dataclass

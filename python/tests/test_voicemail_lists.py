@@ -115,9 +115,9 @@ class VoicemailListsTest(unittest.TestCase):
         result = VoicemailExtractor().export_voicemails(self.backup, {}, out)
         self.assertEqual(result["exported"], 6)
         # A byte-order mark first, so Excel reads it as UTF-8 (as every record CSV)
-        with open(os.path.join(out, "voicemails.csv"), "rb") as f:
+        with open(os.path.join(out, "Voicemails", "Voicemails.csv"), "rb") as f:
             self.assertEqual(f.read(3), b"\xef\xbb\xbf")
-        with open(os.path.join(out, "voicemails.csv"), newline="", encoding="utf-8-sig") as f:
+        with open(os.path.join(out, "Voicemails", "Voicemails.csv"), newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
         self.assertEqual(rows[0][:2], ["ID", "List"])
         self.assertEqual(
@@ -125,23 +125,26 @@ class VoicemailListsTest(unittest.TestCase):
             sorted([("1", "Voicemail"), ("2", "Spam"), ("3", "Deleted"), ("4", "Deleted"), ("5", "Deleted"),
                     (f"{ACCOUNT}.418", "Voicemail")]),
         )
-        audio = sorted(os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs if f.endswith(".mp3"))
-        self.assertEqual(len(audio), 6)
-        self.assertEqual(sum(p.startswith(os.path.join("audio", "Spam") + os.sep) for p in audio), 1)
-        self.assertEqual(sum(p.startswith(os.path.join("audio", "Deleted") + os.sep) for p in audio), 3)
+        folder = os.path.join(out, "Voicemails")
+        self.assertEqual(sorted(os.listdir(out)), ["Voicemails"])
+        self.assertEqual(sorted(os.listdir(folder)), ["MP3", "Original AMR", "Voicemails.csv", "Voicemails.html"])
+        # Every list's recordings are together, the spam and deleted ones named so
+        mp3s = sorted(os.listdir(os.path.join(folder, "MP3")))
+        self.assertEqual(len(mp3s), 6)
+        self.assertEqual(sum("(spam)" in p for p in mp3s), 1)
+        self.assertEqual(sum("(deleted)" in p for p in mp3s), 3)
         # "Mum: home?" made safe for Windows
-        self.assertEqual(sum(os.path.basename(p).endswith(" Mum home.mp3") for p in audio), 1, audio)
-        # The iPhone's own file of each, sorted the same way
-        originals = os.path.join(out, "audio", "Original AMR")
-        kept = sorted(os.path.relpath(os.path.join(d, f), originals) for d, _, fs in os.walk(originals) for f in fs)
-        self.assertEqual([os.path.splitext(p)[0] for p in kept],
-                         [os.path.splitext(os.path.relpath(p, "audio"))[0] for p in audio])
+        self.assertEqual(sum(" Mum home" in p for p in mp3s), 1, mp3s)
+        # The iPhone's own file of each, under the same name
+        originals = os.path.join(folder, "Original AMR")
+        kept = sorted(os.listdir(originals))
+        self.assertEqual([os.path.splitext(p)[0] for p in kept], [os.path.splitext(p)[0] for p in mp3s])
         for name in kept:
             with open(os.path.join(originals, name), "rb") as f:
                 self.assertEqual(f.read(), AMR)
         # The list says which file is whose
         self.assertEqual(rows[0][-1], "Audio File")
-        self.assertEqual(sorted(r[-1] for r in rows[1:]), [p.replace(os.sep, "/") for p in audio])
+        self.assertEqual(sorted(r[-1] for r in rows[1:]), [f"MP3/{p}" for p in mp3s])
 
     def test_save_writes_only_what_the_screen_shows(self):
         # The screen's Save of one list (Charles, 2026-12-03): on Voicemail, not the spam or
@@ -149,18 +152,22 @@ class VoicemailListsTest(unittest.TestCase):
         def saved(ids, name):
             out = os.path.join(self.tmp.name, name)
             result = VoicemailExtractor().export_voicemails(self.backup, {}, out, voicemail_ids=ids)
-            with open(os.path.join(out, "voicemails.csv"), newline="", encoding="utf-8-sig") as f:
+            with open(os.path.join(result["path"], "Voicemails.csv"), newline="", encoding="utf-8-sig") as f:
                 rows = list(csv.reader(f))[1:]
-            audio = [os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs if f.endswith(".mp3")]
+            audio = os.listdir(os.path.join(result["path"], "MP3"))
             return result, sorted((r[0], r[1]) for r in rows), audio
 
         result, rows, audio = saved(["1", f"{ACCOUNT}.418"], "voicemail")
         self.assertEqual(result["exported"], 2)
         self.assertEqual(rows, sorted([("1", "Voicemail"), (f"{ACCOUNT}.418", "Voicemail")]))
-        self.assertFalse(any(os.sep + "Spam" + os.sep in p or os.sep + "Deleted" + os.sep in p for p in audio), audio)
+        self.assertFalse(any("(spam)" in p or "(deleted)" in p for p in audio), audio)
+        self.assertEqual(os.path.basename(result["path"]), "Voicemails")
         result, rows, audio = saved(["3", "4", "5"], "deleted")
         self.assertEqual(rows, [("3", "Deleted"), ("4", "Deleted"), ("5", "Deleted")])
-        self.assertTrue(all(p.startswith(os.path.join("audio", "Deleted") + os.sep) for p in audio), audio)
+        self.assertTrue(all("(deleted)" in p for p in audio), audio)
+        # A save of deleted ones alone says so on the folder and its page
+        self.assertEqual(os.path.basename(result["path"]), "Deleted voicemails")
+        self.assertEqual(os.path.basename(result["file"]), "Deleted voicemails.html")
         self.assertEqual(VoicemailExtractor().export_voicemails(self.backup, {}, os.path.join(self.tmp.name, "x"),
                                                                voicemail_ids=["999", True]),
                          {"error": "None of these voicemails are in the backup now."})
@@ -168,7 +175,7 @@ class VoicemailListsTest(unittest.TestCase):
     def _saved_list(self):
         out = os.path.join(self.tmp.name, "out")
         VoicemailExtractor().export_voicemails(self.backup, {"+15550000002": "Dentist"}, out)
-        with open(os.path.join(out, "voicemails.csv"), newline="", encoding="utf-8-sig") as f:
+        with open(os.path.join(out, "Voicemails", "Voicemails.csv"), newline="", encoding="utf-8-sig") as f:
             return list(csv.DictReader(f))
 
     def test_the_list_keeps_a_saved_contacts_number(self):
@@ -278,14 +285,15 @@ class VoicemailCountsTest(unittest.TestCase):
         out = os.path.join(self.tmp.name, "one")
         result = extractor.export_voicemails(self.backup, {}, out, voicemail_ids=["99"])
         self.assertEqual((result["exported"], result["no_recording"]), (1, 0))
-        with open(os.path.join(out, "voicemails.csv"), encoding="utf-8-sig", newline="") as f:
+        folder = os.path.join(out, "Deleted voicemails")
+        with open(os.path.join(folder, "Voicemails.csv"), encoding="utf-8-sig", newline="") as f:
             [row] = list(csv.DictReader(f))
         self.assertEqual((row["List"], row["Date"], row["Contact"]), ("Deleted", "", "Unknown"))
         # An MP3 like any other's (OE-385), with the original beside it, though no date or caller is known
         self.assertEqual(result["not_converted"], 0)
-        self.assertEqual(row["Audio File"], "audio/Deleted/Unknown date Unknown.mp3")
-        self.assertTrue(os.path.getsize(os.path.join(out, *row["Audio File"].split("/"))) > 0)
-        with open(os.path.join(out, "audio", "Original AMR", "Deleted", "Unknown date Unknown.amr"), "rb") as f:
+        self.assertEqual(row["Audio File"], "MP3/Unknown date Unknown (deleted).mp3")
+        self.assertTrue(os.path.getsize(os.path.join(folder, *row["Audio File"].split("/"))) > 0)
+        with open(os.path.join(folder, "Original AMR", "Unknown date Unknown (deleted).amr"), "rb") as f:
             self.assertEqual(f.read(), AMR + AMR_FRAME)
 
     def test_save_of_one_list_counts_that_list(self):
@@ -360,9 +368,9 @@ class VoicemailLocalTimeTest(unittest.TestCase):
         extractor.local_tz = tz
         out = os.path.join(self.tmp.name, f"out-{tz}")
         self.assertEqual(extractor.export_voicemails(self.backup, {}, out)["exported"], 2)
-        with open(os.path.join(out, "voicemails.csv"), newline="", encoding="utf-8-sig") as f:
+        with open(os.path.join(out, "Voicemails", "Voicemails.csv"), newline="", encoding="utf-8-sig") as f:
             rows = {r["ID"]: r for r in csv.DictReader(f)}
-        audio = sorted(f for f in os.listdir(os.path.join(out, "audio")) if f.endswith(".mp3"))
+        audio = sorted(f for f in os.listdir(os.path.join(out, "Voicemails", "MP3")) if f.endswith(".mp3"))
         return rows, audio
 
     def test_csv_date_is_local_iso_with_offset(self):

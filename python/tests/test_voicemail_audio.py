@@ -81,6 +81,12 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(self.name(), "2024-07-05 21.05 Unknown caller")
         self.assertEqual(self.name(contact_name="Mum", date_received=None), "Unknown date Mum")
 
+    def test_spam_and_deleted_ones_say_so(self):
+        # Every list's files are in one folder
+        self.assertEqual(self.name(contact_name="Mum", folder="voicemail"), "2024-07-05 21.05 Mum")
+        self.assertEqual(self.name(contact_name="Mum", folder="deleted"), "2024-07-05 21.05 Mum (deleted)")
+        self.assertEqual(self.name(folder="spam"), "2024-07-05 21.05 Unknown caller (spam)")
+
     def test_names_every_system_takes(self):
         self.assertEqual(self.name(contact_name='A/B\\C: "home"?\n.'), "2024-07-05 21.05 A B C home")
         self.assertLess(len(self.name(contact_name="x" * 500)), 100)
@@ -158,19 +164,27 @@ class VoicemailSaveTest(unittest.TestCase):
         out = os.path.join(tmp.name, "out")
         result = extractor.export_voicemails(None, {}, out)
         self.assertEqual((result["exported"], result["no_recording"], result["not_converted"]), (4, 1, 1))
+        self.assertEqual((result["path"], result["file"]),
+                         (os.path.join(out, "Voicemails"), os.path.join(out, "Voicemails", "Voicemails.html")))
         saved = files_in(out)
-        listed = saved.pop("voicemails.csv")
+        listed = saved.pop("Voicemails/Voicemails.csv")
+        page = saved.pop("Voicemails/Voicemails.html").decode()
         self.assertEqual(saved, {
-            "audio/2024-07-01 12.00 Mum.mp3": mp3_of(recordings[1]),
-            "audio/Original AMR/2024-07-01 12.00 Mum.amr": recordings[1],
-            "audio/Original AMR/2024-07-02 12.00 Mum.amr": b"damaged",
-            "audio/Spam/2024-07-03 12.00 Mum.mp3": mp3_of(recordings[3]),
-            "audio/Original AMR/Spam/2024-07-03 12.00 Mum.amr": recordings[3],
+            "Voicemails/MP3/2024-07-01 12.00 Mum.mp3": mp3_of(recordings[1]),
+            "Voicemails/Original AMR/2024-07-01 12.00 Mum.amr": recordings[1],
+            "Voicemails/Original AMR/2024-07-02 12.00 Mum.amr": b"damaged",
+            "Voicemails/MP3/2024-07-03 12.00 Mum (spam).mp3": mp3_of(recordings[3]),
+            "Voicemails/Original AMR/2024-07-03 12.00 Mum (spam).amr": recordings[3],
         })
         rows = list(csv.DictReader(io.StringIO(listed.decode("utf-8-sig"))))
-        self.assertEqual([r["Audio File"] for r in rows], [
-            "audio/2024-07-01 12.00 Mum.mp3", "audio/Original AMR/2024-07-02 12.00 Mum.amr",
-            "audio/Spam/2024-07-03 12.00 Mum.mp3", ""])
+        self.assertEqual([r["Audio File"] for r in rows], [  # newest first
+            "", "MP3/2024-07-03 12.00 Mum (spam).mp3",
+            "Original AMR/2024-07-02 12.00 Mum.amr", "MP3/2024-07-01 12.00 Mum.mp3"])
+        # The page plays the two MP3s, and says what the other two are
+        self.assertEqual(page.count("<audio "), 2)
+        self.assertIn('src="MP3/2024-07-03%2012.00%20Mum%20%28spam%29.mp3"', page)
+        self.assertIn("couldn't be made into an MP3", page)
+        self.assertIn("recording isn't in the backup", page)
 
 
 if __name__ == "__main__":
