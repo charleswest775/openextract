@@ -1089,6 +1089,9 @@ details.qa p a:hover, .uc-reason__v a:hover, .step-note p a:hover, .step-body p 
 .uc-step .screen { margin-top: 20px; }
 .prose__inner .screen { margin: 8px 0 24px; }
 .screen--page { max-width: 440px; }
+/* A phone-shaped video in a guide. */
+.screen--phone { max-width: 320px; }
+.screen--phone video { display: block; width: 100%; height: auto; }
 
 .screens { padding: 24px 56px 56px; }
 .screens__head {
