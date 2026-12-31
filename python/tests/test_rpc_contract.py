@@ -467,6 +467,26 @@ def case_get_message_offset(ctx):
     assert result["found"] is False
 
 
+@contract("count_messages")
+def case_count_messages(ctx):
+    m = ctx.maren
+    ids = [c["chat_id"] for c in m.conversations]
+    # With no dates: every message, as the list has it
+    assert m.rpc("count_messages", chat_ids=ids)["counts"] == {str(c["chat_id"]): c["message_count"] for c in m.conversations}
+    # From one message's date to another's, both included: what a page for those dates holds
+    messages = sorted(m.messages_of(m.biggest_conversation["chat_id"]), key=lambda msg: (msg["date"], msg["message_id"]))
+    first, last = messages[len(messages) // 4]["date"], messages[len(messages) // 2]["date"]
+    counts = m.rpc("count_messages", chat_ids=ids, date_from=first, date_to=last)["counts"]
+    for chat_id in ids:
+        within = [msg for msg in m.messages_of(chat_id) if first <= msg["date"] <= last]
+        page = m.rpc("get_messages", chat_id=chat_id, offset=0, limit=10_000, date_from=first, date_to=last)
+        assert counts[str(chat_id)] == page["total"] == len(within)
+        assert {msg["message_id"] for msg in page["messages"]} == {msg["message_id"] for msg in within}
+    assert 0 < counts[str(m.biggest_conversation["chat_id"])] < len(messages)
+    assert set(m.rpc("count_messages", chat_ids=ids, date_to="2000-01-01T00:00:00Z")["counts"].values()) == {0}
+    assert m.rpc("count_messages", chat_ids=[]) == {"counts": {}}
+
+
 @contract("search_messages")
 def case_search_messages(ctx):
     m = ctx.maren
@@ -1266,6 +1286,29 @@ def case_get_whatsapp_message_offset(ctx):
         assert page["messages"][0]["message_id"] == target["message_id"]
     assert wa.rpc("get_whatsapp_message_offset", chat_id=wb.CHAT_GROUP,
                   message_id=messages[0]["message_id"]) == {"offset": 0, "found": False}
+
+
+@contract("count_whatsapp_messages")
+def case_count_whatsapp_messages(ctx):
+    wa = ctx.whatsapp
+    ids = [c["chat_id"] for c in wa.whatsapp_chats]
+    assert wa.rpc("count_whatsapp_messages", chat_ids=ids)["counts"] == {
+        str(i): len(wa.whatsapp_messages_of(i)) for i in ids}
+    # By their dates, though the chat reads in the order they arrived
+    dates = sorted(msg["date"] for msg in wa.whatsapp_messages_of(wb.CHAT_RILEY) if msg["date"])
+    first, last = dates[1], dates[-2]
+    counts = wa.rpc("count_whatsapp_messages", chat_ids=ids, date_from=first, date_to=last)["counts"]
+    for chat_id in ids:
+        within = [msg for msg in wa.whatsapp_messages_of(chat_id) if msg["date"] and first <= msg["date"] <= last]
+        assert counts[str(chat_id)] == len(within)
+    assert 0 < counts[str(wb.CHAT_RILEY)] < len(dates)
+    # And a save of those dates writes that many, in every format
+    for fmt in ("txt", "csv", "html", "pdf_source"):
+        out = ctx.tmp / f"whatsapp-dates-{fmt}"
+        out.mkdir()
+        saved = wa.rpc("export_whatsapp_chat", chat_id=wb.CHAT_RILEY, format=fmt, output_dir=str(out),
+                       display_name="Riley", date_from=first, date_to=last)
+        assert saved["message_count"] == counts[str(wb.CHAT_RILEY)], fmt
 
 
 @contract("search_whatsapp_messages")
@@ -2682,6 +2725,11 @@ def empty_get_whatsapp_messages(e, out):
 @empty_state("get_whatsapp_message_offset")
 def empty_get_whatsapp_message_offset(e, out):
     assert e.rpc("get_whatsapp_message_offset", chat_id=1, message_id=1) == {"offset": 0, "found": False}
+
+
+@empty_state("count_whatsapp_messages")
+def empty_count_whatsapp_messages(e, out):
+    assert e.rpc("count_whatsapp_messages", chat_ids=[1], date_from="2025-01-01T00:00:00Z") == {"counts": {"1": 0}}
 
 
 @empty_state("search_whatsapp_messages")

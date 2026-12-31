@@ -194,6 +194,19 @@ export class App {
     } catch { return null; }
   }
 
+  /** Fills in the screen's From and to dates (DateRange), each 'YYYY-MM-DD' or '' for none. */
+  pickDates(from, to) {
+    return this.page.evaluate(([from, to]) => {
+      const set = (el, v) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const [a, b] = document.querySelectorAll('input[type=date]');
+      set(a, from);
+      set(b, to);
+    }, [from, to]);
+  }
+
   waitForText(re, ms = 30_000) {
     return this.waitFor((src) => {
       const ask = document.querySelector('[data-ask-panel]')?.innerText; // as text()
@@ -444,6 +457,12 @@ export function looksValid(file) {
 }
 
 /** Rows in a CSV file (excluding the header), counting quoted newlines correctly. */
+/** The day of an answer key's date on this computer's clock, 'YYYY-MM-DD', as a date field takes it. */
+export function localDay(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function csvRows(file) {
   const s = fs.readFileSync(file, 'utf-8').replace(/^﻿/, '');
   let rows = 0, inQuotes = false, sawContent = false;

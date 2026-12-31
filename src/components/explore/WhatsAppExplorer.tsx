@@ -50,7 +50,10 @@ export const WHATSAPP_SOURCE: ChatSource = {
   area: 'whatsapp',
   title: 'WhatsApp',
   icon: WhatsAppIcon,
-  rpc: { list: 'list_whatsapp_chats', page: 'get_whatsapp_messages', offset: 'get_whatsapp_message_offset' },
+  rpc: {
+    list: 'list_whatsapp_chats', page: 'get_whatsapp_messages', offset: 'get_whatsapp_message_offset',
+    count: 'count_whatsapp_messages',
+  },
   entryType: 'whatsapp',
   stillReading: 'Still reading WhatsApp, more may match…',
   hitsByChat: whatsappHits,

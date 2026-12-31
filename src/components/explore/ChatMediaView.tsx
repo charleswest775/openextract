@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall } from '../../lib/ipc';
+import type { ChatDates } from '../../lib/chatDates';
 import { formatDate, formatDateTime } from '../../lib/dates';
 import {
   groupByMonth, inBackup, itemKind, MEDIA_KINDS, mediaKindName, notInBackupHowTo, notInBackupLine, positionText, sortByKind,
@@ -44,9 +45,9 @@ clearWithBackup(() => lists.clear());
 const LISTS_KEPT = 12;
 const NONE: ChatMediaItem[] = [];
 
-/** The files sent in a chat (from the date filter's start, when set), once `enabled`. */
-export function useChatMedia(udid: string, source: MediaSource, chatId: number | null, since: string | null, enabled: boolean) {
-  const key = `${source}:${udid}:${chatId}:${since ?? ''}`;
+/** The files sent in a chat (in the dates shown), once `enabled`. */
+export function useChatMedia(udid: string, source: MediaSource, chatId: number | null, dates: ChatDates, enabled: boolean) {
+  const key = `${source}:${udid}:${chatId}:${dates.key}`;
   const [state, setState] = useState<MediaState | null>(() => lists.get(key) ?? null);
 
   useEffect(() => {
@@ -58,7 +59,7 @@ export function useChatMedia(udid: string, source: MediaSource, chatId: number |
     }
     let live = true;
     sidecarCall<ChatMediaResult>('list_chat_media', {
-      udid, source, chat_id: chatId, ...(since ? { date_from: since } : {}),
+      udid, source, chat_id: chatId, ...dates.filter,
     }).then(r => {
       const read: MediaState = {
         key,
@@ -106,14 +107,14 @@ function who(item: ChatMediaItem): string {
   return item.is_from_me ? 'You' : item.sender || 'Unknown';
 }
 
-export default function ChatMediaView({ udid, source, icon, chatName, isGroup, sinceLabel, media, kind, onKind, onShowInChat }: {
+export default function ChatMediaView({ udid, source, icon, chatName, isGroup, datesLabel, media, kind, onKind, onShowInChat }: {
   udid: string;
   source: MediaSource;
   icon: Icon;
   chatName: string;
   isGroup: boolean;
-  /** "from 3 Nov 2026 on" while the date filter is set. */
-  sinceLabel: string;
+  /** "from Jan 1, 2026 to Mar 31, 2026" while the date filter is set, else "". */
+  datesLabel: string;
   media: ReturnType<typeof useChatMedia>;
   kind: MediaKind;
   onKind: (kind: MediaKind) => void;
@@ -153,7 +154,7 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, s
     return (
       <EmptyState
         icon={icon}
-        title={sinceLabel ? `No photos, videos or files ${sinceLabel}` : 'No photos, videos or files in this chat'}
+        title={datesLabel ? `No photos, videos or files ${datesLabel}` : 'No photos, videos or files in this chat'}
         detail={media.note ?? undefined}
       />
     );
@@ -200,7 +201,7 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, s
       <div ref={scrollRef} data-scroll-root="" className="flex-1 overflow-y-auto px-5 py-3">
         {shown.length === 0 ? (
           <div className="py-10 text-center text-sm text-text-secondary">
-            No {mediaKindName(kind).toLowerCase()} in this chat{sinceLabel ? ` ${sinceLabel}` : ''}
+            No {mediaKindName(kind).toLowerCase()} in this chat{datesLabel ? ` ${datesLabel}` : ''}
           </div>
         ) : groups.map(group => (
           <section key={group.key} aria-label={group.label} className="mb-5">

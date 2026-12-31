@@ -12,18 +12,36 @@ function parseDate(isoString: string): Date {
 }
 
 /**
- * The start of a local day ('YYYY-MM-DD') as ISO with this computer's offset, as the engine's
- * date_from wants it ("2026-11-01T00:00:00-07:00"): a bare date there would be UTC midnight.
- * Null for anything that isn't a day.
+ * The first moment of a local day ('YYYY-MM-DD'), or with `after` of the day that many days
+ * later. Null for '' or a day that doesn't exist. Where the clocks go forward at midnight, a
+ * day starts at 1:00.
  */
-export function localDayStart(day: string): string | null {
-  if (!DATE_ONLY.test(day)) return null;
-  const d = parseDate(day);
-  if (Number.isNaN(d.getTime())) return null;
-  const off = -d.getTimezoneOffset();
-  const sign = off < 0 ? '-' : '+';
-  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0');
-  return `${day}T00:00:00${sign}${pad(off / 60)}:${pad(off % 60)}`;
+export function localDay(day: string, after = 0): Date | null {
+  const m = DATE_ONLY.exec(day);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  const start = (d: number) => {
+    const date = new Date(2000, 0, 1);
+    date.setFullYear(y, mo, d); // not new Date(y, ...), which reads a year before 100 as 19xx
+    return date;
+  };
+  const date = start(d);
+  if (date.getFullYear() !== y || date.getMonth() !== mo || date.getDate() !== d) return null;
+  return after ? start(d + after) : date;
+}
+
+/** Two days in order: people pick From and to either way round. A day that doesn't exist is ''. */
+export function daysInOrder(from: string, to: string): [string, string] {
+  const [first, last] = [localDay(from) ? from : '', localDay(to) ? to : ''];
+  return first && last && first > last ? [last, first] : [first, last];
+}
+
+/** "from July 1, 2024 to July 31, 2024", "on July 4, 2024", "from July 1, 2024 on", "up to July 31, 2024", or "". */
+export function daysWords(from: string, to: string, say: (day: string) => string = formatDate): string {
+  const [first, last] = daysInOrder(from, to);
+  if (first && last) return first === last ? `on ${say(first)}` : `from ${say(first)} to ${say(last)}`;
+  if (first) return `from ${say(first)} on`;
+  return last ? `up to ${say(last)}` : '';
 }
 
 export function formatDate(isoString: string | null | undefined): string {
