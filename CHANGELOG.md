@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.7] - 2026-12-31
+
 Voicemails now save as MP3s you can play anywhere, in one folder with a page to find and play them on. Saved messages start with the newest, and you can save only some dates of a chat. Any save that takes a while shows how far it has got. Your backups says where each backup is, and keeps every one you've opened, even several of the same iPhone. And when your iPhone doesn't show up, Back up my iPhone gives you steps to try.
 
 ### Added
