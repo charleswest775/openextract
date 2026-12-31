@@ -82,6 +82,14 @@ next time its item is generated, so an `e2e-backups.json` written earlier can go
 `backupgen` under a test run that's still going: it stops with an error the next time it needs
 to generate.
 
+### When a job never got a machine
+
+GitHub is short of macOS machines, and drops a job that waits about 15 minutes for one: it shows
+as cancelled with no steps, and the run as failed. `.github/workflows/retry-dropped-jobs.yml`
+runs such a job again, up to four times, for CI, Installers and Pre-release check. If any job
+really failed it does nothing, so a red run still means something to look at. Release isn't
+included, because it publishes: re-run its dropped jobs by hand (RELEASING.md).
+
 ## Running them
 
 From the repository root, with the engine's Python environment set up as in the README:

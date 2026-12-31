@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -123,6 +124,16 @@ def _make_usbmux_device(serial="abc-123", connection_type="USB"):
 # Test: backup.list_devices
 # ---------------------------------------------------------------------------
 
+def _device_backup_time(**instead):
+    """The time module as device_backup sees it, with some functions replaced (sleep=..., monotonic=...).
+
+    Not patch("device_backup.time.sleep"): that's the one time module every thread shares. Python's own
+    wait for a command to end then ran on the mock too, spinning and counted, so a backup whose `mount`
+    (backup_room_log) was slow to end failed test_backup_lock_error_retried_once on a busy machine.
+    """
+    return patch("device_backup.time", types.SimpleNamespace(**{**vars(time), **instead}))
+
+
 class TestListDevices(unittest.TestCase):
 
     def setUp(self):
@@ -196,7 +207,6 @@ class TestListDevices(unittest.TestCase):
     def _search_with_a_silent_iphone(self, silent_step):
         """GOOD answers; SILENT never answers its handshake, or its question after it (OE-37)."""
         import asyncio
-        import time
 
         good_dev = _make_usbmux_device("GOOD", "USB")
         silent_dev = _make_usbmux_device("SILENT", "USB")
@@ -244,7 +254,6 @@ class TestListDevices(unittest.TestCase):
 
     def test_usb_step_that_runs_out_of_time_lists_the_rest_as_not_answering(self):
         # As if a step wait_for can't stop (one that blocks) held the USB search past its limit.
-        import time
 
         dev = _make_usbmux_device("STUCK", "USB")
 
@@ -428,7 +437,7 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
         with (
             patch("device_backup._run_hidden", run),
             patch("device_backup._windows_usbmuxd_listening", side_effect=list(listening)),
-            patch("device_backup.time.sleep"),
+            _device_backup_time(sleep=MagicMock()),
         ):
             return device_backup._start_apple_devices(wait_s=0), run
 
@@ -460,7 +469,7 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
                   side_effect=lambda: statuses.pop(0) if len(statuses) > 1 else statuses[0]),
             patch("device_backup._winget", return_value=winget),
             patch("device_backup._run_hidden", run),
-            patch("device_backup.time.sleep", sleep),
+            _device_backup_time(sleep=sleep),
         ):
             try:
                 return self.manager.install_device_support(), run, sleep
@@ -562,8 +571,8 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
 
         with (patch.object(sys, "platform", "win32"), patch("device_backup._start_apple_devices", return_value="missing"),
               patch("device_backup._winget_install", side_effect=winget),
-              patch("device_backup.time.monotonic", side_effect=lambda: clock[0]),
-              patch("device_backup.time.sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)),
+              _device_backup_time(monotonic=lambda: clock[0],
+                                  sleep=lambda s: clock.__setitem__(0, clock[0] + s)),
               self.assertRaises(RuntimeError)):
             self.manager.install_device_support()
         self.assertEqual(timeouts[0], 600)
@@ -733,7 +742,6 @@ class TestPairDevice(unittest.TestCase):
 
     def test_step_that_blocks_is_left_behind(self):
         """A step asyncio can't interrupt (it blocks rather than awaits) ends at the whole call's limit."""
-        import time
 
         async def blocks(*args, **kwargs):
             time.sleep(1.5)
@@ -994,11 +1002,12 @@ class TestStartBackup(unittest.TestCase):
     def _run_backup_with(self, mb2, lockdown=None, still_connected=True):
         lockdown = lockdown or _make_lockdown_mock()
         connected = [_make_usbmux_device("abc-123")] if still_connected else []
+        sleep = MagicMock(name="sleep")
         with (
             patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock, return_value=lockdown),
             patch("pymobiledevice3.services.mobilebackup2.Mobilebackup2Service", return_value=mb2),
             patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock, return_value=connected),
-            patch("device_backup.time.sleep") as sleep,
+            _device_backup_time(sleep=sleep),
         ):
             result = self.manager.start_backup(
                 udid="abc-123",
@@ -1019,7 +1028,7 @@ class TestStartBackup(unittest.TestCase):
         result, sleep = self._run_backup_with(mb2)
         self.assertTrue(result["success"])
         self.assertEqual(mb2.backup.await_count, 2)
-        sleep.assert_called_once()
+        sleep.assert_called_once_with(device_backup._BACKUP_LOCK_RETRY_DELAY_S)
 
     def test_backup_lock_error_retried_with_newer_wording(self):
         """pymobiledevice3 later than 11.26 says "The device reported an error" (seen on Windows)."""
@@ -1122,7 +1131,6 @@ class TestStartBackup(unittest.TestCase):
     def _end_with_connection_closed(self, output_dir, manifest_age_s=None):
         """The device closes the channel; output_dir/abc-123 may hold a Manifest.db that old."""
         import os
-        import time
         device_dir = os.path.join(output_dir, "abc-123")
         os.makedirs(device_dir)
         if manifest_age_s is not None and manifest_age_s >= 0:
