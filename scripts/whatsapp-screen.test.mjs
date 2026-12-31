@@ -176,6 +176,8 @@ const chat = (chat_id, display_name, chat_type, handle, chat_identifier) => ({
 const RILEY = chat(3, 'Riley Park', 'individual', '+15035550190', '15035550190@s.whatsapp.net');
 const CLUB = chat(4, 'Book club', 'group', '', '120363000000000001@g.us');
 const CHATS = [RILEY, CLUB];
+/** The date filter with nothing picked. */
+const NO_DATES = { dates: loadTs('src/lib/chatDates.ts').ANY_DATE, counts: null };
 
 test('a group message found by its sender opens in the group and stays there (search result → WhatsApp)', () => {
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
@@ -184,7 +186,7 @@ test('a group message found by its sender opens in the group and stays there (se
   const entries = [waEntry(101, CLUB, { sender: 'Riley Park', messageType: 'image', attachmentLabel: 'Photo' })];
   const query = 'riley';
   const hitsByChat = WHATSAPP_SOURCE.hitsByChat(entries, parseQuery(query));
-  const opts = { query, hitsByChat, listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, activeSince: '' };
+  const opts = { query, hitsByChat, listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, ...NO_DATES };
   const visible = me.visibleChats(CHATS, opts);
   assert.deepEqual(visible.map(c => c.chat_id), [3, 4], 'the group has a match, Riley\'s own chat matches by name');
   assert.equal(me.chatAfterSearch(visible, CLUB.chat_id, query), null, 'opened on the group: stays on the group');
@@ -194,7 +196,7 @@ test('the chat opened from a search result stays in the list until the search ch
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
   const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
   // The index hasn't read the book club yet: no hits anywhere
-  const base = { query: 'riley', hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, minMessageCount: 0, activeSince: '' };
+  const base = { query: 'riley', hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, minMessageCount: 0, ...NO_DATES };
   const kept = me.visibleChats(CHATS, { ...base, keptChat: CLUB.chat_id });
   assert.deepEqual(kept.map(c => c.chat_id), [3, 4]);
   assert.equal(me.chatAfterSearch(kept, CLUB.chat_id, 'riley'), null);
@@ -208,27 +210,71 @@ test('the chat opened from a search result stays in the list until the search ch
   assert.equal(me.chatAfterSearch(kept, CLUB.chat_id, ''), null);
 });
 
-test('the date filter keeps messages from the start of that day on, matches and saves alike', () => {
+test('with dates, the list keeps the chats that have messages from them, by the engine\'s count', () => {
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
   const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
-  const since = '2025-03-01T00:00:00-08:00';
-  assert.equal(me.onOrAfter('2025-03-01T08:00:00+00:00', since), true, 'the first moment of the day counts');
-  assert.equal(me.onOrAfter('2025-03-01T07:59:59+00:00', since), false, 'the night before, in UTC, does not');
-  assert.equal(me.onOrAfter(null, since), false, 'an undated message is not in a dated view');
-  assert.equal(me.onOrAfter(null, null), true, 'no filter keeps everything');
-  // Select mode saves the ticked chats the list still shows for the date, not the ones it hides
-  const old = { ...CLUB, last_message_date: '2024-12-31T10:00:00Z' };
+  const { chatDates } = loadTs('src/lib/chatDates.ts');
+  const ids = list => list.map(c => c.chat_id);
+  const base = { query: '', hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0 };
+  // Both chats go on past the end of the dates; only the book club wrote in them
+  const dates = chatDates('2025-01-01', '2025-01-31');
+  const counts = new Map([[RILEY.chat_id, 0], [CLUB.chat_id, 4]]);
+  assert.deepEqual(ids(me.visibleChats(CHATS, { ...base, dates, counts })), [4]);
+  // Not counted yet: a chat whose last message is from before the dates is left out, the rest stay
+  const old = { ...CLUB, last_message_date: '2024-12-30T10:00:00Z' };
+  assert.deepEqual(ids(me.visibleChats([RILEY, old], { ...base, dates, counts: null })), [3]);
+  assert.deepEqual(ids(me.visibleChats([RILEY, old], { ...base, dates: chatDates('', '2025-01-31'), counts: null })), [3, 4]);
+  // One the engine couldn't count goes by its last date, as if it weren't counted yet
+  assert.deepEqual(ids(me.visibleChats([RILEY, old], { ...base, dates, counts: new Map() })), [3]);
+  // "At least" counts the messages shown
+  assert.deepEqual(ids(me.visibleChats(CHATS, { ...base, dates, counts, minMessageCount: 5 })), []);
+  assert.deepEqual(ids(me.visibleChats(CHATS, { ...base, dates: NO_DATES.dates, counts: null, minMessageCount: 5 })), [3, 4]);
+});
+
+test('Select mode saves the ticked chats the list still shows for the dates, and says how many messages', () => {
+  const me = loadTs('src/components/explore/MessageExplorer.tsx');
+  const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
+  const { chatDates } = loadTs('src/lib/chatDates.ts');
   const opts = { listMatchFields: WHATSAPP_SOURCE.listMatchFields, minMessageCount: 0 };
-  const both = new Set([RILEY.chat_id, old.chat_id]);
-  assert.deepEqual(me.chatsToSave([RILEY, old], both, { ...opts, activeSince: '2025-01-01' }).map(c => c.chat_id), [3]);
-  assert.deepEqual(me.chatsToSave([RILEY, old], both, { ...opts, activeSince: '' }).map(c => c.chat_id), [3, 4]);
-  assert.deepEqual(me.chatsToSave([RILEY, old], new Set([3]), { ...opts, activeSince: '' }).map(c => c.chat_id), [3], 'only ticked chats');
+  const both = new Set([RILEY.chat_id, CLUB.chat_id]);
+  const shown = { dates: chatDates('2025-01-01', '2025-01-31'), counts: new Map([[RILEY.chat_id, 7], [CLUB.chat_id, 0]]) };
+  const picked = me.chatsToSave(CHATS, both, { ...opts, ...shown });
+  assert.deepEqual(picked.map(c => c.chat_id), [3]);
+  assert.equal(me.messagesToSave(picked, shown), 7);
+  assert.equal(me.messagesToSave(CHATS, { ...shown, counts: new Map([[3, 7], [4, 4]]) }), 11);
+  assert.equal(me.messagesToSave(CHATS, { ...shown, counts: null }), null, 'not counted yet: no number');
+  assert.equal(me.messagesToSave(CHATS, { ...shown, counts: new Map([[3, 7]]) }), null, 'nor when one could not be counted');
+  // No dates: every ticked chat, whole
+  assert.deepEqual(me.chatsToSave(CHATS, both, { ...opts, ...NO_DATES }).map(c => c.chat_id), [3, 4]);
+  assert.equal(me.messagesToSave(CHATS, NO_DATES), 20);
+  assert.deepEqual(me.chatsToSave(CHATS, new Set([3]), { ...opts, ...NO_DATES }).map(c => c.chat_id), [3], 'only ticked chats');
+});
+
+test('new dates keep the chat being read, and come back to it once they have its messages', () => {
+  const { chatForDates } = loadTs('src/components/explore/MessageExplorer.tsx');
+  assert.equal(chatForDates(CHATS, 4, 4), 4);
+  // Nothing from the book club in these dates: the first chat that has some
+  assert.equal(chatForDates([RILEY], 4, 4), 3);
+  // Then its other end is set, and the club has messages again
+  assert.equal(chatForDates(CHATS, 4, 3), 4);
+  // The chat being read is hidden (by a search, say): the open one stays
+  assert.equal(chatForDates([RILEY], 4, 3), 3);
+  assert.equal(chatForDates([], 4, 4), null);
+});
+
+test('an empty list says it is the dates that leave nothing', () => {
+  const { emptyListText } = loadTs('src/components/explore/MessageExplorer.tsx');
+  const base = { nouns: 'chats', total: 12, query: '', unreadableNote: null };
+  assert.equal(emptyListText({ ...base, dates: 'on Jan 1, 2026' }), 'No chats with messages on Jan 1, 2026');
+  assert.equal(emptyListText({ ...base, dates: '' }), 'No chats match');
+  assert.equal(emptyListText({ ...base, query: 'soup', dates: 'on Jan 1, 2026' }), 'No messages match "soup"');
+  assert.equal(emptyListText({ ...base, total: 0, dates: 'on Jan 1, 2026' }), 'No chats in this backup');
 });
 
 test("WhatsApp's list search ignores the chat's hidden address; Messages still matches its identifier", () => {
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
   const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
-  const opts = q => ({ query: q, hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, activeSince: '' });
+  const opts = q => ({ query: q, hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, ...NO_DATES });
   for (const q of ['what', 'net', 'us', '120363']) assert.deepEqual(me.visibleChats(CHATS, opts(q)), [], q);
   assert.deepEqual(me.visibleChats(CHATS, opts('5550190')).map(c => c.chat_id), [3]);
   const sms = [{ ...RILEY, display_name: '', chat_identifier: 'riley@example.com' }];

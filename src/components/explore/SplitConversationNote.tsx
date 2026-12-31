@@ -6,8 +6,8 @@ interface Props {
   name: string;
   /** The other conversations with them and their message counts (src/lib/splitConversations.ts). */
   others: OtherConversation[];
-  /** "from 3 Nov 2026 on" while the date filter is set: the counts are for those dates. */
-  since?: string;
+  /** "from Jan 1, 2026 to Mar 31, 2026" while the date filter is set: the counts are for those dates. */
+  dates?: string;
   onOpen: (chatId: number) => void;
   /** Opens their page on People, where all of it is together. */
   onOpenPerson?: () => void;
@@ -19,8 +19,8 @@ interface Props {
  * a link to that conversation, and one to everything with them on People.
  * Nothing at all when there's no other conversation with messages to count.
  */
-export default function SplitConversationNote({ name, others, since = '', onOpen, onOpenPerson }: Props) {
-  const text = splitNote(name, others, since);
+export default function SplitConversationNote({ name, others, dates = '', onOpen, onOpenPerson }: Props) {
+  const text = splitNote(name, others, dates);
   if (!text) return null;
   const shown = others.filter(o => o.messages > 0);
   const link = 'text-accent font-medium hover:underline whitespace-nowrap';

@@ -2,6 +2,7 @@
 // those (OE-193, OE-195: Photos could save every photo or a whole album, nothing less).
 // What a click picks, what the screen and the Save button say, and the dates as the
 // engine takes them. Picks are keyed by file_hash, the key each tile already has.
+import { daysInOrder, daysWords, localDay } from './dates';
 
 export interface PickablePhoto {
   file_hash: string;
@@ -66,18 +67,6 @@ export function pickingHint(photos: readonly { kind: string; duration: number }[
     : 'Click the photos and videos to save. Shift-click selects every one in between.';
 }
 
-/** A local day 'YYYY-MM-DD' as a Date at its start, or null for '' or a day that doesn't exist. */
-function dayStart(day: string, after = 0): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
-  const date = new Date(2000, 0, 1);
-  date.setFullYear(y, mo, d); // not new Date(y, ...), which reads a year before 100 as 19xx
-  if (date.getFullYear() !== y || date.getMonth() !== mo || date.getDate() !== d) return null;
-  if (after) date.setDate(date.getDate() + after);
-  return date;
-}
-
 export interface PhotoDates {
   /** Unix seconds: the start of From, in this computer's time zone. */
   date_from?: number;
@@ -90,10 +79,9 @@ export interface PhotoDates {
  * them: each whole local day, both included. Days given the wrong way round are swapped.
  */
 export function photoDates(from: string, to: string): PhotoDates {
-  let [first, last] = [from, to];
-  if (dayStart(first) && dayStart(last) && first > last) [first, last] = [last, first];
-  const start = dayStart(first);
-  const end = dayStart(last, 1);
+  const [first, last] = daysInOrder(from, to);
+  const start = localDay(first);
+  const end = localDay(last, 1);
   const out: PhotoDates = {};
   if (start) out.date_from = start.getTime() / 1000;
   if (end) out.date_to = end.getTime() / 1000;
@@ -105,16 +93,13 @@ export function hasDates(dates: PhotoDates): boolean {
 }
 
 function longDay(day: string): string {
-  return dayStart(day)!.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  return localDay(day)!.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
 /** " from July 1, 2024 to July 31, 2024", " on July 4, 2024", " from July 1, 2024 on", " up to July 31, 2024", or "". */
 export function datesWords(from: string, to: string): string {
-  let [first, last] = [dayStart(from) ? from : '', dayStart(to) ? to : ''];
-  if (first && last && first > last) [first, last] = [last, first];
-  if (first && last) return first === last ? ` on ${longDay(first)}` : ` from ${longDay(first)} to ${longDay(last)}`;
-  if (first) return ` from ${longDay(first)} on`;
-  return last ? ` up to ${longDay(last)}` : '';
+  const words = daysWords(from, to, longDay);
+  return words && ` ${words}`;
 }
 
 /** The Photos screen's kinds (its "All types" menu), as said in a sentence. */

@@ -312,8 +312,8 @@ test('saveConversation exports into the chosen folder and says what it saved', a
 });
 
 // The chat screens' date filter (MessageExplorer): a save writes what the screen shows, so it
-// sends the same start date the screen pages with; no date sends no date_from at all.
-test('every chat save sends the date filter as date_from, and nothing without one', async t => {
+// sends the same dates the screen pages with; no dates send neither date_from nor date_to.
+test('every chat save sends the date filter, both ends, and nothing without one', async t => {
   const { lib: save, calls } = loadWith(t, {
     saveFolder: async () => '/tmp/out',
     call: async method => ({
@@ -321,20 +321,21 @@ test('every chat save sends the date filter as date_from, and nothing without on
       data: method.endsWith('s') ? { files: ['/tmp/out/all.csv'], message_count: 3 } : { file: '/tmp/out/one.csv', message_count: 3 },
     }),
   });
-  const since = '2026-11-01T00:00:00-07:00';
+  const dates = { date_from: '2026-01-01T08:00:00.000+00:00', date_to: '2026-04-01T06:59:59.999999+00:00' };
   const riley = { chat_id: 3, display_name: 'Riley Park' };
   const saves = [
-    ['export_conversation', () => save.saveConversation('u', MOM, 'csv', since), () => save.saveConversation('u', MOM, 'csv')],
-    ['export_conversations', () => save.saveConversations('u', [MOM], 'csv', 'separate', since), () => save.saveConversations('u', [MOM], 'csv', 'separate')],
-    ['export_whatsapp_chat', () => save.saveWhatsAppChat('u', riley, 'csv', since), () => save.saveWhatsAppChat('u', riley, 'csv', null)],
-    ['export_whatsapp_chats', () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged', since), () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged')],
+    ['export_conversation', () => save.saveConversation('u', MOM, 'csv', dates), () => save.saveConversation('u', MOM, 'csv')],
+    ['export_conversations', () => save.saveConversations('u', [MOM], 'csv', 'separate', dates), () => save.saveConversations('u', [MOM], 'csv', 'separate')],
+    ['export_whatsapp_chat', () => save.saveWhatsAppChat('u', riley, 'csv', dates), () => save.saveWhatsAppChat('u', riley, 'csv')],
+    ['export_whatsapp_chats', () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged', dates), () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged')],
   ];
   for (const [method, dated, undated] of saves) {
     await dated();
     const sent = calls.filter(c => c[1] === method).at(-1)[2];
-    assert.equal(sent.date_from, since, method);
+    assert.deepEqual({ date_from: sent.date_from, date_to: sent.date_to }, dates, method);
     await undated();
-    assert.ok(!('date_from' in calls.filter(c => c[1] === method).at(-1)[2]), `${method} without a date`);
+    const plain = calls.filter(c => c[1] === method).at(-1)[2];
+    assert.ok(!('date_from' in plain) && !('date_to' in plain), `${method} without a date`);
   }
 });
 
@@ -1156,10 +1157,10 @@ test('saveChatMedia: the files shown, from the date on, into "<chat> media"; Sav
     call: async () => ({ success: true, data: answer }),
   });
   const chat = { chat_id: 7, name: 'Karin' };
-  let result = await save.saveChatMedia('u', 'whatsapp', chat, { attachmentIds: [4, 9], since: '2026-03-01T00:00:00+01:00' });
+  let result = await save.saveChatMedia('u', 'whatsapp', chat, { attachmentIds: [4, 9], dates: { date_from: '2026-03-01T00:00:00+01:00', date_to: '2026-03-31T23:59:59.999999+02:00' } });
   assert.deepEqual(calls[1], ['call', 'save_chat_media', {
     udid: 'u', source: 'whatsapp', chat_id: 7, output_dir: '/Users/jane/Desktop', chat_name: 'Karin',
-    attachment_ids: [4, 9], date_from: '2026-03-01T00:00:00+01:00',
+    attachment_ids: [4, 9], date_from: '2026-03-01T00:00:00+01:00', date_to: '2026-03-31T23:59:59.999999+02:00',
   }]);
   assert.deepEqual(result, {
     title: 'Saved 10 files from Karin',
