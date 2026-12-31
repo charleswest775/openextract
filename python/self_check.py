@@ -18,6 +18,10 @@ isn't one yet; if one is added, skip it here by name and say why.
 It also checks that the built engine can resolve a time zone name: Calendar reads each event's
 zone with zoneinfo, which on Windows needs the tzdata package's files bundled
 (scripts/bundle-engine.mjs). Without them every timed event would quietly read as UTC.
+
+And it makes an MP3 of a short silent voicemail: the converter is a program among the engine's
+files, and without it, or if it can't run, every voicemail would quietly be saved only as the
+iPhone's own AMR file (voicemail_audio.py).
 """
 
 import ast
@@ -85,9 +89,23 @@ def zone_problem(name: str = CHECK_ZONE):
     return None
 
 
+# Half a second of silence as an iPhone's voicemail keeps sound: AMR frames of 12.2 kbit/s, 20 ms each.
+SILENT_VOICEMAIL = b"#!AMR\n" + (b"\x3c" + bytes(31)) * 25
+
+
+def mp3_problem(recording: bytes = SILENT_VOICEMAIL):
+    """Why this engine can't make an MP3 of a voicemail, or None when it can."""
+    try:
+        from voicemail_audio import mp3_of
+
+        return None if mp3_of(recording) else "the MP3 is empty"
+    except Exception as e:  # noqa: BLE001  NotConverted, or a module that isn't there
+        return f"{type(e).__name__}: {e}"
+
+
 def run(source_dir) -> int:
-    """Runs every import in the engine's files and resolves a time zone. Returns 0 if they all
-    work, 1 if any fails."""
+    """Runs every import in the engine's files, resolves a time zone and makes an MP3. Returns 0
+    if they all work, 1 if any fails."""
     imports = engine_imports(source_dir)
     if not imports:
         print(f"Engine self-check: no engine source files in {source_dir!r}", file=sys.stderr)
@@ -108,6 +126,13 @@ def run(source_dir) -> int:
             file=sys.stderr,
         )
         return 1
+    mp3 = mp3_problem()
+    if mp3:
+        print(
+            f"\nEngine self-check FAILED: a voicemail can't be made into an MP3 ({mp3}). It needs the av "
+            "package with its FFmpeg libraries (python/requirements.txt).",
+            file=sys.stderr,
+        )
     if failed:
         print(
             f"\nEngine self-check: {len(failed)} of {len(imports)} imports failed in the built engine:\n  "
@@ -117,6 +142,9 @@ def run(source_dir) -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"Engine self-check: all {len(imports)} imports work in the built engine, and time zones resolve.",
+    if mp3:
+        return 1
+    print(f"Engine self-check: all {len(imports)} imports work in the built engine, time zones resolve and "
+          "voicemails convert.",
           file=sys.stderr)
     return 0

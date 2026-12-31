@@ -253,9 +253,9 @@ CASES = [
         whole=3, expect=_no_room("The 2 photos saved before that are complete.")),
     Case("export_photos", "first", lambda b, out: dict(output_dir=str(out), options=_photo_options()),
          whole=0, expect=_no_room()),
-    # Voicemail: the list, then each recording
+    # Voicemail: the list, then each recording twice (the original, the MP3)
     Case("export_voicemails", "all", lambda b, out: dict(output_dir=str(out)),
-         whole=3, expect=_no_room("The 2 voicemail recordings saved before that are complete.")),
+         whole=5, expect=_no_room("The 2 voicemail recordings saved before that are complete.")),
     # Call history, web history, notes, recovered messages: one file each
     Case("export_calls", "csv", lambda b, out: dict(output_dir=str(out), format="csv"), whole=0, expect=_no_room()),
     Case("export_calls", "html", lambda b, out: dict(output_dir=str(out), format="html"), whole=0, expect=_no_room()),

@@ -173,6 +173,12 @@ moves the pin by itself. To move it, in its own PR and not in the days just befo
 - [ ] Back up a real iPhone with the dev app, on a Mac and on Windows, once with encryption on.
 - [ ] Run **Pre-release check** by hand on the PR's branch for the packaged engine.
 
+## Bumping the voicemail converter
+
+A small FFmpeg of our own, pinned in `python/requirements.txt`. [ffmpeg-audio/README.md](ffmpeg-audio/README.md)
+has the steps. Its releases here (`ffmpeg-audio-...`) must stay pre-releases, and must not be deleted: every
+build of the app downloads its package from there.
+
 ## Ask's program
 
 Ask (the panel inside the app) starts `openextract-ask`, a program built from the private

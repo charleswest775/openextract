@@ -309,6 +309,22 @@ export default {
       const play = await app.waitFor(() => !!document.querySelector('button[aria-label=Play]'), null, 20_000);
       check('a voicemail\'s audio loads and can play', !!play && !/Couldn't read the voicemail/.test(await app.text()));
       await shot('voicemail');
+      if (inVoicemailList > 1) {
+        // Select, then a click and a Shift-click: every one from the first to the last is picked
+        const [first, last] = await app.eval(() => {
+          [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Select').click();
+          return new Promise(done => setTimeout(() => {
+            const rows = [...document.querySelectorAll('button[aria-pressed=false]')].filter(b => /·/.test(b.innerText));
+            rows[0].click();
+            rows.at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+            done([0, rows.length]);
+          }, 200));
+        });
+        check('voicemails can be picked to save, a range with Shift', last - first === inVoicemailList
+          && !!(await app.waitFor(l => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === l), `Save ${inVoicemailList} selected`, 5000)), last);
+        await shot('voicemail-picked');
+        await app.click('Cancel');
+      }
 
       // ── Podcasts ──
       // Like WhatsApp: shown only when the backup has a Podcasts library (the engine's list

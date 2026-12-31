@@ -114,6 +114,10 @@ test('Voicemail: a save says which list it held and how many had no recording (O
   assert.deepEqual(deleted.n, { selected: 3, saved: 3, no_recording: 1, voicemail: 0, spam: 0, deleted: 3 });
   assert.equal(log.describeEvent(deleted), 'Saved 3 voicemails from Deleted; 1 had no recording in the backup');
 
+  const damaged = log.describeCall('export_voicemails', { udid: 'u', output_dir: '/Users/jane' },
+    { ok: true, result: { status: 'success', exported: 5, lists: { voicemail: 5, spam: 0, deleted: 0 }, no_recording: 0, not_converted: 2 } });
+  assert.equal(log.describeEvent(damaged), "Saved 5 voicemails from Voicemail; 2 couldn't be made into an MP3");
+
   const all = log.describeCall('export_voicemails', { udid: 'u', output_dir: '/Users/jane' },
     { ok: true, result: { status: 'success', exported: 1293, lists: { voicemail: 40, spam: 3, deleted: 1250 }, no_recording: 0 } });
   assert.equal(log.describeEvent(all), 'Saved 1,293 voicemails (40 Voicemail, 3 Spam, 1,250 Deleted)');

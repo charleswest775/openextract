@@ -405,6 +405,10 @@ function personSaveDetail(result: any): string {
   const notes: string[] = [];
   if (media?.not_in_backup) notes.push(`${plural(media.not_in_backup, 'file')} ${media.not_in_backup === 1 ? "wasn't" : "weren't"} in the backup`);
   if (media?.failed) notes.push(`${plural(media.failed, 'file')} couldn't be copied`);
+  if (result?.not_converted) {
+    const one = result.not_converted === 1;
+    notes.push(`${plural(result.not_converted, 'voicemail recording')} couldn't be made into an MP3, so ${one ? "it's" : "they're"} saved only as the iPhone's own ${one ? 'file' : 'files'}`);
+  }
   for (const why of Object.values(result?.errors ?? {})) if (typeof why === 'string') notes.push(why);
   return [parts.join(' and '), ...notes].join('. ');
 }

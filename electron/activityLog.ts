@@ -87,6 +87,7 @@ export const COUNTS = {
   spam: 'in Spam',
   deleted: 'in Deleted',
   no_recording: 'had no recording in the backup',
+  not_converted: "couldn't be made into an MP3",
   messages: 'messages',
   files_not_in_backup: "files weren't in the backup",
   files_failed: "files couldn't be read",
@@ -218,6 +219,7 @@ const RESULT_COUNTS: Record<string, CountKey> = {
   errors: 'failed', failed: 'failed',
   parts: 'parts',
   no_recording: 'no_recording',
+  not_converted: 'not_converted',
   // A conversation's save, and the files in it that it couldn't copy or draw (OE-393)
   message_count: 'messages', failed_files: 'files_failed', files_not_in_backup: 'files_not_in_backup',
 };
@@ -399,6 +401,7 @@ const LEFT_OVER = {
   unreadable: ["couldn't be read from the backup", "couldn't be read from the backup"],
   failed: ["couldn't be saved", "couldn't be saved"],
   no_recording: ['had no recording in the backup', 'had no recording in the backup'],
+  not_converted: ["couldn't be made into an MP3", "couldn't be made into an MP3"],
   files_not_in_backup: ["file wasn't in the backup", "files weren't in the backup"],
   files_failed: ["file couldn't be read", "files couldn't be read"],
 } as const;
