@@ -89,8 +89,10 @@ declare global {
       /** App state persistence */
       getAppState: () => Promise<AppStateData>;
       setFirstLaunchCompleted: () => Promise<void>;
-      addSession: (session: RecentSession) => Promise<void>;
-      removeSession: (id: string) => Promise<void>;
+      /** `movedFrom`: the folder this same backup was in before, when it was found somewhere else. */
+      addSession: (session: RecentSession, movedFrom?: string) => Promise<void>;
+      /** Takes one backup off the list: that iPhone's in `backupDir`. */
+      removeSession: (id: string, backupDir?: string) => Promise<void>;
       /** Nicknames for iPhones, by ID, kept on this computer; src/lib/nicknames.ts reads and sets them. */
       nicknames: {
         get: () => Promise<Record<string, string>>;

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall, exportFolder } from '../../lib/ipc';
 import { CameraIcon, CheckIcon, ChevronRightIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
@@ -69,6 +70,7 @@ const thumbnailInflight = new Set<string>();
 
 // Face thumbnails for the People list, by face (photo and box), like the photo thumbnails above.
 const faceDataCache = new Map<string, string>();
+clearWithBackup(() => [thumbnailDataCache, thumbnailFailedSet, thumbnailInflight, faceDataCache].forEach(kept => kept.clear()));
 const faceKey = (face: PhotoPersonFace) => JSON.stringify(face);
 const FACE_PX = 64; // drawn at 28 px; twice that and more for sharp screens
 

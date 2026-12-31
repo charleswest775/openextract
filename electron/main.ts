@@ -13,7 +13,7 @@ import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } f
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
 import { CHECK_OLDER_TIMEOUT_MS, takeMoveLock, trashBackup, trashOlderBackup } from './olderBackups';
 import { isBusinessAnswer, recordSave, shouldAskBusiness } from './businessUse';
-import { listedSessions } from './recentBackups';
+import { listedSessions, withSession, withoutSession } from './recentBackups';
 import { nicknameKey, readNicknames, withNickname } from './nicknames';
 import { SlowReads } from './slowReads';
 import { freeBytesAt, lastBackupFolder, suggestedBackupFolder } from './backupPlace';
@@ -1042,17 +1042,12 @@ app.whenReady().then(async () => {
     store.set('firstLaunchCompleted', true);
   });
 
-  ipcMain.handle('add-session', (_event: any, session: any) => {
-    const sessions = store.get('sessions', []) as any[];
-    const existing = sessions.findIndex((s: any) => s.id === session.id);
-    const merged = existing >= 0 ? { ...sessions[existing], ...session } : session;
-    const rest = sessions.filter((s: any) => s.id !== session.id);
-    store.set('sessions', [merged, ...rest].slice(0, 20));
+  ipcMain.handle('add-session', (_event: any, session: any, movedFrom?: unknown) => {
+    store.set('sessions', withSession(store.get('sessions', []) as any[], session, movedFrom));
   });
 
-  ipcMain.handle('remove-session', (_event: any, id: string) => {
-    const sessions = store.get('sessions', []) as any[];
-    store.set('sessions', sessions.filter((s: any) => s.id !== id));
+  ipcMain.handle('remove-session', (_event: any, id: string, backupDir?: unknown) => {
+    store.set('sessions', withoutSession(store.get('sessions', []) as any[], id, backupDir));
   });
 
   ipcMain.handle('nicknames:get', () => readNicknames(store.get('nicknames', {})));

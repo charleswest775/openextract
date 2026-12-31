@@ -94,12 +94,17 @@ class TestBackupMissing(unittest.TestCase):
         self.assertIn("It isn't in the usual backup folders on this computer.", message)
         self.assertIn("click Find it", message)
 
-    def test_the_same_iphone_in_a_usual_folder_still_opens_when_the_saved_folder_is_gone(self):
+    def test_another_backup_of_the_same_iphone_isnt_opened_in_its_place(self):
+        # The home screen lists each backup with its folder (OE-404): one on a drive that's
+        # unplugged mustn't open the one in the usual folder, which has a row of its own
         usual_backup = _make_backup(self.usual)
         shutil.rmtree(os.path.dirname(self.backup_dir))
-        result = self.mgr.open_backup(UDID, backup_dir=self.backup_dir)
-        self.assertEqual(result["status"], "open")
-        self.assertEqual(result["info"]["backup_dir"], usual_backup)
+        with self.assertRaises(ValueError) as ctx:
+            self.mgr.open_backup(UDID, backup_dir=self.backup_dir)
+        self.assertTrue(str(ctx.exception).startswith(BACKUP_MISSING + " "))
+        self.assertIn(self.backup_dir, str(ctx.exception))
+        # With no folder known, the one in the usual folder is the one meant
+        self.assertEqual(self.mgr.open_backup(UDID)["info"]["backup_dir"], usual_backup)
 
 
 class TestBackupGoneWhileOpen(unittest.TestCase):

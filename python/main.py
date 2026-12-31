@@ -417,8 +417,11 @@ class SidecarServer:
         udid = params["udid"]
         password = params.get("password")
         backup_dir = params.get("backup_dir")
-        # Clear cached contacts so they are reloaded from the (re)opened backup
-        self.contact_resolver.clear_cache(udid)
+        # Clear cached contacts so they are reloaded from the (re)opened backup, and thumbnails:
+        # another backup of the same iPhone can have other people and other photos under the
+        # same ids (OE-404)
+        self.contact_resolver.clear_cache()
+        self.photo_extractor.clear_thumbnails()
         # WhatsApp's names and file list too (a reopened backup is a new
         # accessor anyway; this keeps a backup made again in place honest)
         self.whatsapp_extractor.clear_cache()
