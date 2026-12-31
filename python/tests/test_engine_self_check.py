@@ -150,6 +150,15 @@ def test_pip_hint_only_where_pip_can_help(monkeypatch):
     assert str(device_backup._device_code_import_error(missing)) == device_backup._DEVICE_CODE_DID_NOT_LOAD
 
 
+def test_a_missing_file_says_to_install_over_this_one(monkeypatch):
+    # OE-398: 0.27.6, already the latest, without pywin32's win32security.
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    missing = ModuleNotFoundError("No module named 'win32security'", name="win32security")
+    said = str(device_backup._device_code_import_error(missing))
+    assert "install it over this one, even if you already have the latest version" in said
+    assert "Install the latest version" not in said
+
+
 def test_start_backup_says_the_part_didnt_load(monkeypatch, tmp_path):
     # None in sys.modules makes the import fail, as a module that can't load would.
     monkeypatch.setitem(sys.modules, "pymobiledevice3.services.mobilebackup2", None)
