@@ -14,13 +14,11 @@ import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import { ReportProblemButton } from '../shared/Feedback';
 import SaveDialog, {
-  CHAT_FORMAT_NOTES, ConversationModeChoice, RECORD_FORMATS, SaveButton, SaveButtons, SaveProgress, type SaveScope,
+  CHAT_FORMAT_NOTES, ConversationModeChoice, RECORD_FORMATS, SaveButton, SaveButtons, type SaveScope,
 } from '../shared/SaveDialog';
 import ChatMediaView, { useChatMedia } from './ChatMediaView';
-import { useChatSaveProgress, useExportProgress } from '../../hooks/useExportProgress';
 import { useSaveAction } from '../../hooks/useSaveAction';
-import { firstKind, mediaSaveProgress, saveShownLabel, sortByKind, type MediaKind } from '../../lib/chatMedia';
-import { percentDone } from '../../lib/exportProgress';
+import { firstKind, saveShownLabel, sortByKind, type MediaKind } from '../../lib/chatMedia';
 import type { BackupIndex } from '../../hooks/useTimeline';
 import type { TimelineEntry, TimelineEntryType } from '../../types/timeline';
 import {
@@ -315,14 +313,12 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
   // The open conversation's person's other conversations, counted for the dates shown
   const [others, setOthers] = useState<{ chatId: number; since: string | null; list: OtherConversation<ChatListItem>[] } | null>(null);
   const { busy: exporting, run } = useSaveAction(source.area);
-  const saving = useChatSaveProgress(source.area === 'whatsapp' ? 'whatsapp' : 'messages', exporting);
   // The open chat's messages, or every photo, video and file sent in it (ChatMediaView)
   const [view, setView] = useState<'messages' | 'media'>('messages');
   // Which kind of file the Media view shows; until one is picked, the first kind the chat has
   const [pickedKind, setPickedKind] = useState<MediaKind | null>(null);
   const mediaSave = useSaveAction(source.area);
   const [mediaSaveScope, setMediaSaveScope] = useState<SaveScope>('shown');
-  const mediaProgress = useExportProgress('chat_media', mediaSave.busy);
   // A message to show once the Media view has given way to the messages ("Show in chat")
   const showAfterMedia = useRef<number | null>(null);
 
@@ -730,17 +726,6 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
           )
         }
       />
-      {saving && (
-        <SaveProgress className="px-6 py-2.5 border-b border-rule" text={saving.text} percent={saving.percent} />
-      )}
-      {mediaSave.busy && mediaProgress && (
-        <SaveProgress
-          className="px-6 py-2.5 border-b border-rule"
-          text={mediaSaveProgress(mediaProgress.done, mediaProgress.total)}
-          failures={mediaProgress.failed > 0 ? `${mediaProgress.failed.toLocaleString()} couldn't be copied` : undefined}
-          percent={percentDone(mediaProgress)}
-        />
-      )}
       <div className="flex-1 flex min-h-0">
       {/* Conversation list */}
       <div className="w-[300px] flex-shrink-0 border-r border-rule flex flex-col">

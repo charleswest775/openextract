@@ -162,7 +162,10 @@ class VoicemailSaveTest(unittest.TestCase):
         extractor._inner = mock.Mock(**{"list_voicemails.return_value": {"voicemails": voicemails},
                                         "get_audio_path.side_effect": lambda backup, vm_id: paths.get(vm_id)})
         out = os.path.join(tmp.name, "out")
-        result = extractor.export_voicemails(None, {}, out)
+        heard = []
+        with mock.patch("export_progress.ExportProgress.INTERVAL", 0):
+            result = extractor.export_voicemails(None, {}, out, on_progress=lambda *p: heard.append(p))
+        self.assertEqual(heard, [(n, 4, 0) for n in range(5)])  # for the app's bar, and its time limit
         self.assertEqual((result["exported"], result["no_recording"], result["not_converted"]), (4, 1, 1))
         self.assertEqual((result["path"], result["file"]),
                          (os.path.join(out, "Voicemails"), os.path.join(out, "Voicemails", "Voicemails.html")))

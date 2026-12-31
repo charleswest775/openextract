@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 import { PythonSidecar } from './sidecar';
 import { initUpdater } from './updater';
-import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs } from './pdfExport';
+import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs, type PdfStep } from './pdfExport';
 import { replaceFile, safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
 import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
@@ -835,14 +835,15 @@ app.whenReady().then(async () => {
 
   // ── PDF export of conversations (#91) ───────────────────────────────────
   removeStaleStagingDirs();
+  const sendPdfStep = (step: PdfStep) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
+    }
+  };
   ipcMain.handle('export:pdf', async (_event: any, method: PdfExportMethod, params: any) => {
     const started = Date.now();
     try {
-      const data = await exportMessagesPdf(sidecar, method, params, step => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
-        }
-      }, (one, error) => {
+      const data = await exportMessagesPdf(sidecar, method, params, sendPdfStep, (one, error) => {
         // A conversation a "Save all" went on without, as the engine or printer said it (OE-351).
         // Only the folder and udid: the save's own params would count every conversation.
         noteCall(`pdf:${one}`, { udid: params?.udid, output_dir: params?.output_dir }, { ok: false, error });
@@ -863,6 +864,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('export:pdf-html', async (_event: any, html: string, outputDir: string, baseName: string) => {
     const started = Date.now();
     try {
+      sendPdfStep({ kind: 'timeline', part: 1, parts: 1, printing: { file: 1, files: 1 } });
       const data = await exportHtmlToPdf(html, outputDir, baseName);
       noteCall('pdf:page', { output_dir: outputDir }, { ok: true, result: null }, Date.now() - started);
       return { success: true, data };

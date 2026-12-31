@@ -321,7 +321,9 @@ class TestNotesSave(_TempDir):
         return ext
 
     def test_one_file_each_never_overwrites_a_note_with_the_same_title(self):
-        result = self._ext().export_notes(None, [1, 2], "txt", self.out)
+        heard = []
+        result = self._ext().export_notes(None, [1, 2], "txt", self.out, on_progress=lambda *p: heard.append(p))
+        self.assertEqual(heard[0], (0, 2, 0))  # how many are done, for the app's bar
         self.assertEqual([os.path.basename(p) for p in result["exported"]], ["Shopping.txt", "Shopping (2).txt"])
         self.assertEqual((result["status"], result["count"], result["files"]), ("ok", 2, result["exported"]))
         self.assertNotIn("file", result)

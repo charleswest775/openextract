@@ -162,6 +162,18 @@ body.ask-open .notice-stack {
   right: calc(440px + 1.5rem);
 }
 
+/* A save's bar when there's no telling how much is left (SaveProgress). */
+.save-progress-moving {
+  animation: save-progress-moving 1.6s ease-in-out infinite;
+}
+@keyframes save-progress-moving {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .save-progress-moving { animation-duration: 6s; }
+}
+
 /* One card at a time. The ones that follow a save come first in the stack (App.tsx), and the rest
    wait their turn: behind the first card, and while a notice is up on its own (Notices.tsx). */
 .notice-stack > * ~ *,

@@ -11,12 +11,14 @@ import base64
 import csv
 import os
 import re
+from typing import Optional
 
 from ios_backup_core.db import connect_readonly, get_database
 from ios_backup_core.extractors.voicemail import (
     VoicemailExtractor as _CoreVoicemailExtractor,
 )
 
+from export_progress import ExportProgress, ProgressCallback
 from local_dates import csv_date, local_datetime
 from record_document import unused_path, wanted_ids
 from save_files import SaveStopped, make_folder, new_page, saving_into
@@ -145,7 +147,8 @@ class VoicemailExtractor:
 
     # ── openextract-only: bulk export to disk (a folder with a page, a list and the audio) ──
 
-    def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None) -> dict:
+    def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None,
+                          on_progress: Optional[ProgressCallback] = None) -> dict:
         """Every voicemail, spam and deleted ones too, in one new folder in ``output_dir``:
 
           Voicemails/
@@ -180,6 +183,9 @@ class VoicemailExtractor:
         (OE-342/343: "Saved N voicemails" didn't say whether each one's audio came too).
         ``not_converted`` is how many recordings couldn't be made into an MP3, so only the
         original was saved.
+
+        ``on_progress`` hears how many are done (export_progress.py). Each report also starts the
+        app's 5-minute limit over: making an MP3 of each of thousands can take longer than that.
         """
         voicemails_data = self.list_voicemails(backup, contacts, include_deleted=True)
         if "error" in voicemails_data:
@@ -208,7 +214,9 @@ class VoicemailExtractor:
 
         try:
             make_folder(save_dir)
-            for vm in voicemails:
+            progress = ExportProgress(on_progress, len(voicemails))
+            for done, vm in enumerate(voicemails):
+                progress.update(done, 0)
                 one = SavedVoicemail(vm, _LIST_NAMES.get(vm.get("folder", "voicemail"), "Voicemail"))
                 saved.append(one)
                 src = self._inner.get_audio_path(backup, vm["id"])
@@ -226,6 +234,7 @@ class VoicemailExtractor:
                 one.original = _relative(files.original, save_dir)
                 one.mp3 = _relative(files.mp3, save_dir) if files.mp3 else ""
 
+            progress.update(len(voicemails), 0)
             self._write_list(os.path.join(save_dir, "Voicemails.csv"), saved)
             page = os.path.join(save_dir, f"{title}.html")
             with new_page(page) as f:

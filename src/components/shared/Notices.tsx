@@ -1,7 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { ReportProblemButton } from './Feedback';
 import type { FeedbackArea } from '../../lib/feedback';
+import { currentSaves, watchSaves } from '../../lib/saving';
+import { saveStatus } from '../../lib/savingWords';
+import SaveProgress from './SaveProgress';
 
 export interface Notice {
   kind: 'success' | 'error';
@@ -77,6 +80,22 @@ export function NoticeBody({ notice: n, onClose }: { notice: Notice; onClose?: (
   );
 }
 
+/** The saves that have taken more than a moment, each with its bar, where "Saved" then comes up. */
+export function SavingCards({ saves }: { saves: ReturnType<typeof currentSaves> }) {
+  return saves.map(save => (
+    <div
+      key={save.id}
+      data-saving
+      // Not read out at every step; the bar says where it is when asked
+      aria-live="off"
+      className="w-full px-4 py-3 rounded-xl bg-surface border border-border-strong"
+      style={{ boxShadow: '0 10px 28px rgba(30,26,22,0.18)' }}
+    >
+      <SaveProgress {...saveStatus(save)} />
+    </div>
+  ));
+}
+
 /**
  * In-app notices, bottom center. Successes fade on their own, unless they carry a note; errors
  * stay until dismissed.
@@ -115,6 +134,10 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const saving = useSyncExternalStore(watchSaves, currentSaves, currentSaves).filter(s => s.due);
+  // While a save runs, the last one's "Saved" makes way for it
+  const showing = saving.length ? notices.filter(n => n.kind === 'error') : notices;
+
   // An error is never hidden behind a card, so with one up everything shows here and the card waits.
   const saved = hosts > 0 && !notices.some(n => n.kind === 'error') ? notices[notices.length - 1] ?? null : null;
   const hosting = useMemo(() => ({ saved, host }), [saved, host]);
@@ -125,7 +148,8 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
         {children}
       </SavedContext.Provider>
       <div className="save-notices fixed left-1/2 -translate-x-1/2 bottom-6 z-50 flex flex-col items-center gap-2 w-[min(480px,90vw)]" aria-live="polite">
-        {!saved && notices.map(n => (
+        <SavingCards saves={saving} />
+        {!saved && showing.map(n => (
           <div
             key={n.id}
             data-save-notice

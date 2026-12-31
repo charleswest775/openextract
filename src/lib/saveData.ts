@@ -6,6 +6,7 @@
  * print-ready page through exportMessagesPdf, a page built here goes through exportHtmlPdf.
  */
 import { exportHtmlPdf, exportMessagesPdf, exportFolder, sidecarCall, type PdfExportMethod, type PdfSplit } from './ipc';
+import { savePlaceChosen } from './saving';
 import { chatName, type MediaSource } from './whatsapp';
 import { mediaSaveSummary, type ChatMediaSaveResult } from './chatMedia';
 import { voiceMemoSaveDetail } from './voiceMemos';
@@ -54,6 +55,7 @@ export async function saveTextFile(options: {
     filters: [options.filter],
   });
   if (!filePath) return null;
+  savePlaceChosen();
   const content = typeof options.content === 'function' ? await options.content() : options.content;
   await window.openextract.writeFile(filePath, content);
   return filePath;

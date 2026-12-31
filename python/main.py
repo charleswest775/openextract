@@ -349,7 +349,7 @@ class SidecarServer:
             { "jsonrpc":"2.0", "method":"export.progress",
               "params": { "kind": "photos", "done": int, "total": int, "failed": int } }
 
-        kind says which save it is, so the screen showing it can ignore others.
+        kind says which save it is, for the app's progress card (src/lib/saving.ts).
         """
         def notify(done: int, total: int, failed: int) -> None:
             self.send_notification("export.progress", {
@@ -682,7 +682,8 @@ class SidecarServer:
         contacts = self.contact_resolver.load_contacts(backup)
         # voicemail_ids: what the screen shows (one list, a search); without, every voicemail
         return self.voicemail_extractor.export_voicemails(backup, contacts, output_dir,
-                                                          voicemail_ids=params.get("voicemail_ids"))
+                                                          voicemail_ids=params.get("voicemail_ids"),
+                                                          on_progress=self._export_progress("voicemail"))
 
     def export_calls(self, params):
         """Every call, as format 'csv' (default), 'html', 'txt' or 'pdf_source'
@@ -706,7 +707,8 @@ class SidecarServer:
         mode = params.get("mode", "separate")
         output_dir = params["output_dir"]
         backup = self.backup_manager.get_open_backup(udid)
-        return self.note_extractor.export_notes(backup, note_ids, fmt, output_dir, mode)
+        return self.note_extractor.export_notes(backup, note_ids, fmt, output_dir, mode,
+                                                on_progress=self._export_progress("notes"))
 
     def export_bundle(self, params):
         """Save an OpenExtract Bundle (docs/BUNDLE.md) into a new folder in output_dir.
