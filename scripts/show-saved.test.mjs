@@ -46,7 +46,7 @@ test('each backup in Your backups says which folder it is in', t => {
     onOpenSession() {},
   }));
   assert.match(recent, />E:\\Backups\\iPhone</);
-  assert.equal(recent.match(/break-all/g).length, 1); // one whose folder isn't known says nothing
+  assert.equal(recent.match(/break-words/g).length, 1); // one whose folder isn't known says nothing
   const one = dir => ({ udid: 'a', device_name: 'iPhone', product_version: '27.3', last_backup: '', backup_dir: dir });
   const found = renderToStaticMarkup(createElement(Found, {
     title: 'Found', backups: [one('/Volumes/One/a'), one('/Volumes/Two/a')], onOpen() {}, onAllowAccess() {}, onLookAgain() {},
