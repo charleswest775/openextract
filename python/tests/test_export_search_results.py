@@ -75,9 +75,9 @@ class TestExportSearchResults(unittest.TestCase):
             rows = self._rows(result["file"])
         self.assertEqual(result["message_count"], 3)
         self.assertEqual([(r[2], r[3], r[5]) for r in rows[1:]], [
-            ("'+15035550100", "fresh bread [Image: IMG_0001.HEIC]", "True"),
-            ("'+15035550100", "more bread?", "False"),
             ("'+15035550100", "bread at the bakery", "False"),
+            ("'+15035550100", "more bread?", "False"),
+            ("'+15035550100", "fresh bread [Image: IMG_0001.HEIC]", "True"),
         ])
 
     def test_csv_of_several_conversations_merged(self):
@@ -87,7 +87,7 @@ class TestExportSearchResults(unittest.TestCase):
             rows = self._rows(result["files"][0])
         self.assertEqual(result["message_count"], 3)
         self.assertEqual([(r[4], r[7]) for r in rows[1:]], [
-            ("'+15035550100", "True"), ("'+15035550100", "False"), ("'+15035550100", "False")])
+            ("'+15035550100", "False"), ("'+15035550100", "False"), ("'+15035550100", "True")])
 
     def test_txt_labels_the_attachment(self):
         with tempfile.TemporaryDirectory() as tmp:

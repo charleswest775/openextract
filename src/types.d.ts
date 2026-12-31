@@ -33,6 +33,8 @@ declare global {
       openPath: (filePath: string) => Promise<string>;
       /** Reveal a file or folder in Finder / Explorer. */
       showInFolder: (filePath: string) => Promise<void>;
+      /** Show what a save wrote: a file picked out in its folder, or a folder opened (electron/showSaved.ts). */
+      showSaved: (path: string) => Promise<void>;
       /**
        * Move one of backup.list_older's backups to the Trash (Recycle Bin on Windows), after the
        * engine's checks and the main process's own question. Never deletes.
@@ -87,8 +89,10 @@ declare global {
       /** App state persistence */
       getAppState: () => Promise<AppStateData>;
       setFirstLaunchCompleted: () => Promise<void>;
-      addSession: (session: RecentSession) => Promise<void>;
-      removeSession: (id: string) => Promise<void>;
+      /** `movedFrom`: the folder this same backup was in before, when it was found somewhere else. */
+      addSession: (session: RecentSession, movedFrom?: string) => Promise<void>;
+      /** Takes one backup off the list: that iPhone's in `backupDir`. */
+      removeSession: (id: string, backupDir?: string) => Promise<void>;
       /** Nicknames for iPhones, by ID, kept on this computer; src/lib/nicknames.ts reads and sets them. */
       nicknames: {
         get: () => Promise<Record<string, string>>;

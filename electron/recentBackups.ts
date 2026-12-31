@@ -61,6 +61,45 @@ export async function backupFolderState(
   }
 }
 
+type Row = { id?: unknown; backupDir?: unknown; [key: string]: unknown };
+
+const MAX_REMEMBERED = 20;
+
+/** Whether two paths are one folder. Windows compares without case and takes either slash. */
+export function sameFolder(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const windows = /^[a-z]:[\\/]/i.test(p) || p.startsWith('\\\\');
+    const trimmed = (windows ? p.replace(/\//g, '\\').toLowerCase() : p).replace(/[\\/]+$/, '');
+    return trimmed || p;
+  };
+  return norm(a) === norm(b);
+}
+
+const folderOf = (row: Row) => (typeof row?.backupDir === 'string' && row.backupDir ? row.backupDir : null);
+
+/** Whether the row `row` is for the iPhone `id`'s backup in `folder`. A row with no folder is for any of them. */
+function isFor(row: Row, id: unknown, folder: string | null): boolean {
+  const its = folderOf(row);
+  return row?.id === id && (!its || !folder || sameFolder(its, folder));
+}
+
+/**
+ * The remembered backups with `session` added, or brought up to date, at the front. Each backup of an
+ * iPhone has a row: it used to be a row an iPhone, so opening one on another drive took the place
+ * of the one before (OE-404). `movedFrom` is where this same backup was, when the person found it again.
+ */
+export function withSession(sessions: Row[], session: Row, movedFrom?: unknown): Row[] {
+  const from = typeof movedFrom === 'string' && movedFrom ? movedFrom : null;
+  const isIt = (row: Row) => isFor(row, session?.id, folderOf(session)) || (!!from && isFor(row, session?.id, from));
+  const before = sessions.find(isIt);
+  return [before ? { ...before, ...session } : session, ...sessions.filter(row => !isIt(row))].slice(0, MAX_REMEMBERED);
+}
+
+/** The remembered backups without the one in `folder`; without a folder, without any of that iPhone's. */
+export function withoutSession(sessions: Row[], id: unknown, folder?: unknown): Row[] {
+  return sessions.filter(row => !isFor(row, id, typeof folder === 'string' && folder ? folder : null));
+}
+
 /** The sessions to list: every one but those whose backup was deleted. Order is kept. */
 export async function listedSessions<T extends { backupDir?: unknown }>(
   sessions: T[],

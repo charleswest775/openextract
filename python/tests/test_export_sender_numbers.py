@@ -62,8 +62,10 @@ class TestSenderNumbers(unittest.TestCase):
 
     @staticmethod
     def _rows(path):
+        """The heading, then the rows oldest first: a save is newest first."""
         with open(path, encoding="utf-8-sig", newline="") as f:
-            return list(csv.reader(f))
+            heading, *rows = csv.reader(f)
+        return [heading, *rows[::-1]]
 
     def test_one_conversation(self):
         rows = self._rows(self.ext._export_csv(_conversation(), 1, self.out, "Karin Lindqvist")["file"])

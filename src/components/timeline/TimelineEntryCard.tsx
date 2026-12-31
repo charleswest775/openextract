@@ -5,6 +5,7 @@ import type { TimelineAttachment, TimelineEntry } from '../../types/timeline';
 import { TYPE_COLORS } from './TimelineTypeChips';
 import { formatTime, formatDate, formatDuration } from '../../lib/dates';
 import { whatsAppMediaLabel, whatsAppSender, whatsAppText } from '../../lib/timelineExport';
+import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall } from '../../lib/ipc';
 import { attachmentSummary } from '../../lib/attachmentSummary';
 import { useNearScreen } from '../../hooks/useNearScreen';
@@ -409,6 +410,7 @@ function accentColor(entry: TimelineEntry): string {
 
 // Thumbnails already read, so scrolling back up doesn't ask the engine again
 const photoThumbs = new Map<string, string>();
+clearWithBackup(() => photoThumbs.clear());
 const PHOTO_THUMB_CACHE = 500;
 
 function PhotoThumb({ fileHash, udid, kind, onClick }: { fileHash: string; udid: string; kind: string; onClick?: () => void }) {

@@ -123,12 +123,7 @@ export default function HomeScreen({ reload = 0, onOpenBackup, onOpenFoundBackup
         <WorkspaceView
           data={appState}
           found={foundList}
-          onOpenSession={(id) => {
-            const session = appState.sessions.find(s => s.id === id);
-            if (session) {
-              onOpenBackup(session);
-            }
-          }}
+          onOpenSession={onOpenBackup}
           onSessionsChanged={loadState}
           onGetMoreData={onCreateBackup}
           onBrowseForBackup={onBrowseForBackup}

@@ -34,22 +34,23 @@ _MESSAGES = [
     (4, "2024-07-06T19:30:00+00:00", "me", "Lunch"),
 ]
 
+# As they are written: newest first
 TXT_PDT = [
-    "[Jul 5, 2024, 9:10 AM] Alice: Morning",
-    "[Jul 5, 2024, 5:48 PM] me: Leaving now",
-    "[Jul 6, 2024, 12:05 AM] Alice: Still up?",
     "[Jul 6, 2024, 12:30 PM] me: Lunch",
+    "[Jul 6, 2024, 12:05 AM] Alice: Still up?",
+    "[Jul 5, 2024, 5:48 PM] me: Leaving now",
+    "[Jul 5, 2024, 9:10 AM] Alice: Morning",
 ]
 CSV_PDT = [
-    "2024-07-05T09:10:09-07:00",
-    "2024-07-05T17:48:12-07:00",
-    "2024-07-06T00:05:00.250000-07:00",
     "2024-07-06T12:30:00-07:00",
+    "2024-07-06T00:05:00.250000-07:00",
+    "2024-07-05T17:48:12-07:00",
+    "2024-07-05T09:10:09-07:00",
 ]
 # The day headings and times an HTML page shows, in order.
 HTML_PDT = [
-    ("day", "Jul 5, 2024"), ("meta", "9:10 AM"), ("meta", "5:48 PM"),
-    ("day", "Jul 6, 2024"), ("meta", "12:05 AM"), ("meta", "12:30 PM"),
+    ("day", "Jul 6, 2024"), ("meta", "12:30 PM"), ("meta", "12:05 AM"),
+    ("day", "Jul 5, 2024"), ("meta", "5:48 PM"), ("meta", "9:10 AM"),
 ]
 
 
@@ -119,8 +120,8 @@ class TestSingleConversationExport(_ExportTest):
         self.ext.local_tz = IST
         result = self.ext._export_csv(_messages(), 1, self.out, "Alice")
         dates = [row[0] for row in _csv_rows(result["file"])[1:]]
-        self.assertEqual(dates[0], "2024-07-05T21:40:09+05:30")
-        for written, (_, engine, _, _) in zip(dates, _MESSAGES):
+        self.assertEqual(dates[-1], "2024-07-05T21:40:09+05:30")
+        for written, (_, engine, _, _) in zip(dates, _MESSAGES[::-1]):
             self.assertEqual(datetime.fromisoformat(written), datetime.fromisoformat(engine))
 
     def test_html_has_a_heading_per_local_day_and_a_time_per_message(self):
@@ -138,8 +139,8 @@ class TestSingleConversationExport(_ExportTest):
         self.ext.local_tz = timezone.utc
         result = self.ext._export_html(_messages(), 1, self.out, "Alice")
         self.assertEqual(_html_times(result["file"]), [
+            ("day", "Jul 6, 2024"), ("meta", "7:30 PM"), ("meta", "7:05 AM"), ("meta", "12:48 AM"),
             ("day", "Jul 5, 2024"), ("meta", "4:10 PM"),
-            ("day", "Jul 6, 2024"), ("meta", "12:48 AM"), ("meta", "7:05 AM"), ("meta", "7:30 PM"),
         ])
 
     def test_file_name_uses_the_same_time_zone(self):
@@ -158,16 +159,16 @@ class TestSingleConversationExport(_ExportTest):
 
         txt = self.ext._export_txt(messages, 1, self.out, None)
         self.assertEqual(_txt_lines(txt["file"]), [
-            "[Unknown date] Alice: Morning",
-            "[sometime] me: Leaving now",
             "[Jul 6, 2024, 12:05 AM] Alice: Still up?",
+            "[sometime] me: Leaving now",
+            "[Unknown date] Alice: Morning",
         ])
         csv_result = self.ext._export_csv(messages, 1, self.out, None)
         self.assertEqual([row[0] for row in _csv_rows(csv_result["file"])[1:]],
-                         ["", "sometime", "2024-07-06T00:05:00.250000-07:00"])
+                         ["2024-07-06T00:05:00.250000-07:00", "sometime", ""])
         html_result = self.ext._export_html(messages, 1, self.out, None)
         self.assertEqual(_html_times(html_result["file"]), [
-            ("meta", ""), ("meta", "sometime"), ("day", "Jul 6, 2024"), ("meta", "12:05 AM"),
+            ("day", "Jul 6, 2024"), ("meta", "12:05 AM"), ("meta", "sometime"), ("meta", ""),
         ])
 
 
@@ -187,17 +188,17 @@ class TestMergedExport(_ExportTest):
 
     def test_merged_txt(self):
         self.assertEqual(_txt_lines(self._export("txt")), [
-            "[Jul 5, 2024, 9:10 AM] (from Mom) Alice: Morning",
-            "[Jul 5, 2024, 5:48 PM] (to Dad) me: Leaving now",
-            "[Jul 6, 2024, 12:05 AM] (from Mom) Alice: Still up?",
             "[Jul 6, 2024, 12:30 PM] (to Dad) me: Lunch",
+            "[Jul 6, 2024, 12:05 AM] (from Mom) Alice: Still up?",
+            "[Jul 5, 2024, 5:48 PM] (to Dad) me: Leaving now",
+            "[Jul 5, 2024, 9:10 AM] (from Mom) Alice: Morning",
         ])
 
     def test_merged_csv(self):
         rows = _csv_rows(self._export("csv"))
         self.assertEqual(rows[0][0], "Date")
         self.assertEqual([row[0] for row in rows[1:]], CSV_PDT)
-        self.assertEqual([row[1] for row in rows[1:]], ["Mom", "Dad", "Mom", "Dad"])
+        self.assertEqual([row[1] for row in rows[1:]], ["Dad", "Mom", "Dad", "Mom"])
 
     def test_merged_html_and_pdf_source(self):
         for fmt in ("html", "pdf_source"):

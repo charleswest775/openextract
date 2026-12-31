@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall } from '../../lib/ipc';
 import type { ChatDates } from '../../lib/chatDates';
 import { formatDate, formatDateTime } from '../../lib/dates';
@@ -40,6 +41,7 @@ interface MediaState {
 
 // The last few chats' lists, so going back to one (or between Messages and Media) is instant
 const lists = new Map<string, MediaState>();
+clearWithBackup(() => lists.clear());
 const LISTS_KEPT = 12;
 const NONE: ChatMediaItem[] = [];
 

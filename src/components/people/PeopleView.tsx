@@ -4,14 +4,12 @@ import type { TimelineEntry } from '../../types/timeline';
 import { formatPhone } from '../../lib/people';
 import { matches } from '../../lib/search';
 import { formatDate } from '../../lib/dates';
-import { percentDone } from '../../lib/exportProgress';
 import { personExportSpec, plural, savePerson, type RecordFormat } from '../../lib/saveData';
 import { useSaveAction } from '../../hooks/useSaveAction';
-import { useExportProgress } from '../../hooks/useExportProgress';
 import Highlight from '../shared/Highlight';
 import EmptyState from '../shared/EmptyState';
 import OrganicLoader from '../shared/OrganicLoader';
-import SaveDialog, { RECORD_FORMATS, SaveButton, SaveProgress } from '../shared/SaveDialog';
+import SaveDialog, { RECORD_FORMATS, SaveButton } from '../shared/SaveDialog';
 import DateRange from '../shared/DateRange';
 import { SearchField } from '../shared/PageHeader';
 import { CallIcon, CameraIcon, ChevronRightIcon, ContactIcon, NoteIcon, PeopleIcon, LinesIcon, VoicemailIcon, WhatsAppIcon } from '../shared/Icons';
@@ -66,7 +64,6 @@ export default function PeopleView({ ctx, query, person, days }: Props) {
   const searchWithin = useDeferredValue(within);
   const [choosing, setChoosing] = useState(false);
   const { busy, run } = useSaveAction('timeline');
-  const saving = useExportProgress('person', busy);
 
   const shown = people.filter(p => p.key === asked?.key || matches(query, p.name, ...p.numbers, ...p.ids));
   const individuals = shown.filter(p => !p.isGroup);
@@ -246,12 +243,6 @@ export default function PeopleView({ ctx, query, person, days }: Props) {
                   />
                 </div>
               </div>
-              {saving && (
-                <SaveProgress
-                  text={`Saving ${saving.done.toLocaleString()} of ${plural(saving.total, 'message, call or file', 'messages, calls and files')}…`}
-                  percent={percentDone(saving)}
-                />
-              )}
               <div className="flex flex-col gap-3">
                 <div role="radiogroup" aria-label="Show" className="flex flex-wrap gap-2">
                   {ready && kindChips(timeline.counts, kinds).map(({ kind, label }) => {

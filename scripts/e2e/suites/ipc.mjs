@@ -10,7 +10,7 @@ import { check, launch, sleep } from '../harness.mjs';
 // preload.ts exposes something not listed here.
 export const BRIDGE = [
   'call', 'exportPdf', 'exportHtmlPdf', 'selectFolder', 'saveFolder', 'saveFile', 'writeFile', 'writeNewFile', 'openExternal', 'relaunch',
-  'openPath', 'showInFolder', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
+  'openPath', 'showInFolder', 'showSaved', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
   // Conversations whose reading ran out of time, left out of the background read (electron/slowReads.ts)
   'slowReads',
   'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
@@ -112,6 +112,10 @@ export default {
       await app.api('openPath', file);
       await app.api('showInFolder', file);
       const shellCalls = await opened();
+      await app.api('showSaved', scratch);
+      const afterFolder = await opened();
+      check('showSaved opens a saved folder itself, not the one above it',
+        afterFolder.some(c => c[0] === 'path' && c[1] === scratch) && !afterFolder.some(c => c[0] === 'folder' && c[1] === scratch), afterFolder);
       check('openPath and showInFolder reach the shell', shellCalls.some(c => c[0] === 'path') && shellCalls.some(c => c[0] === 'folder'), shellCalls);
 
       // Links: web and mail links open; anything else from backup content is refused.

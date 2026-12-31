@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('openextract', {
 
   // Reveal a saved file or folder in Finder / Explorer
   showInFolder: (filePath: string) => ipcRenderer.invoke('shell:showItemInFolder', filePath),
+  // Show what a save wrote: a file in its folder, or the folder itself, opened
+  showSaved: (path: string) => ipcRenderer.invoke('shell:showSaved', path),
 
   // Ask to move an older backup to the Trash; the main process checks, asks and does it
   trashOlderBackup: (udid: string, backupDir: string) => ipcRenderer.invoke('backup:trashOlder', udid, backupDir),
@@ -99,8 +101,8 @@ contextBridge.exposeInMainWorld('openextract', {
   // App state persistence
   getAppState: () => ipcRenderer.invoke('get-app-state'),
   setFirstLaunchCompleted: () => ipcRenderer.invoke('set-first-launch-completed'),
-  addSession: (session: any) => ipcRenderer.invoke('add-session', session),
-  removeSession: (id: string) => ipcRenderer.invoke('remove-session', id),
+  addSession: (session: any, movedFrom?: string) => ipcRenderer.invoke('add-session', session, movedFrom),
+  removeSession: (id: string, backupDir?: string) => ipcRenderer.invoke('remove-session', id, backupDir),
   // Nicknames for iPhones, kept on this computer (electron/nicknames.ts)
   nicknames: {
     get: () => ipcRenderer.invoke('nicknames:get'),

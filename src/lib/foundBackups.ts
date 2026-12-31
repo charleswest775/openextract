@@ -22,6 +22,9 @@ function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** Tells one remembered backup from another of the same iPhone. */
+export const sessionKey = (s: Pick<RecentSession, 'id' | 'backupDir'>): string => `${s.id}\n${s.backupDir ?? ''}`;
+
 /** The found backups that aren't already in the recent list. */
 export function notYetOpened(found: BackupInfo[], sessions: RecentSession[]): BackupInfo[] {
   return found.filter(b => !sessions.some(s =>

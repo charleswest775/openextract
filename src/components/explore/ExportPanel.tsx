@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { exportFolder, sidecarCall } from '../../lib/ipc';
-import { photoExportSummary, photoSaveFailures, photoSaveProgress, PhotoExportResult } from '../../lib/photoCounts';
-import { percentDone } from '../../lib/exportProgress';
-import { filesListed, filesSaveProgress } from '../../lib/files';
+import { photoExportSummary, PhotoExportResult } from '../../lib/photoCounts';
+import { filesListed } from '../../lib/files';
 import { voiceMemosAudioSaveable, voiceMemosListed } from '../../lib/voiceMemos';
 import {
-  BUNDLE_FILES, BUNDLE_KINDS, bundleLeftOut, bundleParams, bundleProgress, bundleSummary, computerTimeZone, defaultBundleChoice,
+  BUNDLE_FILES, BUNDLE_KINDS, bundleLeftOut, bundleParams, bundleSummary, computerTimeZone, defaultBundleChoice,
   type BundleChoice, type BundleResult,
 } from '../../lib/bundle';
 import {
@@ -20,9 +19,8 @@ import type { CalendarSaveFormat } from '../../types/calendar';
 import type { BackupStatsOverview } from '../../hooks/useBackupStats';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { voicemailSaveDetail, type VoicemailSaveResult } from '../../lib/voicemailSave';
-import { useChatSaveProgress, useExportProgress } from '../../hooks/useExportProgress';
 import PageHeader from '../shared/PageHeader';
-import SaveDialog, { CHAT_FORMAT_NOTES, ConversationModeChoice, FORMATS, SaveButton, SaveProgress, type SaveFormat } from '../shared/SaveDialog';
+import SaveDialog, { CHAT_FORMAT_NOTES, ConversationModeChoice, FORMATS, SaveButton, type SaveFormat } from '../shared/SaveDialog';
 import {
   LinesIcon, CameraIcon, CallIcon, VoicemailIcon, NoteIcon, GlobeIcon, ContactIcon, WhatsAppIcon, PodcastIcon, BundleIcon,
   VoiceMemoIcon, CalendarIcon, FileIcon,
@@ -149,17 +147,10 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
     files: useSaveAction('files'),
     browser_history: useSaveAction('browser_history'),
   };
-  const photoProgress = useExportProgress('photos', running === 'photos');
-  const filesProgress = useExportProgress('files', running === 'files');
-  const chatProgress = {
-    messages: useChatSaveProgress('messages', running === 'messages'),
-    whatsapp: useChatSaveProgress('whatsapp', running === 'whatsapp'),
-  };
   // The data bundle: everything in one documented folder, for other tools (docs/BUNDLE.md)
   const bundleAction = useSaveAction('export');
   const [bundleRunning, setBundleRunning] = useState(false);
   const [bundleChoice, setBundleChoice] = useState<BundleChoice | null>(null);
-  const bundleProgressNow = useExportProgress('bundle', bundleRunning);
   const busy = running !== null || bundleRunning;
 
   const kinds = KINDS.filter(k => {
@@ -273,12 +264,12 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
       }
       case 'voicemail': {
         const result = checkEngineResult(await sidecarCall<VoicemailSaveResult>(
-          'export_voicemails', { udid, output_dir: outputDir + '/Voicemails' },
+          'export_voicemails', { udid, output_dir: outputDir },
         ));
         return {
           title: `Saved ${plural(result.exported, 'voicemail')}`,
           detail: result.exported ? voicemailSaveDetail(result) : undefined,
-          path: result.path ?? outputDir + '/Voicemails',
+          path: result.file ?? result.path ?? outputDir,
         };
       }
       default:
@@ -294,7 +285,6 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
           {kinds.map(kind => {
             const Icon = kind.icon;
             const n = kind.count && overview ? kind.count(overview) : null;
-            const chatSave = kind.id === 'messages' || kind.id === 'whatsapp' ? chatProgress[kind.id] : null;
             return (
               <li key={kind.id} className="hearth-card flex items-center gap-4 p-4">
                 <span className="w-12 h-12 rounded-xl bg-accent-wash flex items-center justify-center flex-shrink-0">
@@ -303,21 +293,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
                 <div className="flex-1 min-w-0">
                   <div className="text-base font-medium text-text-primary">{kind.label}</div>
                   <div className="text-sm text-text-secondary">{kind.what(n, overview ?? null)}</div>
-                  {kind.id === 'photos' && photoProgress ? (
-                    <SaveProgress
-                      className="mt-1.5"
-                      text={photoSaveProgress(photoProgress.done, photoProgress.total)}
-                      failures={photoSaveFailures(photoProgress.failed)}
-                      percent={percentDone(photoProgress)}
-                    />
-                  ) : kind.id === 'files' && filesProgress ? (
-                    <SaveProgress className="mt-1.5" text={filesSaveProgress(filesProgress.done, filesProgress.total)}
-                      percent={percentDone(filesProgress)} />
-                  ) : chatSave ? (
-                    <SaveProgress className="mt-1.5" text={chatSave.text} percent={chatSave.percent} />
-                  ) : (
-                    <div className="text-xs text-text-tertiary mt-0.5">{formatChoices(kind.formats)}</div>
-                  )}
+                  <div className="text-xs text-text-tertiary mt-0.5">{formatChoices(kind.formats)}</div>
                 </div>
                 <SaveButton onClick={() => start(kind)} busy={running === kind.id} disabled={busy} />
               </li>
@@ -336,15 +312,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
               format other tools can read, with a hash of every file to check nothing has changed. Not WhatsApp or
               notes: save those above
             </div>
-            {bundleProgressNow ? (
-              <SaveProgress
-                className="mt-1.5"
-                text={bundleProgress(bundleProgressNow.done, bundleProgressNow.total)}
-                percent={percentDone(bundleProgressNow)}
-              />
-            ) : (
-              <div className="text-xs text-text-tertiary mt-0.5">JSON and JSON Lines · experimental, the format may still change</div>
-            )}
+            <div className="text-xs text-text-tertiary mt-0.5">JSON and JSON Lines · experimental, the format may still change</div>
           </div>
           <SaveButton
             label="Export"

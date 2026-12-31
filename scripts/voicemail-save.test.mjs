@@ -9,24 +9,25 @@ const bridge = fakeBridge({}); // saveData.ts looks for the preload bridge when 
 const { voicemailSaveDetail: detail, voicemailPickingHint: hint } = loadTs('src/lib/voicemailSave.ts');
 bridge.restore();
 
-const ORIGINALS = "The iPhone's originals are in the Original AMR folder";
+const saved = (name, more) => detail({ path: `/out/${name}`, file: `/out/${name}/${name}.html`, ...more });
 
-test('the notice says the files are MP3s, and which folders hold spam and deleted ones', () => {
-  const say = (voicemail, spam, deleted) => detail({ exported: voicemail + spam + deleted, lists: { voicemail, spam, deleted } });
-  assert.equal(say(3, 0, 0), `MP3 files. ${ORIGINALS}`);
-  assert.equal(say(0, 2, 0), `MP3 files, in a Spam folder. ${ORIGINALS}`);
-  assert.equal(say(0, 0, 2), `MP3 files, in a Deleted folder. ${ORIGINALS}`);
-  assert.equal(say(3, 2, 2), `MP3 files, with spam and deleted ones in their own folders. ${ORIGINALS}`);
+test('the notice says the folder and the page to open in it', () => {
+  assert.equal(saved('Voicemails', { exported: 3 }), 'In a new “Voicemails” folder. Open Voicemails.html in it to play them');
+  assert.equal(saved('Deleted voicemails', { exported: 1 }),
+    'In a new “Deleted voicemails” folder. Open Deleted voicemails.html in it to play it');
+  // Windows
+  assert.match(detail({ exported: 2, path: 'C:\\Out\\Voicemails (2)', file: 'C:\\Out\\Voicemails (2)\\Voicemails.html' }),
+    /^In a new “Voicemails \(2\)” folder\. Open Voicemails\.html in it/);
 });
 
 test('a recording that could not be converted, or is not there, is said', () => {
-  const lists = { voicemail: 5, spam: 0, deleted: 0 };
-  assert.equal(detail({ exported: 5, lists, not_converted: 1, no_recording: 2 }),
-    `MP3 files. ${ORIGINALS}. 1 couldn't be made into an MP3, so it's saved only as the iPhone's own file, in the Original AMR folder. `
-    + "2 had no recording in the backup, so they're in voicemails.csv without audio");
-  // None is an MP3: the notice doesn't promise any
-  assert.doesNotMatch(detail({ exported: 5, lists, not_converted: 5 }), /^MP3/);
-  assert.doesNotMatch(detail({ exported: 5, lists, no_recording: 5 }), /MP3/);
+  assert.equal(saved('Voicemails', { exported: 5, not_converted: 1, no_recording: 2 }),
+    "In a new “Voicemails” folder. Open Voicemails.html in it to play them. "
+    + "1 couldn't be made into an MP3, so it's saved only as the iPhone's own file, in the Original AMR folder. "
+    + "2 had no recording in the backup, so they're listed without audio");
+  // None can be played there: the notice doesn't promise it
+  assert.match(saved('Voicemails', { exported: 5, not_converted: 5 }), /in it to see them/);
+  assert.match(saved('Voicemails', { exported: 5, no_recording: 5 }), /in it to see them/);
 });
 
 test('picking says how, then how many, and any a search hides', () => {

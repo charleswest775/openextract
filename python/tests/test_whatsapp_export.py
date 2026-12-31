@@ -6,7 +6,7 @@ WhatsAppExtractor returns (fictional people and text), fed through a fake
 source that pages them the way the library does: newest page first, each page
 in arrival order. What must hold:
 
-  * a chat keeps its arrival order (``sort``) even where the senders' clocks
+  * a save is newest first, and a chat keeps its arrival order (``sort``) even where the senders' clocks
     put dates out of order; a merged save interleaves chats by date but never
     reorders one;
   * notices have no "sender:" in front, and stand apart in HTML;
@@ -143,6 +143,13 @@ class WhatsAppExportCase(unittest.TestCase):
         return result
 
     @staticmethod
+    def rows_oldest_first(path):
+        """A saved spreadsheet's heading, then its rows from the bottom up: a save is newest first."""
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            heading, *rows = csv.reader(f)
+        return [heading, *rows[::-1]]
+
+    @staticmethod
     def read(result, encoding="utf-8"):
         with open(result["file"], encoding=encoding) as f:
             return f.read()
@@ -163,11 +170,11 @@ class TestOrder(WhatsAppExportCase):
     def texts_in(self, text):
         return re.findall(r"(first|second|third|fourth, stamped early|fifth)", text)
 
-    def test_every_format_keeps_arrival_order_across_pages(self):
+    def test_every_format_is_newest_arrival_first_across_pages(self):
         self.source({1: self.CHAT})
         whatsapp._EXPORT_PAGE, saved = 2, whatsapp._EXPORT_PAGE  # three pages
         self.addCleanup(setattr, whatsapp, "_EXPORT_PAGE", saved)
-        want = ["first", "second", "third", "fourth, stamped early", "fifth"]
+        want = ["fifth", "fourth, stamped early", "third", "second", "first"]
         for fmt in ("txt", "csv", "html", "pdf_source"):
             with self.subTest(fmt):
                 result = self.export(fmt, display_name=f"Riley {fmt}")
@@ -182,9 +189,9 @@ class TestOrder(WhatsAppExportCase):
                 _msg(4, 4, "2024-03-02T00:20:00+00:00", "next")]
         self.source({1: chat})
         page = self.read(self.export("html", display_name="Riley"))
-        self.assertEqual(re.findall(r'<div class="day">([^<]+)</div>', page), ["Mar 1, 2024", "Mar 2, 2024"])
+        self.assertEqual(re.findall(r'<div class="day">([^<]+)</div>', page), ["Mar 2, 2024", "Mar 1, 2024"])
         self.assertIn('<div class="meta">Mar 1, 2024, 11:55 PM</div>', page)
-        self.assertLess(page.index("after midnight"), page.index("arrived late"))
+        self.assertLess(page.index("arrived late"), page.index("after midnight"))
 
     def test_merged_interleaves_chats_by_date_without_reordering_either(self):
         other = [_msg(7, 1, D(4), "other chat, 12:04"), _msg(8, 2, D(0), "other chat, stamped 12:00")]
@@ -195,9 +202,9 @@ class TestOrder(WhatsAppExportCase):
         with open(result["files"][0], encoding="utf-8-sig") as f:
             lines = [line for line in f.read().splitlines() if line]
         mine = [line for line in lines if "(from Riley)" in line]
-        self.assertEqual(self.texts_in("\n".join(mine)), ["first", "second", "third", "fourth, stamped early", "fifth"])
-        self.assertLess(lines.index(next(x for x in lines if "12:04" in x)),
-                        lines.index(next(x for x in lines if "stamped 12:00" in x)))
+        self.assertEqual(self.texts_in("\n".join(mine)), ["fifth", "fourth, stamped early", "third", "second", "first"])
+        self.assertLess(lines.index(next(x for x in lines if "stamped 12:00" in x)),
+                        lines.index(next(x for x in lines if "12:04" in x)))
         self.assertEqual(os.path.basename(result["files"][0]), "all_whatsapp_chats.txt")
 
     def test_the_file_name_gives_the_earliest_and_latest_days(self):
@@ -212,12 +219,12 @@ class TestOrder(WhatsAppExportCase):
                 self.assertTrue(os.path.basename(result["file"]).startswith("Riley, Feb 28 2024 - Mar 2 2024"))
                 # ...while the file keeps arrival order
                 text = self.read(result, "utf-8-sig" if fmt != "html" else "utf-8")
-                self.assertLess(text.index("second"), text.index("late, sender"))
+                self.assertLess(text.index("late, sender"), text.index("second"))
 
     def test_a_search_keeps_the_chat_order(self):
         self.source({1: self.CHAT}, search={"t": [50, 20, 30]})
         text = self.read(self.export("txt", query="t"), "utf-8-sig")
-        self.assertEqual(self.texts_in(text), ["first", "third", "fourth, stamped early"])
+        self.assertEqual(self.texts_in(text), ["fourth, stamped early", "third", "first"])
 
 
 class TestWhatTheyRead(WhatsAppExportCase):
@@ -245,7 +252,7 @@ class TestWhatTheyRead(WhatsAppExportCase):
 
     def test_txt(self):
         self.source({1: self.chat()})
-        lines = self.read(self.export("txt", display_name="Weekend Plans"), "utf-8-sig").splitlines()
+        lines = self.read(self.export("txt", display_name="Weekend Plans"), "utf-8-sig").splitlines()[::-1]  # oldest first
         self.assertEqual(lines[0], "[Mar 1, 2024, 12:00 PM] You created the group")
         self.assertEqual(lines[1], "[Mar 1, 2024, 12:01 PM] Riley Sample: Hello from Riley [Reactions: ❤️ You, 👍 Casey]")
         self.assertEqual(lines[2], "[Mar 1, 2024, 12:02 PM] me: [Replying to Riley Sample: Hello from Riley] Reply to you")
@@ -262,8 +269,7 @@ class TestWhatTheyRead(WhatsAppExportCase):
         chat[2]["sender_handle"] = "+12025550100"  # one I sent: the owner's number
         chat[3]["sender_handle"] = "7012345678@lid"  # WhatsApp's private ID for someone: no number
         self.source({1: chat})
-        with open(self.export("csv")["file"], newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.reader(f))
+        rows = self.rows_oldest_first(self.export("csv")["file"])
         self.assertEqual(rows[0], ["Date", "Sender", "Sender Phone", "Text", "Is From Me", "Has Attachments",
                                    "Type", "Replying To", "Reactions"])
         self.assertEqual(rows[1], ["2024-03-01T12:00:00+00:00", "", "", "You created the group", "False", "False",
@@ -280,8 +286,7 @@ class TestWhatTheyRead(WhatsAppExportCase):
         # Merged: the number is beside the sender there too
         result = self.wa.export_conversations(self.backup, [1], {1: "Weekend Plans"}, {}, "csv", self.out,
                                               mode="merged")
-        with open(result["files"][0], newline="", encoding="utf-8-sig") as f:
-            merged = list(csv.reader(f))
+        merged = self.rows_oldest_first(result["files"][0])
         self.assertEqual(merged[0][3:6], ["Sender", "Sender Phone", "Text"])
         self.assertEqual(merged[2][1:6], ["Weekend Plans", "Received", "Riley Sample", "'+12025550101",
                                           "Hello from Riley"])
@@ -301,8 +306,7 @@ class TestWhatTheyRead(WhatsAppExportCase):
             _msg(6, 6, D(6), "a = b, no formula"),
         ]
         self.source({1: chat})
-        with open(self.export("csv")["file"], newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.reader(f))
+        rows = self.rows_oldest_first(self.export("csv")["file"])
         self.assertEqual(rows[1][3], "'" + formula)
         self.assertEqual((rows[2][1], rows[2][3], rows[2][7]), ("'+1 555 0100", "fine by me", "'-Riley: @SUM(A1)"))
         self.assertEqual((rows[3][3], rows[3][8]), ("'-5 degrees out", "'+ Casey"))
@@ -312,8 +316,7 @@ class TestWhatTheyRead(WhatsAppExportCase):
         self.assertEqual(rows[1][0], "2024-03-01T12:01:00+00:00")  # dates and the rest as they were
         # Merged: the chat's name too
         result = self.wa.export_conversations(self.backup, [1], {1: "=Team"}, {}, "csv", self.out, mode="merged")
-        with open(result["files"][0], newline="", encoding="utf-8-sig") as f:
-            merged = list(csv.reader(f))
+        merged = self.rows_oldest_first(result["files"][0])
         self.assertEqual(merged[1][1:6], ["'=Team", "Received", "Riley Sample", "", "'" + formula])
         self.assertEqual(merged[2][3], "'+1 555 0100")
 
@@ -339,13 +342,12 @@ class TestWhatTheyRead(WhatsAppExportCase):
         result = self.wa.export_conversations(self.backup, [1], {1: "Weekend Plans"}, {}, "txt", self.out,
                                               mode="merged")
         with open(result["files"][0], encoding="utf-8-sig") as f:
-            lines = f.read().splitlines()
+            lines = f.read().splitlines()[::-1]  # oldest first
         self.assertEqual(lines[0], "[Mar 1, 2024, 12:00 PM] (in Weekend Plans) You created the group")
         self.assertTrue(lines[1].startswith("[Mar 1, 2024, 12:01 PM] (from Weekend Plans) Riley Sample: "))
         result = self.wa.export_conversations(self.backup, [1], {1: "Weekend Plans"}, {}, "csv", self.out,
                                               mode="merged")
-        with open(result["files"][0], newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.reader(f))
+        rows = self.rows_oldest_first(result["files"][0])
         self.assertEqual(rows[0][:3], ["Date", "Conversation", "Direction"])
         self.assertEqual(rows[1][1:3], ["Weekend Plans", "Notice"])
         self.assertEqual(rows[0][-3:], ["Type", "Replying To", "Reactions"])
@@ -429,7 +431,7 @@ class TestMedia(WhatsAppExportCase):
     def test_pdf_source_writes_jpegs_and_labels_the_rest(self):
         page = self.read(self.export("pdf_source", display_name="Riley"))
         images = re.findall(r'<img[^>]* src="(attachments/[^"]+)"', page)
-        self.assertEqual(images, ["attachments/wa5.jpg", "attachments/wa6-thumb.jpg", "attachments/wamap11.jpg"])
+        self.assertEqual(images, ["attachments/wamap11.jpg", "attachments/wa6-thumb.jpg", "attachments/wa5.jpg"])
         for rel in images:
             with open(os.path.join(self.out, rel), "rb") as f:
                 self.assertEqual(f.read(3), b"\xff\xd8\xff")
@@ -454,10 +456,10 @@ class TestMedia(WhatsAppExportCase):
         self.assertEqual((result["failed_files"], result["files_not_in_backup"]), (2, 1))
         page = self.read(result)
         labels = re.findall(r'<div class="attachment-label">([^<]+)</div>', page)
-        self.assertEqual(labels, ["Photo couldn&#x27;t be read: damaged.jpg",
-                                  "Document: IMG_1.CR2",  # like any other document in a PDF
+        self.assertEqual(labels, ["Photo not in this backup",
                                   "Photo couldn&#x27;t be read: gone.jpg",
-                                  "Photo not in this backup"])
+                                  "Document: IMG_1.CR2",  # like any other document in a PDF
+                                  "Photo couldn&#x27;t be read: damaged.jpg"])
 
     def test_text_ids_from_a_hand_made_store_never_name_a_path(self):
         """The library passes ids through; a store with text ids mustn't write outside the export's folder."""
@@ -503,11 +505,11 @@ class TestMedia(WhatsAppExportCase):
                          ["wa31-0f8fad5b-d9cb-469f-a165-70867728950e.jpg", "wa32-thumb.jpg"])
         page = self.read(self.export("pdf_source", display_name="Riley"))
         self.assertEqual(re.findall(r'<img[^>]* src="(attachments/[^"]+)"', page),
-                         ["attachments/wa31.jpg", "attachments/wa32-thumb.jpg"])
+                         ["attachments/wa32-thumb.jpg", "attachments/wa31.jpg"])
         self.assertEqual({domain for domain, _ in self.backup.lookups}, {private})
 
     def test_txt_labels(self):
-        lines = self.read(self.export("txt"), "utf-8-sig").splitlines()
+        lines = self.read(self.export("txt"), "utf-8-sig").splitlines()[::-1]  # oldest first
         self.assertTrue(lines[0].endswith("Riley Sample: Caption here [Photo: photo.jpg]"))
         self.assertTrue(lines[1].endswith("Riley Sample: [Photo not in this backup]"))
         self.assertTrue(lines[3].endswith("me: [Voice message: voice.opus]"))

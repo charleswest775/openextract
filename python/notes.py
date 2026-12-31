@@ -10,8 +10,11 @@ library gives them in UTC.
 """
 
 
+from typing import Optional
+
 from ios_backup_core.extractors.notes import NoteExtractor as _CoreNoteExtractor
 
+from export_progress import ExportProgress, ProgressCallback
 from local_dates import readable_date
 from record_document import (
     RecordDocument,
@@ -63,14 +66,16 @@ class NoteExtractor:
         """The note as written, or for a locked note what it is and how to save it."""
         return LOCKED_NOTE if note.get("is_locked") else note.get("body") or ""
 
-    def export_notes(self, backup, note_ids, format: str, output_dir: str, mode: str = "separate"):
+    def export_notes(self, backup, note_ids, format: str, output_dir: str, mode: str = "separate",
+                     on_progress: Optional[ProgressCallback] = None):
         """Save notes into ``output_dir``: those in ``note_ids`` (every note when
         it's None), one file each ('separate') or all in one ('merged').
 
         format: 'txt', 'html', 'pdf_source' or 'pdf' (reportlab). Returns
         {status: 'ok', exported: [paths], files: [paths], count} plus, merged,
         file; an unknown format or mode is {error}; no matching note is
-        {status: 'error', message}. Never overwrites a file.
+        {status: 'error', message}. Never overwrites a file. ``on_progress`` hears
+        how many are done, when each gets its own file (export_progress.py).
         """
         fmt = str(format or "").lower()
         if fmt not in FORMATS:
@@ -94,7 +99,9 @@ class NoteExtractor:
             if mode == "merged":
                 files.append(self._write(notes, output_dir, MERGED_NAME, fmt, merged=True))
             else:
-                for note in notes:
+                progress = ExportProgress(on_progress, len(notes))
+                for done, note in enumerate(notes):
+                    progress.update(done, 0)
                     base = file_base(note.get("title"), f"Note_{note['note_id']}", 50)
                     files.append(self._write([note], output_dir, base, fmt))
         except SaveStopped as e:

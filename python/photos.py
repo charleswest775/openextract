@@ -1132,6 +1132,10 @@ class PhotoExtractor:
 
     # ── openextract-only: thumbnail / full / path / export ──────────────────
 
+    def clear_thumbnails(self) -> None:
+        """Forget the thumbnails, which are kept by file only: another backup is being opened."""
+        self._thumb_cache.clear()
+
     def get_thumbnail(self, backup, file_hash: str, size: int = 200) -> dict:
         """Generate a thumbnail as base64 JPEG. Results are in-memory cached."""
         cache_key = f"{file_hash}:{size}"
