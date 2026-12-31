@@ -48,6 +48,7 @@ from messages import (
     _visible,
     _without_lone_surrogates,
 )
+from save_order import newest_first, with_days_newest_first
 from save_files import (
     CANT_READ,
     NO_ROOM,
@@ -885,7 +886,7 @@ class _WhatsAppExport(MessageExtractor):
     def _write_txt(self, messages, output_dir, base, merged=False):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, base, ".txt"))
         with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
-            for msg in messages:
+            for msg in newest_first(messages):
                 date = self._readable_date(msg.get("date"))
                 where = ""
                 if merged:
@@ -900,7 +901,7 @@ class _WhatsAppExport(MessageExtractor):
         with new_page(filepath, newline="", encoding="utf-8-sig") as f:  # named once whole
             writer = csv.writer(f)
             writer.writerow(_MERGED_CSV_HEADER if merged else _CSV_HEADER)
-            for msg in messages:
+            for msg in newest_first(messages):
                 row = [
                     self._csv_date(msg.get("date")),
                     msg.get("sender") or "",
@@ -919,25 +920,9 @@ class _WhatsAppExport(MessageExtractor):
         return {"file": filepath, "message_count": len(messages)}
 
     def _days_and_times(self, messages):
-        """Yield (msg, day heading or "", time) for an HTML export.
-
-        WhatsApp keeps a chat in arrival order, and a message that arrived
-        late can carry an earlier date. A day heading only ever moves forward,
-        so such a message stays where it arrived, under the current heading,
-        with its own date written out in full.
-        """
-        current = None
-        for msg in messages:
-            dt = self._local_datetime(msg.get("date"))
-            if dt is None:
-                yield msg, "", msg.get("date") or ""
-                continue
-            day = dt.date()
-            heading = ""
-            if current is None or day > current:
-                current, heading = day, self._format_day(dt)
-            when = self._format_time(dt) if day == current else f"{self._format_day(dt)}, {self._format_time(dt)}"
-            yield msg, heading, when
+        """[(msg, day heading or "", time)] for an HTML export, newest first (save_order.py)."""
+        return with_days_newest_first(messages, lambda m: self._local_datetime(m.get("date")),
+                                      lambda m: m.get("date") or "")
 
     def _bubble_html(self, msg, media) -> str:
         """Inner HTML of one message bubble."""
@@ -1005,7 +990,7 @@ class _WhatsAppExport(MessageExtractor):
 """)
             if heading:
                 f.write(f'<h1 class="conv-title">{heading}</h1>\n')
-            for msg, day, when in self._days_and_times(progress.saving(messages)):
+            for msg, day, when in progress.saving(self._days_and_times(messages)):
                 if day:
                     f.write(f'<div class="day">{esc(day)}</div>\n')
                 meta = esc(when)

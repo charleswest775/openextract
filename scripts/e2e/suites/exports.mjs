@@ -568,8 +568,9 @@ export default {
           await prompts();
           if (s.name === 'Timeline' || s.name === 'Voicemail') {
             const changed = s.name === 'Timeline' ? res.files
-              : [res.files.find(f => f.endsWith('voicemails.csv')), res.files.find(f => f.endsWith('.amr'))];
-            await keeps(`${s.name} screen: saving${format ? ` ${format}` : ''} again keeps what's in the folder`, res, changed, () => clickSave(s.button), format ?? undefined, changed.length);
+              : [res.files.find(f => f.endsWith('Voicemails.csv')), res.files.find(f => f.endsWith('.amr'))];
+            await keeps(`${s.name} screen: saving${format ? ` ${format}` : ''} again keeps what's in the folder`, res, changed, () => clickSave(s.button), format ?? undefined,
+              s.name === 'Voicemail' ? res.files.length : changed.length); // each voicemail save is a folder of its own
             await prompts();
           }
         }

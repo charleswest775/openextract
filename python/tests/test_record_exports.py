@@ -321,7 +321,9 @@ class TestNotesSave(_TempDir):
         return ext
 
     def test_one_file_each_never_overwrites_a_note_with_the_same_title(self):
-        result = self._ext().export_notes(None, [1, 2], "txt", self.out)
+        heard = []
+        result = self._ext().export_notes(None, [1, 2], "txt", self.out, on_progress=lambda *p: heard.append(p))
+        self.assertEqual(heard[0], (0, 2, 0))  # how many are done, for the app's bar
         self.assertEqual([os.path.basename(p) for p in result["exported"]], ["Shopping.txt", "Shopping (2).txt"])
         self.assertEqual((result["status"], result["count"], result["files"]), ("ok", 2, result["exported"]))
         self.assertNotIn("file", result)
@@ -436,7 +438,7 @@ class TestRecoveredDocument(unittest.TestCase):
         self.assertEqual([s.heading for s in doc.sections], ["Book club", "+15035550199"])
         self.assertEqual(doc.sections[0].meta, "Recently Deleted · Group · 2 messages recovered")
         self.assertEqual(doc.sections[1].meta, "Left behind · original chat deleted · 1 message recovered")
-        self.assertEqual(doc.sections[0].rows[1], ["Jul 5, 2024, 9:10 AM", "Me", "me too", "Jul 5, 2024, 5:48 PM"])
+        self.assertEqual(doc.sections[0].rows[0], ["Jul 5, 2024, 9:10 AM", "Me", "me too", "Jul 5, 2024, 5:48 PM"])
         self.assertEqual(doc.sections[1].rows[0][1:], ["", "lost", ""])
         text = rd.document_text(doc)
         self.assertIn("[Jul 5, 2024, 9:10 AM] Karin: See you at 7 (deleted Jul 5, 2024, 5:48 PM)", text)

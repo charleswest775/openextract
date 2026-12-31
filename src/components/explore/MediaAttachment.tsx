@@ -4,6 +4,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, ImageOff, MessageSquare, Mic, Music, Paperclip, Play, X } from 'lucide-react';
+import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall } from '../../lib/ipc';
 import { appleSoundKind, decodeAppleAudio, isAmrFile } from '../../lib/appleAudio';
 import { localMediaUrl } from '../../lib/openFile';
@@ -63,6 +64,7 @@ const inFlight = new Map<string, Promise<Loaded>>();
 const shapes = new Map<string, { width: number; height: number }>();
 // Poster frames made from a copy of the video (null: none could be made, don't try again)
 const posters = new Map<string, string | null>();
+clearWithBackup(() => [thumbs, fulls, inFlight, shapes, posters].forEach(kept => kept.clear()));
 const THUMB_CACHE = 400;
 const FULL_CACHE = 12;
 const POSTER_CACHE = 200;

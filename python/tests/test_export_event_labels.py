@@ -80,7 +80,7 @@ def _messages(conversation=None):
     plain = [_event(i, t, conversation=conversation) for i, t in enumerate(EXPECTED, start=1)]
     events = [_event(i, t, conversation=conversation, event_text=words)
               for i, (t, words) in enumerate(EVENTS, start=len(plain) + 1)]
-    return plain + events
+    return (plain + events)[::-1]  # a save turns them round: LABELS is then its order
 
 
 def _read(path, encoding="utf-8"):
@@ -157,7 +157,7 @@ class TestEventLabels(unittest.TestCase):
     def test_text_and_attachments_win_over_event_text(self):
         with_text = {**_event(1, "unsent", event_text="Karin unsent a message"), "text": "still here"}
         with_file = {**_event(2, "unsent", event_text="Karin unsent a message"), "has_attachments": True}
-        lines = _read(self.ext._export_txt([with_text, with_file], 1, self.out, "Mom")["file"], "utf-8-sig")
+        lines = _read(self.ext._export_txt([with_file, with_text], 1, self.out, "Mom")["file"], "utf-8-sig")
         self.assertEqual(lines.splitlines(), ["[Jan 1, 2026, 9:00 AM] Alice: still here",
                                               "[Jan 1, 2026, 9:00 AM] Alice: [Attachment]"])
 

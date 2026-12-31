@@ -591,14 +591,21 @@ class BackupManager:
         elif backup_dir:
             _tlog(f"open_backup: backup_dir supplied but is not a directory: {backup_dir!r}")
 
-        # Slow path: scan all default locations
+        # Slow path: scan all default locations. With a folder given, only to learn whether it's one
+        # the system won't let us read.
         blocked = []
         if not backup_info:
             _tlog(f"open_backup slow-path: scanning default backup locations for udid={udid!r}")
             all_backups = self.list_backups()
             _tlog(f"open_backup slow-path: found {len(all_backups['backups'])} backup(s) in default dirs")
             blocked = all_backups["permission_denied"]
-            same_iphone = [b for b in all_backups["backups"] if self._norm_udid(b["udid"]) == norm_udid]
+            if backup_dir:
+                # That folder's backup or none: another of the same iPhone isn't the one that was
+                # chosen (each has its own row, with its folder, on the home screen: OE-404)
+                same_iphone = []
+                blocked = [b for b in blocked if os.path.normpath(backup_dir).startswith(os.path.normpath(b))]
+            else:
+                same_iphone = [b for b in all_backups["backups"] if self._norm_udid(b["udid"]) == norm_udid]
             if same_iphone:
                 backup_info = next((b for b in same_iphone if b["openable"]), same_iphone[0])
                 _tlog(f"open_backup slow-path: matched udid in {backup_info['backup_dir']!r}")

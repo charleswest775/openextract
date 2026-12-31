@@ -3,6 +3,7 @@
  * In dev mode without Electron, falls back to mock data.
  */
 import { askPriceFirst } from './payItForward';
+import { savePlaceChosen } from './saving';
 import type { BackupPlace } from './backupSetup';
 
 const isElectron = typeof window !== 'undefined' && window.openextract;
@@ -152,5 +153,7 @@ export async function syncedFolder(folder: string): Promise<string | null> {
  */
 export async function exportFolder(): Promise<string | null> {
   if (!(await askPriceFirst())) return null;
-  return saveFolder();
+  const folder = await saveFolder();
+  if (folder) savePlaceChosen();
+  return folder;
 }

@@ -1,6 +1,8 @@
 export type AppState = 'first_visit' | 'returned_no_data' | 'has_data';
 
+/** A backup the app remembers. Several can be of one iPhone, each in a folder of its own (electron/recentBackups.ts). */
 export interface RecentSession {
+  /** The iPhone's ID, not the backup's: see sessionKey in foundBackups.ts. */
   id: string;
   type: 'device' | 'case';
   name: string;

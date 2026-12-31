@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 import { PythonSidecar } from './sidecar';
 import { initUpdater } from './updater';
-import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs } from './pdfExport';
+import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs, type PdfStep } from './pdfExport';
 import { replaceFile, safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
 import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
@@ -13,13 +13,14 @@ import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } f
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
 import { CHECK_OLDER_TIMEOUT_MS, takeMoveLock, trashBackup, trashOlderBackup } from './olderBackups';
 import { isBusinessAnswer, recordSave, shouldAskBusiness } from './businessUse';
-import { listedSessions } from './recentBackups';
+import { listedSessions, withSession, withoutSession } from './recentBackups';
 import { nicknameKey, readNicknames, withNickname } from './nicknames';
 import { SlowReads } from './slowReads';
 import { freeBytesAt, lastBackupFolder, suggestedBackupFolder } from './backupPlace';
 // ── Media in the window (videos, posters): only from the engine's copy folders ──
 const os = require('os');
 const { nativeImage } = require('electron');
+import { showSaved } from './showSaved';
 import { handleLocalMedia, mediaThumbnail } from './localMedia';
 import { AskRunner, type AskBackup } from './ask';
 
@@ -834,14 +835,15 @@ app.whenReady().then(async () => {
 
   // ── PDF export of conversations (#91) ───────────────────────────────────
   removeStaleStagingDirs();
+  const sendPdfStep = (step: PdfStep) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
+    }
+  };
   ipcMain.handle('export:pdf', async (_event: any, method: PdfExportMethod, params: any) => {
     const started = Date.now();
     try {
-      const data = await exportMessagesPdf(sidecar, method, params, step => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
-        }
-      }, (one, error) => {
+      const data = await exportMessagesPdf(sidecar, method, params, sendPdfStep, (one, error) => {
         // A conversation a "Save all" went on without, as the engine or printer said it (OE-351).
         // Only the folder and udid: the save's own params would count every conversation.
         noteCall(`pdf:${one}`, { udid: params?.udid, output_dir: params?.output_dir }, { ok: false, error });
@@ -862,6 +864,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('export:pdf-html', async (_event: any, html: string, outputDir: string, baseName: string) => {
     const started = Date.now();
     try {
+      sendPdfStep({ kind: 'timeline', part: 1, parts: 1, printing: { file: 1, files: 1 } });
       const data = await exportHtmlToPdf(html, outputDir, baseName);
       noteCall('pdf:page', { output_dir: outputDir }, { ok: true, result: null }, Date.now() - started);
       return { success: true, data };
@@ -931,6 +934,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('shell:showItemInFolder', (_event: any, filePath: string) => {
     if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
   });
+  ipcMain.handle('shell:showSaved', (_event: any, filePath: unknown) => showSaved(filePath, shell, runsCode));
 
   // A video's poster frame, from a copy the engine made (get_attachment / get_whatsapp_attachment
   // with as_file): a JPEG data: URL, or null (Linux, a path outside the copy folders, or a file the
@@ -1038,17 +1042,12 @@ app.whenReady().then(async () => {
     store.set('firstLaunchCompleted', true);
   });
 
-  ipcMain.handle('add-session', (_event: any, session: any) => {
-    const sessions = store.get('sessions', []) as any[];
-    const existing = sessions.findIndex((s: any) => s.id === session.id);
-    const merged = existing >= 0 ? { ...sessions[existing], ...session } : session;
-    const rest = sessions.filter((s: any) => s.id !== session.id);
-    store.set('sessions', [merged, ...rest].slice(0, 20));
+  ipcMain.handle('add-session', (_event: any, session: any, movedFrom?: unknown) => {
+    store.set('sessions', withSession(store.get('sessions', []) as any[], session, movedFrom));
   });
 
-  ipcMain.handle('remove-session', (_event: any, id: string) => {
-    const sessions = store.get('sessions', []) as any[];
-    store.set('sessions', sessions.filter((s: any) => s.id !== id));
+  ipcMain.handle('remove-session', (_event: any, id: string, backupDir?: unknown) => {
+    store.set('sessions', withoutSession(store.get('sessions', []) as any[], id, backupDir));
   });
 
   ipcMain.handle('nicknames:get', () => readNicknames(store.get('nicknames', {})));

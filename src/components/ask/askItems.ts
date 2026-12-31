@@ -2,6 +2,7 @@
  * Finds an item an Ask answer cites when the backup's index doesn't hold it: a deleted voicemail,
  * a photo with no date, an old message past what the index reads. Same engine calls as the screens.
  */
+import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall } from '../../lib/ipc';
 import { normalizeMessage, normalizeVoicemail, normalizeWhatsApp, type RawVoicemail } from '../../hooks/useTimeline';
 import type { Conversation, Message } from '../../hooks/useMessages';
@@ -12,6 +13,7 @@ import type { AskRef } from './askRefs';
 
 // Lists read once per backup (and again only after a failure)
 const lists = new Map<string, Promise<any>>();
+clearWithBackup(() => lists.clear());
 function readOnce<T>(udid: string, method: string, params: Record<string, unknown> = {}): Promise<T> {
   const key = `${udid}|${method}|${JSON.stringify(params)}`;
   let p = lists.get(key);

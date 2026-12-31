@@ -30,6 +30,7 @@ export function hooksRuntime() {
       if (!same(s.deps, deps)) Object.assign(s, { value: fn(), deps });
       return s.value;
     },
+    useSyncExternalStore: (_subscribe, snapshot) => snapshot(), // render() again to see a change
     useCallback: (fn, deps) => R.useMemo(() => fn, deps),
     useEffect(fn, deps) {
       if (!current) return;

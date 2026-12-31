@@ -23,7 +23,7 @@ function provider(t) {
     notify: n => find(render(), el => typeof el.props?.value === 'function').props.value(n),
     cards,
     /** The titles of the notices on their own. */
-    alone: () => find(render(), el => el.props?.['aria-live']).props.children,
+    alone: () => find(render(), el => el.props?.['aria-live']).props.children[1], // after the saves under way
     tick: ms => t.mock.timers.tick(ms),
   };
 }

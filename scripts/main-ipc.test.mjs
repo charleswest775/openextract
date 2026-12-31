@@ -918,6 +918,32 @@ describe('app state', () => {
     assert.equal(m.readState().sessions.length, 20);
   });
 
+  // OE-404: a row an iPhone, so opening its backup on another drive took the first one off the list
+  test('each backup of one iPhone is remembered, by its folder, and removed on its own', async () => {
+    const m = await loadMain();
+    const rows = async () => (await m.invoke('get-recent-sessions')).map(s => [s.id, s.backupDir, s.exportCount]);
+    const open = (backupDir, more = {}, ...rest) => m.invoke('add-session', session('phone', '2026-01-01T00:00:00Z', { backupDir, ...more }), ...rest);
+    await open('/Volumes/One/phone', { exportCount: 4 });
+    await open('/Volumes/Two/phone');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/Two/phone', undefined], ['phone', '/Volumes/One/phone', 4]]);
+    // The same one again, however its path is written, is brought up to date and moved to the front
+    await open('/Volumes/One/phone/');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/One/phone/', 4], ['phone', '/Volumes/Two/phone', undefined]]);
+    await m.invoke('remove-session', 'phone', '/Volumes/One/phone');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/Two/phone', undefined]]);
+    // Found again somewhere else with Find it: its row moves with it
+    await open('/Volumes/Three/phone', {}, '/Volumes/Two/phone');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/Three/phone', undefined]]);
+    // Windows: any case, either slash
+    await open('E:\\Backups\\Phone');
+    await open('e:/backups/phone/');
+    assert.equal((await rows()).length, 2);
+    // One remembered before its folder was: the next opened takes it over
+    const old = await loadMain({ state: { sessions: [session('phone', '2025-01-01T00:00:00Z', { exportCount: 2 })] } });
+    await old.invoke('add-session', session('phone', '2026-01-01T00:00:00Z', { backupDir: '/a/phone' }));
+    assert.deepEqual((await old.invoke('get-recent-sessions')).map(s => [s.backupDir, s.exportCount]), [['/a/phone', 2]]);
+  });
+
   test('remove-session removes only that session and persists it', async () => {
     const m = await loadMain();
     for (const id of ['a', 'b', 'c']) await m.invoke('add-session', session(id, '2026-01-01T00:00:00Z'));

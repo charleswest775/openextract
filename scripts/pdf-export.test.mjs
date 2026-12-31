@@ -682,10 +682,13 @@ describe('a PDF too big for one file, split by year', () => {
       { kind: 'messages', part: 1, parts: 1, printing: { file: 2, files: 2 } },
     ]);
 
-    // Saves that aren't of chats have no such steps
-    const none = [];
-    await pdf.exportMessagesPdf(fakeEngine(['Calls.html']), 'export_calls', { udid: 'u', output_dir: freshDir('pdf-out') }, s => none.push(s));
-    assert.deepEqual(none, []);
+    // A save of anything else says when its PDF is being made, too
+    const calls = [];
+    await pdf.exportMessagesPdf(fakeEngine(['Calls.html']), 'export_calls', { udid: 'u', output_dir: freshDir('pdf-out') }, s => calls.push(s));
+    assert.deepEqual(calls, [
+      { kind: 'calls', part: 1, parts: 1 },
+      { kind: 'calls', part: 1, parts: 1, printing: { file: 1, files: 1 } },
+    ]);
   });
 
   test('a plan that can\'t be made: the save goes ahead as one call', async () => {

@@ -1,4 +1,6 @@
 import { useState, useCallback } from 'react';
+import type { RecentSession } from '../lib/appState';
+import { backupOpened } from '../lib/backupCaches';
 import { sidecarCall } from '../lib/ipc';
 
 export interface BackupInfo {
@@ -55,7 +57,11 @@ export function useBackup() {
     }
   }, []);
 
-  const openBackup = useCallback(async (udid: string, password?: string, backupDir?: string): Promise<{ status: string; info?: BackupInfo }> => {
+  const openBackup = useCallback(async (
+    udid: string, password?: string, backupDir?: string,
+    /** The remembered backup the person is looking for again (Find it): this takes its place when it's of the same iPhone. */
+    lookedFor?: RecentSession | null,
+  ): Promise<{ status: string; info?: BackupInfo }> => {
     setLoading(true);
     setError(null);
     try {
@@ -66,6 +72,7 @@ export function useBackup() {
       if (result.status === 'password_required') {
         return { status: 'password_required' };
       }
+      backupOpened(result.info.backup_dir, result.info.last_backup);
       setActiveBackup(result.info);
 
       // Record session
@@ -80,7 +87,7 @@ export function useBackup() {
         iosVersion: result.info.product_version,
         backupDir: result.info.backup_dir,
         unfinished: !!result.info.unfinished,
-      });
+      }, lookedFor?.id === result.info.udid ? lookedFor.backupDir : undefined);
 
       return { status: 'open', info: result.info };
     } catch (e: any) {

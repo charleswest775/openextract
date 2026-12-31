@@ -34,6 +34,7 @@ from ios_backup_core.timestamps import apple_to_iso as apple_date_to_iso
 
 from local_dates import csv_date, readable_date
 from save_files import make_folder, new_page
+from save_order import newest_first
 from record_document import (
     CSV_ENCODING,
     Column,
@@ -304,7 +305,7 @@ class MessageRecoveryExtractor:
         """Save every recovered message into one new file in ``output_dir``; with
         ``recovery_ids``, only those conversations' (what the screen shows: a search).
 
-        Formats: csv (one row per message), html / txt / pdf_source (a
+        Each conversation's messages are newest first. Formats: csv (one row per message), html / txt / pdf_source (a
         document with a section per conversation, record_document.py; Electron
         prints pdf_source to a PDF), pdf (the old reportlab PDF). Dates are in
         the computer's time zone. Returns {file, message_count,
@@ -444,7 +445,7 @@ def _export_csv(conversations: list, messages_by_conversation: dict,
         ])
         for convo in conversations:
             name = _convo_name(convo)
-            for msg in messages_by_conversation.get(convo["recovery_id"], []):
+            for msg in newest_first(messages_by_conversation.get(convo["recovery_id"], [])):
                 writer.writerow([
                     csv_cell(name),
                     _source_label(msg["source"]),
@@ -464,7 +465,7 @@ def _document(conversations: list, messages_by_conversation: dict, tz=None) -> R
     total = sum(len(m) for m in messages_by_conversation.values())
     sections = []
     for convo in conversations:
-        msgs = messages_by_conversation.get(convo["recovery_id"], [])
+        msgs = newest_first(messages_by_conversation.get(convo["recovery_id"], []))
         meta = [_found_in(convo["source"])]
         if convo.get("is_group"):
             meta.append("Group")
@@ -554,7 +555,7 @@ def _draw_pdf(c, letter, conversations: list, messages_by_conversation: dict) ->
         sub_bits.append(f'{convo["message_count"]} recovered')
         write_line(" · ".join(sub_bits), size=8, space_after=6)
 
-        for msg in messages_by_conversation.get(convo["recovery_id"], []):
+        for msg in newest_first(messages_by_conversation.get(convo["recovery_id"], [])):
             sender = "Me" if msg["is_from_me"] else (msg["sender"] or msg["sender_handle"] or "—")
             header = f'[{msg["date"] or "?"}] {sender}:'
             write_line(header, font="Helvetica-Bold", size=9)

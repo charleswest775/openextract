@@ -4,16 +4,14 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import { SaveButtons, SaveProgress, type SaveScope } from '../shared/SaveDialog';
+import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import Highlight from '../shared/Highlight';
 import { useSaveAction } from '../../hooks/useSaveAction';
-import { useExportProgress } from '../../hooks/useExportProgress';
-import { percentDone } from '../../lib/exportProgress';
 import { plural, saveFiles } from '../../lib/saveData';
 import { matches } from '../../lib/search';
 import { handOver, type CopiedFile } from '../../lib/openFile';
 import {
-  ALL_FILES, DELETED_NOTE, NOT_HERE_NOTE, RECENTLY_DELETED, fileLine, fileLists, filesSaveProgress, totalSize,
+  ALL_FILES, DELETED_NOTE, NOT_HERE_NOTE, RECENTLY_DELETED, fileLine, fileLists, totalSize,
   type FileList, type FileListId,
 } from '../../lib/files';
 import type { FilesResult, PhoneFile } from '../../types/files';
@@ -42,7 +40,6 @@ export default function FilesExplorer({ udid, query }: Props) {
   const [opening, setOpening] = useState<Record<string, string | null>>({});
   const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const { busy, run } = useSaveAction('files');
-  const progress = useExportProgress('files', !!busy);
   const alive = useRef(false);
 
   useEffect(() => {
@@ -130,14 +127,6 @@ export default function FilesExplorer({ udid, query }: Props) {
           : undefined}
         actions={<SaveButtons onSave={save} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={shown.length === 0} />}
       />
-      {progress && (
-        <SaveProgress
-          className="px-6 py-3 border-b border-rule"
-          text={filesSaveProgress(progress.done, progress.total)}
-          failures={progress.failed > 0 ? `${progress.failed.toLocaleString()} couldn't be saved` : ''}
-          percent={percentDone(progress)}
-        />
-      )}
       {loading && (
         <div className="flex justify-center py-12 text-accent">
           <OrganicLoader size={72} />

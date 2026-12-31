@@ -55,12 +55,12 @@ export interface PdfSplit {
 }
 
 /**
- * Where a save of conversations or chats has got to, sent to the window as pdf.progress
- * (src/lib/exportProgress.ts). `part` of `parts` is the engine call it's on; `printing`,
+ * Where a PDF save has got to, sent to the window as pdf.progress
+ * (src/lib/exportProgress.ts for chats, src/lib/saving.ts for the rest). `part` of `parts` is the engine call it's on; `printing`,
  * once that call is done, is which PDF of how many is being printed.
  */
 export interface PdfStep {
-  kind: 'messages' | 'whatsapp';
+  kind: 'messages' | 'whatsapp' | 'person' | 'notes' | 'calls' | 'browser_history' | 'record_recovery' | 'timeline';
   part: number;
   parts: number;
   printing?: { file: number; files: number };
@@ -176,6 +176,12 @@ export const PDF_TIMEOUTS = { saveMs: SIDECAR_TIMEOUT_MS, planMs: PLAN_TIMEOUT_M
 const PLANNED_METHODS = new Set<PdfExportMethod>([
   'export_conversation', 'export_conversations', 'export_whatsapp_chat', 'export_whatsapp_chats',
 ]);
+
+// What each of the other saves is called in PdfStep
+const STEP_KIND: Partial<Record<PdfExportMethod, PdfStep['kind']>> = {
+  export_person: 'person', export_notes: 'notes', export_calls: 'calls',
+  export_browser_history: 'browser_history', export_recovered_messages: 'record_recovery',
+};
 
 // "Save all" methods, and the one-chat method each split conversation is saved with.
 const ONE_CHAT_METHOD: Partial<Record<PdfExportMethod, PdfExportMethod>> = {
@@ -693,8 +699,7 @@ export async function exportMessagesPdf(
   let stillOnIt: any = null;
   for (const [i, job] of jobs.entries()) {
     const report = (printing?: PdfStep['printing']) => {
-      if (!onStep || !PLANNED_METHODS.has(method)) return;
-      onStep({ kind, part: i + 1, parts: jobs.length, ...(printing ? { printing } : {}) });
+      onStep?.({ kind: STEP_KIND[method] ?? kind, part: i + 1, parts: jobs.length, ...(printing ? { printing } : {}) });
     };
     try {
       report();

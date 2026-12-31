@@ -3,7 +3,7 @@ Everything with one person, in one save (engine method ``export_person``).
 
 The People screen shows one person's Messages conversations, WhatsApp chats,
 calls, voicemails and the notes you share as a single stream. This saves that
-stream: whole chats (not only what the screen has read), oldest first, with
+stream: whole chats (not only what the screen has read), newest first, with
 every photo, video, voice message, document and voicemail recording copied out
 of the backup. When the screen's dates, search or Photos chip pick out some of
 a chat's messages, ``message_ids`` and ``whatsapp_message_ids`` save only
@@ -53,7 +53,7 @@ from typing import Callable, Optional
 from urllib.parse import quote
 
 from export_progress import ExportProgress
-from local_dates import csv_date, format_day, format_time, local_datetime, readable_date
+from local_dates import csv_date, format_day, local_datetime, readable_date
 from messages import (
     EXPORT_FOOTER_HTML,
     MessageExtractor,
@@ -66,6 +66,7 @@ from messages import (
     _without_lone_surrogates,
 )
 from save_files import NO_ROOM, NO_ROOM_FOR_PDF, SaveStopped, stops_save, write_error as _write_error
+from save_order import newest_first, with_days_newest_first
 from voicemail_audio import ORIGINALS_FOLDER, RecordingSaver
 from whatsapp import (
     _StoreProblem,
@@ -671,7 +672,7 @@ class PersonExporter:
     def _read(self, backup, contacts, display_name, chat_ids, conversation_names, whatsapp_chat_ids,
               whatsapp_names, call_ids, voicemail_ids, errors, message_ids=None, whatsapp_message_ids=None,
               note_ids=()) -> tuple:
-        """Every item, merged by date (oldest first), and how many of each kind."""
+        """Every item, merged by date (oldest first: the writers turn it round), and how many of each kind."""
         messages = self._read_messages(backup, contacts, _int_ids(chat_ids), _names(conversation_names),
                                        display_name, errors, keep=_keep_ids(message_ids))
         chats = self._read_whatsapp(backup, contacts, _int_ids(whatsapp_chat_ids), _names(whatsapp_names),
@@ -967,7 +968,7 @@ class PersonExporter:
         with open(path, "w", newline="", encoding="utf-8-sig", errors="replace") as f:
             writer = csv.writer(f)
             writer.writerow(CSV_HEADER)
-            for it in items:
+            for it in newest_first(items):
                 writer.writerow(self._csv_row(it, writers))
                 step(it)
 
@@ -1003,28 +1004,16 @@ class PersonExporter:
 
     def _write_txt(self, path, items, writers, display_name, step) -> None:
         with open(path, "w", encoding="utf-8-sig", errors="replace") as f:
-            for it in items:
+            for it in newest_first(items):
                 f.write(self._txt_line(it, writers, display_name) + "\n")
                 step(it)
 
     # ── HTML (and the PDF's HTML) ────────────────────────────────────────────
 
     def _days(self, items):
-        """Yield (item, day heading or "", time) like WhatsApp's export: a heading
-        only moves forward, so a WhatsApp message that arrived late with an
-        earlier date stays where it arrived, with its own date written out."""
-        current = None
-        for it in items:
-            dt = local_datetime(it.date, self.local_tz)
-            if dt is None:
-                yield it, "", it.date or ""
-                continue
-            day = dt.date()
-            heading = ""
-            if current is None or day > current:
-                current, heading = day, format_day(dt)
-            when = format_time(dt) if day == current else f"{format_day(dt)}, {format_time(dt)}"
-            yield it, heading, when
+        """[(item, day heading or "", time)], newest first, as WhatsApp's export has them (save_order.py)."""
+        return with_days_newest_first(items, lambda it: local_datetime(it.date, self.local_tz),
+                                      lambda it: it.date or "")
 
     def _summary(self, counts: dict, items: list) -> str:
         """"135 messages · 12 WhatsApp messages · 4 calls · 2 voicemails · Mar 1, 2024 – Jun 21, 2026"."""

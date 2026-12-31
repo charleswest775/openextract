@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecentSession } from '../../lib/appState';
-import { backupMenuWords } from '../../lib/foundBackups';
+import { backupMenuWords, sessionKey } from '../../lib/foundBackups';
 import { PhoneIcon, CaseIcon, ChevronRightIcon, MoreIcon } from '../shared/Icons';
 import { nameBesideNickname } from '../../lib/nicknames';
 import { useNicknames } from '../../hooks/useNicknames';
 import NicknameDialog from '../shared/NicknameDialog';
 import UnfinishedLabel from '../shared/UnfinishedLabel';
+import BackupFolderPath from './BackupFolderPath';
 
 interface Props {
   sessions: RecentSession[];
-  onOpenSession: (id: string) => void;
+  onOpenSession: (session: RecentSession) => void;
   /** The list changed (a backup moved to the Trash or taken off the list): read it again. */
   onChanged?: () => void;
 }
@@ -115,9 +116,9 @@ function RowMenu({ session, name, busy, onNickname, onMove, onRemove }: {
   );
 }
 
-// Every remembered backup (the app keeps the last 20), newest first. The folder
-// path is in the tooltip rather than on screen. A backup deleted since is left out
-// by the main process (electron/recentBackups.ts).
+// Every remembered backup (the app keeps the last 20), newest first, each with its folder:
+// backups of one iPhone on different drives look the same otherwise (OE-404). A backup
+// deleted since is left out by the main process (electron/recentBackups.ts).
 export default function RecentSessionList({ sessions, onOpenSession, onChanged }: Props) {
   // Which backup is being checked or moved, what went wrong with which, and whether one moved.
   const [working, setWorking] = useState<string | null>(null);
@@ -133,7 +134,7 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
   // The main process checks, asks in its own dialog and moves (electron/olderBackups.ts).
   const moveToTrash = async (session: RecentSession) => {
     if (!session.backupDir) return;
-    setWorking(session.id);
+    setWorking(sessionKey(session));
     setProblem(null);
     setMoved(false);
     try {
@@ -142,11 +143,11 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
         setMoved(true);
         onChanged?.();
       } else if (result.status !== 'cancelled') {
-        setProblem({ id: session.id, message: result.message });
+        setProblem({ id: sessionKey(session), message: result.message });
       }
     } catch (err) {
       console.error("Couldn't move the backup:", err);
-      setProblem({ id: session.id, message: "OpenExtract couldn't finish checking that backup, so it didn't move it." });
+      setProblem({ id: sessionKey(session), message: "OpenExtract couldn't finish checking that backup, so it didn't move it." });
     } finally {
       setWorking(null);
     }
@@ -156,7 +157,7 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
   const removeFromList = async (session: RecentSession) => {
     setProblem(null);
     setMoved(false);
-    await window.openextract.removeSession(session.id);
+    await window.openextract.removeSession(session.id, session.backupDir);
     onChanged?.();
   };
 
@@ -166,12 +167,11 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
         <p role="status" className="text-sm text-text-secondary">{words.moved}</p>
       )}
       {sessions.map((session) => (
-        <div key={session.id}>
+        <div key={sessionKey(session)}>
           <div className="hearth-card flex items-center hover:bg-[var(--bg-elevated)] transition-colors">
             <button
-              onClick={() => onOpenSession(session.id)}
-              title={session.backupDir}
-              disabled={working === session.id}
+              onClick={() => onOpenSession(session)}
+              disabled={working === sessionKey(session)}
               className="px-5 py-4 flex items-center gap-4 text-left flex-1 min-w-0"
             >
               <div className={`w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${
@@ -193,6 +193,7 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
                   {session.unfinished && <UnfinishedLabel />}
                 </div>
                 <div className="text-sm text-text-secondary truncate">{formatSubtitle(session, nameBesideNickname(nickname(session.id), session.name))}</div>
+                <BackupFolderPath path={session.backupDir} />
               </div>
               {session.exportCount > 0 && (
                 <span className="text-sm text-text-tertiary flex-shrink-0">
@@ -213,10 +214,10 @@ export default function RecentSessionList({ sessions, onOpenSession, onChanged }
               onRemove={() => removeFromList(session)}
             />
           </div>
-          {working === session.id && (
+          {working === sessionKey(session) && (
             <p role="status" className="mt-1.5 px-1 text-sm text-text-secondary">{words.checking}</p>
           )}
-          {problem?.id === session.id && (
+          {problem?.id === sessionKey(session) && (
             <p role="alert" className="mt-1.5 px-1 text-sm text-text-primary">{problem.message}</p>
           )}
         </div>

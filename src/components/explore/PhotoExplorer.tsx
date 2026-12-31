@@ -1,21 +1,20 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall, exportFolder } from '../../lib/ipc';
 import { CameraIcon, CheckIcon, ChevronRightIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
 import {
-  ICLOUD_PHOTOS_HOW_TO, moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoSaveDetail, photoSaveFailures, photoSavePath, photoSaveProgress,
+  ICLOUD_PHOTOS_HOW_TO, moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoSaveDetail, photoSavePath,
   PhotoExportResult, VIDEO_GETTING_READY, videoProblem,
 } from '../../lib/photoCounts';
 import { CopiedFile, handOver } from '../../lib/openFile';
 import { useNotice } from '../shared/Notices';
-import { percentDone } from '../../lib/exportProgress';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import MissingFilesNote from '../shared/MissingFilesNote';
 import DateRange from '../shared/DateRange';
-import { SaveButtons, SaveProgress, type SaveScope } from '../shared/SaveDialog';
+import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
-import { useExportProgress } from '../../hooks/useExportProgress';
 import { checkEngineResult, plural } from '../../lib/saveData';
 import { TimelinePhotoLightbox } from '../timeline/TimelineEntryCard';
 import type { TimelineEntry } from '../../types/timeline';
@@ -71,6 +70,7 @@ const thumbnailInflight = new Set<string>();
 
 // Face thumbnails for the People list, by face (photo and box), like the photo thumbnails above.
 const faceDataCache = new Map<string, string>();
+clearWithBackup(() => [thumbnailDataCache, thumbnailFailedSet, thumbnailInflight, faceDataCache].forEach(kept => kept.clear()));
 const faceKey = (face: PhotoPersonFace) => JSON.stringify(face);
 const FACE_PX = 64; // drawn at 28 px; twice that and more for sharp screens
 
@@ -117,7 +117,6 @@ export default function PhotoExplorer({ udid, open }: Props) {
   const [showAllPeople, setShowAllPeople] = useState(false);
   const [faces, setFaces] = useState<Record<string, string>>({});
   const { busy, run } = useSaveAction('photos');
-  const saving = useExportProgress('photos', busy);
   const [videoLoading, setVideoLoading] = useState(false);
   const notify = useNotice();
 
@@ -628,14 +627,6 @@ export default function PhotoExplorer({ udid, open }: Props) {
             </p>
           )}
         </div>
-      )}
-      {saving && (
-        <SaveProgress
-          className="px-6 py-2.5 border-b border-rule"
-          text={photoSaveProgress(saving.done, saving.total)}
-          failures={photoSaveFailures(saving.failed)}
-          percent={percentDone(saving)}
-        />
       )}
       {missingFromFolder > 0 && shownCount > 0 && (
         <p className="px-6 py-2 text-sm text-text-secondary border-b border-rule">{moreMissingFromFolder(missingFromFolder)}</p>

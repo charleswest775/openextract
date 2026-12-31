@@ -291,9 +291,9 @@ class PersonExportCase(unittest.TestCase):
         ]
         self.voicemails = [voicemail(52, D(5), transcript="Call me back")]
         self.vm_bytes = self.vm_file(52)
-        # What each item shows, in date order
-        self.markers = ["first sms", "wa hello", "Outgoing call", "look at this", "Call me back",
-                        "FaceTime video call", "wa5-IMG_0005.jpg", "wa6-voice.opus", "Missed call", "last sms"]
+        # What each item shows, newest first, as every save is written
+        self.markers = ["last sms", "Missed call", "wa6-voice.opus", "wa5-IMG_0005.jpg", "FaceTime video call", "Call me back",
+                        "look at this", "Outgoing call", "wa hello", "first sms"]
 
     def assert_in_order(self, text, markers):
         positions = [text.find(m) for m in markers]
@@ -375,8 +375,8 @@ class TestEveryFormat(PersonExportCase):
         body = rows[1:]
         self.assertEqual(len(body), 10)
         self.assertEqual([r[1] for r in body],
-                         ["Messages", "WhatsApp", "Call", "Messages", "Voicemail", "Call", "WhatsApp", "WhatsApp",
-                          "Call", "Messages"])
+                         ["Messages", "Call", "WhatsApp", "WhatsApp", "Call", "Voicemail", "Messages", "Call",
+                          "WhatsApp", "Messages"])
         by_text = {r[6]: r for r in body}
         photo_row = by_text["look at this"]
         self.assertEqual(photo_row[7], "Image: IMG_0005.jpg; Video: clip.mov")
@@ -391,7 +391,7 @@ class TestEveryFormat(PersonExportCase):
         self.assertEqual((vm[3], vm[7], vm[10]), ("Received", "Recording", "Call me back"))
         self.assertEqual(vm[8], f"{folder}/{RECORDING}")
         self.assertEqual(vm[4:6], ["Riley Sample (+12025550101)", "'+12025550101"])
-        self.assertEqual(body[0][0], "2024-03-01T12:00:00+00:00")
+        self.assertEqual(body[-1][0], "2024-03-01T12:00:00+00:00")
         # Who sent each, and from which number: a number starts with +, so it gets a ' to stay text
         self.assertEqual(by_text["first sms"][3:6], ["Received", "Riley Sample", "'+12025550101"])
         self.assertEqual(by_text["last sms"][3:6], ["Sent", "me", "'+12025550100"])
@@ -404,7 +404,7 @@ class TestEveryFormat(PersonExportCase):
         self.sms_chats[1].append(sms(9, D(11), '=HYPERLINK("https://example.com","x")', sender="+1 555 0100"))
         with open(self.ok("csv")["file"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
-        last = rows[-1]
+        last = rows[1]  # the newest is first
         self.assertEqual(last[6], '\'=HYPERLINK("https://example.com","x")')
         self.assertEqual(last[4:6], ["'+1 555 0100", "'+12025550101"])
 
@@ -415,7 +415,7 @@ class TestEveryFormat(PersonExportCase):
         text = self.read(result["file"], encoding="utf-8-sig")
         lines = text.splitlines()
         self.assertEqual(len(lines), 11)
-        self.assertEqual(lines[0], "[Mar 1, 2024, 12:00 PM] (Messages) Riley Sample: first sms")
+        self.assertEqual(lines[-1], "[Mar 1, 2024, 12:00 PM] (Messages) Riley Sample: first sms")
         folder = "Riley Sample, Mar 1 2024_attachments"
         self.assertIn(f"Riley Sample: look at this [Image: IMG_0005.jpg -> {folder}/5-IMG_0005.jpg] "
                       f"[Video: clip.mov -> {folder}/6-clip.mov]", text)
@@ -425,8 +425,8 @@ class TestEveryFormat(PersonExportCase):
                       f"[Recording -> {folder}/{RECORDING}] Transcript: “Call me back”",
                       text)
         self.assertIn("(WhatsApp, in Weekend Plans) Casey: group hello", text)
-        self.assert_in_order(text, ["first sms", "wa hello", "Outgoing call", "look at this", "Call me back",
-                                    "FaceTime video call", "wa5-", "wa6-", "Missed call", "last sms", "group hello"])
+        self.assert_in_order(text, ["group hello", "last sms", "Missed call", "wa6-", "wa5-", "FaceTime video call",
+                                    "Call me back", "look at this", "Outgoing call", "wa hello", "first sms"])
 
     def test_pdf_source_without_a_media_folder_draws_images_and_labels_the_rest(self):
         result = self.ok("pdf_source")
@@ -565,7 +565,7 @@ class TestReading(PersonExportCase):
                             wa(3, 3, D(6), "arrived third")]
         self.sms_chats[1] = [sms(1, D(0), "sms at 0"), sms(2, D(7), "sms at 7")]
         text = self.read(self.ok("txt")["file"], encoding="utf-8-sig")
-        self.assert_in_order(text, ["sms at 0", "arrived first", "arrived second", "arrived third", "sms at 7"])
+        self.assert_in_order(text, ["sms at 7", "arrived third", "arrived second", "arrived first", "sms at 0"])
 
     def test_a_late_whatsapp_message_keeps_its_own_date_under_the_days_heading(self):
         self.wa_chats[1] = [wa(1, 1, "2024-03-02T09:00:00+00:00", "Saturday"),
@@ -649,7 +649,7 @@ class TestWhatTheScreenPicked(PersonExportCase):
         self.assertEqual(result["counts"], {"message": 1, "whatsapp": 1, "call": 0, "voicemail": 0})
         self.assertEqual(result["media"], {"copied": 3, "not_in_backup": 0, "failed": 0})
         page = self.read(result["file"])
-        self.assert_in_order(page, ["look at this", "wa5-IMG_0005.jpg"])
+        self.assert_in_order(page, ["wa5-IMG_0005.jpg", "look at this"])
         for gone in ("first sms", "last sms", "wa hello", "wa6-voice.opus"):
             self.assertNotIn(gone, page)
 
@@ -680,7 +680,7 @@ class TestSharedNotes(PersonExportCase):
 
     def test_a_shared_note_is_in_every_format_in_date_order(self):
         page = self.read(self.ok("html", note_ids=["41"])["file"])
-        self.assert_in_order(page, ["first sms", "Trip packing list", "stove &lt;and&gt; fuel", "last sms"])
+        self.assert_in_order(page, ["last sms", "Trip packing list", "stove &lt;and&gt; fuel", "first sms"])
         self.assertIn('<span class="src">Shared note</span>', page)
         self.assertNotIn("<and>", page)
         self.assertNotIn("not hers", page)

@@ -1,8 +1,8 @@
 // Tests for showing how far a long save has got (OE-14): the engine's export.progress
 // notifications (python/export_progress.py) reach the renderer on 'sidecar:notification'
 // (main-ipc.test.mjs checks the forwarding). Here: picking them out (src/lib/exportProgress.ts),
-// the wording (photoSaveProgress in src/lib/photoCounts.ts), and useExportProgress
-// subscribing while a save runs, with a stand-in for React.
+// and the wording (photoSaveProgress in src/lib/photoCounts.ts). Showing it while a save runs
+// is in saving.test.mjs.
 // Run with: node --test scripts/export-progress.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -65,73 +65,6 @@ test('failures show once there are any, in the words the finished notice uses', 
   assert.equal(photoSaveFailures(3), "3 couldn't be copied");
 });
 
-// ── useExportProgress ────────────────────────────────────────────────────────
-
-// React, enough for one hook: state that keeps between renders, effects run by hand.
-let state;
-let effects = [];
-const react = {
-  useState: init => [state === undefined ? init : state, v => { state = typeof v === 'function' ? v(state ?? init) : v; }],
-  useEffect: fn => { effects.push(fn); },
-};
-const { useChatSaveProgress, useExportProgress } = loadTs('src/hooks/useExportProgress.ts', { stubs: { react } });
-
-function render(kind, active) {
-  effects = [];
-  const value = useExportProgress(kind, active);
-  const cleanups = effects.map(fn => fn()).filter(Boolean);
-  return { value, cleanup: () => cleanups.forEach(c => c()) };
-}
-
-function bridge() {
-  const listeners = new Set();
-  globalThis.window = {
-    openextract: {
-      onNotification: cb => { listeners.add(cb); return () => listeners.delete(cb); },
-    },
-  };
-  return { listeners, send: n => [...listeners].forEach(cb => cb(n)) };
-}
-
-test('useExportProgress listens while the save runs and shows the latest update for its kind', () => {
-  state = undefined;
-  const { listeners, send } = bridge();
-  const first = render('photos', true);
-  assert.equal(first.value, null, 'nothing to show before the first update');
-  assert.equal(listeners.size, 1);
-
-  send({ method: 'backup.progress', params: { percent: 5 } });
-  send(note({ kind: 'messages', done: 1, total: 9, failed: 0 }));
-  assert.equal(state, null);
-  send(note({ kind: 'photos', done: 10, total: 40, failed: 0 }));
-  send(note({ kind: 'photos', done: 20, total: 40, failed: 1 }));
-  assert.deepEqual(render('photos', true).value, { kind: 'photos', done: 20, total: 40, failed: 1 });
-
-  first.cleanup();
-  assert.equal(listeners.size, 1, 'the second render still listens');
-});
-
-test('useExportProgress shows nothing and stops listening once the save is over', () => {
-  state = undefined;
-  const { listeners, send } = bridge();
-  const running = render('photos', true);
-  send(note({ kind: 'photos', done: 39, total: 40, failed: 0 }));
-  running.cleanup();
-  assert.equal(listeners.size, 0);
-
-  const done = render('photos', false);
-  assert.equal(done.value, null);
-  assert.equal(listeners.size, 0);
-  assert.equal(state, null, 'the next save starts from nothing, not from the last one');
-});
-
-test('useExportProgress without the app bridge (the renderer in a plain browser) shows nothing', () => {
-  state = undefined;
-  globalThis.window = {};
-  assert.equal(render('photos', true).value, null);
-  delete globalThis.window;
-});
-
 // ── Saving conversations and WhatsApp chats (OE-132) ─────────────────────────
 
 const reading = (over = {}) => note({ kind: 'whatsapp', phase: 'reading', done: 500, total: 2000, failed: 0, chat: 1, chats: 1, percent: 2, ...over });
@@ -181,19 +114,4 @@ test('other saves\' updates don\'t show on this one', () => {
   for (const other of [saving({ kind: 'messages' }), note({ kind: 'whatsapp', done: 1, total: 2 }), step({ kind: 'messages', part: 1, parts: 2 }), null]) {
     assert.equal(chatSaveAfter(NO_CHAT_SAVE, 'whatsapp', other), NO_CHAT_SAVE);
   }
-});
-
-test('useChatSaveProgress follows the save while it runs, then shows nothing', () => {
-  state = undefined;
-  const { listeners, send } = bridge();
-  effects = [];
-  assert.equal(useChatSaveProgress('whatsapp', true), null);
-  const stop = effects.map(fn => fn()).filter(Boolean);
-  send(step({ part: 2, parts: 5 }));
-  send(saving());
-  assert.match(useChatSaveProgress('whatsapp', true).text, /^Saving PDF 2 of 5: /);
-  assert.equal(useChatSaveProgress('whatsapp', false), null);
-  stop.forEach(fn => fn());
-  assert.equal(listeners.size, 0);
-  delete globalThis.window;
 });
