@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Voicemails now save as MP3s you can play anywhere, in one folder with a page to find and play them on. Saved messages start with the newest, and you can save only some dates of a chat. Any save that takes a while shows how far it has got. Your backups says where each backup is, and keeps every one you've opened, even several of the same iPhone. And when your iPhone doesn't show up, Back up my iPhone gives you steps to try.
+
 ### Added
 - Back up my iPhone: when no iPhone has shown up after 25 seconds, the screen now gives numbered steps to try: unlock it and tap Trust, another cable (some only charge), plugging straight into the computer, checking for it in Apple Devices (Windows) or Finder (Mac), then restarting both. It used to say only that it was waiting, for as long as you waited. The steps go as soon as an iPhone shows up (OE-360)
 - Tell people about OpenExtract, another way to say thanks: after a save, a small card can offer Facebook, WhatsApp, X, Reddit or the link to copy. It comes at most once a month, never while OpenExtract is asking you to pay, and not at all once you choose "Don't show this again". The thank-you screen has the same buttons, and there you can choose to start your post with the note you just wrote. Each button opens that site in your browser with the link filled in: OpenExtract posts nothing itself, needs no account, and never adds anything about what you saved
