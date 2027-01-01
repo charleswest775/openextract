@@ -74,8 +74,11 @@ class _Base(unittest.TestCase):
         self.browser.list_browser_history.return_value = {"visits": []}
         self.photos = mock.Mock()
         self.photos._inner._open_photos_db.return_value = None
+        self.photos.library_damaged.return_value = False
         self.messages = mock.Mock()
-        self.counter = YearCounter(self.messages, self.photos, self.calls, self.notes, self.browser)
+        self.whatsapp = mock.Mock()
+        self.whatsapp.list_conversations.return_value = {"conversations": [], "empty_reason": "not_in_backup"}
+        self.counter = YearCounter(self.messages, self.photos, self.calls, self.notes, self.browser, self.whatsapp)
 
     def _db(self, name: str, script: str, rows=()) -> str:
         path = tempfile.mktemp(suffix=name, dir=self._tmp.name)
@@ -96,6 +99,15 @@ class _Base(unittest.TestCase):
              [(chat, m[0]) for m in messages for chat in m[4]]),
         ])
         return _FakeBackup({"Library/SMS/sms.db": path})
+
+    def _chat_storage(self, messages, chats) -> _FakeBackup:
+        """messages: (chat id, date); chats: (chat id, type, the other person's number, address), as the WhatsApp screen lists them."""
+        path = self._db("ChatStorage.sqlite", "CREATE TABLE ZWAMESSAGE (Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZMESSAGEDATE REAL);", [
+            ("INSERT INTO ZWAMESSAGE (ZCHATSESSION, ZMESSAGEDATE) VALUES (?, ?)", messages),
+        ])
+        self.whatsapp.list_conversations.return_value = {"conversations": [
+            {"chat_id": i, "chat_type": kind, "handle": handle, "chat_identifier": jid} for i, kind, handle, jid in chats]}
+        return _FakeBackup({"ChatStorage.sqlite": path})
 
     def _counts(self, backup, year, **kwargs):
         return self.counter.year_counts(backup, {}, year, **kwargs)
@@ -268,6 +280,44 @@ class TestWhatCounts(_Base):
     def test_unreadable_call_history_is_an_error(self):
         self.calls.list_calls.return_value = {"calls": [], "error": "could not be read"}
         self.assertEqual(self._counts(_FakeBackup({}), 2024)["errors"], {"call": "could not be read"})
+
+
+class TestWhatsApp(_Base):
+    NOON = _apple(_local_noon(2024, 5, 6))
+    RILEY = (1, "individual", "+15555550100", "15555550100@s.whatsapp.net")
+    FAMILY = (2, "group", "", "120363000000000001@g.us")
+
+    def test_each_day_has_the_messages_of_the_chats_listed(self):
+        # The Year view said "nothing" of a day with only WhatsApp. Chat 9 is the status updates, which aren't listed
+        backup = self._chat_storage([(1, self.NOON), (1, self.NOON + 0.9), (2, self.NOON), (2, self.NOON + 86400), (9, self.NOON)],
+                                    [self.RILEY, self.FAMILY])
+        found = self._counts(backup, 2024)
+        self.assertEqual((found["days"], found["years"], found["errors"]),
+                         ({"2024-05-06": {"whatsapp": 3}, "2024-05-07": {"whatsapp": 1}}, [2024], {}))
+
+    def test_a_message_without_a_date_is_on_no_day(self):
+        # As on the Timeline, which has no place for it: WhatsApp keeps 0, or a day in the year 4001
+        backup = self._chat_storage([(1, 0), (1, None), (1, -5), (1, 63113904000), (1, 9e15), (1, self.NOON)], [self.RILEY])
+        self.assertEqual(self._counts(backup, 2024)["years"], [2024])
+        self.assertEqual(self._counts(backup, 2024)["days"], {"2024-05-06": {"whatsapp": 1}})
+
+    def test_a_person_has_the_chat_with_their_number_and_no_group(self):
+        backup = self._chat_storage([(1, self.NOON), (2, self.NOON), (3, self.NOON)],
+                                    [self.RILEY, self.FAMILY, (3, "individual", "", "44444@lid")])
+
+        def days(*ids):
+            return self._counts(backup, 2024, identifiers=list(ids))["days"]
+
+        self.assertEqual(days("(555) 555-0100"), {"2024-05-06": {"whatsapp": 1}})
+        self.assertEqual(days("+15555550199"), {})
+        self.assertEqual(days("120363000000000001@g.us"), {"2024-05-06": {"whatsapp": 1}})
+
+    def test_a_store_that_cant_be_read_is_an_error_and_none_isnt(self):
+        for result, errors in (({"conversations": [], "error": "could not be read"}, {"whatsapp": "could not be read"}),
+                               ({"conversations": [], "error": "newer than this", "empty_reason": "unsupported_format"}, {}),
+                               ({"conversations": [], "empty_reason": "no_records"}, {})):
+            self.whatsapp.list_conversations.return_value = result
+            self.assertEqual(self._counts(_FakeBackup({}), 2024)["errors"], errors)
 
 
 class TestPerson(_Base):

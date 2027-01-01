@@ -19,10 +19,9 @@ Formats (``FORMATS``):
   * ``pdf_source``: the same page, print-ready, for Electron to turn into a
     PDF (electron/pdfExport.ts). Images are drawn from JPEG copies in
     ``attachments/`` beside the page; videos, audio and other files are
-    labels. With ``media_dir`` (the folder the user chose; the page itself
+    labels. With ``beside`` (the folder the user chose; the page itself
     goes into Electron's temporary staging folder) every original is also
-    copied to ``<media_dir>/<base>_attachments/``, and each label names the
-    file saved there.
+    copied to ``<base>_attachments/`` there, and each label names the file.
   * ``csv`` / ``txt``: one row or line per item, and ``<base>_attachments/``
     holding the originals, referred to by their path relative to the file.
 
@@ -63,9 +62,10 @@ from messages import (
     _sender_address,
     _set_file_date,
     _visible,
+    PdfFolder,
     _without_lone_surrogates,
 )
-from save_files import NO_ROOM, NO_ROOM_FOR_PDF, SaveStopped, stops_save, write_error as _write_error
+from save_files import CANT_READ, CANT_SAVE, NO_ROOM, NO_ROOM_FOR_PDF, SaveStopped, stops_save, write_error as _write_error
 from save_order import newest_first, with_days_newest_first
 from voicemail_audio import ORIGINALS_FOLDER, RecordingSaver
 from whatsapp import (
@@ -371,6 +371,8 @@ class _TalliedCopy:
             else:
                 if not src and att.get("available") is True:
                     status = "failed"  # the backup lists the file, but it couldn't be had
+            if status == "failed":
+                self._problems[key] = CANT_READ
             if src:
                 dest = os.path.join(self._dir, self._file_name(att))
                 try:
@@ -385,6 +387,7 @@ class _TalliedCopy:
                         raise
                     _log(f"couldn't copy attachment {att.get('attachment_id')}: {e}")
                     status = "failed"
+                    self._problems[key] = CANT_SAVE
         self._written[key] = name
         self._status[key] = status
         self.tally[status] += 1
@@ -397,12 +400,6 @@ class _MessagesFiles(_TalliedCopy, _HtmlAttachmentWriter):
     def __init__(self, extractor, backup):
         _HtmlAttachmentWriter.__init__(self, extractor, backup)
         self._init_tally()
-
-    def render(self, att: dict, when: Optional[str] = None) -> str:
-        name = self._copy(att, when=when)
-        if name is None and self.status(att) == "failed":
-            return f'<div class="attachment-label">[{_esc(_messages_label(att, "failed"))}]</div>'
-        return _HtmlAttachmentWriter.render(self, att, when=when)
 
 
 class _WhatsAppFiles(_TalliedCopy, _WhatsAppHtmlMedia):
@@ -436,11 +433,11 @@ class _VoicemailFiles:
         self.tally = dict.fromkeys(_TALLY_KEYS, 0)
         self.not_converted = 0  # copied, but only as the iPhone's own file
 
-    def begin(self, page_path: str) -> None:
+    def begin(self, page_path: str, unfinished: str = "") -> None:
         """Use the folder beside ``page_path``, as the attachment writers do."""
         base = os.path.splitext(os.path.basename(page_path))[0]
         self._rel = f"{base}{_FOLDER_SUFFIX}"
-        self._dir = os.path.join(os.path.dirname(page_path), self._rel)
+        self._dir = os.path.join(os.path.dirname(page_path), self._rel + unfinished)
 
     def href(self, name: str) -> str:
         return _esc(quote(self.rel_path(name)))
@@ -482,41 +479,6 @@ class _VoicemailFiles:
         return names
 
 
-class _PdfMedia:
-    """Attachments in the PDF: what the print writer draws, plus, with a media
-    folder, the original copied there and named under anything that isn't a
-    picture on the page (a video, a voice message, a document)."""
-
-    def __init__(self, printer, files, folder: str):
-        self.printer = printer
-        self.files = files        # a _TalliedCopy writer into the media folder, or None
-        self.folder = folder
-
-    def _note(self, att: dict, drawn: str) -> str:
-        if self.files is None:
-            return ""
-        name = self.files._copy(att)
-        if not name or (_PrintAttachmentWriter._is_image(att) and "<img" in drawn):
-            return ""
-        return (f'<div class="attachment-link">Saved as {_esc(name)} in the '
-                f'“{_esc(self.folder)}” folder</div>')
-
-
-class _PdfMessages(_PdfMedia):
-    def render(self, att: dict, when: Optional[str] = None) -> str:
-        drawn = self.printer.render(att, when=when)
-        return drawn + self._note(att, drawn)
-
-
-class _PdfWhatsApp(_PdfMedia):
-    def render(self, att: dict, msg: dict) -> str:
-        drawn = self.printer.render(att, msg)
-        return drawn + self._note(att, drawn)
-
-    def render_map(self, location: dict) -> str:
-        return self.printer.render_map(location)
-
-
 class _Writers:
     """The file writers of one save, one per source."""
 
@@ -537,6 +499,9 @@ class _Writers:
             for printer in self.printers:
                 total["copied"] += printer.images_written
                 total["not_in_backup"] += printer.images_missing
+        # Of those copied, the ones that are neither photos nor files to whoever saved them
+        if self.voicemail is not None and self.voicemail.tally["copied"]:
+            total["recordings"] = self.voicemail.tally["copied"]
         return total
 
     def failed(self) -> int:
@@ -568,7 +533,7 @@ class PersonExporter:
 
     def export(self, backup, contacts: dict, output_dir: str, fmt: str, display_name: Optional[str] = None,
                chat_ids=(), conversation_names=None, whatsapp_chat_ids=(), whatsapp_names=None,
-               call_ids=(), voicemail_ids=(), media_dir: Optional[str] = None,
+               call_ids=(), voicemail_ids=(), beside: Optional[PdfFolder] = None,
                on_progress: Optional[Callable[[int, int, int], None]] = None,
                message_ids=None, whatsapp_message_ids=None, note_ids=()) -> dict:
         """Save everything with one person. See the module's docstring for the formats.
@@ -581,14 +546,16 @@ class PersonExporter:
         ``whatsapp_message_ids`` (ChatStorage primary keys): when given, only
         those messages of the chats are saved; absent, the chats are saved
         whole. The names map a chat
-        id (as text or a number) to its name. ``media_dir``: for
-        ``pdf_source`` only, the folder the PDF goes in; every original is
-        copied there too.
+        id (as text or a number) to its name. ``beside``: for
+        ``pdf_source`` only, the folder the PDF goes in (messages.PdfFolder);
+        every original is copied there too.
 
         Returns ``{file, message_count, counts, media, errors}``, plus
-        ``media_folder`` when files were copied into one. ``counts`` has
+        ``media_folder`` when files were copied into one (for a PDF, by the
+        name it gets once the PDF is there). ``counts`` has
         ``message``, ``whatsapp``, ``call`` and ``voicemail``; ``media`` has
-        ``copied``, ``not_in_backup`` and ``failed`` (``note`` too, with notes);
+        ``copied``, ``not_in_backup`` and ``failed``, and ``recordings`` when
+        voicemail recordings are among those copied (``note`` too, with notes);
         ``errors`` names each
         part that couldn't be read (the rest is still saved), and
         ``not_converted``, when it isn't none, is how many voicemail recordings
@@ -601,7 +568,7 @@ class PersonExporter:
         if not output_dir:
             return {"error": "Choose a folder to save in."}
         display_name = _without_lone_surrogates(str(display_name)).strip() if display_name else ""
-        media_dir = media_dir if fmt == "pdf_source" and media_dir else None
+        beside = beside if fmt == "pdf_source" else None
 
         errors: dict = {}
         items, counts = self._read(backup, contacts, display_name, chat_ids, conversation_names,
@@ -616,14 +583,15 @@ class PersonExporter:
         except OSError as e:
             _log(f"couldn't make the folder to save in: {e}")
             return {"error": _write_error(e), "errors": errors}
-        base = self._base_name(display_name, items, fmt, output_dir, media_dir)
+        base = self._base_name(display_name, items, fmt, output_dir, beside)
         page = os.path.join(output_dir, base + _EXTENSIONS[fmt])
-        files_root = media_dir or (output_dir if fmt != "pdf_source" else None)
+        files_root = beside.folder if beside else output_dir if fmt != "pdf_source" else None
         folder_name = base + _FOLDER_SUFFIX
-        folder = os.path.join(files_root, folder_name) if files_root else None
+        unfinished = beside.unfinished if beside else ""
+        folder = os.path.join(files_root, folder_name + unfinished) if files_root else None
 
         try:
-            writers = self._writers(backup, fmt, output_dir, files_root, base, folder_name)
+            writers = self._writers(backup, fmt, output_dir, files_root, base, unfinished)
             media_total = sum(it.media_count for it in items)
             progress = ExportProgress(on_progress, max(len(items) + media_total, 1))
             state = {"done": 0}
@@ -645,7 +613,7 @@ class PersonExporter:
             self._remove(page, folder)
             _log(f"couldn't write the save: {e}")
             # A PDF's page is made on this computer; with a media folder, most of it goes where it was asked to
-            no_room = NO_ROOM_FOR_PDF if fmt == "pdf_source" and not media_dir else NO_ROOM
+            no_room = NO_ROOM_FOR_PDF if fmt == "pdf_source" and not beside else NO_ROOM
             return {"error": _write_error(e, no_room), "errors": errors}
         except SaveStopped as e:  # from the shared writers: no room to decrypt
             self._remove(page, folder)
@@ -664,7 +632,7 @@ class PersonExporter:
         if writers.voicemail is not None and writers.voicemail.not_converted:
             result["not_converted"] = writers.voicemail.not_converted
         if folder and os.path.isdir(folder):
-            result["media_folder"] = folder
+            result["media_folder"] = os.path.join(files_root, folder_name)
         return result
 
     # ── reading ──────────────────────────────────────────────────────────────
@@ -752,6 +720,8 @@ class PersonExporter:
         # No calls with an empty_reason ("requires_encryption") is a normal state, even with an error.
         if result.get("error") and not calls and not result.get("empty_reason"):
             errors["call"] = result["error"]
+        elif result.get("incomplete"):
+            errors["call"] = result["incomplete"]
         items = [_Item("call", call, "", call.get("date")) for call in calls if str(call.get("call_id")) in wanted]
         items.sort(key=lambda it: (it.moment, str(it.data.get("call_id"))))
         return items
@@ -768,6 +738,8 @@ class PersonExporter:
         voicemails = result.get("voicemails") or []
         if result.get("error") and not voicemails:
             errors["voicemail"] = result["error"]
+        elif result.get("incomplete"):
+            errors["voicemail"] = result["incomplete"]
         items = [_Item("voicemail", vm, "", vm.get("date_received"))
                  for vm in voicemails if str(vm.get("id")) in wanted]
         items.sort(key=lambda it: (it.moment, str(it.data.get("id"))))
@@ -789,6 +761,8 @@ class PersonExporter:
         notes = (result.get("notes") if isinstance(result, dict) else result) or []
         if isinstance(result, dict) and result.get("error") and not notes:
             errors["note"] = result["error"]
+        elif isinstance(result, dict) and result.get("incomplete"):
+            errors["note"] = result["incomplete"]
         items = [_Item("note", note, "", note.get("created") or note.get("modified"))
                  for note in notes if str(note.get("note_id")) in wanted]
         items.sort(key=lambda it: (it.moment, str(it.data.get("note_id"))))
@@ -796,7 +770,7 @@ class PersonExporter:
 
     # ── names and writers ────────────────────────────────────────────────────
 
-    def _base_name(self, display_name, items, fmt, output_dir, media_dir) -> str:
+    def _base_name(self, display_name, items, fmt, output_dir, beside: Optional[PdfFolder] = None) -> str:
         """"Riley Sample, Mar 1 2024 - Jun 21 2026", or "… (2)" if that would overwrite anything.
 
         For a PDF with a media folder, neither "<base>.pdf" nor
@@ -816,9 +790,8 @@ class PersonExporter:
             paths = [os.path.join(output_dir, candidate + ext)]
             if fmt != "pdf_source":
                 paths.append(os.path.join(output_dir, candidate + _FOLDER_SUFFIX))
-            if media_dir:
-                paths += [os.path.join(media_dir, candidate + ".pdf"),
-                          os.path.join(media_dir, candidate + _FOLDER_SUFFIX)]
+            if beside:
+                paths += [os.path.join(beside.folder, candidate + end) for end in (".pdf", _FOLDER_SUFFIX)]
             return paths
 
         candidate, n = base, 2
@@ -827,27 +800,23 @@ class PersonExporter:
             n += 1
         return candidate
 
-    def _writers(self, backup, fmt, output_dir, files_root, base, folder_name) -> _Writers:
+    def _writers(self, backup, fmt, output_dir, files_root, base, unfinished) -> _Writers:
         files = None
         if files_root:
             # begin() takes a page path and uses "<its base>_attachments" beside it.
-            beside = os.path.join(files_root, base + ".html")
+            page = os.path.join(files_root, base + ".html")
             files = (_MessagesFiles(self.messages, backup),
                      _WhatsAppFiles(self.whatsapp._export, backup),
                      _VoicemailFiles(self.voicemail, backup, self.local_tz))
             for writer in files:
-                writer.begin(beside)
+                writer.begin(page, unfinished)
         if fmt != "pdf_source":
             return _Writers(files[0], files[1], files[2], files)
         printers = (_PrintAttachmentWriter(self.messages, backup, output_dir),
                     _WhatsAppPrintMedia(self.whatsapp._export, backup, output_dir))
-        return _Writers(
-            _PdfMessages(printers[0], files[0] if files else None, folder_name),
-            _PdfWhatsApp(printers[1], files[1] if files else None, folder_name),
-            files[2] if files else None,
-            files,
-            printers,
-        )
+        for printer, copier in zip(printers, files or ()):
+            printer.keep_every(copier)
+        return _Writers(*printers, files[2] if files else None, files, printers)
 
     @staticmethod
     def _remove(page: str, folder: Optional[str]) -> None:

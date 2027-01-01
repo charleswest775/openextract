@@ -15,6 +15,8 @@ const React = {
   useCallback: fn => fn,
   useMemo: fn => fn(),
   memo: component => component,
+  createContext: value => ({ Provider: ({ children }) => children, value }),
+  useContext: ctx => ctx.value,
   createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
 };
 

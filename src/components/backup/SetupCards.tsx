@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { sidecarCall } from '../../lib/ipc';
 import { deviceDetail, canBackUp, noIphoneSteps, notAnsweringMessages, type DeviceInfo } from '../../lib/deviceSearch';
 import { awayNote, folderName, gigabytes, roomWarning, type BackupPlace } from '../../lib/backupSetup';
+import { RESET_KEEPS, RESET_STEPS } from '../../lib/backupPassword';
 import { nameBesideNickname } from '../../lib/nicknames';
 import type { PairState } from '../../hooks/useIphones';
 import { CheckIcon, FolderIcon, LockIcon, PhoneIcon } from '../shared/Icons';
@@ -155,8 +156,8 @@ export function PhoneCard({ devices, selected, onSelect, looked, needsHelp, erro
   if (devices.length === 0) {
     return (
       <SetupCard name="phone" icon={PhoneIcon} title="Connect your iPhone" done={false}>
-        <Line>Plug it into this computer with its cable, then unlock it.</Line>
-        <Waiting>{looked ? 'Waiting for your iPhone. It shows up here by itself.' : 'Looking for your iPhone…'}</Waiting>
+        <Line>Plug it into this computer with its cable, unlock it, and tap Trust if it asks.</Line>
+        <Waiting>{looked ? 'Waiting for your iPhone.' : 'Looking for your iPhone…'}</Waiting>
         {needsHelp && (
           <div className="mt-4 text-[16px] leading-6 text-text-secondary max-w-prose" role="status" data-no-iphone-help>
             <p className="font-semibold text-text-primary">Not showing up? Try these in order:</p>
@@ -286,8 +287,7 @@ function Choice({ picked, disabled, onPick, title, children }: {
 // When the iPhone already has a backup password (OE-68).
 const EXISTING_PASSWORD_NOTE =
   "It was set earlier in Finder, iTunes or OpenExtract. Your iPhone encrypts every backup with it, so this backup uses it too, and you'll need it to open the backup.";
-const FORGOT_PASSWORD_NOTE =
-  "Can't remember it? On the iPhone, Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings removes it. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper.";
+const FORGOT_PASSWORD_NOTE = `Can't remember it? On the iPhone, ${RESET_STEPS} removes it. ${RESET_KEEPS}`;
 
 export function PasswordCard({ existing, encrypt, onEncrypt, password, onPassword }: {
   /** The iPhone already has a backup password, so the backup uses it, asked to encrypt or not. */

@@ -24,7 +24,7 @@ function load(rel) {
   return require(file);
 }
 
-const { fold, parseQuery, matches, haystack, matchesTerms, searchText, highlightRanges } = load('src/lib/search.ts');
+const { added, fold, parseQuery, matches, haystack, hasWholeWords, matchesTerms, searchText, highlightRanges, wordStartsFirst } = load('src/lib/search.ts');
 
 const words = query => parseQuery(query).map(t => t.text);
 // What the one search box finds: does `query` match these fields, the way global search builds them
@@ -94,6 +94,22 @@ test('a quoted phrase must appear as written', () => {
 test('accents in the query or the text do not matter', () => {
   assert.ok(matches('cafe', 'Meet at the café'));
   assert.ok(matches('café', 'Meet at the cafe'));
+});
+
+test("a search finds and marks what python/tests/fixtures/search.json says, as the engine's own does", () => {
+  // "Lukasz" missed Łukasz, and "wifi" missed Wi-Fi
+  const { cases } = JSON.parse(fs.readFileSync(path.join(root, 'python/tests/fixtures/search.json'), 'utf-8'));
+  assert.ok(cases.length > 20);
+  for (const { search, text, marked: parts } of cases) {
+    const said = `${JSON.stringify(search)} in ${JSON.stringify(text)}`;
+    assert.equal(matches(search, 'Notes', text), parts.length > 0, `${said}, on a screen`);
+    assert.equal(finds(search, [text]), parts.length > 0, `${said}, in the search over everything`);
+    if (parts.length > 0) assert.deepEqual(marked(text, search), parts, `${said}, marked`);
+  }
+});
+
+test('a phone number and a word with a hyphen are marked side by side', () => {
+  assert.deepEqual(marked('Call 503-555-0123 about the e-mail', '5035550123 email'), ['503-555-0123', 'e-mail']);
 });
 
 test('phone numbers match however they are punctuated', () => {
@@ -294,6 +310,30 @@ test('searchText covers the whole note body, not just its start', () => {
   assert.equal(searchText(note), searchText(note));
 });
 
+test('"outgoing" finds every call you made, "incoming" every one that came in, and "missed" only those of them nobody answered', () => {
+  // A call you made that wasn't answered was "missed" and not "outgoing": 13 calls to someone who had been rung 19 times
+  const calls = Object.fromEntries([['made', 'outgoing', 'answered'], ['not answered', 'outgoing', 'missed'], ['taken', 'incoming', 'answered'], ['missed', 'incoming', 'missed']].map(([name, direction, status]) => [name, {
+    id: `call:${name}`, type: 'call', timestamp: '', contactName: 'Greg', contactIdentifier: '+15035550111', call: { direction, status, duration: 0, app: 'FaceTime Audio' },
+  }]));
+  const finds = query => Object.keys(calls).filter(name => found(calls[name], query));
+  assert.deepEqual(finds('outgoing'), ['made', 'not answered']);
+  assert.deepEqual(finds('incoming'), ['taken', 'missed']);
+  for (const q of ['missed', '"missed call"', 'missed greg', 'missed incoming', 'missed facetime']) assert.deepEqual(finds(q), ['missed'], q);
+  for (const q of ['not answered', '"not answered"', 'outgoing not answered', 'Not Answered greg']) assert.deepEqual(finds(q), ['not answered'], q);
+  // Without its "not" it's the others: as many as Backup details says were answered
+  assert.deepEqual(finds('answered'), ['made', 'taken']);
+  // And in everything else the two are words like any others
+  assert.ok(matches('not answered', 'He has not yet answered me') && matches('"not answered"', 'It was not answered') && !matches('not answered', 'He answered'));
+  assert.deepEqual(highlightRanges('It was not answered', parseQuery('not answered')), [[7, 10], [11, 19]]);
+  for (const q of ['"outgoing call"', 'facetime outgoing call']) assert.deepEqual(finds(q), ['made', 'not answered'], q);
+  // WhatsApp's are the same, whichever word its own record has for it
+  const mine = outcome => wa({ messageType: 'call', isFromMe: true, sender: 'me', eventText: 'Outgoing voice call, not answered', call: { outcome, direction: 'outgoing', isVideo: false, duration: null } });
+  for (const outcome of ['no_answer', 'missed']) {
+    for (const q of ['outgoing', 'outgoing whatsapp call', 'not answered', 'voice call']) assert.ok(found(mine(outcome), q), `${outcome}: ${q}`);
+    for (const q of ['missed', 'answered']) assert.ok(!found(mine(outcome), q), `${outcome}: ${q}`);
+  }
+});
+
 test('searchText says what kind of record it is', () => {
   const call = {
     id: 'call:1', type: 'call', timestamp: '', contactName: 'Greg', contactIdentifier: '+15035550111',
@@ -318,6 +358,58 @@ const wa = (over = {}, entry = {}) => ({
 });
 const found = (entry, query) => matchesTerms(searchText(entry), parseQuery(query));
 
+/** The texts in the order the search over everything lists them. */
+const inOrder = (query, ...texts) => wordStartsFirst(texts, text => haystack([text], [/^\+/.test(text) ? text : null]), parseQuery(query));
+
+test('where a word starts with what was typed comes before where it is inside one, each in the order it came in', () => {
+  assert.deepEqual(inOrder('cat', 'On vacation', 'The cat', 'A location', 'Cats!', 'vacation with the cat'),
+    ['The cat', 'Cats!', 'vacation with the cat', 'On vacation', 'A location']);
+  // Every word typed; accents and hyphens as everywhere; a phrase in quotes
+  assert.deepEqual(inOrder('bin key', 'climbing keys', 'the key is in the bin'), ['the key is in the bin', 'climbing keys']);
+  assert.deepEqual(inOrder('elan', 'Ireland: Éire, Iceland: Ísland, Zélande', 'Élan'), ['Élan', 'Ireland: Éire, Iceland: Ísland, Zélande']);
+  assert.deepEqual(inOrder('wifi', 'scifi and hiwifi', 'The Wi-Fi'), ['The Wi-Fi', 'scifi and hiwifi']);
+  assert.deepEqual(inOrder('"cat is"', 'the bobcat is here', 'the cat is here'), ['the cat is here', 'the bobcat is here']);
+  // A number has no such start: in the order they came
+  for (const q of ['5035550123', '0123', '555']) assert.deepEqual(inOrder(q, '+15035550123', 'Call 503-555-0123'), ['+15035550123', 'Call 503-555-0123'], q);
+  // Nothing typed, or all alike: the same list
+  const same = ['The cat', 'Cats'];
+  assert.equal(wordStartsFirst(same, t => haystack([t]), parseQuery('cat')), same);
+  assert.equal(wordStartsFirst(same, t => haystack([t]), []), same);
+  // Chinese and Japanese have no spaces to tell where a word starts: theirs stay in order
+  assert.deepEqual(inOrder('\u732b', '\u5c0f\u732b', '\u732b'), ['\u5c0f\u732b', '\u732b']);
+});
+
+test('the words we add to say what a record is are found only from where one starts', () => {
+  // "email" found every voicemail: "voicemail" ends in it
+  const voicemail = { id: 'voicemail:1', type: 'voicemail', timestamp: '', contactName: 'Mom', contactIdentifier: '+15035550123',
+    voicemail: { voicemailId: 1, duration: 9, transcript: 'Call me', phoneNumber: '+15035550123' } };
+  for (const q of ['voicemail', 'voice', 'VOICEMAIL mom', 'voice-mail']) assert.ok(found(voicemail, q), q);
+  for (const q of ['email', 'mail', 'ice']) assert.ok(!found(voicemail, q), q);
+  assert.ok(matches('voicem', 'Mom', added('voicemail')) && !matches('email', 'Mom', added('voicemail')));
+  const shot = { id: 'photo:1', type: 'photo', timestamp: '', contactName: null, contactIdentifier: null, photo: { filename: 'IMG_0001.PNG', kind: 'screenshot', duration: 0 } };
+  assert.ok(found(shot, 'screen photo') && !found(shot, 'shot'));
+  // What the record itself says is found anywhere in it, as always
+  assert.ok(found({ ...voicemail, voicemail: { ...voicemail.voicemail, transcript: 'Your voicemail is full' } }, 'email'));
+});
+
+test('"starred", as a whole word, finds starred WhatsApp messages', () => {
+  const starred = wa({ text: 'The lockbox code', starred: true }), plain = wa({ text: 'We started late' });
+  assert.ok(found(starred, 'starred') && found(starred, 'Starred lockbox') && !found(plain, 'starred'));
+  for (const q of ['star', 'starre', 'red', 'tar', 'starredd']) assert.ok(!found(starred, q), q);
+  // And whoever wrote the word is found by it, marked
+  assert.ok(found(wa({ text: 'It starred two cats' }), 'starred') && matches('starred', 'It starred two cats'));
+  assert.deepEqual(marked('It starred two cats', 'starred'), ['starred']);
+  // Stars people write have nothing to do with it
+  assert.ok(!found(wa({ text: 'Great place \u2605\u2605\u2605' }), 'starred'));
+});
+
+test('an album is found by the whole words of its name only', () => {
+  for (const q of ['halloween', 'HALLOWEEN 2024', '2024', '"halloween 2024"']) assert.ok(hasWholeWords('Halloween 2024', q), q);
+  for (const q of ['hal', 'ween', 'halloween 2025', '202', '', '""']) assert.ok(!hasWholeWords('Halloween 2024', q), q);
+  assert.ok(hasWholeWords("Grandma Inga's 90th", 'inga') && hasWholeWords('Zoë', 'zoe') && hasWholeWords('Hal and Halloween', 'hal'));
+  assert.ok(hasWholeWords('\u4eac\u90fd\u65c5\u884c', '\u4eac\u90fd'));
+});
+
 test('global search finds WhatsApp messages by their words, what happened and what they were', () => {
   assert.ok(found(wa({ text: 'Bring the blue tent' }), 'tent'));
   assert.ok(found(wa({ text: 'Café at noon?' }), 'cafe noon'));
@@ -335,6 +427,14 @@ test('global search finds WhatsApp messages by their words, what happened and wh
   // A document by its name, a caption by its words
   assert.ok(found(wa({ messageType: 'document', attachmentLabel: 'Packing list.pdf' }), 'packing'));
   assert.ok(found(wa({ messageType: 'image', text: 'At the lake', attachmentLabel: 'Photo' }), 'lake'));
+});
+
+test('a text in a group is found by who wrote it, as in a WhatsApp group', () => {
+  const text = (over = {}) => ({ id: 'message:1', type: 'message', timestamp: '', contactName: 'Cottonwood crew', contactIdentifier: 'chat812',
+    message: { text: 'Running late', isFromMe: false, sender: 'Priya Raman', messageType: 'text', conversationName: 'Cottonwood crew', isGroup: true, ...over } });
+  assert.ok(found(text(), 'priya late'));
+  assert.ok(found(text({ sender: '+15415550144' }), '(541) 555-0144'));
+  assert.ok(!found(text({ isFromMe: true, sender: 'me' }), 'me'));
 });
 
 test('searchText says a WhatsApp message is one, and what kind', () => {

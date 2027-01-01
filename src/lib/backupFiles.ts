@@ -9,7 +9,11 @@ export interface BackupFilesCheck {
   listed: number;
   missing: number;
   missing_by_area?: { photos?: number; messages?: number; other?: number };
+  /** The list itself couldn't be read through: what it doesn't say is there may be there all the same. */
+  list_damaged?: boolean;
 }
+
+const COPY_AGAIN = 'If you copied or moved this backup, copy the whole folder again, or make a new backup.';
 
 // What can't be opened, by where the missing files are: some of them, and one of them.
 const AREAS = [
@@ -28,6 +32,7 @@ function listWords(words: string[]): string {
  * open. If you copied or moved this backup, copy the whole folder again, or make a new backup."
  */
 export function missingFilesMessage(check: BackupFilesCheck | null | undefined): string | null {
+  if (check?.list_damaged) return `This backup's list of files is damaged, so some things in it may not show here. ${COPY_AGAIN}`;
   const missing = check?.missing ?? 0;
   if (missing <= 0) return null;
   const byArea = check?.missing_by_area ?? {};
@@ -43,5 +48,5 @@ export function missingFilesMessage(check: BackupFilesCheck | null | undefined):
   const count = missing === 1
     ? "1 of this backup's files is missing from its folder"
     : `${missing.toLocaleString()} of this backup's files are missing from its folder`;
-  return `${count}, so ${what} won't open. If you copied or moved this backup, copy the whole folder again, or make a new backup.`;
+  return `${count}, so ${what} won't open. ${COPY_AGAIN}`;
 }

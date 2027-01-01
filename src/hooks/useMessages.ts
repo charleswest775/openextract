@@ -6,7 +6,10 @@ export interface Conversation {
   chat_identifier: string;
   display_name: string;
   service: string;
+  /** Its messages; reactions aren't messages. */
   message_count: number;
+  /** Every row it pages through, reactions too: read this many to read all of it. */
+  row_count?: number;
   last_message_date: string;
   last_message_preview: string;
   is_group: boolean;

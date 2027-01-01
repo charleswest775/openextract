@@ -20,6 +20,11 @@ export function useSaveAction(area: FeedbackArea) {
     try {
       const result = await save();
       if (!result) return;
+      if (result.unfinished) {
+        // Save everything, with part of it not there: that's what there is to say, with no card after it
+        notify({ kind: result.unfinished === 'trouble' ? 'error' : 'success', ...result, area });
+        return;
+      }
       announceExport();
       // The main process picks the card that follows, if any, before it answers. Waiting for that
       // puts the notice straight into the card, instead of showing it on its own for a moment.

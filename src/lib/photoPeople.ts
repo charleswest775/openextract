@@ -76,18 +76,11 @@ export function peopleShowing(count: number, match: PersonMatch): string {
   return match === 'all' ? 'Photos with all of' : 'Photos with any of';
 }
 
-/** The save button's label while people are picked. */
-export const SAVE_PEOPLE = 'Save their photos';
-
-/** What the "saved" message is titled for the people picked. */
-export function peopleSavedTitle(picked: Pick<PhotoPerson, 'name'>[], match: PersonMatch): string {
-  if (picked.length === 1) {
-    const name = picked[0].name?.trim();
-    return name ? `Saved photos of ${name}` : 'Saved photos of an unnamed person';
-  }
-  return match === 'all' && picked.length > 1
-    ? `Saved photos of ${picked.length} people together`
-    : `Saved photos of ${picked.length} people`;
+/** What the "saved" message is titled for the people picked, in the album open (null for All Photos). */
+export function peopleSavedTitle(picked: Pick<PhotoPerson, 'name'>[], match: PersonMatch, album: string | null = null): string {
+  const who = picked.length === 1 ? picked[0].name?.trim() || 'an unnamed person'
+    : `${picked.length} people${match === 'all' ? ' together' : ''}`;
+  return `Saved photos of ${who}${album ? ` in ${album}` : ''}`;
 }
 
 /** The people picked, as the engine takes them (empty for none). */

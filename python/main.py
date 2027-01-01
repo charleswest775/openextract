@@ -4,12 +4,16 @@ OpenExtract Python Sidecar
 JSON-RPC server communicating over stdin/stdout with the Electron main process.
 """
 
+import collections
 import contextlib
 import os
+import queue
+import sqlite3
 import sys
 import json
 import time
 import tempfile
+import threading
 
 # ── UTF-8 on the pipes ────────────────────────────────────────────────────────
 # Electron writes and reads UTF-8.  On Windows, Python opens a pipe with the
@@ -46,6 +50,8 @@ _ASKED_EVERY_SECOND = {"backup.connected_devices"}
 
 # For a call whose error has no words of its own, as asyncio's CancelledError.
 _NO_WORDS = "OpenExtract couldn't finish that. Please try again."
+# For a damaged database, whose errors are SQLite's own.
+_DAMAGED = "This part of the backup could not be read. The backup may be incomplete or damaged."
 
 
 def _tlog(msg: str) -> None:
@@ -140,13 +146,14 @@ def encode_response(response: dict, method=None) -> str:
         return json.dumps({"id": None, "error": error})
 
 from backup import BackupManager  # noqa: E402
+from backup_days import backup_days  # noqa: E402
 from app_copies import remove_stale_temp_dirs  # noqa: E402
 from ios_backup_core.db import is_io_error  # noqa: E402
 try:
     from ios_backup_core.backup import TEMP_DIR_PREFIX as _DECRYPTED_COPIES_PREFIX  # noqa: E402
 except ImportError:  # an ios-backup-core from before it put the process id in the name
     _DECRYPTED_COPIES_PREFIX = "iosbackup_"
-from messages import MessageExtractor  # noqa: E402
+from messages import MessageExtractor, PdfFolder  # noqa: E402
 from contacts import ContactResolver  # noqa: E402
 from photos import PhotoExtractor  # noqa: E402
 from voicemail import VoicemailExtractor  # noqa: E402
@@ -163,7 +170,8 @@ from device_backup import DeviceBackupManager  # noqa: E402
 from stats import StatsComputer  # noqa: E402
 from year_counts import YearCounter  # noqa: E402
 from bundle import BundleExporter  # noqa: E402
-from export_progress import ChatSaveProgress  # noqa: E402
+from everything_plan import EverythingPlan  # noqa: E402
+from export_progress import ChatSaveProgress, between_steps  # noqa: E402
 from person_export import PersonExporter  # noqa: E402
 from chat_media import ChatMedia  # noqa: E402
 from save_files import SaveStopped, make_folder, new_page, out_of_space, write_error  # noqa: E402
@@ -181,8 +189,33 @@ def is_save(method: str) -> bool:
     return method.startswith(("export_", "save_", "write_"))
 
 
+# What a screen asks for, which the engine answers between two files of a save (_answer_meanwhile).
+# They only read. Anything else waits for the save to end: another save, a backup of an iPhone, and
+# opening a backup, as one of the same iPhone would close the one being saved from.
+_FOR_SCREENS = ("list_", "get_", "search_", "count_", "check_")
+_FOR_SCREENS_TOO = {"ping", "recover_messages", "plan_everything"}
+# Not for anyone who's waiting: the app runs it by itself once a backup is open, and it takes minutes.
+_NOT_FOR_SCREENS = {"check_backup_files"}
+# A screen asks for one thing after another, each as soon as it has the one before
+_NEXT_WITHIN_SECONDS = 0.03
+# The most at one go, so that a save moves on however much is asked
+_MEANWHILE_SECONDS = 1.0
+
+
+def _is_for_a_screen(request) -> bool:
+    method = request.get("method") if isinstance(request, dict) else None
+    return isinstance(method, str) and method not in _NOT_FOR_SCREENS and (
+        method in _FOR_SCREENS_TOO or method.startswith(_FOR_SCREENS))
+
+
 class SidecarServer:
     def __init__(self):
+        # Requests as they come in, which a thread of their own reads (run), those put off until a save is
+        # over, and the time limit of the call being worked on
+        self._requests: queue.SimpleQueue = queue.SimpleQueue()
+        self._later: collections.deque = collections.deque()
+        self._limit_ms = None
+        self._answering_meanwhile = False
         # Where the engine is, in the log, when a call runs past the app's time limit (OE-354).
         self._stack_on_timeout = StackOnTimeout(_LOG_PATH)
         self.backup_manager = BackupManager()
@@ -208,11 +241,11 @@ class SidecarServer:
         self.stats_computer = StatsComputer(
             self.photo_extractor, self.whatsapp_extractor, self.podcast_extractor,
             voice_memo_extractor=self.voice_memo_extractor, calendar_extractor=self.calendar_extractor,
-            files_extractor=self.files_extractor,
+            files_extractor=self.files_extractor, browser_history_extractor=self.browser_history_extractor,
         )
         self.year_counter = YearCounter(
             self.message_extractor, self.photo_extractor, self.call_extractor,
-            self.note_extractor, self.browser_history_extractor,
+            self.note_extractor, self.browser_history_extractor, self.whatsapp_extractor,
         )
         self.bundle_exporter = BundleExporter(
             self.message_extractor, self.call_extractor, self.voicemail_extractor, self.photo_extractor,
@@ -265,7 +298,6 @@ class SidecarServer:
             # Everything with one person (the People screen's Save)
             "export_person": self.export_person,
             # Browser history
-            "has_browser_history": self.has_browser_history,
             "list_browser_history": self.list_browser_history,
             "export_browser_history": self.export_browser_history,
             # WhatsApp: its own methods, because its ids overlap with Messages'
@@ -280,8 +312,13 @@ class SidecarServer:
             # Every file in one chat, Messages or WhatsApp ("source"), and saving them
             "list_chat_media": self.list_chat_media,
             "save_chat_media": self.save_chat_media,
+            # Only the photos and videos of several chats, or of one person, as files in one folder
+            "count_chat_pictures": self.count_chat_pictures,
+            "save_chat_pictures": self.save_chat_pictures,
             # How a PDF save of conversations or WhatsApp chats splits by year (pdf_parts.py)
             "plan_pdf_parts": self.plan_pdf_parts,
+            # What Save everything would write, and the room it needs (everything_plan.py)
+            "plan_everything": self.plan_everything,
             # Podcasts
             "list_podcasts": self.list_podcasts,
             "list_podcast_episodes": self.list_podcast_episodes,
@@ -309,6 +346,7 @@ class SidecarServer:
             "get_backup_stats": self.get_backup_stats,
             # Year view
             "get_year_counts": self.get_year_counts,
+            "get_backup_days": self.get_backup_days,
             "get_messages_on_day": self.get_messages_on_day,
             # Live device backup
             "backup.list_devices": self.backup_list_devices,
@@ -500,16 +538,16 @@ class SidecarServer:
         """``{"counts": {chat_id: messages}}`` for the dates the screen shows.
 
         A chat list knows a chat's last date and its whole count, which don't say whether it
-        has anything between two dates (OE-403). Each count is the total a page of that chat
-        gives for the same dates, so the list, the open chat and a save of it agree. A chat
-        that couldn't be counted is left out.
+        has anything between two dates (OE-403). Each count is what a page of that chat gives
+        for the same dates, so the list, the open chat and a save of it agree: Messages'
+        without the reactions (message_counts.py). A chat that couldn't be counted is left out.
         """
         backup = self.backup_manager.get_open_backup(params["udid"])
         counts = {}
         for chat_id in params["chat_ids"]:
             page = extractor.get_messages(backup, chat_id, {}, 0, 0, params.get("date_from"), params.get("date_to"))
             if not page.get("error") and page.get("total") is not None:
-                counts[chat_id] = page["total"]
+                counts[chat_id] = page.get("message_total", page["total"])
         return {"counts": counts}
 
     def search_messages(self, params):
@@ -533,7 +571,8 @@ class SidecarServer:
     def list_photos(self, params):
         """A page of the photos in album_id (All Photos when it's left out). date_from and
         date_to (Unix seconds, date_to left out) keep the ones taken in that time, and
-        person_ids (with person_match "any" or "all") the ones with those people on."""
+        person_ids (with person_match "any" or "all") the ones with those people on, and
+        favorites the favorites."""
         udid = params["udid"]
         offset = params.get("offset", 0)
         limit = params.get("limit", 100)
@@ -543,7 +582,8 @@ class SidecarServer:
                                                 date_from=params.get("date_from"),
                                                 date_to=params.get("date_to"),
                                                 person_ids=params.get("person_ids"),
-                                                person_match=params.get("person_match") or "any")
+                                                person_match=params.get("person_match") or "any",
+                                                favorites=bool(params.get("favorites")))
 
     def list_photo_people(self, params):
         """The People album: the groups the iPhone's Photos app made of the faces it found (photos.py)."""
@@ -650,6 +690,13 @@ class SidecarServer:
         backup = self.backup_manager.get_open_backup(udid)
         return self.note_extractor.list_notes(backup)
 
+    @staticmethod
+    def _beside_pdf(params):
+        """For a PDF: ``media_dir``, the folder it goes in, which also gets the files it can't show, and
+        ``media_unfinished``, what their folder's name ends in until the PDF is there (messages.PdfFolder)."""
+        folder = params.get("media_dir")
+        return PdfFolder(folder, params.get("media_unfinished") or "") if folder else None
+
     def export_conversation(self, params):
         udid = params["udid"]
         chat_id = params["chat_id"]
@@ -665,7 +712,8 @@ class SidecarServer:
             backup, chat_id, contacts, fmt, output_dir,
             date_from=date_from, date_to=date_to, query=query,
             display_name=display_name, part=params.get("part"),
-            progress=self._chat_progress("messages"),
+            progress=self._chat_progress("messages"), message_ids=params.get("message_ids"),
+            beside=self._beside_pdf(params),
         )
 
     def export_conversations(self, params):
@@ -686,6 +734,7 @@ class SidecarServer:
             backup, chat_ids, conv_names, contacts, fmt, output_dir,
             mode=mode, date_from=date_from, date_to=date_to, query=query, part=params.get("part"),
             progress=self._chat_progress("messages", len(chat_ids), mode == "merged"),
+            message_ids=params.get("message_ids"), beside=self._beside_pdf(params),
         )
 
     def export_photos(self, params):
@@ -708,6 +757,7 @@ class SidecarServer:
         # voicemail_ids: what the screen shows (one list, a search); without, every voicemail
         return self.voicemail_extractor.export_voicemails(backup, contacts, output_dir,
                                                           voicemail_ids=params.get("voicemail_ids"),
+                                                          folder_name=params.get("folder_name"),
                                                           on_progress=self._export_progress("voicemail"))
 
     def export_calls(self, params):
@@ -764,7 +814,8 @@ class SidecarServer:
         never mixed with sms.db's: the ids overlap) with whatsapp_names; call_ids (as list_calls
         gives them: 12, "ft_3", "vm_74"); voicemail_ids; note_ids (shared notes); message_ids and
         whatsapp_message_ids (when given, only those messages of the chats; absent, whole chats);
-        media_dir (pdf_source: the folder the PDF goes in, which also gets the originals).
+        media_dir (pdf_source: the folder the PDF goes in, which also gets the originals) and
+        media_unfinished (what their folder's name ends in until the PDF is there).
         Progress goes out as export.progress with kind "person". Returns { file, message_count, counts, media, errors, media_folder? }.
         """
         udid = params["udid"]
@@ -783,16 +834,11 @@ class SidecarServer:
             # Only some of the chats' messages, when the screen picked them out; absent, whole chats
             message_ids=params.get("message_ids"),
             whatsapp_message_ids=params.get("whatsapp_message_ids"),
-            media_dir=params.get("media_dir"),
+            beside=self._beside_pdf(params),
             on_progress=self._export_progress("person"),
         )
 
     # ── Browser history ──────────────────────────────────────────────────────
-
-    def has_browser_history(self, params):
-        udid = params["udid"]
-        backup = self.backup_manager.get_open_backup(udid)
-        return self.browser_history_extractor.has_browser_history(backup)
 
     def list_browser_history(self, params):
         udid = params["udid"]
@@ -908,6 +954,49 @@ class SidecarServer:
             on_progress=self._export_progress("chat_media"),
         )
 
+    def count_chat_pictures(self, params):
+        """How many photos and videos save_chat_pictures would save from the same chats (chat_ids and
+        whatsapp_chat_ids), dates and messages (message_ids and whatsapp_message_ids), said while
+        they're being picked: ``{pictures, not_in_backup, videos, chats}``."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        chats = {source: dict.fromkeys(params.get(ids) or [])
+                 for source, ids in (("messages", "chat_ids"), ("whatsapp", "whatsapp_chat_ids"))}
+        keep = {source: set(params[ids]) for source, ids in
+                (("messages", "message_ids"), ("whatsapp", "whatsapp_message_ids")) if params.get(ids) is not None}
+        return self.chat_media.count_pictures(
+            backup, self.contact_resolver.load_contacts(backup), chats, message_ids=keep,
+            date_from=params.get("date_from"), date_to=params.get("date_to"),
+        )
+
+    def save_chat_pictures(self, params):
+        """Copy every photo and video sent in some chats into one folder in output_dir, without the
+        messages (chat_media.py). With date_from/date_to, those sent between them.
+
+        The chats are named as export_person's: chat_ids and whatsapp_chat_ids (the ids overlap),
+        with conversation_names and whatsapp_names, {chat_id: what its files are named by}. When
+        given, message_ids and whatsapp_message_ids keep only those messages' files.
+        display_name: whose they are, for the folder's name (one person's); left out, the app's.
+        Progress goes out as export.progress, with kind "chat_lookup" while the chats are looked
+        through and then "chat_pictures". Returns {exported, already_there, not_in_backup,
+        errors, videos, chats, folder}.
+        """
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        contacts = self.contact_resolver.load_contacts(backup)
+        chats, keep = {}, {}
+        for source, ids, names, messages in (
+            ("messages", "chat_ids", "conversation_names", "message_ids"),
+            ("whatsapp", "whatsapp_chat_ids", "whatsapp_names", "whatsapp_message_ids"),
+        ):
+            named = {int(k): v for k, v in (params.get(names) or {}).items()}  # a JSON object has string keys
+            chats[source] = {chat_id: named.get(chat_id) for chat_id in params.get(ids) or []}
+            if params.get(messages) is not None:
+                keep[source] = set(params[messages])
+        return self.chat_media.save_pictures(
+            backup, contacts, chats, params["output_dir"], whose=params.get("display_name"), message_ids=keep,
+            date_from=params.get("date_from"), date_to=params.get("date_to"),
+            on_looking=self._export_progress("chat_lookup"), on_progress=self._export_progress("chat_pictures"),
+        )
+
     def export_whatsapp_chat(self, params):
         udid = params["udid"]
         chat_id = params["chat_id"]
@@ -923,6 +1012,7 @@ class SidecarServer:
             backup, chat_id, contacts, fmt, output_dir,
             date_from=date_from, date_to=date_to, query=query, display_name=display_name,
             part=params.get("part"), progress=self._chat_progress("whatsapp"),
+            message_ids=params.get("message_ids"), beside=self._beside_pdf(params),
         )
 
     def export_whatsapp_chats(self, params):
@@ -943,6 +1033,7 @@ class SidecarServer:
             backup, chat_ids, names, contacts, fmt, output_dir,
             mode=mode, date_from=date_from, date_to=date_to, query=query, part=params.get("part"),
             progress=self._chat_progress("whatsapp", len(chat_ids), mode == "merged"),
+            message_ids=params.get("message_ids"), beside=self._beside_pdf(params),
         )
 
     def plan_pdf_parts(self, params):
@@ -961,7 +1052,15 @@ class SidecarServer:
             backup, chat_ids, contacts, merged=params.get("mode") == "merged",
             date_from=params.get("date_from"), date_to=params.get("date_to"), query=params.get("query"),
             progress=self._chat_progress(source, len(chat_ids), read_first=True),
+            message_ids=params.get("message_ids"),
         )
+
+    def plan_everything(self, params):
+        """Before Save everything (src/lib/saveEverything.ts): how many of each kind of data its saves
+        will write, about how many bytes, and what they'll have to leave out. Reads only. With ``kind``,
+        of that kind alone."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        return EverythingPlan(self).plan(backup, self.contact_resolver.load_contacts(backup), params.get("kind"))
 
     # ── Podcasts ─────────────────────────────────────────────────────────────
     # The Apple Podcasts library (MTLibrary.sqlite). Episode audio is never in
@@ -1063,9 +1162,10 @@ class SidecarServer:
         calendar_id = params.get("calendar_id")
         backup = self.backup_manager.get_open_backup(udid)
         contacts = self.contact_resolver.load_contacts(backup)
-        # event_ids: what the screen shows (Upcoming or Past, a search); without, every event
+        # event_ids: what the screen shows (the person's own, a search); without, every event
         return self.calendar_extractor.export_calendar(backup, output_dir, fmt, calendar_id=calendar_id,
-                                                       contacts=contacts, event_ids=params.get("event_ids"))
+                                                       contacts=contacts, event_ids=params.get("event_ids"),
+                                                       folder_name=params.get("folder_name"))
 
     # ── Files ────────────────────────────────────────────────────────────────
     # What's kept in the Files app under On My iPhone, listed from the backup's
@@ -1114,7 +1214,13 @@ class SidecarServer:
         udid = params["udid"]
         backup = self.backup_manager.get_open_backup(udid)
         contacts = self.contact_resolver.load_contacts(backup)
-        return self.stats_computer.compute(backup, contacts)
+        stats = self.stats_computer.compute(backup, contacts)
+        for error in stats["errors"]:
+            # What's damaged and how, for a report: the screens say it in words for people.
+            # (SQLite quotes a text it can't decode: that one stays out of the log.)
+            if " with text " not in error:
+                _log_rpc_error("get_backup_stats", error)
+        return stats
 
     # ── Year view ────────────────────────────────────────────────────────────
 
@@ -1127,6 +1233,12 @@ class SidecarServer:
         backup = self.backup_manager.get_open_backup(udid)
         contacts = self.contact_resolver.load_contacts(backup)
         return self.year_counter.year_counts(backup, contacts, year, types, identifiers)
+
+    def get_backup_days(self, params):
+        """Return the years the backup has anything from, for the calendar dates are picked in."""
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        contacts = self.contact_resolver.load_contacts(backup)
+        return backup_days(backup, contacts, self.year_counter, self.photo_extractor)
 
     def get_messages_on_day(self, params):
         """Return every message on one local day (YYYY-MM-DD), by conversation."""
@@ -1366,14 +1478,17 @@ class SidecarServer:
         }
 
     def _error_message(self, params, error: BaseException) -> str:
-        """What the app shows for a request that failed: the error's own words, except SQLite's "disk I/O error".
+        """What the app shows for a request that failed: the error's own words, except SQLite's.
 
-        That one means the drive the backup is on failed a read, and says
+        "disk I/O error" means the drive the backup is on failed a read, and says
         nothing anyone could act on (in-app report OE-337). The sms.db
         connections are let go of too: they may have lost their files, and the
-        next try opens them again.
+        next try opens them again. "database disk image is malformed" and the
+        like mean a damaged database.
         """
         if not is_io_error(error):
+            if type(error) is sqlite3.DatabaseError or (isinstance(error, sqlite3.OperationalError) and "unable to open" in str(error)):
+                return _DAMAGED
             return str(error) or _NO_WORDS
         self.message_extractor.close_databases()
         return self.backup_manager.read_error(params.get("udid") if isinstance(params, dict) else None)
@@ -1383,31 +1498,79 @@ class SidecarServer:
         _rpc_out.write('{"status":"ready"}\n')  # Signal to Electron that we're alive
         _rpc_out.flush()
 
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                request = json.loads(line)
-            except json.JSONDecodeError as e:
-                response = {
-                    "id": None,
-                    "error": {"code": -32700, "message": f"Parse error: {e}"},
-                }
-                _rpc_out.write(json.dumps(response) + "\n")
-                _rpc_out.flush()
-                continue
+        threading.Thread(target=self._read_requests, name="requests", daemon=True).start()
+        between_steps(self._answer_meanwhile)
+        try:
+            while True:
+                line = self._later.popleft() if self._later else self._requests.get()
+                if line is None:
+                    return
+                self._answer(line)
+        finally:
+            between_steps()
 
-            # The app's time limit for this call, sent beside its params: if the engine is
-            # still on it then, its stack goes into the log (stuck_stack.py).
-            self._stack_on_timeout.start(request.get("time_limit_ms") if isinstance(request, dict) else None)
-            try:
-                response = self.handle_request(request)
-                method = request.get("method") if isinstance(request, dict) else None
-                _rpc_out.write(encode_response(response, method) + "\n")
-                _rpc_out.flush()
-            finally:
-                self._stack_on_timeout.stop()
+    def _read_requests(self) -> None:
+        for line in sys.stdin:
+            if line.strip():
+                self._requests.put(line.strip())
+        self._requests.put(None)  # the app closed its end
+
+    def _answer(self, line: str) -> None:
+        """Work on one request and write its response."""
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError as e:
+            self._respond({"id": None, "error": {"code": -32700, "message": f"Parse error: {e}"}})
+            return
+        # The app's time limit for this call, sent beside its params: if the engine is
+        # still on it then, its stack goes into the log (stuck_stack.py).
+        self._limit_ms = request.get("time_limit_ms") if isinstance(request, dict) else None
+        self._stack_on_timeout.start(self._limit_ms)
+        try:
+            self._respond(self.handle_request(request), request.get("method") if isinstance(request, dict) else None)
+        finally:
+            self._stack_on_timeout.stop()
+
+    @staticmethod
+    def _respond(response: dict, method=None) -> None:
+        _rpc_out.write(encode_response(response, method) + "\n")
+        _rpc_out.flush()
+
+    def _answer_meanwhile(self) -> None:
+        """Between two files or messages of a save: answer what the screens have asked for since.
+
+        On the same thread as the save, which waits, so nothing is read twice at once. Opening
+        someone's photos while all photos were being saved showed nothing until that was done.
+        """
+        if self._answering_meanwhile or self._requests.empty():
+            return
+        self._answering_meanwhile = True
+        save_limit, until = self._limit_ms, time.monotonic() + _MEANWHILE_SECONDS
+        try:
+            while time.monotonic() < until:
+                try:
+                    line = self._requests.get(timeout=_NEXT_WITHIN_SECONDS)
+                except queue.Empty:
+                    return
+                try:
+                    request = json.loads(line) if line is not None else None
+                except json.JSONDecodeError:
+                    request = None
+                if not _is_for_a_screen(request):
+                    self._later.append(line)
+                    if line is None:
+                        return
+                    continue
+                # The app times this call from now, not the save (electron/sidecar.ts)
+                self.send_notification("engine.on", {"id": request.get("id")})
+                with contextlib.ExitStack() as screens:
+                    for backup in self.backup_manager.open_backups():
+                        screens.enter_context(backup.for_a_screen())
+                    self._answer(line)
+        finally:
+            self._answering_meanwhile = False
+            self._limit_ms = save_limit
+            self._stack_on_timeout.start(save_limit)
 
 
 if __name__ == "__main__":

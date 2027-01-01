@@ -48,6 +48,54 @@ export function pickPhoto(
   return next;
 }
 
+/** How many of each kind are listed, all pages of them, as list_photos says: { photo: 170, video: 14 }. */
+export type KindCounts = Record<string, number>;
+
+/** What the grid shows: every photo listed (`total`) and how many of each kind, and the Show menu's kind. */
+export interface Shown {
+  total: number;
+  /** Missing when the engine couldn't count them. */
+  kinds?: KindCounts | null;
+  kind: string;
+}
+
+/** How many photos the grid shows once every page is read, or null when that can't be told before then. */
+export function shownCount({ total, kinds, kind }: Shown): number | null {
+  if (kind === 'all') return total;
+  if (!kinds) return null;
+  return Object.entries(kinds).reduce((n, [k, many]) => n + (isOfKind({ kind: k }, kind) ? many : 0), 0);
+}
+
+/** What the grid shows is called: one, and several. */
+function shownNouns({ total, kinds, kind }: Shown): [string, string] {
+  if (kind === 'video') return ['video', 'videos'];
+  if (kind === 'live_photo') return ['Live Photo', 'Live Photos'];
+  if (kind === 'screenshot') return ['screenshot', 'screenshots'];
+  if (kind === 'photo' || (kinds && !kinds.video)) return ['photo', 'photos'];
+  if (kinds && kinds.video === total) return ['video', 'videos'];
+  return ['photo or video', 'photos and videos'];
+}
+
+/** "14 videos", "47 photos and videos": what the grid shows, or null when that can't be counted. */
+export function shownWords(shown: Shown): string | null {
+  const n = shownCount(shown);
+  return n === null ? null : count(n, ...shownNouns(shown));
+}
+
+/**
+ * The title line: "205 photos and videos", "14 videos from these dates". An open album's name goes
+ * before it: "Olympic 2025: 20 photos". It doesn't say "in this backup": that has the hidden ones too.
+ */
+export function shownLine(shown: Shown, dated: boolean): string {
+  const words = shownWords(shown) ?? count(shown.total, 'photo or video', 'photos and videos');
+  return dated ? `${words} from these dates` : words;
+}
+
+/** The same without the number, for the folder it's saved in: "videos". */
+export function shownNoun(shown: Shown): string {
+  return shownNouns(shown)[1];
+}
+
 function count(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
@@ -58,6 +106,13 @@ export function pickedWords(photos: readonly { kind: string; duration: number }[
   const stills = photos.length - videos;
   if (videos > 0 && stills > 0) return `${count(stills, 'photo')} and ${count(videos, 'video')}`;
   return videos > 0 ? count(videos, 'video') : count(stills, 'photo');
+}
+
+/** The same without the numbers, for the folder they're saved in: "photo", "videos", "photos and videos". */
+export function pickedNoun(photos: readonly { kind: string; duration: number }[]): string {
+  const videos = photos.filter(isVideo).length;
+  if (videos > 0 && videos < photos.length) return 'photos and videos';
+  return `${videos > 0 ? 'video' : 'photo'}${photos.length === 1 ? '' : 's'}`;
 }
 
 /**

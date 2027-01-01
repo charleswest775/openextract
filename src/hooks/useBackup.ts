@@ -72,7 +72,7 @@ export function useBackup() {
       if (result.status === 'password_required') {
         return { status: 'password_required' };
       }
-      backupOpened(result.info.backup_dir, result.info.last_backup);
+      backupOpened(result.info.backup_dir, result.info.last_backup, result.info.udid);
       setActiveBackup(result.info);
 
       // Record session

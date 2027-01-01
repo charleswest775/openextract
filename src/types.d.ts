@@ -9,8 +9,8 @@ declare global {
       /**
        * Save an engine export as PDF; same params as the method's own save minus format.
        * `count` is the engine's count of records (notes, calls, page visits) when it gives one;
-       * `media_folder` where export_person copied a person's photos and files, `media` how many
-       * files it copied or couldn't, `errors` the parts it couldn't read.
+       * `media` how many of a person's photos and files it copied or couldn't, `errors` the parts
+       * it couldn't read.
        */
       exportPdf: (
         method: 'export_conversation' | 'export_conversations' | 'export_whatsapp_chat' | 'export_whatsapp_chats'
@@ -29,6 +29,14 @@ declare global {
       writeFile: (filePath: string, content: string) => Promise<void>;
       /** Never replaces a file: resolves to the path written, "<baseName> (2).<extension>" if the name was taken. */
       writeNewFile: (folder: string, baseName: string, extension: string, content: string) => Promise<string>;
+      /** Save everything's folder, the page in it to start from, and its line in the activity log (electron/everything.ts). */
+      everything: {
+        /** A new folder in `parent`, "<name> (2)" if the name was taken; resolves to its path. */
+        folder: (parent: string, name: string) => Promise<string>;
+        /** "Start here.html" in a folder made by `folder`, replacing the one there. */
+        page: (folder: string, html: string) => Promise<string>;
+        done: (counts: { ok: boolean; ms: number; selected: number; saved: number; failed: number }) => void;
+      };
       openExternal: (url: string) => void;
       openPath: (filePath: string) => Promise<string>;
       /** Reveal a file or folder in Finder / Explorer. */
@@ -78,13 +86,16 @@ declare global {
       updates: {
         getState: () => Promise<UpdatesState>;
         setAutoCheck: (enabled: boolean) => Promise<void>;
-        /** "Not now": leave the setting unanswered and ask again in a week. */
+        /** "Not now": leave the setting unanswered and ask again after a save a week or more from now. */
         askLater: () => Promise<void>;
         check: () => Promise<void>;
         download: () => Promise<void>;
         install: () => Promise<void>;
         /** Subscribe to update status changes. Returns a cleanup function. */
         onStatus: (callback: (status: UpdateStatus) => void) => () => void;
+        /** The "check automatically?" question was answered, on its card or in Settings: read getState
+         *  again. Returns a cleanup function. */
+        onChanged: (callback: () => void) => () => void;
       };
       /** App state persistence */
       getAppState: () => Promise<AppStateData>;
@@ -145,8 +156,8 @@ declare global {
         optOutOfExportCheck: () => Promise<void>;
         /**
          * Shown at most once per run after an export. `offerAsk` says whether
-         * "Looks right" leads to the "Pay it forward" card (if not, it can lead to the
-         * share card, see support.offerShare). Returns a cleanup function.
+         * "Looks right" leads to the "Pay it forward" card (if not, it only closes).
+         * Returns a cleanup function.
          */
         onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => () => void;
       };
@@ -320,6 +331,10 @@ export interface PhotoAsset {
   favorite: boolean;
   hidden: boolean;
   has_adjustments: boolean;
+  /** Edited on the iPhone, and listed as it looks there (`file_hash`, `filename`): what it was made from, when the backup has it. */
+  original?: { file_hash: string; filename: string };
+  /** Edited on the iPhone, but listed as it was taken: the backup hasn't got the edit. */
+  edit_missing?: true;
   burst_uuid: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -341,6 +356,11 @@ export interface ExportOptions {
   format: 'original' | 'jpeg';
   jpeg_quality: number;          // 60–100
   folder_structure: 'flat' | 'by_date' | 'by_album';
+  /** The name of the folder of its own it goes in (src/lib/photoFolder.ts); none by year and month. */
+  folder?: string;
+  /** Goes on by year and month instead where an earlier save put the library that way. */
+  keep_months?: boolean;
+  /** Saves of the whole library: each edited photo's original too, as "IMG_0042 (original).HEIC" beside it (a JPEG too when the rest are). */
   export_originals_if_edited: boolean;
   include_metadata_sidecar: boolean;
 }

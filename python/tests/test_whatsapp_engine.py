@@ -25,6 +25,7 @@ OPENEXTRACT_REQUIRE_GENERATED=1).
 import json
 import os
 import plistlib
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -200,6 +201,26 @@ class TestStoreStates(EngineCase):
             self.assertEqual((page["messages"], page["total"]), ([], 0))
             self.assertEqual(self.call("search_whatsapp_messages", udid=udid, query="status")["results"], [])
             self.assertEqual(self.overview(udid), ((0, 0, "no_records"), []))
+
+    def test_a_search_reads_past_a_damaged_text(self):
+        def two(db):
+            db.table("ZWACHATSESSION").insert({"Z_PK": 1, "Z_ENT": 4, "ZCONTACTJID": "15035550123@s.whatsapp.net", "ZSESSIONTYPE": 0})
+            for pk, text in ((1, "The Wi-Fi password"), (2, "wifi?")):
+                db.table("ZWAMESSAGE").insert({"Z_PK": pk, "Z_ENT": 9, "ZCHATSESSION": 1, "ZSORT": pk, "ZMESSAGETYPE": 0,
+                                               "ZMESSAGEDATE": wb.T0 + pk, "ZTEXT": text})
+        sound = self.store(two)
+
+        def found(udid):
+            return [r["message_id"] for r in self.call("search_whatsapp_messages", udid=udid, query="wifi")["results"]]
+
+        self.assertEqual(found(self.open({CHAT_DB: sound})), [1, 2])
+        path = self.tmp / "damaged.sqlite"
+        path.write_bytes(sound)
+        conn = sqlite3.connect(path)
+        conn.execute("UPDATE ZWAMESSAGE SET ZTEXT = CAST(x'57692DFF' AS TEXT) WHERE Z_PK = 1")
+        conn.commit()
+        conn.close()
+        self.assertEqual(found(self.open({CHAT_DB: path.read_bytes()})), [2])
 
     def test_listed_but_unreadable(self):
         udid = self.open({CHAT_DB: b""})

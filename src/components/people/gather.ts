@@ -1,4 +1,4 @@
-import type { AddressCard } from '../../hooks/useTimeline';
+import type { AddressCard, BackupIndex, UnreadChat } from '../../hooks/useTimeline';
 import type { TimelineEntry } from '../../types/timeline';
 import type { WhatsAppChatType } from '../../types/whatsapp';
 import { isWhatsAppAddress, namedByNumber, noCallerId, normPhone, personKey } from '../../lib/people';
@@ -30,6 +30,8 @@ export interface Person {
   waChatId?: number;
   /** What kind of WhatsApp chat it is, for saying "Broadcast list" rather than "Group". */
   waChatType?: WhatsAppChatType;
+  /** Their chats the index hasn't read yet, when there are any. They're in the counts already, whole. */
+  unread?: UnreadChat[];
 }
 
 /**
@@ -42,6 +44,10 @@ export function idKey(identifier: string): string {
   return digits.length >= 7 ? digits : identifier.trim().toLowerCase();
 }
 
+/** The chat a message is in, as its app and number there; null for any other record. */
+const chatOf = (e: TimelineEntry): string | null =>
+  (e.message ? `message:${e.message.chatId}` : e.whatsapp ? `whatsapp:${e.whatsapp.chatId}` : null);
+
 function newPerson(key: string, e: TimelineEntry): Person {
   return {
     key, name: e.contactName || e.contactIdentifier!, identifier: e.contactIdentifier!, ids: new Set(), numbers: new Set(),
@@ -50,15 +56,18 @@ function newPerson(key: string, e: TimelineEntry): Person {
   };
 }
 
-function tally(p: Person, e: TimelineEntry) {
+/** Count a record for someone, or all of a chat that isn't read yet (`chat`), which the record stands for. */
+function tally(p: Person, e: TimelineEntry, chat?: UnreadChat) {
   // A call with a name and no number adds no number
   if (e.contactIdentifier) {
     p.ids.add(idKey(e.contactIdentifier));
     // A WhatsApp group's address isn't a number to search by
     if (!isWhatsAppAddress(e.contactIdentifier)) p.numbers.add(e.contactIdentifier);
   }
-  p.counts[e.type as PersonKind]++;
-  p.total++;
+  const n = chat?.count ?? 1;
+  if (chat) p.unread = [...(p.unread ?? []), chat];
+  p.counts[e.type as PersonKind] += n;
+  p.total += n;
   if (e.timestamp > p.last) p.last = e.timestamp;
   if (e.message?.isGroup) p.isGroup = true;
   if (e.message?.chatId != null && p.chatId == null) p.chatId = e.message.chatId;
@@ -100,8 +109,18 @@ const sorted = (byKey: Map<string, Person>) =>
  *    FaceTime call, which keeps an id in place of the number) is whoever has that
  *    name, if anyone does. A record with neither is no one's, and so is a call or
  *    voicemail with no number at all (noCallerId), though the engine names it "Unknown".
+ *
+ * `unread`: the chats the entries don't have yet, each counted whole, so that no count is shown that's only
+ * how much has been read.
  */
-export function gatherPeople(entries: TimelineEntry[], cards: AddressCard[] = []): Person[] {
+export function gatherPeople(entries: TimelineEntry[], cards: AddressCard[] = [], unread: UnreadChat[] = []): Person[] {
+  const standsFor = new Map(unread.filter(c => c.count > 0).map(c => [c.entry, c]));
+  if (unread.length > 0) {
+    // A day of one may have been read ahead (loadDay): it's in the chat's count
+    const waiting = new Set(unread.map(c => chatOf(c.entry)));
+    entries = [...standsFor.keys(), ...entries.filter(e => !waiting.has(chatOf(e)))]
+      .sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? ''));
+  }
   const byKey = new Map<string, Person>();
   const into = (key: string, e: TimelineEntry) => {
     let p = byKey.get(key);
@@ -109,7 +128,7 @@ export function gatherPeople(entries: TimelineEntry[], cards: AddressCard[] = []
       p = newPerson(key, e);
       byKey.set(key, p);
     }
-    tally(p, e);
+    tally(p, e, standsFor.get(e));
   };
 
   const byNumber: TimelineEntry[] = [];
@@ -185,6 +204,15 @@ export function gatherPeople(entries: TimelineEntry[], cards: AddressCard[] = []
   return sorted(byKey);
 }
 
+/**
+ * Everyone in the backup, or null until it's known who there is: once the lists of chats, the calls, the voicemail
+ * and the address book are in. Their counts are whole from then on, while the messages are still being read.
+ */
+export function peopleIn({ entries, addressBook, unread, loadingTypes }: Pick<BackupIndex, 'entries' | 'addressBook' | 'unread' | 'loadingTypes'>): Person[] | null {
+  if (!addressBook || !unread || loadingTypes.has('call') || loadingTypes.has('voicemail')) return null;
+  return gatherPeople(entries, addressBook, unread);
+}
+
 /** Which card belongs to which person, both ways, matched on numbers and addresses. */
 export function linkCards(people: Person[], cards: AddressCard[]) {
   const personById = new Map<string, Person>();
@@ -208,5 +236,6 @@ export function linkCards(people: Person[], cards: AddressCard[]) {
 export function initials(name: string): string {
   const words = name.split(/\s+/).filter(w => /^\p{L}/u.test(w));
   if (words.length === 0) return '#';
-  return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+  const [first] = words[0], [last] = words[words.length - 1]; // whole characters: half of a 𝓐 is a broken sign
+  return (first + (words.length > 1 ? last : '')).toUpperCase();
 }

@@ -67,6 +67,8 @@ export interface AttachmentProps {
   isMine: boolean;
   /** The message's type ("sticker", "document", ...): a hint for how to show the file. */
   messageType: string;
+  /** The message's date and sender, for the name a sound is saved under. */
+  sent?: Pick<BubbleMessage, 'date' | 'is_from_me' | 'sender'>;
 }
 
 export interface MapPreviewProps {
@@ -288,7 +290,7 @@ export default function ChatBubble({
     <div className={bare || (wa && !message.quoted) ? '' : 'mt-1 space-y-1'}>
       {attachments.map((a, i) => (
         // Outside a bubble a file sits on the page, not on the bubble's colour
-        <Attachment key={a.attachment_id ?? `gone-${i}`} udid={udid} attachment={a} isMine={isMine && !bare} messageType={type} />
+        <Attachment key={a.attachment_id ?? `gone-${i}`} udid={udid} attachment={a} isMine={isMine && !bare} messageType={type} sent={message} />
       ))}
     </div>
   ) : null;
@@ -297,9 +299,12 @@ export default function ChatBubble({
 
   return (
     <div data-message-id={message.message_id} className={`flex w-full ${isMine ? 'justify-end' : 'justify-start'} mb-1`}>
-      <div className={`max-w-[70%] ${isMine ? 'items-end' : 'items-start'}`}>
-        {showSender && !isMine && message.sender && (
+      <div className={`relative max-w-[70%] ${isMine ? 'items-end' : 'items-start'}`}>
+        {showSender && !isMine && message.sender ? (
           <div className="text-xs text-text-tertiary mb-0.5 px-3">{message.sender}</div>
+        ) : (isMine || message.sender) && (
+          // Its side and its colour say it to the eye. Drawn from data-who, so it isn't copied with the messages
+          <div data-who={isMine ? 'You' : message.sender} className="sr-only before:content-[attr(data-who)]" />
         )}
         <div
           className={`${bare ? '' : 'px-4 py-2.5'} ${

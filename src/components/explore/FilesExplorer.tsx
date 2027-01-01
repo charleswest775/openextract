@@ -125,7 +125,7 @@ export default function FilesExplorer({ udid, query }: Props) {
         count={files.length > 0
           ? (query ? `${shown.length} of ${plural(current.files.length, 'file')}` : plural(current.files.length, 'file'))
           : undefined}
-        actions={<SaveButtons onSave={save} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={shown.length === 0} />}
+        actions={<SaveButtons onSave={save} opening={current === lists.all && !query} narrowed={narrowed} what={plural(shown.length, 'file')} busy={busy} busyScope={savingScope} disabled={shown.length === 0} />}
       />
       {loading && (
         <div className="flex justify-center py-12 text-accent">

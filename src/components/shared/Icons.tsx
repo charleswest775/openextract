@@ -1,6 +1,6 @@
 import {
   ArchiveRestore, ArrowLeft, AudioWaveform, BookUser, Briefcase, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Download, Ellipsis, FileText, FolderOpen,
-  Globe, House, Image, LayoutGrid, LifeBuoy, Lock, MessageCircle, MessagesSquare, NotebookPen, PackageOpen, Phone, Play, Plus,
+  Globe, Heart, House, Image, LayoutGrid, LifeBuoy, Lock, MessageCircle, MessagesSquare, NotebookPen, PackageOpen, Phone, Play, Plus,
   Podcast, Search,
   Settings, Smartphone, Users, Voicemail,
   type LucideIcon,
@@ -34,6 +34,7 @@ export const PodcastIcon = icon(Podcast); // Podcasts
 // Like the Voice Memos app's waveform; Mic is already WhatsApp's voice messages
 export const VoiceMemoIcon = icon(AudioWaveform); // Voice Memos
 export const CalendarIcon = icon(CalendarClock); // Calendar events
+export const DatesIcon = icon(CalendarDays);      // From and To
 export const FileIcon = icon(FileText); // the Files app's files
 export const NoteIcon = icon(NotebookPen);
 export const GlobeIcon = icon(Globe); // Safari history
@@ -54,6 +55,7 @@ export const ArrowLeftIcon = icon(ArrowLeft);
 export const ChevronRightIcon = icon(ChevronRight);
 export const PlayIcon = icon(Play);
 export const CheckIcon = icon(Check); // a photo picked on the Photos screen
+export const HeartIcon = icon(Heart); // a favorite photo, as on the iPhone
 
 // Things
 export const PhoneIcon = icon(Smartphone); // the device, not a call

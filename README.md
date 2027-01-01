@@ -20,7 +20,7 @@ Save a conversation as a PDF, listen to an old voicemail or find every photo som
 
 On Windows, install Apple Devices if prompted when connecting a phone. On Linux, a connected phone needs `usbmuxd`. On macOS, reading Finder backups may require Full Disk Access. Follow the app's prompt and reopen OpenExtract after granting access.
 
-Open **People**, pick a person and review your shared history. Use **Save these** to export a filtered selection or **Save everything** for the full history. Only items present in the backup are available. [Check why something might be missing](https://www.openextract.app/fixes#pictures-only-in-icloud).
+Open **People**, pick a person and review your shared history. The Save button says what it saves: **Save everything**, or what you've picked, such as **Save 114 messages**. Only items present in the backup are available. [Check why something might be missing](https://www.openextract.app/fixes#pictures-only-in-icloud).
 
 <details>
 <summary>Linux installation and AppImage troubleshooting</summary>

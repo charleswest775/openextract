@@ -57,7 +57,7 @@ test('the section shows only when there are files, and is never listed as missin
   assert.equal(section.shown({}), false, 'an older engine sends no numbers');
   assert.equal(section.shown({ total_files: 0, total_deleted_files: 2 }), true);
   assert.equal(section.count({ total_files: 4, total_deleted_files: 1 }), 4);
-  assert.ok(NEVER_MISSING.includes('files') && !missingKinds({}, true).includes('files'));
+  assert.ok(NEVER_MISSING.includes('files') && !missingKinds({}).includes('files'));
   assert.equal(lib.filesHomeLine({ total_files: 2, total_files_bytes: 3 * 1024 * 1024 }), '3.0 MB from On My iPhone');
   assert.equal(lib.filesHomeLine({ total_files: 1, total_files_bytes: 0 }), 'From On My iPhone');
   assert.equal(lib.filesHomeLine({ total_files: 0, total_deleted_files: 2 }), 'In Recently Deleted');

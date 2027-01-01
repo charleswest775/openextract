@@ -162,7 +162,6 @@ export function noIphoneSteps(platform?: string): string[] {
     : platform === 'darwin' ? ['Open Finder and see if your iPhone shows in the sidebar, under Locations.']
     : [];
   return [
-    'Unlock your iPhone. If it asks about this computer, tap Trust and enter your passcode.',
     'Try another cable. Some cables only charge.',
     'Plug it straight into the computer, not into a hub, dock or keyboard.',
     ...check,

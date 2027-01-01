@@ -2,8 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Check } from 'lucide-react';
 import { ReportProblemButton } from './Feedback';
 import type { FeedbackArea } from '../../lib/feedback';
-import { currentSaves, watchSaves } from '../../lib/saving';
+import type { SavedKind } from '../../lib/saveData';
+import SaveChecklist from './SaveChecklist';
+import { currentSaves, isBehind, watchSaves } from '../../lib/saving';
 import { saveStatus } from '../../lib/savingWords';
+import { updateQuestionWaits } from '../../lib/updateQuestion';
 import SaveProgress from './SaveProgress';
 
 export interface Notice {
@@ -14,6 +17,10 @@ export interface Notice {
   path?: string;
   /** Something to read, such as why a save became several files. The notice then stays until dismissed. */
   note?: string;
+  /** The note is only good to know: it goes with a card that goes by itself. */
+  tip?: boolean;
+  /** Save everything: how each kind of data went. The notice then stays too. */
+  checklist?: SavedKind[];
   /** For errors: which part of the app, for "Report this problem". */
   area?: FeedbackArea;
 }
@@ -22,8 +29,15 @@ type Shown = Notice & { id: number };
 
 const NoticeContext = createContext<(notice: Notice) => void>(() => {});
 
-/** The save's notice while a card shows it, and how a card says it's on screen (it returns the way to say it's gone). */
-const SavedContext = createContext<{ saved: Shown | null; host: () => () => void }>({ saved: null, host: () => () => {} });
+interface Saved {
+  /** The save's notice while a card shows it. */
+  saved: Shown | null;
+  /** How a card says it's on screen; it returns the way to say it's gone. */
+  host: () => () => void;
+  /** Said before the card goes by itself. */
+  notesStay: () => void;
+}
+const SavedContext = createContext<Saved>({ saved: null, host: () => () => {}, notesStay: () => {} });
 
 /** Show the result of an action (a save, usually) as an in-app notice. */
 export function useNotice() {
@@ -35,10 +49,23 @@ export function useSavedNotice() {
   return useContext(SavedContext).saved;
 }
 
-/** While the calling card is on screen, a save's notice shows inside it instead of on its own. */
-export function useHostSavedNotice(on: boolean) {
-  const { host } = useContext(SavedContext);
+/**
+ * While the calling card is on screen, a save's notice shows inside it instead of on its own. If the card
+ * `asks` something of the person, it has that save's turn, and that of a later save whose notice it takes in.
+ */
+export function useHostSavedNotice(on: boolean, asks: boolean) {
+  const { saved, host } = useContext(SavedContext);
   useEffect(() => (on ? host() : undefined), [on, host]);
+  useEffect(() => { if (on && asks) updateQuestionWaits(); }, [on, asks, saved?.id]);
+}
+
+/**
+ * For a card that goes by itself, because the person went on. Closing it closes the save's notice with it;
+ * this way, one with something to read (why a PDF became several, what couldn't be saved) goes on by itself
+ * until it's dismissed, as after any other save.
+ */
+export function useNotesStay() {
+  return useContext(SavedContext).notesStay;
 }
 
 const SUCCESS_MS = 8000;
@@ -56,11 +83,12 @@ export function NoticeBody({ notice: n, onClose }: { notice: Notice; onClose?: (
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-text-primary">{n.title}</div>
         {n.detail && <div className="text-xs text-text-secondary break-words mt-0.5">{n.detail}</div>}
+        {n.checklist && <SaveChecklist kinds={n.checklist} />}
         {n.note && <p className="text-xs text-text-secondary mt-1.5">{n.note}</p>}
         {n.path && (
           <button
             onClick={() => window.openextract.showSaved(n.path!)}
-            className="text-xs text-accent hover:underline mt-1"
+            className="text-xs text-accent hover:underline mt-1 mr-3"
           >
             Show in folder
           </button>
@@ -80,18 +108,28 @@ export function NoticeBody({ notice: n, onClose }: { notice: Notice; onClose?: (
   );
 }
 
-/** The saves that have taken more than a moment, each with its bar, where "Saved" then comes up. */
+/**
+ * The saves under way, where "Saved" then comes up: one that's waiting for a folder, as the
+ * computer's own window for that can take a moment to open and until it does the screen looks as
+ * if nothing happened; and one that has taken more than a moment, with its bar. A quick save shows
+ * nothing in between.
+ */
 export function SavingCards({ saves }: { saves: ReturnType<typeof currentSaves> }) {
-  return saves.map(save => (
+  return saves.filter(s => s.choosing || s.due).map(save => (
     <div
       key={save.id}
-      data-saving
+      data-saving={save.choosing ? 'choosing' : 'saving'}
       // Not read out at every step; the bar says where it is when asked
       aria-live="off"
       className="w-full px-4 py-3 rounded-xl bg-surface border border-border-strong"
       style={{ boxShadow: '0 10px 28px rgba(30,26,22,0.18)' }}
     >
-      <SaveProgress {...saveStatus(save)} />
+      {save.choosing ? (
+        <>
+          <div className="text-sm font-medium text-text-primary">Choose where to save</div>
+          <div className="text-xs text-text-secondary mt-0.5">Pick a folder in the window that opens. The save starts after that.</div>
+        </>
+      ) : <SaveProgress {...saveStatus(save, isBehind(save, saves))} />}
     </div>
   ));
 }
@@ -117,11 +155,13 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     const id = Date.now() + Math.random();
     // The newest save takes the place of the one before it. Errors stay until they're dismissed.
     setNotices(list => [...list.filter(n => n.kind === 'error' || notice.kind === 'error').slice(-2), { ...notice, id }]);
-    if (notice.kind === 'success' && !notice.note) {
+    if (notice.kind === 'success' && !notice.note && !notice.checklist) {
       setTimeout(() => { if (!hostsNow.current) dismiss(id); }, SUCCESS_MS);
     }
   }, [dismiss]);
 
+  const keepNotes = useRef(false);
+  const notesStay = useCallback(() => { keepNotes.current = true; }, []);
   const host = useCallback(() => {
     setHosts(hostsNow.current += 1);
     return () => {
@@ -129,18 +169,21 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
       // The save's notice goes with the card. Checked a moment later, still before anything is
       // drawn: in development, React takes each new card away and puts it straight back.
       queueMicrotask(() => {
-        if (!hostsNow.current) setNotices(list => list.filter(n => n.kind === 'error'));
+        if (hostsNow.current) return;
+        const keep = keepNotes.current;
+        keepNotes.current = false;
+        setNotices(list => list.filter(n => n.kind === 'error' || (keep && ((n.note && !n.tip) || n.checklist))));
       });
     };
   }, []);
 
-  const saving = useSyncExternalStore(watchSaves, currentSaves, currentSaves).filter(s => s.due);
-  // While a save runs, the last one's "Saved" makes way for it
+  const saving = useSyncExternalStore(watchSaves, currentSaves, currentSaves).filter(s => s.choosing || s.due);
+  // While a save runs, or waits for its folder, the last one's "Saved" makes way for it
   const showing = saving.length ? notices.filter(n => n.kind === 'error') : notices;
 
   // An error is never hidden behind a card, so with one up everything shows here and the card waits.
   const saved = hosts > 0 && !notices.some(n => n.kind === 'error') ? notices[notices.length - 1] ?? null : null;
-  const hosting = useMemo(() => ({ saved, host }), [saved, host]);
+  const hosting = useMemo(() => ({ saved, host, notesStay }), [saved, host, notesStay]);
 
   return (
     <NoticeContext.Provider value={notify}>

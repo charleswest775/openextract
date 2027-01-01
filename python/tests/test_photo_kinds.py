@@ -99,6 +99,16 @@ class PhotoKindTests(unittest.TestCase):
         self.assertEqual(self.extractor.get_photo_metadata(self.backup, "UUID-2")["kind"], "live_photo")
         self.assertEqual(self.extractor.get_photo_metadata(self.backup, "UUID-4")["kind"], "screenshot")
 
+    def test_an_edited_photos_details_say_so_on_ios_26(self):
+        """Its library has ZADJUSTMENTSSTATE where older ones have ZHASADJUSTMENTS."""
+        conn = sqlite3.connect(self.backup.photos_db)
+        conn.execute("ALTER TABLE ZASSET ADD COLUMN ZADJUSTMENTSSTATE INTEGER")
+        conn.execute("UPDATE ZASSET SET ZADJUSTMENTSSTATE = CASE WHEN Z_PK = 2 THEN 2 ELSE 0 END")
+        conn.commit()
+        conn.close()
+        self.assertEqual([self.extractor.get_photo_metadata(self.backup, f"UUID-{pk}")["has_adjustments"] for pk in (1, 2)],
+                         [False, True])
+
     def test_the_overview_counts_them_as_the_photos_screen_does(self):
         photos = StatsComputer(self.extractor).compute(self.backup, {})["photos"]
         self.assertEqual(photos["by_kind"], {"photo": 1, "live_photo": 2, "screenshot": 1, "video": 2})

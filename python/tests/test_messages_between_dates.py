@@ -23,6 +23,7 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from chat_media import ChatMedia  # noqa: E402
 from main import SidecarServer  # noqa: E402
 from messages import MessageExtractor  # noqa: E402
 
@@ -102,6 +103,31 @@ def _build_sms_db(path: str, start: datetime, end: datetime) -> list:
     return [text for text, _ in inside]
 
 
+def _add_reaction(conn, when: int) -> None:
+    """A tapback in chat 1: a row of its own in sms.db."""
+    rowid = conn.execute("SELECT MAX(ROWID) + 1 FROM message").fetchone()[0]
+    conn.execute("INSERT INTO message VALUES (?, 'Loved “middle”', ?, 0, 1, 0, 2000)", (rowid, when))
+    conn.execute("INSERT INTO chat_message_join VALUES (?, ?, ?)", (CHAT, rowid, when))
+
+
+def _add_photos(sms_db: str, folder: str) -> dict:
+    """Send a photo with every message; it holds the message's text. Returns where each file is."""
+    files = {}
+    with sqlite3.connect(sms_db) as conn:
+        conn.execute("CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, filename TEXT, mime_type TEXT)")
+        conn.execute("CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER)")
+        for rowid, text in conn.execute("SELECT ROWID, text FROM message").fetchall():
+            path = os.path.join(folder, f"photo-{rowid}")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            files[f"Library/SMS/Attachments/{rowid}/IMG_1.JPG"] = path
+            conn.execute("INSERT INTO attachment VALUES (?, ?, 'image/jpeg')",
+                         (rowid, f"~/Library/SMS/Attachments/{rowid}/IMG_1.JPG"))
+            conn.execute("INSERT INTO message_attachment_join VALUES (?, ?)", (rowid, rowid))
+    conn.close()
+    return files
+
+
 class TestMessagesBetweenDates(unittest.TestCase):
     def _open(self, zone, first, last):
         tmp = tempfile.TemporaryDirectory()
@@ -153,14 +179,29 @@ class TestMessagesBetweenDates(unittest.TestCase):
         # orders a chat by the numbers: keep the nanoseconds
         with sqlite3.connect(os.path.join(folder, "sms.db")) as conn:
             conn.execute("DELETE FROM chat_message_join WHERE message_date < 1000000000000")
-        conn.close()
+            # A heart on the message after the dates: not a message, but a row the offsets count
+            _add_reaction(conn, _seconds(datetime.fromisoformat(dates["date_to"]) + timedelta(hours=1)) * 10 ** 9)
         after = {"date_from": (datetime.fromisoformat(dates["date_to"]) + timedelta(microseconds=1)).isoformat()}
-        later = self._count(extractor, [CHAT], **after)[CHAT]
-        self.assertEqual(later, 1)
+        self.assertEqual(self._count(extractor, [CHAT], **after), {CHAT: 1})
+        later = extractor.get_messages(backup, CHAT, {}, 0, 0, **after)["total"]
+        self.assertEqual(later, 2)
         for message in extractor.get_messages(backup, CHAT, {}, 0, 50, **dates)["messages"]:
             offset = extractor.get_message_offset(backup, CHAT, message["message_id"])["offset"] - later
             page = extractor.get_messages(backup, CHAT, {}, offset, 1, **dates)
             self.assertEqual(page["messages"][0]["message_id"], message["message_id"])
+        conn.close()
+
+    def test_a_reaction_from_the_dates_is_saved_but_not_counted_as_a_message(self):
+        extractor, backup, dates, inside, folder = self._open(*SPANS[0])
+        with sqlite3.connect(os.path.join(folder, "sms.db")) as conn:
+            _add_reaction(conn, _nanoseconds(datetime.fromisoformat(dates["date_from"])))
+        conn.close()
+        page = extractor.get_messages(backup, CHAT, {}, 0, 50, **dates)
+        self.assertEqual((page["total"], page["message_total"]), (len(inside) + 1, len(inside)))
+        self.assertEqual(self._count(extractor, [CHAT], **dates), {CHAT: len(inside)})
+        saved = extractor.export_conversation(backup, CHAT, {}, "txt", folder, display_name=NAMES[CHAT], **dates)
+        self.assertCountEqual(self._texts(saved["file"]), [*inside, "Loved “middle”"])
+        self.assertEqual((saved["message_count"], saved["reaction_count"]), (len(inside), 1))
 
     # ── Saves ────────────────────────────────────────────────────────────────
 
@@ -196,6 +237,40 @@ class TestMessagesBetweenDates(unittest.TestCase):
                     self.assertCountEqual([t for f in saved["files"] for t in self._texts(f)], inside)
                     self.assertEqual(len(saved["files"]), 2 if mode == "separate" else 1)
                     self.assertEqual(saved["message_count"], len(inside))
+
+    def test_photos_only_saves_exactly_the_photos_from_those_days(self):
+        chats = {"conversations": [{"chat_id": c, "display_name": n, "is_group": False} for c, n in NAMES.items()]}
+        for zone, first, last in SPANS:
+            extractor, backup, dates, inside, folder = self._open(zone, first, last)
+            files = _add_photos(os.path.join(folder, "sms.db"), folder)
+            backup.get_file.side_effect = lambda path, domain=None, files=files: files.get(path)
+            extractor._describe_attachments = lambda backup, messages: None  # every file is in the backup
+            extractor.list_conversations = lambda backup, contacts: chats
+            everything = [f"{NAMES[LATER_CHAT]}: later {n}" for n in range(1, 4)]
+            # One chat, several, and with one end of the dates left open
+            for chat_ids, asked, want in (
+                ([CHAT], dates, [f"{NAMES[CHAT]}: {t}" for t in inside]),
+                ([CHAT, OTHER_CHAT, LATER_CHAT], dates, [f"{NAMES[CHAT]}: {t}" for t in inside]),
+                ([LATER_CHAT], {"date_from": dates["date_from"]}, everything),
+                ([OTHER_CHAT], {"date_to": dates["date_to"]}, [f"{NAMES[OTHER_CHAT]}: just before"]),
+                ([LATER_CHAT], {}, everything),
+                ([LATER_CHAT], dates, []),
+            ):
+                with self.subTest(zone=zone, first=first, last=last, chat_ids=chat_ids, asked=asked):
+                    out = tempfile.mkdtemp(dir=folder)
+                    saved = ChatMedia(extractor, None).save_pictures(
+                        backup, {}, {"messages": dict.fromkeys(chat_ids)}, out, **asked)
+                    self.assertEqual((saved["exported"], saved["errors"], saved["not_in_backup"]), (len(want), 0, 0))
+                    names = os.listdir(saved["folder"]) if want else []
+                    held = []
+                    for name in names:
+                        with open(os.path.join(saved["folder"], name), encoding="utf-8") as f:
+                            held.append(f"{re.split(' [0-9]', name)[0]}: {f.read()}")
+                    self.assertCountEqual(held, want)
+                    if asked is dates:
+                        # And each file's name says a day on that clock that's in the dates
+                        days = {date.fromisoformat(re.search(r"\d{4}-\d\d-\d\d", n).group()) for n in names}
+                        self.assertTrue(all(first <= day <= last for day in days), days)
 
     def test_a_pdf_is_planned_for_those_messages_only(self):
         extractor, backup, dates, inside, _ = self._open(*SPANS[0])

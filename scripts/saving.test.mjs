@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { loadTs, fakeBridge } from './test-helpers/load-ts.mjs';
 
 const bridge = fakeBridge({}); // saveData.ts looks for the preload bridge when loaded
-const { newSave, saveAfter } = loadTs('src/lib/saving.ts');
+const { newSave, saveAfter, isBehind, beginSave, savePlaceChosen, askedDuringSave, currentSaves } = loadTs('src/lib/saving.ts');
 const { saveStatus } = loadTs('src/lib/savingWords.ts');
 bridge.restore();
 
@@ -20,6 +20,7 @@ test('each counted save says what it is on, and how many there are', () => {
     ['voicemail', 'voicemail', 'Saving 13 of 40 voicemails…'], ['photos', 'photos', 'Saving 13 of 40 photos and videos…'],
     ['voice_memos', 'voice_memos', 'Saving 13 of 40 recordings…'], ['notes', 'notes', 'Saving 13 of 40 notes…'],
     ['messages', 'chat_media', 'Saving 13 of 40 files…'], ['whatsapp', 'chat_media', 'Saving 13 of 40 files…'],
+    ['messages', 'chat_pictures', 'Saving 13 of 40 photos and videos…'], ['whatsapp', 'chat_pictures', 'Saving 13 of 40 photos and videos…'],
     ['timeline', 'person', 'Saving 13 of 40 messages, calls and files…'],
   ];
   for (const [area, kind, text] of cases) {
@@ -30,12 +31,58 @@ test('each counted save says what it is on, and how many there are', () => {
   assert.equal(after('photos', engine({ kind: 'photos', done: 12, total: 40, failed: 3 })).failures, "3 couldn't be copied");
 });
 
+test('what has to wait for a save is said on its card, and only while it waits', t => {
+  const window = fakeBridge({});
+  t.after(() => window.restore());
+  const none = askedDuringSave('open_backup');
+  assert.deepEqual(currentSaves(), [], 'with no save there is nothing to wait for');
+  none();
+  const over = beginSave('photos');
+  askedDuringSave('open_backup');
+  assert.equal(currentSaves()[0].waiting, undefined, 'nor while the person is still choosing a folder');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  savePlaceChosen();
+  const card = () => saveStatus(currentSaves()[0]).waiting;
+  for (const [method, says] of [['open_backup', /^The backup you chose opens/], ['backup.list_devices', /looks for your iPhone/], ['backup.start', /^The backup of your iPhone starts/]]) {
+    const answered = askedDuringSave(method);
+    assert.match(card(), says);
+    assert.match(card(), /when this is done\.$/);
+    answered();
+    assert.equal(card(), undefined);
+  }
+  // The screens are answered meanwhile, and a search the app does by itself isn't the person's
+  for (const [method, params] of [['list_photos'], ['get_messages'], ['export_photos'], ['backup.list_devices', { quiet: true }]]) {
+    askedDuringSave(method, params);
+    assert.equal(card(), undefined, method);
+  }
+  mock.timers.reset();
+  over();
+});
+
+test('a second save says that it comes after the first, until it is its turn', () => {
+  const [one, two] = [1, 2].map(id => ({ ...newSave(id, 'photos'), started: true }));
+  assert.deepEqual([isBehind(one, [one, two]), isBehind(two, [one, two]), isBehind(two, [two])], [false, true, false]);
+  assert.deepEqual(saveStatus(two, true), { text: 'This save starts when the one before it is done…', percent: null });
+  assert.equal(isBehind(saveAfter(two, engine({ kind: 'photos', done: 1, total: 4 })), [one, two]), false);
+});
+
 test('a save with nothing to count still says what it is doing, without a made-up number', () => {
   for (const area of ['contacts', 'calls', 'podcasts', 'calendar', 'browser_history', 'record_recovery', 'timeline', 'export', 'messages']) {
     const { text, percent } = after(area);
     assert.match(text, /^Saving.*…$/);
     assert.equal(percent, null, area);
   }
+});
+
+test('photos and videos only: which chat it is looking in first, with no share of a total nobody knows yet', () => {
+  const lookup = (done, total) => engine({ kind: 'chat_lookup', done, total });
+  assert.deepEqual(after('messages', lookup(2, 97)), { text: 'Looking for photos and videos in conversation 3 of 97…', percent: null });
+  assert.equal(after('whatsapp', lookup(97, 97)).text, 'Looking for photos and videos in chat 97 of 97…');
+  assert.equal(after('messages', lookup(0, 1)).text, 'Looking for photos and videos in the conversation…');
+  // One person's, saved from People
+  assert.equal(after('timeline', lookup(1, 2)).text, 'Looking for photos and videos in conversation 2 of 2…');
+  assert.equal(after('timeline', lookup(2, 2), engine({ kind: 'chat_pictures', done: 4, total: 9 })).text, 'Saving 5 of 9 photos and videos…');
+  assert.equal(after('messages', lookup(97, 97), engine({ kind: 'chat_pictures', done: 0, total: 1 })).text, 'Saving 1 of 1 photo or video…');
 });
 
 test('a PDF of any kind says when it is being made', () => {
@@ -88,6 +135,40 @@ test('it shows two seconds after the folder is chosen, not while the person is c
   assert.equal(due(), 0);
 });
 
+test('until a folder is chosen it says to choose one, and nothing says it is saving', t => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
+  globalThis.window = { openextract: { onNotification: () => () => {} } };
+  t.after(() => { delete globalThis.window; });
+  // One copy of saving.ts for the store and what draws it
+  const saving = loadTs('src/lib/saving.ts');
+  const stubs = { '../../lib/saving': saving };
+  const { SavingCards } = loadTs('src/components/shared/Notices.tsx', { stubs });
+  const { SaveButton } = loadTs('src/components/shared/SaveDialog.tsx', { stubs });
+  const card = () => renderToStaticMarkup(createElement(SavingCards, { saves: saving.currentSaves() }));
+  const button = () => renderToStaticMarkup(createElement(SaveButton, { busy: true, label: 'Save 12 messages', onClick: () => {} }));
+
+  const over = saving.beginSave('timeline');
+  assert.equal(card(), '', 'the payment step may still be up');
+  assert.match(button(), /disabled.*Save 12 messages/s);
+  saving.savePlaceAsked();
+  assert.match(card(), /Choose where to save/);
+  assert.match(button(), /Save 12 messages/);
+  assert.doesNotMatch(card() + button(), /Saving/);
+  saving.savePlaceChosen();
+  assert.equal(card(), '', 'a quick save only says that it is saved');
+  assert.match(button(), /disabled.*Saving…/s);
+  mock.timers.tick(2000);
+  assert.match(card(), /Saving….*progressbar/s);
+  over();
+  assert.equal(card(), '');
+  // The folder window closed without a choice
+  const cancelled = saving.beginSave('notes');
+  saving.savePlaceAsked();
+  cancelled();
+  assert.equal(card(), '');
+});
+
 test('the card has a bar that fills, or one that only moves', t => {
   const b = fakeBridge({});
   t.after(b.restore);
@@ -98,4 +179,21 @@ test('the card has a bar that fills, or one that only moves', t => {
   const moving = draw(base);
   assert.match(moving, /Saving voicemails….*save-progress-moving/s);
   assert.doesNotMatch(moving, /aria-valuenow/);
+});
+
+test('Save everything: the card says which kind it is on over that kind\'s own line, and offers to stop after it', t => {
+  const b = fakeBridge({});
+  t.after(b.restore);
+  const { SavingCards } = loadTs('src/components/shared/Notices.tsx');
+  const draw = save => renderToStaticMarkup(createElement(SavingCards, { saves: [save] }));
+  const on = (n, area, extra = {}) => ({ ...newSave(1, 'export'), started: true, due: true,
+    part: { label: 'Photos and videos', n, of: 9, before: 0.2, share: 0.5, save: { ...newSave(1, area), started: true }, stopping: false, ...extra } });
+  const save = saveAfter(on(3, 'photos'), engine({ kind: 'photos', done: 20, total: 40 }));
+  assert.deepEqual([saveStatus(save).heading, saveStatus(save).text, saveStatus(save).percent],
+    ['Saving everything: Photos and videos, 3 of 9', 'Saving 21 of 40 photos and videos…', 45]);
+  assert.match(draw(save), /Saving everything: Photos and videos, 3 of 9.*Stop after this part/s);
+  assert.match(draw(on(3, 'photos', { stopping: true })), /Stopping once this part is saved/);
+  assert.doesNotMatch(draw(on(9, 'photos')), /Stop/);
+  // Another kind's updates, such as a second save's, aren't this part's
+  assert.equal(saveAfter(save, engine({ kind: 'voicemail', done: 1, total: 2 })), save);
 });

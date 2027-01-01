@@ -48,7 +48,7 @@ class SaveNames:
         n = 1
         while True:
             candidate = name if n == 1 else f"{base} ({n}){ext}"
-            key = _name_key(candidate)
+            key = name_key(candidate)
             path = os.path.join(folder, candidate)
             # lexists too, for a name the listing didn't show or the folder treats as the same
             if key not in used and not os.path.lexists(path):
@@ -61,7 +61,7 @@ class SaveNames:
         """The path of the file when it was in the folder before this save, or None. Claims no new name."""
         _, before = self._names_in(folder)
         # Any number, not just up to the first free name: "(2)" stays it when the first is deleted
-        for real in before.get(_unnumbered(name), ()):
+        for real in before.get(unnumbered(name), ()):
             path = os.path.join(folder, real)
             if path not in self._taken and os.path.isfile(path) and is_this_file(path):
                 self._taken.add(path)
@@ -75,22 +75,28 @@ class SaveNames:
             try:
                 # "IMG.JPG", "IMG (2).JPG", "IMG (10).JPG": two of the same bytes keep their order
                 for real in sorted(os.listdir(folder), key=lambda n: (len(n), n)):
-                    used.add(_name_key(real))
-                    before.setdefault(_unnumbered(real), []).append(real)
+                    used.add(name_key(real))
+                    before.setdefault(unnumbered(real), []).append(real)
             except OSError:
                 pass  # can't be listed: then every name that's there just counts as taken
             self._folders[folder] = (used, before)
         return self._folders[folder]
 
 
-def _name_key(name: str) -> str:
+def name_key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def _unnumbered(name: str) -> str:
+def unnumbered(name: str) -> str:
     """What "IMG_0001.JPG" and "img_0001 (3).jpg" have in common."""
-    stem, ext = os.path.splitext(_name_key(name))
+    stem, ext = os.path.splitext(name_key(name))
     return _NUMBER.sub("", stem) + ext
+
+
+def same_folder_name(a: str, b: str) -> bool:
+    """Whether two folder names are the same as Macs and Windows compare them, numbers aside:
+    "Videos" and "videos (2)". (Not unnumbered: "Mt. Hood 2025" has no extension.)"""
+    return _NUMBER.sub("", name_key(a)) == _NUMBER.sub("", name_key(b))
 
 
 def same_file(path: str, source: str) -> bool:

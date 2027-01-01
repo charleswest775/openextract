@@ -20,7 +20,7 @@ from ios_backup_core.extractors.voicemail import (
 
 from export_progress import ExportProgress, ProgressCallback
 from local_dates import csv_date, local_datetime
-from record_document import unused_path, wanted_ids
+from record_document import file_base, unused_path, wanted_ids
 from save_files import SaveStopped, make_folder, new_page, saving_into
 from voicemail_audio import ORIGINALS_FOLDER, RecordingSaver
 from voicemail_page import SavedVoicemail, page_html
@@ -148,7 +148,8 @@ class VoicemailExtractor:
     # ── openextract-only: bulk export to disk (a folder with a page, a list and the audio) ──
 
     def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None,
-                          on_progress: Optional[ProgressCallback] = None) -> dict:
+                          on_progress: Optional[ProgressCallback] = None,
+                          folder_name: Optional[str] = None) -> dict:
         """Every voicemail, spam and deleted ones too, in one new folder in ``output_dir``:
 
           Voicemails/
@@ -175,6 +176,7 @@ class VoicemailExtractor:
         folder the CSV is in.
 
         Each save makes a folder of its own ("Voicemails (2)"), so nothing already there is touched.
+        ``folder_name`` calls it something else: Save everything's folder for this kind.
 
         Returns ``path``, that folder, and ``file``, its page. ``exported`` counts the voicemails
         in the list, recording or not. ``lists`` says how many of them are in each list (Voicemail,
@@ -207,7 +209,7 @@ class VoicemailExtractor:
             lists[folder] = lists.get(folder, 0) + 1
         title = next((f"{_LIST_NAMES[name]} voicemails" for name in ("spam", "deleted")
                       if lists[name] == len(voicemails)), "Voicemails")
-        save_dir = unused_path(output_dir, title, "")
+        save_dir = unused_path(output_dir, file_base(folder_name, title), "")
         recordings = RecordingSaver()
         saved = []
         copied = 0

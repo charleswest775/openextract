@@ -1,76 +1,75 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { SELECT_NOTE } from '../../lib/goTo';
 import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall, exportFolder } from '../../lib/ipc';
-import { CameraIcon, CheckIcon, ChevronRightIcon } from '../shared/Icons';
+import { CameraIcon, ChevronRightIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
 import {
-  ICLOUD_PHOTOS_HOW_TO, moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoSaveDetail, photoSavePath,
+  editsNotInBackup, ICLOUD_PHOTOS_HOW_TO, moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere, photoSaveDetail, photoSavePath,
   PhotoExportResult, VIDEO_GETTING_READY, videoProblem,
 } from '../../lib/photoCounts';
 import { CopiedFile, handOver } from '../../lib/openFile';
 import { useNotice } from '../shared/Notices';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
+import SomeUnreadable from '../shared/SomeUnreadable';
 import MissingFilesNote from '../shared/MissingFilesNote';
 import DateRange from '../shared/DateRange';
 import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import { useListKeys } from '../../hooks/useListKeys';
 import { useSaveAction } from '../../hooks/useSaveAction';
-import { checkEngineResult, plural } from '../../lib/saveData';
+import { checkEngineResult } from '../../lib/saveData';
+import { windowOnTop } from '../../lib/focus';
+import { photoSetFolder, savedInto, type LibraryFolders } from '../../lib/photoFolder';
 import { TimelinePhotoLightbox } from '../timeline/TimelineEntryCard';
+import PhotoFolders from './PhotoFolders';
+import PhotoGrid, { type PhotoAsset } from './PhotoGrid';
 import type { TimelineEntry } from '../../types/timeline';
 import {
-  ALL_PHOTOS, albumCount, AlbumNode, albumTitle, hasSidebar, HIDDEN, isFolder, PhotoAlbum, photoSidebar, saveLabel, savedTitle,
+  albumCount, AlbumNode, albumTitle, FAVORITES, foldersOf, hasAlbums, hasSidebar, HIDDEN, hiddenCount, isFolder, PhotoAlbum, photoSidebar, PhotosOn, saveAllHint, saveAllLabel, savedTitle, saveWhat,
 } from '../../lib/photoAlbums';
 import {
-  datesWords, hasDates, isOfKind, isVideo, mayHaveHeic, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
+  datesWords, hasDates, isOfKind, isVideo, KindCounts, mayHaveHeic, PhotoDates, photoDates, pickedNoun, pickedWords, pickingHint, pickPhoto,
+  savedNarrowedTitle, Shown, shownCount, shownLine, shownNoun,
 } from '../../lib/photoSelection';
 import {
   PersonMatch, PhotoPerson, PhotoPersonFace, peopleSavedTitle, peopleShowing, peopleShown, personDescription,
-  personLabel, SAVE_PEOPLE, showMorePeople, togglePerson,
+  personLabel, showMorePeople, togglePerson,
 } from '../../lib/photoPeople';
 
-interface PhotoAsset {
-  uuid: string;
-  filename: string;
-  file_hash: string;
-  kind: string;
-  date_created: string | null;
-  width: number;
-  height: number;
-  duration: number;
-  favorite: boolean;
-}
-
 // total counts rows in the Photos library (paging steps through it); in_backup
-// is how many photos the pages hold, not_in_backup the rows left out because
+// is how many photos the pages hold and kinds how many of each kind, not_in_backup the rows left out because
 // the backup has no file for them (only in iCloud), missing_from_folder the rows
-// left out because the backup lists their file but its folder doesn't have it (OE-102).
+// left out because the backup lists their file but its folder doesn't have it (OE-102), and
+// edits_not_in_backup those shown as they were taken because the backup hasn't got the edit.
 interface PhotoPage {
   photos: PhotoAsset[];
   total: number;
   in_backup?: number;
+  kinds?: KindCounts;
   not_in_backup?: number;
   missing_from_folder?: number;
+  edits_not_in_backup?: number;
   /** 'dcim_scan' when the backup has no Photos library: then nothing has a date to narrow by. */
   source?: string;
+  /** Said when the backup has a Photos library and it couldn't be read. */
+  incomplete?: string;
 }
 
 const ANY_DATE = { from: '', to: '' };
 
+/** What's on in the sidebar: an album, the favorites and people all stay on together. */
+interface Selection extends PhotosOn {
+  people: string[];
+  match: PersonMatch;
+}
+const ALL: Selection = { selected: null, favorites: false, people: [], match: 'any' };
+
 const BATCH_SIZE = 100;
-const THUMB_CONCURRENCY = 6;
 
-// Module-level cache: stores base64 data for successful thumbs.
-// Failed hashes are tracked separately so they can be retried on remount.
-const thumbnailDataCache = new Map<string, string>();
-const thumbnailFailedSet = new Set<string>();
-
-// Track in-flight requests so we don't double-request
-const thumbnailInflight = new Set<string>();
-
-// Face thumbnails for the People list, by face (photo and box), like the photo thumbnails above.
+// Face thumbnails for the People list, by face (photo and box).
 const faceDataCache = new Map<string, string>();
-clearWithBackup(() => [thumbnailDataCache, thumbnailFailedSet, thumbnailInflight, faceDataCache].forEach(kept => kept.clear()));
+clearWithBackup(() => faceDataCache.clear());
 const faceKey = (face: PhotoPersonFace) => JSON.stringify(face);
 const FACE_PX = 64; // drawn at 28 px; twice that and more for sharp screens
 
@@ -78,23 +77,25 @@ interface Props {
   udid: string;
   /** A photo a search found: shown full size over the grid. */
   open?: TimelineEntry;
+  /** An album a search found: open first. */
+  albumId?: string;
 }
 
-export default function PhotoExplorer({ udid, open }: Props) {
+export default function PhotoExplorer({ udid, open, albumId }: Props) {
   const [viewing, setViewing] = useState<{ fileHash: string; filename: string } | null>(
     open?.photo ? { fileHash: open.photo.fileHash, filename: open.photo.filename } : null,
   );
   const [photos, setPhotos] = useState<PhotoAsset[]>([]);
   const [albums, setAlbums] = useState<PhotoAlbum[]>([]);
-  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
-  const [failedThumbs, setFailedThumbs] = useState<Set<string>>(new Set());
-  const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
+  const [on, setOn] = useState<Selection>(albumId ? { ...ALL, selected: albumId } : ALL);
   // Folders open in the sidebar; they start closed, as on the phone.
   const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
   const [total, setTotal] = useState(0);
   const [inBackup, setInBackup] = useState<number | null>(null);
+  const [kinds, setKinds] = useState<KindCounts | null>(null);
   const [notInBackup, setNotInBackup] = useState(0);
   const [missingFromFolder, setMissingFromFolder] = useState(0);
+  const [asTaken, setAsTaken] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -104,21 +105,23 @@ export default function PhotoExplorer({ udid, open }: Props) {
   const datesRef = useRef<PhotoDates>({});
   // Without a Photos library the grid is the DCIM folders, which have no dates
   const [undated, setUndated] = useState(false);
+  /** The Photos library couldn't be read, so they're listed from their folder: the engine's words for it. */
+  const [incomplete, setIncomplete] = useState<string | null>(null);
   // Picking photos to save: Select was clicked, and the file_hash of each photo picked
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   // The last photo clicked, where a Shift-click's run starts
   const anchorRef = useRef<string | null>(null);
-  // The People list: the groups the iPhone's Photos app made of faces. Picking anyone
-  // filters All Photos to them (and clears the album); picking an album clears them.
+  // The People list: the groups the iPhone's Photos app made of faces
   const [people, setPeople] = useState<PhotoPerson[]>([]);
-  const [pickedPeople, setPickedPeople] = useState<string[]>([]);
-  const [personMatch, setPersonMatch] = useState<PersonMatch>('any');
   const [showAllPeople, setShowAllPeople] = useState(false);
   const [faces, setFaces] = useState<Record<string, string>>({});
   const { busy, run } = useSaveAction('photos');
   const [videoLoading, setVideoLoading] = useState(false);
+  // Something else was picked to show since the screen opened: a screen reader is told what came up
+  const [changed, setChanged] = useState(false);
   const notify = useNotice();
+  const listKeys = useListKeys();
 
   const offsetRef = useRef(0);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -130,9 +133,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
   useEffect(() => {
     mountedRef.current = true;
     // Another backup's albums and people have other ids: start again from All Photos, any date.
-    setSelectedAlbum(null);
-    setPickedPeople([]);
-    setPersonMatch('any');
+    setOn(albumId ? { ...ALL, selected: albumId } : ALL);
     setShowAllPeople(false);
     setPeople([]);
     setFaces({});
@@ -140,21 +141,29 @@ export default function PhotoExplorer({ udid, open }: Props) {
     setRange(ANY_DATE);
     datesRef.current = {};
     setUndated(false);
+    setIncomplete(null);
+    setChanged(false);
     clearPicks();
     loadAlbums();
     loadPeople();
-    loadPhotos(0);
+    loadPhotos(0, albumId ? { ...ALL, selected: albumId } : ALL);
     return () => { mountedRef.current = false; };
   }, [udid]);
 
   async function loadAlbums() {
     try {
       const result = await sidecarCall<{ albums: PhotoAlbum[] }>('list_albums', { udid });
-      if (mountedRef.current) setAlbums(result.albums);
+      if (!mountedRef.current) return;
+      setAlbums(result.albums);
+      if (albumId) setOpenFolders(foldersOf(albumId, result.albums));
     } catch {
       // Non-critical
     }
   }
+  // The album a search found can be far down the list
+  useEffect(() => {
+    if (albumId) listKeys.ref.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [albums]);
 
   async function loadPeople() {
     try {
@@ -165,7 +174,14 @@ export default function PhotoExplorer({ udid, open }: Props) {
     }
   }
 
-  async function loadPhotos(offset: number, albumId?: string | null, personIds: string[] = [], match: PersonMatch = 'any') {
+  /** The sidebar's choices, as list_photos and export_photos take them. */
+  const asOptions = ({ selected, favorites, people, match }: Selection) => ({
+    album_id: selected ?? undefined,
+    ...(favorites ? { favorites } : {}),
+    ...(people.length > 0 ? { person_ids: people, person_match: match } : {}),
+  });
+
+  async function loadPhotos(offset: number, selection: Selection) {
     if (loadingRef.current) return;
     loadingRef.current = true;
     const request = ++requestRef.current;
@@ -181,10 +197,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
       do {
         result = await sidecarCall<PhotoPage>(
           'list_photos',
-          {
-            udid, offset: next, limit: BATCH_SIZE, album_id: albumId ?? undefined, ...datesRef.current,
-            ...(personIds.length > 0 ? { person_ids: personIds, person_match: match } : {}),
-          }
+          { udid, offset: next, limit: BATCH_SIZE, ...asOptions(selection), ...datesRef.current }
         );
         if (!mountedRef.current || request !== requestRef.current) return;
         next += BATCH_SIZE;
@@ -196,35 +209,17 @@ export default function PhotoExplorer({ udid, open }: Props) {
         setPhotos(prev => [...prev, ...result.photos]);
       }
       setInBackup(result.in_backup ?? null);
+      setKinds(result.kinds ?? null);
       setNotInBackup(result.not_in_backup ?? 0);
       setMissingFromFolder(result.missing_from_folder ?? 0);
+      setAsTaken(result.edits_not_in_backup ?? 0);
       setTotal(result.total);
-      if (!hasDates(datesRef.current)) setUndated(result.source === 'dcim_scan');
+      if (!hasDates(datesRef.current)) {
+        setUndated(result.source === 'dcim_scan');
+        setIncomplete(result.incomplete ?? null);
+      }
       offsetRef.current = next;
       setHasMore(next < result.total);
-
-      // Hydrate state from module-level cache for photos we already have
-      const cachedThumbs: Record<string, string> = {};
-      const needFetch: string[] = [];
-
-      for (const photo of result.photos) {
-        const h = photo.file_hash;
-        if (thumbnailDataCache.has(h)) {
-          cachedThumbs[h] = thumbnailDataCache.get(h)!;
-        } else if (!thumbnailFailedSet.has(h) && !thumbnailInflight.has(h)) {
-          needFetch.push(h);
-        }
-      }
-
-      // Batch-set cached thumbnails into state
-      if (Object.keys(cachedThumbs).length > 0) {
-        setThumbnails(prev => ({ ...prev, ...cachedThumbs }));
-      }
-
-      // Fetch missing thumbnails
-      if (needFetch.length > 0) {
-        loadThumbnailBatch(needFetch);
-      }
     } catch (err: any) {
       // Stop paging: retrying on every render would hammer a failing engine.
       if (mountedRef.current && request === requestRef.current) {
@@ -239,90 +234,40 @@ export default function PhotoExplorer({ udid, open }: Props) {
     }
   }
 
-  async function loadThumbnailBatch(hashes: string[]) {
-    for (let i = 0; i < hashes.length; i += THUMB_CONCURRENCY) {
-      if (!mountedRef.current) return;
-      const batch = hashes.slice(i, i + THUMB_CONCURRENCY);
-      await Promise.all(batch.map(h => loadThumbnail(h)));
-    }
-  }
-
-  async function loadThumbnail(fileHash: string) {
-    // Already have data or already in-flight
-    if (thumbnailDataCache.has(fileHash) || thumbnailInflight.has(fileHash)) {
-      return;
-    }
-
-    thumbnailInflight.add(fileHash);
-
-    try {
-      const result = await sidecarCall<{ data: string; error?: string }>(
-        'get_photo_thumbnail', { udid, file_hash: fileHash, size: 200 }
-      );
-
-      thumbnailInflight.delete(fileHash);
-
-      if (result.data && !result.error) {
-        // Cap cache at 500 entries (FIFO eviction)
-        if (thumbnailDataCache.size >= 500) {
-          const firstKey = thumbnailDataCache.keys().next().value;
-          if (firstKey) thumbnailDataCache.delete(firstKey);
-        }
-        thumbnailDataCache.set(fileHash, result.data);
-        if (mountedRef.current) {
-          setThumbnails(prev => ({ ...prev, [fileHash]: result.data }));
-        }
-      } else {
-        thumbnailFailedSet.add(fileHash);
-        if (mountedRef.current) {
-          setFailedThumbs(prev => new Set(prev).add(fileHash));
-        }
-      }
-    } catch {
-      thumbnailInflight.delete(fileHash);
-      thumbnailFailedSet.add(fileHash);
-      if (mountedRef.current) {
-        setFailedThumbs(prev => new Set(prev).add(fileHash));
-      }
-    }
-  }
-
-  // Show a new selection from its first page: an album (null is All Photos), or people in All Photos,
-  // within the dates set. What was picked goes: it was picked from what was shown.
-  function showSelection(albumId: string | null, personIds: string[], match: PersonMatch) {
-    setSelectedAlbum(albumId);
-    setPickedPeople(personIds);
-    setPersonMatch(match);
+  // Show a new selection from its first page, within the dates set. What was picked goes: it was
+  // picked from what was shown.
+  function showSelection(selection: Selection) {
+    setOn(selection);
     setPhotos([]);
-    setThumbnails({});
-    setFailedThumbs(new Set());
     // The counts were the last view's: none is shown until the new one's first page says them
     setTotal(0);
     setInBackup(null);
+    setKinds(null);
     setNotInBackup(0);
     setMissingFromFolder(0);
+    setAsTaken(0);
+    setChanged(true);
     clearPicks();
     offsetRef.current = 0;
     loadingRef.current = false;
-    loadPhotos(0, albumId, personIds, match);
+    loadPhotos(0, selection);
   }
 
-  const handleAlbumSelect = useCallback((albumId: string | null) => {
-    showSelection(albumId, [], 'any');
-  }, [udid]);
-
-  function handlePersonToggle(id: string) {
-    showSelection(null, togglePerson(pickedPeople, id), personMatch);
-  }
+  // Hidden is on by itself, as on the iPhone: anything else picked leaves it
+  const besideOthers = (selection: Selection): Selection => (selection.selected === HIDDEN ? { ...selection, selected: null } : selection);
+  const handleAlbumSelect = (id: string) => showSelection(id === HIDDEN ? { ...ALL, selected: id } : { ...on, selected: id });
+  const handleFavorites = () => showSelection(besideOthers({ ...on, favorites: !on.favorites }));
+  const handlePeople = (ids: string[]) => showSelection(besideOthers({ ...on, people: ids }));
 
   function handleRange(next: { from: string; to: string }) {
     setRange(next);
     datesRef.current = photoDates(next.from, next.to);
-    showSelection(selectedAlbum, pickedPeople, personMatch);
+    showSelection(on);
   }
 
   function handleKind(kind: string) {
     setKindFilter(kind);
+    setChanged(true);
     clearPicks();
   }
 
@@ -334,7 +279,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
 
   // A click picks the photo once Select is on or something is picked, or with Shift, Cmd or Ctrl held;
   // otherwise it opens the photo.
-  function handleTileClick(photo: PhotoAsset, e: React.MouseEvent) {
+  function handleTileClick(photo: PhotoAsset, e: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>) {
     if (selecting || e.shiftKey || e.metaKey || e.ctrlKey) togglePick(photo, e.shiftKey);
     else handlePhotoClick(photo);
   }
@@ -350,49 +295,48 @@ export default function PhotoExplorer({ udid, open }: Props) {
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 400 && hasMore && !loadingRef.current) {
-      loadPhotos(offsetRef.current, selectedAlbum, pickedPeople, personMatch);
+      loadPhotos(offsetRef.current, on);
     }
-  }, [hasMore, selectedAlbum, pickedPeople, personMatch]);
+  }, [hasMore, on]);
 
-  // What a save takes, and what its notice calls it. Save: what's shown, which is the photos picked,
-  // else what the people, the dates and the kind leave of the album. Save all: every photo and video,
-  // hidden ones too (python/photos.py LIBRARY), whatever the screen shows.
-  function whatToSave(scope: SaveScope): { title: string; only: Record<string, unknown> } {
+  // What a save takes, what its notice calls it, and the folder it's named for. Save: what's shown, which is
+  // the photos picked, else what the favorites, the people, the dates and the kind leave of the album, in one
+  // folder named for them (photoFolder.ts). Save all: every photo and video, hidden ones too
+  // (python/photos.py LIBRARY), whatever the screen shows. Without `folder` it's the whole library: the
+  // window asks how to put that in folders, and each edited photo's original is kept beside it, as a copy
+  // of a library should leave nothing behind.
+  function whatToSave(scope: SaveScope): { title: string; folder?: string; only: Record<string, unknown> } {
     if (scope === 'all') return { title: 'Saved all photos and videos', only: { album_id: '__library__' } };
-    // The album, Favorites or Hidden on screen; nothing for All Photos.
-    const album_id = selectedAlbum ?? undefined;
-    if (pickedPhotos.length > 0) {
-      return { title: `Saved ${pickedWords(pickedPhotos)}`, only: { album_id, uuids: pickedPhotos.map(p => p.uuid) } };
-    }
+    const chosen = pickedPhotos;
     const dates = datesRef.current;
     const { from, to } = range;
-    const whose = pickedPeople.map(id => people.find(p => p.id === id) ?? { name: null });
+    const album = albumTitle(on, albums);
+    const whose = on.people.map(id => people.find(p => p.id === id) ?? { name: null });
+    const folder = photoSetFolder({
+      holds: chosen.length > 0 ? pickedNoun(chosen) : shownNoun(shown),
+      album, kind: kindFilter, from, to, people: whose, match: on.match, ticked: chosen,
+    });
+    if (chosen.length > 0) return { title: `Saved ${pickedWords(chosen)}`, folder, only: { uuids: chosen.map(p => p.uuid) } };
     return {
-      title: whose.length > 0 ? peopleSavedTitle(whose, personMatch) + datesWords(from, to)
-        : hasDates(dates) || kindFilter !== 'all' ? savedNarrowedTitle(albumTitle(selectedAlbum, albums), kindFilter, from, to)
-        : savedTitle(selectedAlbum, albums),
-      only: {
-        album_id,
-        ...dates,
-        kind: kindFilter !== 'all' ? kindFilter : undefined,
-        // The people picked, as on screen.
-        ...(pickedPeople.length > 0 ? { person_ids: pickedPeople, person_match: personMatch } : {}),
-      },
+      title: whose.length > 0 ? peopleSavedTitle(whose, on.match, album) + datesWords(from, to)
+        : hasDates(dates) || kindFilter !== 'all' ? savedNarrowedTitle(album, kindFilter, from, to)
+        : savedTitle(on, albums),
+      folder,
+      only: { ...asOptions(on), ...dates, kind: kindFilter !== 'all' ? kindFilter : undefined },
     };
   }
 
   const [savingScope, setSavingScope] = useState<SaveScope>('shown');
   const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [libraryFolders, setLibraryFolders] = useState<LibraryFolders>('one');
   // Videos alone, or photos picked that are all JPEGs or PNGs already, have nothing to choose between.
   function chooseSave(scope: SaveScope) {
     if (scope === 'all' || mayHaveHeic(pickedPhotos, kindFilter)) setChoosing(scope);
-    else save(scope, 'originals');
+    else save(scope, 'original');
   }
 
-  // Save and Save all go into the same year and month folders, so saving into a folder used
-  // before adds only what's new.
-  function save(scope: SaveScope, format: 'originals' | 'jpeg') {
-    const { title, only } = whatToSave(scope);
+  function save(scope: SaveScope, format: 'original' | 'jpeg') {
+    const { title, folder, only } = whatToSave(scope);
     setChoosing(null);
     setSavingScope(scope);
     run(async () => {
@@ -403,10 +347,10 @@ export default function PhotoExplorer({ udid, open }: Props) {
         output_dir: outputDir,
         options: {
           include_videos: true,
-          format: format === 'jpeg' ? 'jpeg' : 'original',
+          format,
           jpeg_quality: 90,
-          folder_structure: 'by_date',
-          export_originals_if_edited: true,
+          ...savedInto(folder, format, undated ? 'one' : libraryFolders),
+          export_originals_if_edited: folder === undefined,
           include_metadata_sidecar: false,
           ...only,
         },
@@ -441,20 +385,22 @@ export default function PhotoExplorer({ udid, open }: Props) {
     }
   }
 
-  // What the header counts: photos the backup has, falling back to library
+  // The photos listed that the backup has, of every kind, falling back to library
   // rows for an engine that doesn't report in_backup.
-  const shownCount = inBackup ?? total;
+  const listedCount = inBackup ?? total;
+  // What the grid shows of them, which is what the header counts and Save saves
+  const shown: Shown = { total: listedCount, kinds, kind: kindFilter };
 
   const sidebar = photoSidebar(albums);
-  const showingAll = selectedAlbum === null && pickedPeople.length === 0;
+  const showingAll = on.selected === null && !on.favorites && on.people.length === 0;
   // All Photos counts what the grid shows while it's open (the DCIM scan, when Photos.sqlite
   // lists nothing), else the engine's count, so it doesn't change with the album picked. Dates
   // don't change it either: the albums beside it count all their photos too.
   const allPhotosCount = showingAll && !(range.from || range.to)
-    ? shownCount : sidebar.allPhotos && albumCount(sidebar.allPhotos);
-  const listedPeople = peopleShown(people, showAllPeople, pickedPeople);
+    ? listedCount : sidebar.allPhotos && albumCount(sidebar.allPhotos);
+  const listedPeople = peopleShown(people, showAllPeople, on.people);
   const morePeople = people.length - listedPeople.length;
-  const pickedPersons = pickedPeople.map(id => people.find(p => p.id === id)).filter((p): p is PhotoPerson => !!p);
+  const pickedPersons = on.people.map(id => people.find(p => p.id === id)).filter((p): p is PhotoPerson => !!p);
 
   // Face thumbnails for the people listed, a few at a time.
   useEffect(() => {
@@ -499,13 +445,17 @@ export default function PhotoExplorer({ udid, open }: Props) {
   }
 
   function sidebarItem(album: PhotoAlbum, depth = 0) {
+    // Favorites goes on and off, as people do; an album takes the place of the one open
+    if (album.id === FAVORITES) {
+      return <SidebarButton key={album.id} title={album.title} count={albumCount(album)} selected={on.favorites} toggles onClick={handleFavorites} />;
+    }
     return (
       <SidebarButton
         key={album.id}
         title={album.title}
         count={albumCount(album)}
         depth={depth}
-        selected={selectedAlbum === album.id}
+        selected={on.selected === album.id}
         onClick={() => handleAlbumSelect(album.id)}
       />
     );
@@ -521,6 +471,7 @@ export default function PhotoExplorer({ udid, open }: Props) {
           onClick={() => toggleFolder(album.id)}
           aria-expanded={open}
           title={album.title}
+          data-list-row=""
           className="w-full py-2 pr-3 rounded-lg text-left text-sm flex items-center gap-1 hover:bg-surface"
           style={{ paddingLeft: 4 + depth * 12 }}
         >
@@ -532,23 +483,29 @@ export default function PhotoExplorer({ udid, open }: Props) {
     });
   }
 
-  const filteredPhotos = photos.filter(p => isOfKind(p, kindFilter));
+  const filteredPhotos = useMemo(() => photos.filter(p => isOfKind(p, kindFilter)), [photos, kindFilter]);
   const pickedPhotos = filteredPhotos.filter(p => picked.has(p.file_hash));
   const selecting = picking || picked.size > 0;
   const dated = !!(range.from || range.to);
   const narrowed = dated || kindFilter !== 'all';
-  // Save saves what the grid shows; Save all is beside it whenever that's less than every photo
-  // and video: an album, Favorites, people, dates, a kind, photos picked, or All Photos while
-  // some are hidden (All Photos leaves those out, as on the iPhone).
-  const hiddenAlbum = sidebar.smart.find(a => a.id === HIDDEN);
-  const showsEverything = pickedPhotos.length === 0 && !narrowed && pickedPeople.length === 0
-    && (selectedAlbum === null || selectedAlbum === ALL_PHOTOS) && !(hiddenAlbum && albumCount(hiddenAlbum) > 0);
+  const openAlbum = albumTitle(on, albums);
+  const saves = (picks = 0) => saveWhat(on, shown, picks);
+  const saveWords = (what?: string) => (what ? `Save ${what}` : 'Save');
+  // The smallest window with the largest text has no room for the last words
+  const [all, hiddenToo] = saveAllLabel(sidebar).split(/(?=, )/);
   const nothingShown = !loading && !hasMore && filteredPhotos.length === 0;
+  const howMany = shownLine(shown, dated);
+  // Said once its first page is here, in the words on the screen: "Trip: 19 photos", "Photos of Mom in Trip: 12 photos"
+  const whose = pickedPersons.length > 0
+    ? `${peopleShowing(pickedPersons.length, on.match)} ${pickedPersons.map(personLabel).join(', ')}${openAlbum !== null ? ` in ${openAlbum}` : ''}` : openAlbum;
+  const cameUp = !changed || (loading && photos.length === 0) ? ''
+    : loadError && photos.length === 0 ? `Couldn't load more photos: ${loadError}`
+    : `${whose !== null ? `${whose}: ` : ''}${howMany}`;
 
   // Escape stops picking, unless a photo or the Save dialog is open on top (Escape closes that).
   useEffect(() => {
     if (!selecting || viewing || choosing) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') clearPicks(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !windowOnTop()) clearPicks(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selecting, viewing, choosing]);
@@ -559,76 +516,97 @@ export default function PhotoExplorer({ udid, open }: Props) {
     const el = gridRef.current;
     if (!el || loading || !hasMore) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 400) {
-      loadPhotos(offsetRef.current, selectedAlbum, pickedPeople, personMatch);
+      loadPhotos(offsetRef.current, on);
     }
-  }, [filteredPhotos.length, loading, hasMore, selectedAlbum, pickedPeople, personMatch]);
+  }, [filteredPhotos.length, loading, hasMore, on]);
 
   return (
     <div className="h-full flex flex-col">
       <PageHeader
         title="Photos"
-        count={total > 0 || (dated && !loading)
-          ? `${plural(shownCount, 'photo or video', 'photos and videos')} ${dated ? 'from these dates' : 'in this backup'}`
-          : undefined}
-        actions={
+        count={total > 0 || ((dated || !showingAll) && !loading) ? (
           <>
-            <select
-              aria-label="Show"
-              value={kindFilter}
-              onChange={(e) => handleKind(e.target.value)}
-              className="h-10 text-sm bg-surface border border-rule rounded-full px-4"
-            >
-              <option value="all">All types</option>
-              <option value="photo">Photos</option>
-              <option value="video">Videos</option>
-              <option value="live_photo">Live Photos</option>
-              <option value="screenshot">Screenshots</option>
-            </select>
+            {/* The open album by its name; a long one is cut short, not the count after it */}
+            {openAlbum !== null && (
+              <span title={openAlbum}><span className="inline-block align-bottom truncate max-w-[max(6rem,calc(100vw-690px))]">{openAlbum}</span>: </span>
+            )}
+            {howMany}
+          </>
+        ) : undefined}
+        actions={
+          // Each says how many it saves
+          <SaveButtons
+            onSave={chooseSave}
+            opening={showingAll && !narrowed && pickedPhotos.length === 0}
+            // All Photos leaves out the hidden ones, as on the iPhone
+            narrowed={hiddenCount(sidebar) > 0}
+            busy={busy}
+            busyScope={savingScope}
+            disabled={pickedPhotos.length === 0 && (shownCount(shown) === 0 || (narrowed && nothingShown))}
+            what={saves(pickedPhotos.length)}
+            label={saveWords(saves(pickedPhotos.length))}
+            // Picking changes only the words: nothing beside it moves as the count goes up
+            room={[saveWords(saves()), saveWords(saves(shownCount(shown) ?? listedCount))]}
+            allLabel={<span>{all}<span className="max-[680px]:hidden">{hiddenToo}</span></span>}
+            allHint={saveAllHint(sidebar)}
+          />
+        }
+      />
+      <span role="status" className="sr-only">{cameUp}</span>
+      <SomeUnreadable words={incomplete} area="photos" />
+      {/* What narrows the grid, on a row of its own: the Save buttons say what they save, and need the room above */}
+      {(total > 0 || loading || dated || selecting || !showingAll) && (
+        <div className="px-6 py-2 min-h-[53px] border-b border-rule flex flex-wrap items-center gap-x-4 gap-y-2">
+          {!undated && <DateRange from={range.from} to={range.to} onChange={handleRange} />}
+          <select
+            aria-label="Show"
+            value={kindFilter}
+            onChange={(e) => handleKind(e.target.value)}
+            className="h-9 text-sm bg-surface border border-rule rounded-full px-4"
+          >
+            <option value="all">All types</option>
+            <option value="photo">Photos</option>
+            <option value="video">Videos</option>
+            <option value="live_photo">Live Photos</option>
+            <option value="screenshot">Screenshots</option>
+          </select>
+          <div className="ml-auto flex items-center gap-4">
+            {selecting && (
+              <p role="status" className={`text-sm text-right ${pickedPhotos.length > 0 ? 'text-text-primary font-medium' : 'text-text-secondary'}`}>
+                {pickingHint(pickedPhotos)}
+              </p>
+            )}
             <button
               onClick={() => (selecting ? clearPicks() : setPicking(true))}
-              disabled={!selecting && shownCount === 0}
+              disabled={!selecting && shownCount(shown) === 0}
               aria-pressed={selecting}
               className="hearth-ghost-btn"
             >
               {selecting ? 'Cancel' : 'Select'}
             </button>
-            <SaveButtons
-              onSave={chooseSave}
-              narrowed={!showsEverything}
-              busy={busy}
-              busyScope={savingScope}
-              disabled={pickedPhotos.length === 0 && (shownCount === 0 || (narrowed && nothingShown))}
-              label={pickedPhotos.length === 0 && !narrowed && pickedPeople.length > 0
-                ? SAVE_PEOPLE : saveLabel(selectedAlbum, pickedPhotos.length, narrowed)}
-            />
-          </>
-        }
-      />
-      {(selecting || (!undated && (total > 0 || dated))) && (
-        <div className="px-6 py-2 min-h-[53px] border-b border-rule flex flex-wrap items-center gap-x-6 gap-y-2">
-          {!undated && <DateRange from={range.from} to={range.to} onChange={handleRange} />}
-          {selecting && (
-            <p role="status" className={`text-sm ml-auto ${pickedPhotos.length > 0 ? 'text-text-primary font-medium' : 'text-text-secondary'}`}>
-              {pickingHint(pickedPhotos)}
-            </p>
-          )}
+          </div>
         </div>
       )}
-      {missingFromFolder > 0 && shownCount > 0 && (
+      {/* Only once Select is pressed: a photo ticked on its corner mustn't move the rest */}
+      {picking && <p className="px-6 py-2 text-sm text-text-secondary border-b border-rule">{SELECT_NOTE}</p>}
+      {missingFromFolder > 0 && listedCount > 0 && (
         <p className="px-6 py-2 text-sm text-text-secondary border-b border-rule">{moreMissingFromFolder(missingFromFolder)}</p>
       )}
-      {notInBackup > 0 && shownCount > 0 && (
+      {asTaken > 0 && (
+        <p className="px-6 py-2 text-sm text-text-secondary border-b border-rule">{editsNotInBackup(asTaken)}</p>
+      )}
+      {notInBackup > 0 && listedCount > 0 && (
         <MissingFilesNote className="px-6 py-2 text-sm text-text-secondary border-b border-rule" line={moreOnlyInIcloud(notInBackup)} howTo={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
       )}
       {pickedPersons.length > 0 && (
         <div role="group" aria-label="People picked" className="px-6 py-2 border-b border-rule flex items-center gap-2 flex-wrap text-sm">
-          <span className="text-text-secondary">{peopleShowing(pickedPersons.length, personMatch)}</span>
+          <span className="text-text-secondary">{peopleShowing(pickedPersons.length, on.match)}</span>
           {pickedPersons.map(person => (
             <span key={person.id} className="inline-flex items-center gap-1.5 pl-1 pr-1 py-0.5 rounded-full bg-accent-wash">
               <FaceCircle data={faces[person.id]} size={20} />
               <span className="max-w-[160px] truncate">{personLabel(person)}</span>
               <button
-                onClick={() => handlePersonToggle(person.id)}
+                onClick={() => handlePeople(togglePerson(on.people, person.id))}
                 aria-label={`Remove ${personLabel(person)}`}
                 className="w-5 h-5 rounded-full flex items-center justify-center text-text-tertiary hover:bg-surface"
               >
@@ -641,28 +619,28 @@ export default function PhotoExplorer({ udid, open }: Props) {
               {(['any', 'all'] as const).map(match => (
                 <button
                   key={match}
-                  onClick={() => showSelection(null, pickedPeople, match)}
-                  aria-pressed={personMatch === match}
-                  className={`px-3 py-0.5 ${personMatch === match ? 'bg-accent-wash font-medium' : 'hover:bg-surface'}`}
+                  onClick={() => showSelection({ ...on, match })}
+                  aria-pressed={on.match === match}
+                  className={`px-3 py-0.5 ${on.match === match ? 'bg-accent-wash font-medium' : 'hover:bg-surface'}`}
                 >
                   {match === 'any' ? 'Any of them' : 'All together'}
                 </button>
               ))}
             </span>
           )}
-          <button onClick={() => handleAlbumSelect(null)} className="ml-auto text-accent hover:underline">Clear</button>
+          <button onClick={() => handlePeople([])} className="ml-auto text-accent hover:underline">Clear</button>
         </div>
       )}
 
       <div className="flex-1 flex overflow-hidden">
         {/* Album sidebar */}
         {(hasSidebar(sidebar) || people.length > 0) && (
-          <nav aria-label="Albums" className="w-[240px] flex-shrink-0 border-r border-rule overflow-y-auto py-2 px-2">
+          <nav {...listKeys} aria-label="Albums" className="w-[240px] flex-shrink-0 border-r border-rule overflow-y-auto py-2 px-2">
             <SidebarButton
               title="All Photos"
               count={allPhotosCount || undefined}
               selected={showingAll}
-              onClick={() => handleAlbumSelect(null)}
+              onClick={() => showSelection(ALL)}
             />
             {sidebar.smart.map(album => sidebarItem(album))}
             {sidebar.albums.length > 0 && <SidebarHeading>Albums</SidebarHeading>}
@@ -678,12 +656,13 @@ export default function PhotoExplorer({ udid, open }: Props) {
                     key={person.id}
                     person={person}
                     face={faces[person.id]}
-                    picked={pickedPeople.includes(person.id)}
-                    onClick={() => handlePersonToggle(person.id)}
+                    picked={on.people.includes(person.id)}
+                    onClick={() => handlePeople(togglePerson(on.people, person.id))}
                   />
                 ))}
                 {morePeople > 0 && (
                   <button
+                    data-list-row=""
                     onClick={() => setShowAllPeople(true)}
                     className="w-full py-2 px-3 rounded-lg text-left text-sm text-accent hover:bg-surface"
                   >
@@ -696,73 +675,17 @@ export default function PhotoExplorer({ udid, open }: Props) {
         )}
 
         {/* Photo grid */}
-        <div ref={gridRef} className={`flex-1 overflow-y-auto p-4 ${selecting ? 'select-none' : ''}`} onScroll={handleScroll}>
-          <div className="grid gap-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
-            {filteredPhotos.map((photo) => {
-              const thumb = thumbnails[photo.file_hash];
-              const failed = failedThumbs.has(photo.file_hash);
-              const video = isVideo(photo);
-              const on = picked.has(photo.file_hash);
-
-              return (
-                <div
-                  key={photo.file_hash}
-                  className="aspect-square bg-gray-100 rounded overflow-hidden relative group cursor-pointer"
-                  onClick={(e) => handleTileClick(photo, e)}
-                >
-                  {thumb ? (
-                    <img
-                      src={`data:image/jpeg;base64,${thumb}`}
-                      alt={photo.filename}
-                      className="w-full h-full object-cover"
-                      loading="lazy"
-                    />
-                  ) : video ? (
-                    <div className="w-full h-full flex flex-col items-center justify-center bg-gray-800 text-text-tertiary">
-                      {/* Play triangle icon */}
-                      <svg className="w-10 h-10 mb-1 text-text-tertiary group-hover:text-white transition-colors" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M8 5v14l11-7z" />
-                      </svg>
-                      <span className="text-xs text-gray-500">{photo.filename.length > 16 ? photo.filename.slice(0, 14) + '...' : photo.filename}</span>
-                    </div>
-                  ) : failed ? (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-text-tertiary">
-                      <svg className="w-8 h-8 mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.41a2.25 2.25 0 013.182 0l2.909 2.91m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
-                      </svg>
-                      <span className="text-xs">{photo.filename.length > 16 ? photo.filename.slice(0, 14) + '...' : photo.filename}</span>
-                    </div>
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <div className="w-5 h-5 border-2 border-gray-300 border-t-gray-500 rounded-full animate-spin" />
-                    </div>
-                  )}
-                  {photo.duration > 0 && (
-                    <div className="absolute bottom-1 right-1 bg-black/60 text-white text-xs px-1 rounded">
-                      {Math.floor(photo.duration / 60)}:{String(Math.floor(photo.duration % 60)).padStart(2, '0')}
-                    </div>
-                  )}
-                  {photo.favorite && (
-                    <div className="absolute top-1 right-1 text-yellow-400 text-xs">&#9733;</div>
-                  )}
-                  {on && <div className="absolute inset-0 rounded ring-4 ring-inset ring-accent bg-black/10 pointer-events-none" />}
-                  {/* Picks it to save; shown on hover, and on every photo while picking */}
-                  <button
-                    type="button"
-                    aria-label={`Select ${photo.filename}`}
-                    aria-pressed={on}
-                    onClick={(e) => { e.stopPropagation(); togglePick(photo, e.shiftKey); }}
-                    className={`absolute top-1.5 left-1.5 w-6 h-6 rounded-full border-2 border-white shadow flex items-center justify-center transition-opacity focus-visible:opacity-100 ${
-                      on ? 'bg-accent text-white opacity-100'
-                        : `bg-black/30 text-transparent hover:text-white/80 ${selecting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`
-                    }`}
-                  >
-                    <CheckIcon size={14} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+        <div ref={gridRef} className={`flex-1 relative overflow-y-auto [overflow-anchor:none] p-4 ${selecting ? 'select-none' : ''}`} onScroll={handleScroll}>
+          <PhotoGrid
+            photos={filteredPhotos}
+            // Screen readers can't count the photos that aren't drawn
+            total={shownCount(shown)}
+            udid={udid}
+            picked={picked}
+            selecting={selecting}
+            onOpen={handleTileClick}
+            onPick={togglePick}
+          />
           {loading && (
             <div className="flex justify-center py-8 text-accent">
               <OrganicLoader size={56} />
@@ -774,8 +697,8 @@ export default function PhotoExplorer({ udid, open }: Props) {
           {!loadError && nothingShown && (
             <EmptyState
               icon={CameraIcon}
-              title={kindFilter !== 'all' ? 'None of this type here' : dated ? 'Nothing from these dates' : 'No photos in this backup'}
-              detail={shownCount !== 0 ? undefined
+              title={kindFilter !== 'all' ? 'None of this type here' : dated ? 'Nothing from these dates' : showingAll ? 'No photos in this backup' : 'No photos here'}
+              detail={listedCount !== 0 ? undefined
                 : notInBackup > 0 ? <MissingFilesNote line={noPhotosHere(missingFromFolder, notInBackup) ?? ''} howTo={ICLOUD_PHOTOS_HOW_TO} one={notInBackup === 1} />
                 : noPhotosHere(missingFromFolder, notInBackup)}
               action={dated ? <button onClick={() => handleRange(ANY_DATE)} className="hearth-ghost-btn">Any date</button> : undefined}
@@ -795,11 +718,16 @@ export default function PhotoExplorer({ udid, open }: Props) {
 
       {choosing && (
         <SaveDialog
-          title={whatToSave(choosing).title.replace(/^Saved/, 'Save')}
+          title={choosing === 'all' ? saveAllLabel(sidebar) : saveWords(saves(pickedPhotos.length))}
           formats={[FORMATS.originals, FORMATS.jpeg]}
-          onSave={format => save(choosing, format)}
+          onSave={format => save(choosing, format === 'jpeg' ? 'jpeg' : 'original')}
           onCancel={() => setChoosing(null)}
-        />
+        >
+          {/* With no Photos library there are no albums and no dates to go by */}
+          {!undated && whatToSave(choosing).folder === undefined && (
+            <PhotoFolders value={libraryFolders} onChange={setLibraryFolders} albums={hasAlbums(albums)} />
+          )}
+        </SaveDialog>
       )}
 
       {/* Video loading overlay: the video is copied out of the backup first, which takes a while for a long one */}
@@ -824,6 +752,7 @@ interface PersonButtonProps {
 function PersonButton({ person, face, picked, onClick }: PersonButtonProps) {
   return (
     <button
+      data-list-row=""
       onClick={onClick}
       aria-pressed={picked}
       aria-label={personDescription(person)}
@@ -857,14 +786,18 @@ interface SidebarButtonProps {
   count?: number;
   depth?: number;
   selected: boolean;
+  /** A click takes it off again, as for a person. */
+  toggles?: boolean;
   onClick: () => void;
 }
 
-function SidebarButton({ title, count, depth = 0, selected, onClick }: SidebarButtonProps) {
+function SidebarButton({ title, count, depth = 0, selected, toggles, onClick }: SidebarButtonProps) {
   return (
     <button
+      data-list-row=""
       onClick={onClick}
-      aria-current={selected ? 'true' : undefined}
+      aria-current={selected && !toggles ? 'true' : undefined}
+      aria-pressed={toggles ? selected : undefined}
       className={`w-full py-2 pr-3 rounded-lg text-left text-sm flex justify-between ${
         selected ? 'bg-accent-wash font-medium' : 'hover:bg-surface'
       }`}

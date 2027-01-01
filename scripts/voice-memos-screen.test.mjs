@@ -39,8 +39,10 @@ function hooksRuntime() {
       if (prev && deps && prev.deps && deps.length === prev.deps.length && deps.every((d, j) => Object.is(d, prev.deps[j]))) return;
       c.queue.push({ k, fn, deps });
     },
+    useLayoutEffect: (fn, deps) => R.useEffect(fn, deps),
     useMemo: fn => fn(),
     useCallback: fn => fn,
+    memo: component => component,
   };
 
   function mount(Component, props) {
@@ -174,7 +176,7 @@ async function opened(t, answers = engine, props = {}) {
 }
 
 async function toggle(probe, id) {
-  row(probe, id).props.onToggle();
+  row(probe, id).props.onToggle(row(probe, id).props.memo, {});
   probe.rerender();
   await settle();
   probe.rerender();
@@ -196,7 +198,8 @@ test('opens on All Recordings: the sidebar lists Favorites, the folders and, las
   assert.ok(out.indexOf('Site walk') < out.indexOf('Song idea') && out.indexOf('Song idea') < out.indexOf('Untitled recording'));
   assert.doesNotMatch(out, /Old reminder/);
   assert.match(out, />Favorite</);
-  assert.match(out, />Enhanced</);
+  assert.equal(out.match(/>Transcript</g).length, 1, 'the one recording that has a transcript to read says so, before it is opened');
+  assert.doesNotMatch(out, />Enhanced</);
   assert.match(out, />Recorded on Apple Watch</);
   assert.match(out, />Kept in iCloud only</);
   assert.match(out, />Audio not in this backup</);
@@ -264,6 +267,38 @@ test('opening a recording plays it from memory; closing it, opening another, cha
   assert.deepEqual(held(), [], 'every recording read into memory is let go');
 });
 
+test('an opened recording is scrolled just far enough to show its player and its button, once the player is there', async t => {
+  // Low in the window, the player was half cut off and what's under it was below the edge
+  const answer = deferred();
+  const { probe } = await opened(t, (method, params) => (method === 'get_voice_memo_audio' ? answer.promise : engine(method, params)));
+  const scrolls = [];
+  row(probe, 11).props.onToggle(WALK, {});
+  probe.rerender();
+  const box = find(inside(row(probe, 11)), el => el.ref);
+  box.ref.current = { scrollIntoView: how => scrolls.push(how) };
+  await settle();
+  probe.rerender();
+  assert.deepEqual(scrolls, [], 'not while it loads: the player is taller than that line');
+  answer.resolve(audio(11));
+  await settle();
+  probe.rerender();
+  assert.deepEqual(scrolls, [{ block: 'nearest' }]);
+  probe.rerender();
+  assert.equal(scrolls.length, 1, 'and not again: the list is theirs to scroll');
+  const shown = renderToStaticMarkup(find(inside(row(probe, 11)), el => el.ref));
+  assert.match(shown, /<audio/);
+  assert.match(shown, /aria-label="Open &quot;Site walk&quot; in another app"/);
+  assert.doesNotMatch(shown, />Save</, 'its circle and the one Save at the top do that');
+  assert.doesNotMatch(shown, /Transcript/, "a long transcript would push the recording's name off the screen");
+  assert.match(html(probe), /north wall/);
+});
+
+test("the player's own Download names the file for the recording", async t => {
+  const { probe } = await opened(t);
+  await toggle(probe, 12);
+  assert.match(html(probe), /<audio[^>]* title="[^"]+\.m4a"/);
+});
+
 test('a search that hides the open recording closes it and lets its sound go', async t => {
   const { probe, held } = await opened(t);
   await toggle(probe, 12);
@@ -278,9 +313,9 @@ test('a search that hides the open recording closes it and lets its sound go', a
 test('a recording that arrives after it was closed, or after the screen went, is never held in memory', async t => {
   const answer = deferred();
   const { probe, made } = await opened(t, (method, params) => (method === 'get_voice_memo_audio' ? answer.promise : engine(method, params)));
-  row(probe, 12).props.onToggle();
+  row(probe, 12).props.onToggle(SONG, {});
   probe.rerender();
-  row(probe, 12).props.onToggle(); // closed again while it loads
+  row(probe, 12).props.onToggle(SONG, {}); // closed again while it loads
   probe.rerender();
   answer.resolve(audio(12));
   await settle();
@@ -288,7 +323,7 @@ test('a recording that arrives after it was closed, or after the screen went, is
 
   const again = deferred();
   const s2 = await opened(t, (method, params) => (method === 'get_voice_memo_audio' ? again.promise : engine(method, params)));
-  row(s2.probe, 12).props.onToggle();
+  row(s2.probe, 12).props.onToggle(SONG, {});
   s2.probe.unmount();
   again.resolve(audio(12));
   await settle();
@@ -405,29 +440,35 @@ test('the search box filters by name and folder, and says when nothing matches',
   out = html({ out: probe.rerender({ query: 'song' }) });
   assert.match(out, /1 of 4 recordings/);
   assert.doesNotMatch(out, /Site visits<\/span><span class="text-xs/, 'the sidebar counts only matches');
-  out = html({ out: probe.rerender({ query: 'xylophone' }) });
+  probe.rerender({ query: 'xylophone' });
+  await settle(); // its transcripts are read first
+  out = html({ out: probe.rerender() });
   assert.match(out, /0 of 4 recordings/);
   assert.match(out, /No recordings match &quot;xylophone&quot;/);
-  assert.match(out, /Try a recording&#x27;s name or its folder\. Transcripts are searched once you&#x27;ve opened the recording\./);
-  // A word from a transcript not read yet isn't found, and the text doesn't promise it would be
-  out = html({ out: probe.rerender({ query: 'flashing' }) });
-  assert.match(out, /No recordings match &quot;flashing&quot;/);
-  assert.doesNotMatch(out, /a word from its transcript/);
+  assert.match(out, /Try a recording&#x27;s name or its folder\.</);
 });
 
-test('Save on an open recording saves just that one, straight into the chosen folder', async t => {
-  const { bridge, probe, saves } = await opened(t, (method, params) => (
-    method === 'export_voice_memos'
-      ? { status: 'success', count: 1, path: `${params.output_dir}/2026-05-13 14.15 Site walk.m4a`, files: [`${params.output_dir}/2026-05-13 14.15 Site walk.m4a`], not_in_backup: 0, failed: 0 }
-      : engine(method, params)
+test('a search finds a word in a transcript nobody has opened, and says nothing is there only when all are read', async t => {
+  const asked = [];
+  const { bridge, probe } = await opened(t, (method, params) => (
+    method === 'get_voice_memo_transcript' ? new Promise(done => asked.push(() => done(engine(method, params)))) : engine(method, params)
   ));
-  await toggle(probe, 11);
-  find(inside(row(probe, 11)), el => el.type === 'button' && el.props['aria-label'] === 'Save "Site walk"').props.onClick();
-  assert.equal(saves.length, 1);
-  const result = await saves[0]();
-  assert.deepEqual(calls(bridge).at(-1), ['export_voice_memos', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'recordings', memo_ids: [11] }]);
-  assert.equal(result.title, 'Saved "Site walk"');
-  assert.equal(result.path, '/Users/jane/Desktop/2026-05-13 14.15 Site walk.m4a');
+  assert.equal(calls(bridge).filter(([m]) => m === 'get_voice_memo_transcript').length, 0, 'none is read before something is searched');
+  probe.rerender({ query: 'flashing' });
+  await settle();
+  probe.rerender();
+  let out = html(probe);
+  assert.doesNotMatch(out, /No recordings match/, 'not known yet');
+  assert.equal(asked.length, 1);
+  asked[0]();
+  await settle();
+  probe.rerender();
+  out = html(probe);
+  assert.match(out, /1 of 4 recordings/);
+  assert.match(out, /Site walk/);
+  out = html({ out: probe.rerender({ query: 'xylophone' }) });
+  assert.match(out, /No recordings match &quot;xylophone&quot;/);
+  assert.equal(asked.length, 1, 'read once');
 });
 
 // The header's Save and Save all (SaveDialog.tsx SaveButtons)
@@ -436,6 +477,68 @@ const openDialog = (probe, scope) => {
   saveButtons(probe).props.onSave(scope);
   return find(probe.rerender(), el => Array.isArray(el.props?.formats));
 };
+
+/** The circle on a recording, or undefined. */
+const circle = (probe, id) => find(inside(row(probe, id)), el => el.props?.onPick && el.type?.name === 'PickCircle')?.props;
+const tick = (probe, id, shift = false) => { circle(probe, id).onPick(shift); probe.rerender(); };
+
+test('a circle on each recording picks it: not on one whose sound is not in the backup', async t => {
+  const { probe } = await opened(t);
+  Object.assign(window, { addEventListener() {}, removeEventListener() {} }); // for Escape
+  assert.deepEqual([11, 12, 13, 14].map(id => !!circle(probe, id)), [true, true, false, false], 'Save said 10, and the window 9');
+  assert.match(circle(probe, 11).name, /^Site walk, May 13, 2026 .+ · 1:23 · Site visits$/, 'two can have one name');
+  tick(probe, 11);
+  // Once one is picked, a click on another picks it too, and one that can't be picked opens as ever
+  row(probe, 12).props.onToggle(SONG, {});
+  probe.rerender();
+  assert.deepEqual([11, 12].map(id => circle(probe, id).on), [true, true]);
+  assert.match(renderToStaticMarkup(inside(row(probe, 12))), /aria-pressed="true"[^>]*><span/, 'its name says so as well');
+  assert.equal(row(probe, 12).props.open, false);
+  await toggle(probe, 13);
+  assert.equal(row(probe, 13).props.open, true);
+  assert.equal(circle(probe, 11).on, true);
+  sidebar(probe, 'Recently Deleted').props.onClick();
+  probe.rerender();
+  probe.rerender();
+  assert.equal(row(probe, 15).props.selecting, false, 'another list starts afresh');
+  sidebar(probe, 'All Recordings').props.onClick();
+  probe.rerender();
+  assert.equal(circle(probe, 11).on, false);
+});
+
+test('Save takes the recordings picked, those a search hides too', async t => {
+  const { bridge, probe, saves } = await opened(t, (method, params) => (
+    method === 'export_voice_memos' ? { status: 'success', count: 2, path: `${params.output_dir}/Voice Memos`, files: [] } : engine(method, params)
+  ));
+  Object.assign(window, { addEventListener() {}, removeEventListener() {} });
+  tick(probe, 11);
+  tick(probe, 12);
+  probe.rerender({ query: 'song' });
+  assert.equal(row(probe, 11), undefined);
+  const { opening, what, disabled } = saveButtons(probe).props;
+  assert.deepEqual([opening, what, disabled], [false, '2 selected', false]);
+  const dialog = openDialog(probe, 'shown');
+  assert.equal(dialog.props.title, 'Save 2 recordings');
+  dialog.props.onSave('csv');
+  await saves[0]();
+  assert.deepEqual(calls(bridge).at(-1), ['export_voice_memos', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'csv', memo_ids: [11, 12], in_folder: true }]);
+});
+
+test('one recording picked is saved as just that one, straight into the chosen folder', async t => {
+  const { bridge, probe, saves } = await opened(t, (method, params) => (
+    method === 'export_voice_memos'
+      ? { status: 'success', count: 1, path: `${params.output_dir}/2026-05-13 14.15 Site walk.m4a`, files: [`${params.output_dir}/2026-05-13 14.15 Site walk.m4a`], not_in_backup: 0, failed: 0 }
+      : engine(method, params)
+  ));
+  Object.assign(window, { addEventListener() {}, removeEventListener() {} });
+  tick(probe, 11);
+  openDialog(probe, 'shown').props.onSave('recordings');
+  assert.equal(saves.length, 1);
+  const result = await saves[0]();
+  assert.deepEqual(calls(bridge).at(-1), ['export_voice_memos', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'recordings', memo_ids: [11] }]);
+  assert.equal(result.title, 'Saved "Site walk"');
+  assert.equal(result.path, '/Users/jane/Desktop/2026-05-13 14.15 Site walk.m4a');
+});
 
 test('Save saves the list on screen, in the Voice Memos folder; Save all every recording', async t => {
   // Charles's rule for every save (2026-12-03, after in-app report OE-245): Save is what's on
@@ -450,7 +553,7 @@ test('Save saves the list on screen, in the Voice Memos folder; Save all every r
   const kept = rows(probe).map(r => r.props.memo.id);
   assert.deepEqual([...kept].sort(), [11, 12, 13, 14]);
   let dialog = openDialog(probe, 'shown');
-  assert.equal(dialog.props.title, 'Save 4 recordings');
+  assert.equal(dialog.props.title, 'Save 2 recordings', 'the audio of two of the four is not in the backup');
   assert.deepEqual(dialog.props.formats.map(f => f.id), ['recordings', 'csv']);
   assert.equal(dialog.props.formats[0].label, 'Audio files');
   dialog.props.onSave('recordings');
@@ -461,7 +564,7 @@ test('Save saves the list on screen, in the Voice Memos folder; Save all every r
   assert.equal(result.title, 'Saved 4 voice memos');
 
   dialog = openDialog(probe, 'all');
-  assert.equal(dialog.props.title, 'Save all 5 recordings');
+  assert.equal(dialog.props.title, 'Save 3 recordings, with 1 from Recently Deleted');
   dialog.props.onSave('csv');
   result = await saves[1]();
   assert.deepEqual(calls(bridge).at(-1), ['export_voice_memos', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'csv' }]);
@@ -488,7 +591,26 @@ test('Save on Recently Deleted saves only the recordings in it (in-app report OE
 test('with no audio in the backup at all, Save offers only the spreadsheet', async t => {
   const none = MEMOS.map(m => ({ ...m, audio_available: false, audio_missing_reason: 'in_icloud_only' }));
   const { probe } = await opened(t, (method, params) => (method === 'list_voice_memos' ? { voice_memos: none, folders: [] } : engine(method, params)));
-  assert.deepEqual(openDialog(probe, 'shown').props.formats.map(f => f.id), ['csv']);
+  const { formats, format, title } = openDialog(probe, 'shown').props;
+  assert.deepEqual([formats.map(f => f.id), format, title], [['csv'], 'csv', 'Save 4 recordings']);
+});
+
+test('the Save window counts what the format picked will save: a spreadsheet lists every recording, sound only what is in the backup', async t => {
+  // "Save 11 recordings", then "Saved 10 voice memos": someone with all ten was no more than half sure of it
+  const { probe } = await opened(t);
+  let dialog = openDialog(probe, 'shown');
+  assert.deepEqual([dialog.props.format, dialog.props.title], ['recordings', 'Save 2 recordings']);
+  assert.deepEqual(dialog.props.titles, ['Save 2 recordings', 'Save 4 recordings'], 'there is room for the longest, so nothing moves');
+  dialog.props.onFormat('csv');
+  dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
+  assert.deepEqual([dialog.props.format, dialog.props.title], ['csv', 'Save 4 recordings']);
+  dialog.props.onCancel();
+  probe.rerender();
+  dialog = openDialog(probe, 'all');
+  assert.deepEqual([dialog.props.format, dialog.props.title], ['recordings', 'Save 3 recordings, with 1 from Recently Deleted'], 'and it starts with sound again');
+  dialog.props.onFormat('csv');
+  dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
+  assert.equal(dialog.props.title, 'Save all 5 recordings, with 1 from Recently Deleted');
 });
 
 test('a recording a search found opens in its own list, ready to play', async t => {

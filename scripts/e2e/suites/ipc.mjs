@@ -13,8 +13,9 @@ export const BRIDGE = [
   'openPath', 'showInFolder', 'showSaved', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
   // Conversations whose reading ran out of time, left out of the background read (electron/slowReads.ts)
   'slowReads',
-  'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
+  'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus', 'updates.onChanged',
   'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'nicknames.get', 'nicknames.set', 'incrementExportCount',
+  'everything.folder', 'everything.page', 'everything.done',
   'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid', 'support.offerShare',
   'support.onOfferShare', 'support.optOutOfShareCard',
   'onBusinessCard', 'support.answerBusiness',
@@ -105,6 +106,18 @@ export default {
       const file = path.join(scratch, 'ünïcode – 日本.txt');
       await app.api('writeFile', file, 'héllo\n🌲');
       check('writeFile writes UTF-8, unicode file names included', fs.existsSync(file) && fs.readFileSync(file, 'utf-8') === 'héllo\n🌲');
+      // Save everything's folder is always a new one, and only a page in a folder it made is ever replaced
+      const made = [await app.api('everything.folder', scratch, 'My: iPhone'), await app.api('everything.folder', scratch, 'My: iPhone')].map(r => r.value);
+      check('everything.folder makes a new folder each time, with a name safe on Windows',
+        made[0] === path.join(scratch, 'My iPhone') && made[1] === path.join(scratch, 'My iPhone (2)') && made.every(f => fs.statSync(f).isDirectory()), made);
+      await app.api('everything.page', made[0], 'one');
+      const start = (await app.api('everything.page', made[0], 'two')).value;
+      const notThere = await app.api('everything.page', scratch, 'three');
+      check('everything.page writes Start here.html there, and nowhere else', start === path.join(made[0], 'Start here.html')
+        && fs.readFileSync(start, 'utf-8') === 'two' && !!notThere.__error && !fs.existsSync(path.join(scratch, 'Start here.html')), { start, notThere });
+      await app.api('everything.done', { ok: true, ms: 1000, selected: 9, saved: 9, failed: 0, name: 'Maren' });
+      const log = (await app.api('activity.get')).value;
+      check('everything.done adds a line of counts to the activity log', log?.all?.some(e => e.text === 'Saved everything: 9 kinds of data'), log?.all?.slice(-3));
       const written = await app.api('writeNewFile', scratch, 'new file', 'txt', 'first');
       const numbered = await app.api('writeNewFile', scratch, 'new file', 'txt', 'second');
       check('writeNewFile numbers the second instead of replacing the first', written.value === path.join(scratch, 'new file.txt')
@@ -226,11 +239,14 @@ export default {
       // Updates: state only; a fresh profile never checks by itself.
       const u = (await app.api('updates.getState')).value;
       check('updates.getState: no automatic check on a fresh profile', u && u.autoCheck !== true, u);
+      await app.eval(() => { window.__changed = 0; window.openextract.updates.onChanged(() => window.__changed++); });
       await app.api('updates.askLater');
       const later = (await app.api('updates.getState')).value;
       check('updates.askLater puts the question off without saving a no', later.askLater === true && later.autoCheck === null, later);
       await app.api('updates.setAutoCheck', false);
       check('updates.setAutoCheck(false) is remembered', (await app.api('updates.getState')).value.autoCheck === false);
+      const changed = await app.waitFor(() => window.__changed >= 2 && window.__changed, null, 5_000);
+      check('updates.onChanged: each answer reaches the window', changed === 2, changed);
       const listeners = await app.eval(() => { window.openextract.updates.onStatus(() => {}); window.openextract.feedback.onFixed(() => {}); return true; });
       check('event subscriptions (onStatus, onFixed) attach', listeners);
 

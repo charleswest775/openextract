@@ -8,11 +8,13 @@ interface Props {
   counts: Record<TimelineEntryType, number>;
   /** Of each kind, how many the whole backup has. */
   totals: Record<TimelineEntryType, number>;
+  /** Kinds still being read. */
+  loading: Set<TimelineEntryType>;
   onFiltersChange: (patch: Partial<TimelineFilters>) => void;
 }
 
 // The page header holds the Timeline's search; this bar holds the kind and date filters.
-export default function TimelineFilterBar({ filters, counts, totals, onFiltersChange }: Props) {
+export default function TimelineFilterBar({ filters, counts, totals, loading, onFiltersChange }: Props) {
   function toggleType(type: TimelineEntryType) {
     const next = new Set(filters.types);
     if (next.has(type)) {
@@ -36,12 +38,13 @@ export default function TimelineFilterBar({ filters, counts, totals, onFiltersCh
         flexShrink: 0,
       }}
     >
-      <TimelineTypeChips active={filters.types} counts={counts} totals={totals} onToggle={toggleType} />
+      {/* Dates first: the chips' counts, and so their width, change with them, which moved the boxes between two clicks */}
       <DateRange
         from={filters.dateFrom}
         to={filters.dateTo}
         onChange={({ from, to }) => onFiltersChange({ dateFrom: from, dateTo: to })}
       />
+      <TimelineTypeChips active={filters.types} counts={counts} totals={totals} loading={loading} onToggle={toggleType} />
     </div>
   );
 }

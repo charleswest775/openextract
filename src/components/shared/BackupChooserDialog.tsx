@@ -3,6 +3,7 @@ import { formatDate } from '../../lib/dates';
 import { whenLine } from '../../lib/foundBackups';
 import { useNicknames } from '../../hooks/useNicknames';
 import { nameBesideNickname } from '../../lib/nicknames';
+import Dialog from './Dialog';
 import { LockIcon } from './Icons';
 import UnfinishedLabel from './UnfinishedLabel';
 
@@ -17,9 +18,7 @@ export default function BackupChooserDialog({ folder, backups, onChoose, onCance
   const nickname = useNicknames();
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div
-        role="dialog"
-        aria-modal="true"
+      <Dialog
         aria-labelledby="backup-chooser-title"
         className="bg-base rounded-xl shadow-xl w-[420px] max-h-[80vh] flex flex-col p-6"
       >
@@ -59,7 +58,7 @@ export default function BackupChooserDialog({ folder, backups, onChoose, onCance
         >
           Cancel
         </button>
-      </div>
+      </Dialog>
     </div>
   );
 }

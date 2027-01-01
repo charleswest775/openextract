@@ -7,7 +7,7 @@ import { initUpdater } from './updater';
 import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs, type PdfStep } from './pdfExport';
 import { replaceFile, safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
-import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
+import { ActivityLog, activityItems, describeCall, everythingSaved, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
 import { FeedbackReports, fixesUpTo } from './feedbackReports';
 import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } from './installFolder';
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
@@ -21,6 +21,7 @@ import { freeBytesAt, lastBackupFolder, suggestedBackupFolder } from './backupPl
 const os = require('os');
 const { nativeImage } = require('electron');
 import { showSaved } from './showSaved';
+import { EverythingFolders } from './everything';
 import { handleLocalMedia, mediaThumbnail } from './localMedia';
 import { AskRunner, type AskBackup } from './ask';
 
@@ -92,6 +93,8 @@ const isE2E = isDev && process.env.OPENEXTRACT_E2E === '1';
 // window is what brings the app to the front on macOS, even showInactive(). A window that
 // was never shown still renders (paintWhenInitiallyHidden), so the tests and screenshots work.
 const e2eHidden = isE2E && process.env.OPENEXTRACT_E2E_HIDDEN === '1';
+// Ask "Keep OpenExtract up to date?" as an installed build does (updater.ts), for the suite about it.
+const e2eAsksAboutUpdates = isE2E && process.env.OPENEXTRACT_E2E_UPDATES === '1';
 
 app.setName(ASK_PREVIEW ? 'OpenExtract Ask Preview' : 'OpenExtract');
 
@@ -162,7 +165,7 @@ const store = new JsonStore({
   stats: { totalExports: 0 },
   // null until the user answers the "check for updates automatically?" question.
   updatesAutoCheck: null,
-  // When "Not now" was picked on that question: the time (ms) to ask it again. 0 = ask now.
+  // When "Not now" was picked on that question: the time (ms) from which a save asks it again.
   updatesAskAfter: 0,
   // True once the "Pay it forward" card has introduced Charles (the first export). Later
   // exports get the shorter ask. It replaced `thanksCardShown` (the older "Say thanks"
@@ -484,7 +487,7 @@ async function pickOutsideInstallFolder(
   }
 }
 
-// ── Keeping the computer awake during a backup ──────────────────────────────
+// ── Keeping the computer awake during a backup or a save ────────────────────
 // A big backup runs for hours while nobody touches the computer. Windows 11 laptops
 // sleep after 3 minutes idle on battery and 5 plugged in, Macs on battery soon after
 // the display sleeps, and a sleeping computer drops the iPhone partway (OE-29, OE-31).
@@ -495,7 +498,8 @@ async function pickOutsideInstallFolder(
 // per PowerSetRequest's docs), while a display request does. On macOS
 // 'prevent-app-suspension' is an IOPM assertion against idle system sleep, so the
 // screen may turn off there. Closing a laptop's lid sleeps it anyway, so a sleep is
-// noted in the engine log and the error then says what happened.
+// noted in the engine log and the error then says what happened. A save out of a backup is the
+// same: a whole phone's photos to a slow drive take hours, and a sleep can drop that drive.
 const BACKUP_WAKE_LOCK = process.platform === 'win32' ? 'prevent-display-sleep' : 'prevent-app-suspension';
 
 function appendLog(logPath: string, line: string) {
@@ -506,19 +510,23 @@ function appendLog(logPath: string, line: string) {
   }
 }
 
-function keepAwakeDuringBackup(logPath: string) {
+function keepAwakeDuring(method: string, logPath: string) {
   let blocker: number | null = null;
   try {
     blocker = powerSaveBlocker.start(BACKUP_WAKE_LOCK);
   } catch (err) {
-    appendLog(logPath, `[Electron] couldn't keep the computer awake for the backup: ${err}`);
+    appendLog(logPath, `[Electron] couldn't keep the computer awake for ${method}: ${err}`);
   }
   let slept = false;
   const onSuspend = () => {
     slept = true;
-    appendLog(logPath, '[Electron] the computer went to sleep during backup.start');
+    sidecar?.sleeping?.(true);
+    appendLog(logPath, `[Electron] the computer went to sleep during ${method}`);
   };
-  const onResume = () => appendLog(logPath, '[Electron] the computer woke up during backup.start');
+  const onResume = () => {
+    sidecar?.sleeping?.(false);
+    appendLog(logPath, `[Electron] the computer woke up during ${method}`);
+  };
   powerMonitor.on('suspend', onSuspend);
   powerMonitor.on('resume', onResume);
   return {
@@ -526,6 +534,7 @@ function keepAwakeDuringBackup(logPath: string) {
     stop() {
       powerMonitor.removeListener('suspend', onSuspend);
       powerMonitor.removeListener('resume', onResume);
+      if (slept) sidecar?.sleeping?.(false); // in case it never heard that it woke
       if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
     },
   };
@@ -628,6 +637,7 @@ app.whenReady().then(async () => {
 
   if (!ASK_PREVIEW) initUpdater({
     store,
+    askUnpackaged: e2eAsksAboutUpdates,
     getWindow: () => mainWindow,
     // The installer replaces the engine binary, so it must not be running (Windows locks it).
     beforeInstall: async () => {
@@ -678,7 +688,7 @@ app.whenReady().then(async () => {
   // Backups being made now: none may go to the Trash meanwhile (backup:trash below).
   let backupsRunning = 0;
   ipcMain.handle('sidecar:call', async (_event: any, method: string, params: any) => {
-    const awake = method === 'backup.start' ? keepAwakeDuringBackup(logPath) : null;
+    const awake = method === 'backup.start' || method.startsWith('export_') ? keepAwakeDuring(method, logPath) : null;
     if (method === 'backup.start') backupsRunning++;
     const started = Date.now();
     // Asked over and over by itself while Back up my iPhone is open, not something the person did:
@@ -726,7 +736,7 @@ app.whenReady().then(async () => {
     } catch (error: any) {
       if (!byItself) console.error(`Sidecar call failed: ${method}`, error);
       let message = String(error?.message ?? error);
-      if (awake?.slept() && LOST_CONNECTION.test(message)) {
+      if (method === 'backup.start' && awake?.slept() && LOST_CONNECTION.test(message)) {
         appendLog(logPath, `[Electron] backup.start failed after the computer slept: ${message.split('\n')[0]}`);
         message = message.includes(EARLIER_UNCHANGED) ? `${COMPUTER_SLEPT} ${EARLIER_UNCHANGED}` : COMPUTER_SLEPT;
       }
@@ -1014,6 +1024,14 @@ app.whenReady().then(async () => {
     return written;
   });
 
+  // ── Save everything ─────────────────────────────────────────────────────
+  // Its folder and the page in it to start from (everything.ts). The saves themselves are the
+  // engine's, called by the window one after another; when they're over it says how many.
+  const everything = new EverythingFolders();
+  ipcMain.handle('everything:folder', (_event: any, parent: unknown, name: unknown) => everything.make(parent, name));
+  ipcMain.handle('everything:page', (_event: any, folder: unknown, html: unknown) => everything.writePage(folder, html));
+  ipcMain.on('everything:done', (_event: any, counts: any) => activity.record(everythingSaved(counts)));
+
   // ── App state persistence ───────────────────────────────────────────────
   // A backup deleted since it was opened is left out of the list, not forgotten (recentBackups.ts).
   ipcMain.handle('get-app-state', async () => {
@@ -1139,7 +1157,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('support:paid', () => {
     store.set('paidItForward', true);
   });
-  // Whether the share card may show now (after "Looks right", or a save with no other card, in a
+  // Whether the share card may show now (after a save with no other card, in a
   // run where the pay ask is over or after "I've paid"). A yes counts as showing it. `shown`: the
   // same buttons just showed on the thank-you screen, so the month starts again. A no leaves the
   // date alone, or someone who saves every week would never see the card again. A date ahead of
@@ -1168,8 +1186,8 @@ app.whenReady().then(async () => {
     //  - First export: "Pay it forward" with Charles's introduction, unless the price step
     //    in the Save window already asked in this run.
     //  - Once per run: "Did this export come out right?", which catches exports that finish
-    //    without an error but come out empty or wrong. "Looks right" leads to the ask, or,
-    //    when that's over for this run or for good, to the share card (support:offer-share).
+    //    without an error but come out empty or wrong. "Looks right" leads to the ask, unless
+    //    that's over for this run or for good.
     //  - Every other export: the shorter ask, or, when that's over, the share card if it's due
     //    (the window checks with support:offer-share). So the card also reaches people who turned
     //    the check off, or closed it without answering.

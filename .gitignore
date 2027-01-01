@@ -55,7 +55,10 @@ temp_stdout.txt
 
 # Test runs (docs/TESTING.md)
 e2e-out/
+people-out/
 e2e-backups.json
 installer-out/
 e2e-podcasts/
 e2e-files/
+e2e-damaged/
+e2e-edited/

@@ -6,17 +6,20 @@ import { NoticeBody, useHostSavedNotice, useSavedNotice } from './Notices';
  * ask). App.tsx positions the stack; this only draws the card. `highlight`
  * gives it an accent edge and one soft glow as it appears (none under
  * reduced motion; see .notice-highlight in index.css). `afterSave`: the card can
- * follow a save, so that save's notice shows at the top of it, not beside it.
+ * follow a save, so that save's notice shows at the top of it, not beside it. Such a card
+ * `asks` something of the person, unless it says not, so the question about updates isn't
+ * asked after the same save (lib/updateQuestion.ts).
  */
-export default function NoticeCard({ title, icon, onClose, highlight = false, afterSave = false, children }: {
+export default function NoticeCard({ title, icon, onClose, highlight = false, afterSave = false, asks = afterSave, children }: {
   title: string;
   icon: ReactNode;
   onClose?: () => void;
   highlight?: boolean;
   afterSave?: boolean;
+  asks?: boolean;
   children: ReactNode;
 }) {
-  useHostSavedNotice(afterSave);
+  useHostSavedNotice(afterSave, asks);
   const notice = useSavedNotice();
   const saved = afterSave ? notice : null;
   return (

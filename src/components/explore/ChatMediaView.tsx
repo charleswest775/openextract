@@ -1,18 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall } from '../../lib/ipc';
 import type { ChatDates } from '../../lib/chatDates';
 import { formatDate, formatDateTime } from '../../lib/dates';
 import {
-  groupByMonth, inBackup, itemKind, MEDIA_KINDS, mediaKindName, notInBackupHowTo, notInBackupLine, positionText, sortByKind,
+  groupByMonth, inBackup, itemKind, MEDIA_KINDS, mediaKindName, notInBackupHowTo, notInBackupLine, picturesShown, positionText, sortByKind,
   steppable,
   type ChatMediaItem, type ChatMediaResult, type MediaKind,
 } from '../../lib/chatMedia';
-import { kindLabel, type MediaSource } from '../../lib/whatsapp';
+import { documentName, kindLabel, type MediaSource } from '../../lib/whatsapp';
+import { useItemKeys } from '../../hooks/useItemKeys';
 import { useNearScreen } from '../../hooks/useNearScreen';
+import { clickPicks, type usePicks } from '../../hooks/usePicks';
 import EmptyState from '../shared/EmptyState';
 import MissingFilesNote from '../shared/MissingFilesNote';
+import PickCircle from '../shared/PickCircle';
 import { ReportProblemButton } from '../shared/Feedback';
 import MediaAttachment, { VideoViewer, Viewer } from './MediaAttachment';
 import type { BubbleAttachment } from './ChatBubble';
@@ -24,7 +27,8 @@ import type { Icon } from './sections';
  * newest first (src/lib/chatMedia.ts). Photos and videos are a grid of tiles
  * that load as they come near the screen; clicking one opens the viewer, which
  * steps through the rest and goes to the message it came with. Documents and
- * voice messages are lists, opened or played in place.
+ * voice messages are lists, opened or played in place. The circle on each file
+ * picks it, and Save then saves those alone.
  *
  * The files come from the engine's list_chat_media (one call per chat, not the
  * shared index, which stops short in very big backups), and the screen's date
@@ -107,7 +111,10 @@ function who(item: ChatMediaItem): string {
   return item.is_from_me ? 'You' : item.sender || 'Unknown';
 }
 
-export default function ChatMediaView({ udid, source, icon, chatName, isGroup, datesLabel, media, kind, onKind, onShowInChat }: {
+/** What a file is picked by: its attachment's id. */
+export const mediaPickId = (item: ChatMediaItem) => String(item.attachment.attachment_id);
+
+export default function ChatMediaView({ udid, source, icon, chatName, isGroup, datesLabel, media, kind, onKind, picks, onShowInChat }: {
   udid: string;
   source: MediaSource;
   icon: Icon;
@@ -118,10 +125,13 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, d
   media: ReturnType<typeof useChatMedia>;
   kind: MediaKind;
   onKind: (kind: MediaKind) => void;
+  /** The files picked to save; null while whole chats are being picked. */
+  picks: ReturnType<typeof usePicks> | null;
   onShowInChat: (messageId: number) => void;
 }) {
   const byKind = useMemo(() => sortByKind(media.items, source), [media.items, source]);
   const shown = byKind[kind];
+  const pictures = picturesShown(byKind.photos, source);
   const [limit, setLimit] = useState(STEP);
   // The photo or video open in the viewer, as its place among the ones it steps through
   const [open, setOpen] = useState<number | null>(null);
@@ -137,6 +147,17 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, d
   const steps = useMemo(() => steppable(byKind.photos, source), [byKind, source]);
   const groups = useMemo(() => groupByMonth(shown.slice(0, limit)), [shown, limit]);
   const missingLine = notInBackupLine(shown);
+  const keys = useItemKeys(scrollRef, kind === 'photos');
+
+  // The same functions every time, so only the files that change are drawn again
+  const openTile = (item: ChatMediaItem) => {
+    const at = steps.findIndex(s => s.message_id === item.message_id && s.attachment.attachment_id === item.attachment.attachment_id);
+    if (at >= 0) setOpen(at);
+  };
+  const latest = useRef({ openTile, onShowInChat });
+  latest.current = { openTile, onShowInChat };
+  const openOne = useCallback((item: ChatMediaItem) => latest.current.openTile(item), []);
+  const showInChat = useCallback((item: ChatMediaItem) => latest.current.onShowInChat(item.message_id), []);
 
   if (media.loading) {
     return <div className="flex-1 flex items-center justify-center text-sm text-text-secondary" role="status">Finding the files in this chat…</div>;
@@ -171,10 +192,21 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, d
       onShowInChat(steps[at].message_id);
     },
   });
-  const openTile = (item: ChatMediaItem) => {
-    const at = steps.findIndex(s => s.message_id === item.message_id && s.attachment.attachment_id === item.attachment.attachment_id);
-    if (at >= 0) setOpen(at);
-  };
+
+  const Item = kind === 'photos' ? Tile : Line;
+  const items = (group: { items: ChatMediaItem[] }) => group.items.map((item, i) => (
+    <Item
+      key={itemKey(item, i)}
+      item={item}
+      udid={udid}
+      source={source}
+      picked={!!picks?.picked.has(mediaPickId(item))}
+      selecting={!!picks?.selecting}
+      onPick={inBackup(item) ? picks?.pick : undefined}
+      onOpen={openOne}
+      onShowInChat={showInChat}
+    />
+  ));
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -190,7 +222,7 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, d
                 k === kind ? 'bg-accent-wash border-accent text-accent font-medium' : 'border-rule text-text-secondary hover:bg-surface'
               }`}
             >
-              {mediaKindName(k)}
+              {mediaKindName(k, pictures)}
               <span className="ml-1.5 tabular-nums opacity-80">{byKind[k].length.toLocaleString()}</span>
             </button>
           ))}
@@ -198,55 +230,18 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, d
         {missingLine && <MissingFilesNote className="text-xs text-text-tertiary ml-1" openClassName="basis-full" line={missingLine} howTo={notInBackupHowTo(source)} one={shown.filter(i => !inBackup(i)).length === 1} />}
       </div>
 
-      <div ref={scrollRef} data-scroll-root="" className="flex-1 overflow-y-auto px-5 py-3">
+      <div ref={scrollRef} {...keys} data-scroll-root="" className="flex-1 overflow-y-auto px-5 py-3">
         {shown.length === 0 ? (
           <div className="py-10 text-center text-sm text-text-secondary">
-            No {mediaKindName(kind).toLowerCase()} in this chat{datesLabel ? ` ${datesLabel}` : ''}
+            No {mediaKindName(kind, pictures).toLowerCase()} in this chat{datesLabel ? ` ${datesLabel}` : ''}
           </div>
         ) : groups.map(group => (
           <section key={group.key} aria-label={group.label} className="mb-5">
             <h3 className="text-sm font-semibold text-text-primary mb-2">{group.label}</h3>
             {kind === 'photos' ? (
-              <div className="grid gap-1.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(116px, 1fr))' }}>
-                {group.items.map((item, i) => (
-                  <div
-                    key={itemKey(item, i)}
-                    title={inBackup(item) ? `${kindLabel(itemKind(item, source))} · ${who(item)} · ${formatDate(item.date)}` : undefined}
-                  >
-                    <MediaAttachment
-                      udid={udid}
-                      source={source}
-                      attachment={item.attachment as BubbleAttachment}
-                      isMine={item.is_from_me}
-                      messageType={item.message_type}
-                      size="grid"
-                      onOpen={() => openTile(item)}
-                    />
-                  </div>
-                ))}
-              </div>
+              <div className="grid gap-1.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(116px, 1fr))' }}>{items(group)}</div>
             ) : (
-              <ul className="flex flex-col divide-y divide-rule">
-                {group.items.map((item, i) => (
-                  <li key={itemKey(item, i)} className="py-1.5 flex items-center gap-4">
-                    <div className="w-80 max-w-[60%] flex-shrink-0">
-                      <MediaAttachment
-                        udid={udid}
-                        source={source}
-                        attachment={item.attachment as BubbleAttachment}
-                        isMine={false}
-                        messageType={item.message_type}
-                      />
-                    </div>
-                    <div className="flex-1 min-w-0 text-xs text-text-secondary">
-                      <div className="truncate">{who(item)} · {formatDateTime(item.date)}</div>
-                      <button type="button" onClick={() => onShowInChat(item.message_id)} className="text-accent hover:underline mt-0.5">
-                        Show in chat
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <ul className="flex flex-col divide-y divide-rule">{items(group)}</ul>
             )}
           </section>
         ))}
@@ -281,3 +276,73 @@ export default function ChatMediaView({ udid, source, icon, chatName, isGroup, d
     </div>
   );
 }
+
+interface ItemProps {
+  item: ChatMediaItem;
+  udid: string;
+  source: MediaSource;
+  picked: boolean;
+  selecting: boolean;
+  /** Missing for a file that isn't in the backup: there's nothing to save. */
+  onPick: ((id: string, shift: boolean) => void) | undefined;
+  onOpen: (item: ChatMediaItem) => void;
+  onShowInChat: (item: ChatMediaItem) => void;
+}
+
+/** A photo or video. Once one is picked, or with Shift, Cmd or Ctrl, a click on it picks it instead of showing it large. */
+const Tile = memo(function Tile({ item, udid, source, picked, selecting, onPick, onOpen }: ItemProps) {
+  const name = [kindLabel(itemKind(item, source)), who(item), formatDate(item.date)].filter(Boolean).join(' · ');
+  const pick = (shift: boolean) => onPick?.(mediaPickId(item), shift);
+  return (
+    <div
+      data-list-item=""
+      className="relative scroll-m-2"
+      onClickCapture={e => {
+        if (!onPick || !clickPicks(selecting, e) || (e.target as Element).closest('[data-pick]')) return;
+        e.stopPropagation();
+        pick(e.shiftKey);
+      }}
+    >
+      <MediaAttachment
+        udid={udid}
+        source={source}
+        attachment={item.attachment as BubbleAttachment}
+        isMine={item.is_from_me}
+        messageType={item.message_type}
+        size="grid"
+        name={name}
+        onOpen={() => onOpen(item)}
+      />
+      {picked && <div className="absolute inset-0 rounded-lg ring-4 ring-inset ring-accent bg-black/10 pointer-events-none" />}
+      {onPick && <PickCircle name={name} on={picked} onPick={pick} picture className="absolute top-0 left-0" />}
+    </div>
+  );
+});
+
+/** A document or a voice message, with who sent it and when. */
+const Line = memo(function Line({ item, udid, source, picked, onPick, onShowInChat }: ItemProps) {
+  const from = `${who(item)} · ${formatDateTime(item.date)}`;
+  return (
+    <li data-list-item="" className="py-1.5 flex items-center gap-4">
+      {onPick
+        ? <PickCircle name={`${documentName(item.attachment) || kindLabel(itemKind(item, source))} · ${from}`} on={picked} onPick={shift => onPick(mediaPickId(item), shift)} className="-mx-2" />
+        : <span className="w-10 -mx-2 flex-shrink-0" />}
+      <div className="w-80 max-w-[60%] flex-shrink-0">
+        <MediaAttachment
+          udid={udid}
+          source={source}
+          attachment={item.attachment as BubbleAttachment}
+          isMine={false}
+          messageType={item.message_type}
+          sent={item}
+        />
+      </div>
+      <div className="flex-1 min-w-0 text-xs text-text-secondary">
+        <div className="truncate">{from}</div>
+        <button type="button" onClick={() => onShowInChat(item)} className="text-accent hover:underline mt-0.5">
+          Show in chat
+        </button>
+      </div>
+    </li>
+  );
+});

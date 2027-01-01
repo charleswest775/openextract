@@ -24,9 +24,9 @@ function hooksRuntime() {
   const R = {
     createContext: value => ({ Provider: ({ children }) => children, value }),
     useContext: ctx => ctx.value,
-    useRef: value => slot(() => ({ current: value })),
+    // A component inside the form is drawn by react-dom/server: its first state is all that shows.
+    useRef: value => (current ? slot(() => ({ current: value })) : { current: value }),
     useState(init) {
-      // A component inside the form, drawn by react-dom/server: its first state is all that shows.
       if (!current) return [typeof init === 'function' ? init() : init, () => {}];
       const s = slot(() => ({ value: typeof init === 'function' ? init() : init }));
       return [s.value, v => { s.value = typeof v === 'function' ? v(s.value) : v; }];
@@ -37,6 +37,7 @@ function hooksRuntime() {
       return s.fn;
     },
     useEffect(fn, deps) {
+      if (!current) return;
       const c = current, k = c.i++;
       if (!same(c.slots[k]?.deps, deps)) c.queue.push({ k, fn, deps });
     },

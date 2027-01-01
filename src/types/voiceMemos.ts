@@ -121,6 +121,8 @@ export interface VoiceMemoExportResult {
   files: string[];
   /** Recordings the backup has no audio file for, so weren't copied (for a spreadsheet alone, as the list says). */
   not_in_backup?: number;
+  /** Audio files: which one that is, when it's just one. */
+  missing_memo?: { title: string | null; reason: AudioMissingReason | null };
   /** Audio files: recordings the backup lists whose file is missing from the backup's folder. */
   missing_from_folder?: number;
   /** Audio files: recordings the backup lists whose file is there but couldn't be read or decrypted. */

@@ -1,6 +1,6 @@
 // Tests for the Timeline's and People's continuous stream (src/lib/eventStream.ts):
-// days in a newest-first stream, each day's whole count even when only part of
-// it is on screen, unique keys, and undated events; and for the one-line summary
+// days in a newest-first stream, days around midnight, unique keys and undated
+// events; and for the one-line summary
 // of a message that was only files (src/lib/attachmentSummary.ts).
 // Instants are built with the local Date constructor so the checks hold in any
 // time zone; the file reruns itself in several (test-helpers/time-zones.mjs).
@@ -17,58 +17,38 @@ const { formatDate } = loadTs('src/lib/dates.ts');
 const at = (y, mo, d, h = 12, mi = 0) => new Date(y, mo - 1, d, h, mi).toISOString();
 let nextId = 1;
 const ev = timestamp => ({ id: `call:${nextId++}`, type: 'call', timestamp, contactName: null, contactIdentifier: null });
-const shape = days => days.map(d => [d.key, d.entries.map(e => e.id), d.total]);
+const shape = days => days.map(d => [d.key, d.start, d.end]);
 
 test('a newest-first stream splits into days, labelled like the rest of the app', () => {
-  nextId = 1;
   const entries = [ev(at(2026, 11, 17, 10)), ev(at(2026, 11, 17, 9)), ev(at(2026, 11, 16, 18)), ev(at(2026, 11, 14, 8))];
-  const days = streamDays(entries, entries.length);
-  assert.deepEqual(shape(days), [
-    ['2026-11-17', ['call:1', 'call:2'], 2],
-    ['2026-11-16', ['call:3'], 1],
-    ['2026-11-14', ['call:4'], 1],
-  ]);
+  const days = streamDays(entries);
+  assert.deepEqual(shape(days), [['2026-11-17', 0, 2], ['2026-11-16', 2, 3], ['2026-11-14', 3, 4]]);
   assert.equal(days[0].label, formatDate(entries[0].timestamp));
+  assert.deepEqual(streamDays([]), []);
 });
 
-test("only the first part is on screen, but the last day's count is the whole day's", () => {
-  nextId = 1;
-  const entries = [ev(at(2026, 11, 17, 10)), ev(at(2026, 11, 16, 18)), ev(at(2026, 11, 16, 12)), ev(at(2026, 11, 16, 9)), ev(at(2026, 11, 15, 9))];
-  assert.deepEqual(shape(streamDays(entries, 2)), [
-    ['2026-11-17', ['call:1'], 1],
-    ['2026-11-16', ['call:2'], 3],
-  ]);
-  // Growing the list fills the day in without changing its key
-  assert.deepEqual(shape(streamDays(entries, 4)).map(([k, ids, n]) => [k, ids.length, n]), [
-    ['2026-11-17', 1, 1],
-    ['2026-11-16', 3, 3],
-  ]);
+test('a day starts and ends at midnight on this computer', () => {
+  const entries = [ev(at(2026, 11, 18, 0, 0)), ev(at(2026, 11, 17, 23, 59)), ev(at(2026, 11, 17, 0, 0)), ev(at(2026, 11, 16, 23, 59))];
+  assert.deepEqual(shape(streamDays(entries)), [['2026-11-18', 0, 1], ['2026-11-17', 1, 3], ['2026-11-16', 3, 4]]);
 });
 
-test('showing more than there is, or nothing, is fine', () => {
-  nextId = 1;
-  const entries = [ev(at(2026, 1, 2)), ev(at(2026, 1, 1))];
-  assert.equal(streamDays(entries, 500).length, 2);
-  assert.deepEqual(streamDays(entries, 0), []);
-  assert.deepEqual(streamDays([], 150), []);
+test('a bare date is that day here, not midnight in London', () => {
+  const entries = [ev(at(2026, 3, 5, 0, 30)), ev('2026-03-04'), ev(at(2026, 3, 4, 9))];
+  assert.deepEqual(shape(streamDays(entries)), [['2026-03-05', 0, 1], ['2026-03-04', 1, 3]]);
 });
 
 test('a day that comes back further down still gets a key of its own', () => {
-  nextId = 1;
   // Out of order: a stream sorted by another clock, or two sources merged
-  const entries = [ev(at(2026, 3, 4)), ev(at(2026, 3, 3)), ev(at(2026, 3, 4, 8))];
-  const keys = streamDays(entries, 3).map(d => d.key);
-  assert.equal(new Set(keys).size, keys.length);
+  const keys = streamDays([ev(at(2026, 3, 4)), ev(at(2026, 3, 3)), ev(at(2026, 3, 4, 8))]).map(d => d.key);
   assert.deepEqual(keys, ['2026-03-04', '2026-03-03', '2026-03-04#1']);
 });
 
 test('events with no usable date go under "Unknown date"', () => {
-  nextId = 1;
   const entries = [ev(at(2026, 3, 4)), ev(''), ev('not a date')];
-  const days = streamDays(entries, 3);
-  assert.deepEqual(days.map(d => [d.key, d.label, d.total]), [
-    ['2026-03-04', formatDate(entries[0].timestamp), 1],
-    ['unknown', 'Unknown date', 2],
+  const days = streamDays(entries);
+  assert.deepEqual(days.map(d => [d.key, d.label, d.start, d.end]), [
+    ['2026-03-04', formatDate(entries[0].timestamp), 0, 1],
+    ['unknown', 'Unknown date', 1, 3],
   ]);
 });
 

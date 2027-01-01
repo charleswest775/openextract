@@ -21,6 +21,7 @@ import errno
 import hashlib
 import os
 import plistlib
+import re
 import shutil
 import sqlite3
 import stat
@@ -33,6 +34,8 @@ from ios_backup_core.db import connect_readonly
 
 # Where each part of the app keeps the files it shows, for the app's message.
 _PHOTO_PREFIXES = ("Media/DCIM/", "Media/PhotoData/CPLAssets/")
+# A photo or video as edited on the iPhone (python/photos.py _EDITS_PREFIX)
+_EDITED_PHOTO = re.compile(r"Media/PhotoData/Mutations/.*/Adjustments/FullSizeRender\.", re.I)
 _MESSAGE_PREFIX = "Library/SMS/"
 _FILE_ID_LEN = 40
 
@@ -89,7 +92,7 @@ def is_stored(backup, file_id: str) -> bool:
 
 
 def _area(domain: str, path: str) -> str:
-    if domain == "CameraRollDomain" and path.startswith(_PHOTO_PREFIXES):
+    if domain == "CameraRollDomain" and (path.startswith(_PHOTO_PREFIXES) or _EDITED_PHOTO.match(path)):
         return "photos"
     if domain in ("MediaDomain", "HomeDomain") and path.startswith(_MESSAGE_PREFIX):
         return "messages"
@@ -121,7 +124,9 @@ def _listed_files(backup) -> list:
 def missing_files(backup) -> dict:
     """How many of the files the backup lists aren't in its folder, read once per open backup.
 
-    ``{"listed": n, "missing": n, "missing_by_area": {"photos": n, "messages": n, "other": n}}``.
+    ``{"listed": n, "missing": n, "missing_by_area": {"photos": n, "messages": n, "other": n}}``, with
+    ``"list_damaged": True`` when the list itself couldn't be read through (a damaged page of Manifest.db):
+    what it can't say is there would pass for not being in the backup.
     "photos" counts files (a Live Photo is two), so it can differ from the Photos screen's count.
     """
     if backup in _missing:
@@ -132,7 +137,7 @@ def missing_files(backup) -> dict:
     if names is not None:
         try:
             files = _listed_files(backup)
-        except Exception as e:  # a damaged Manifest.db: the screens say so themselves
+        except Exception as e:  # a damaged Manifest.db
             print(f"[files] couldn't read the backup's list of files: {e}", file=sys.stderr, flush=True)
             files = []
         for file_id, domain, path in files:
@@ -147,6 +152,8 @@ def missing_files(backup) -> dict:
             file=sys.stderr, flush=True,
         )
     result = {"listed": listed, "missing": missing, "missing_by_area": by_area}
+    if names and not listed:
+        result["list_damaged"] = True
     _missing[backup] = result
     return result
 

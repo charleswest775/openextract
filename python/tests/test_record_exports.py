@@ -205,6 +205,8 @@ class TestCallsSave(_TempDir):
         self.assertEqual(call_kind(_call()), "Incoming")
         self.assertEqual(call_kind(_call(direction="outgoing")), "Outgoing")
         self.assertEqual(call_kind(_call(status="missed")), "Missed")
+        # One the owner made isn't "missed"
+        self.assertEqual(call_kind(_call(direction="outgoing", status="missed")), "Outgoing, not answered")
         self.assertEqual(call_kind(_call(direction="unknown")), "Unknown")
         self.assertEqual([call_duration(s) for s in (0, None, 45, 242, 3600, 3725, 59.6, "x")],
                          ["0s", "0s", "45s", "4m 2s", "1h", "1h 2m 5s", "1m", ""])
@@ -222,6 +224,16 @@ class TestCallsSave(_TempDir):
         self.assertIn('<td class="number">0s</td><td>Phone</td>', page)
         self.assertIn("<td>Mom</td><td></td><td>Outgoing</td>", page)
         self.assertIn("3 calls, Jul 5, 2024", page)
+
+    def test_a_call_of_your_own_nobody_answered_isnt_missed_in_any_format(self):
+        ext = self._ext([_call(direction="outgoing", status="missed", duration=0), _call(status="missed", duration=0)])
+        page = _read(ext.export_calls(None, {}, self.out, "html")["file"])
+        self.assertEqual((page.count("<td>Outgoing, not answered</td>"), page.count("<td>Missed</td>")), (1, 1))
+        text = _read(ext.export_calls(None, {}, self.out, "txt")["file"], "utf-8-sig")
+        self.assertEqual((text.count(" · Outgoing, not answered · "), text.count(" · Missed · ")), (1, 1))
+        with open(ext.export_calls(None, {}, self.out, "csv")["file"], encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual([row[3:5] for row in rows], [["Direction", "Status"], ["Outgoing", "Not answered"], ["Incoming", "Missed"]])
 
     def test_plain_text(self):
         result = self._ext([_call()]).export_calls(None, {}, self.out, "txt")
@@ -365,8 +377,20 @@ class TestNotesSave(_TempDir):
         self.assertNotIn("Folder:", _read(ext.export_notes(None, [6], "txt", self.out)["exported"][0]))
         page = _read(ext.export_notes(None, [5], "html", self.out)["exported"][0])
         self.assertIn("Created Jul 5, 2024, 9:10 AM · Edited Jul 5, 2024, 5:48 PM · Recently Deleted", page)
-        merged = _read(ext.export_notes(None, None, "html", self.out, "merged")["file"])
-        self.assertEqual(merged.count("Recently Deleted"), 1)
+        result = ext.export_notes(None, None, "html", self.out, "merged")
+        self.assertEqual((result["count"], result["recently_deleted"]), (2, 1))
+        merged = _read(result["file"])
+        # Beside its own dates, and in the number of notes, which the app gives without it
+        self.assertEqual(merged.count("Recently Deleted"), 2)
+        self.assertIn('<div class="summary">2 notes, with 1 from Recently Deleted</div>', merged)
+        self.assertEqual(ext.export_notes(None, [6], "html", self.out)["recently_deleted"], 0)
+
+    def test_a_note_says_the_iphones_folder_it_is_in(self):
+        notes = [dict(_note(5, "Meatballs", "Meatballs\nAllspice"), folder="Recipes"), dict(_note(6, "Plain", "Plain\ntext"), folder=None)]
+        ext = self._ext(notes)
+        self.assertIn("Modified: Jul 5, 2024, 5:48 PM\nFolder: Recipes\n" + "=" * 40, _read(ext.export_notes(None, [5], "txt", self.out)["exported"][0]))
+        self.assertIn("Edited Jul 5, 2024, 5:48 PM · Recipes", _read(ext.export_notes(None, [5], "html", self.out)["exported"][0]))
+        self.assertIn("Edited Jul 5, 2024, 5:48 PM</", _read(ext.export_notes(None, [6], "html", self.out)["exported"][0]))
 
     def test_a_locked_note_says_so_and_how_to_save_it(self):
         # In-app report OE-286: a note locked in Notes saved as blank, with nothing said why

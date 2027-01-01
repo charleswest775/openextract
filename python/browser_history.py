@@ -1,7 +1,7 @@
 """
 Browser history adapter.
 
-Delegates ``has_browser_history`` and ``list_browser_history`` to
+Delegates ``list_browser_history`` to
 ``ios_backup_core.extractors.browser_history.BrowserHistoryExtractor``.
 Keeps openextract's export: a spreadsheet (CSV), a web page, plain text, or
 the print-ready page Electron prints to a PDF (record_document.py). Dates are
@@ -57,9 +57,6 @@ class BrowserHistoryExtractor:
     def __init__(self):
         self._inner = _CoreBrowserHistoryExtractor()
 
-    def has_browser_history(self, backup) -> dict:
-        return self._inner.has_browser_history(backup)
-
     def list_browser_history(self, backup, browser: str = "all",
                              offset: int = 0, limit: int = 0) -> dict:
         return self._inner.list_browser_history(backup, browser, offset, limit)
@@ -91,7 +88,7 @@ class BrowserHistoryExtractor:
         if wanted is not None:
             visits = [v for v in visits if str(v.get("visit_id")) in wanted]
         if not visits:
-            return {"success": False, "error": "No browser history found to export."}
+            return {"success": False, "error": result.get("error") or "No browser history found to export."}
 
         try:
             make_folder(output_dir, no_room_for(fmt))

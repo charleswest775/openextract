@@ -4,6 +4,7 @@ import PageHeader from '../shared/PageHeader';
 import CountUp from '../shared/CountUp';
 import OrganicLoader from '../shared/OrganicLoader';
 import { moreMissingFromFolder, moreOnlyInIcloud, noPhotosHere } from '../../lib/photoCounts';
+import { couldntRead } from '../../lib/unreadable';
 import { Info } from 'lucide-react';
 import {
   LinesIcon, CameraIcon, ContactIcon, CallIcon, NoteIcon, VoicemailIcon, LockIcon, WhatsAppIcon, PodcastIcon, VoiceMemoIcon, FileIcon,
@@ -19,7 +20,6 @@ interface Props {
   loading: boolean;
   error: string | null;
   onNavigate: (tab: string) => void;
-  hasBrowserHistory: boolean;
 }
 
 // Chart colors from the Hearth palette (index.css --series-*)
@@ -194,11 +194,10 @@ function MiniStat({ label, value }: { label: string; value: string }) {
 
 // ── Main Dashboard ───────────────────────────────────────────────────────────
 
-function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
+function DashboardContent({ udid, stats, onNavigate }: {
   udid: string;
   stats: BackupStats;
   onNavigate: (tab: string) => void;
-  hasBrowserHistory: boolean;
 }) {
   const nickname = useNicknames()(udid);
   const { overview, messages, photos, calls, notes, voicemails } = stats;
@@ -221,6 +220,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
   const voiceMemoCount = overview.total_voice_memos ?? 0;
   const deletedMemos = overview.total_deleted_voice_memos ?? 0;
   const voiceMemosUnreadable = overview.voice_memos_status === 'error' || overview.voice_memos_status === 'unsupported_format';
+  const deletedNotes = overview.total_deleted_notes ?? 0;
   const calendarEvents = overview.total_calendar_events ?? 0;
   const subscribedEvents = overview.total_subscribed_events ?? 0;
   const calendarUnreadable = overview.calendar_status === 'error' || overview.calendar_status === 'unsupported_format';
@@ -239,19 +239,25 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
   ];
   const present = tiles.filter(t => t.value > 0);
   // WhatsApp, Podcasts, Voice Memos and Files aren't listed as missing: many iPhones don't use them.
-  // Calendar is, unless it has holidays or subscriptions, or couldn't be read.
+  // Calendar is, unless it has holidays or subscriptions, or couldn't be read, and Notes, unless some are in Recently Deleted.
   const calendarHasSome = subscribedEvents > 0 || calendarUnreadable;
+  // In the backup, but not read, or not all of it. The four with a card below say so there.
+  const unread = [...tiles, { tab: 'browser_history', value: overview.total_web_visits ?? 0, label: 'Web history' }]
+    .filter(t => !['whatsapp', 'podcasts', 'voice_memos', 'calendar'].includes(t.tab) && couldntRead(overview, t.tab, t.value))
+    .map(t => (t.tab === 'photos' ? 'photo dates and albums' : `${t.value > 0 ? 'some ' : ''}${t.label.toLowerCase()}`));
+  const unreadable = (tab: string) => couldntRead(overview, tab, 0) !== null;
   const missing = [
-    ...tiles.filter(t => t.value === 0 && t.tab !== 'whatsapp' && t.tab !== 'podcasts' && t.tab !== 'voice_memos' && t.tab !== 'files'
-      && !(t.tab === 'calendar' && calendarHasSome))
+    ...tiles.filter(t => t.value === 0 && !unreadable(t.tab) && t.tab !== 'whatsapp' && t.tab !== 'podcasts' && t.tab !== 'voice_memos' && t.tab !== 'files'
+      && !(t.tab === 'calendar' && calendarHasSome) && !(t.tab === 'notes' && deletedNotes > 0))
       .map(t => t.label === 'Photos & Videos' ? 'photos' : t.label.toLowerCase()),
-    ...(hasBrowserHistory ? [] : ['web history']),
+    ...(overview.total_web_visits || unreadable('browser_history') ? [] : ['web history']),
   ];
 
   const facts = [
     nickname,
     overview.device_name !== nickname && overview.device_name,
-    overview.ios_version && `iOS ${overview.ios_version}`,
+    // For the police or an insurer. The main page has the iOS version
+    overview.serial_number ? `Serial number ${overview.serial_number}` : overview.ios_version && `iOS ${overview.ios_version}`,
     overview.last_backup && `Backed up ${formatFullDate(overview.last_backup)}`,
     overview.size_gb > 0 && `${overview.size_gb.toFixed(1)} GB`,
   ].filter(Boolean).join(' · ');
@@ -261,15 +267,15 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
       <PageHeader
         title="Backup details"
         count={
-          <span className="inline-flex items-center gap-2">
+          <>
             {facts}
             {overview.encrypted && (
-              <span className="inline-flex items-center gap-1 text-accent">
+              <span className="ml-2 inline-flex items-center gap-1 text-accent align-bottom">
                 <LockIcon size={16} />
                 Encrypted
               </span>
             )}
-          </span>
+          </>
         }
       />
       <div className="p-7 space-y-6 overflow-y-auto flex-1">
@@ -279,13 +285,22 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
             <StatCard key={t.tab} icon={t.icon} value={t.value} label={t.label} onClick={() => onNavigate(t.tab)} />
           ))}
         </div>
+        {unread.length > 0 && (
+          <div data-unreadable className="flex items-start gap-3 px-4 py-3 rounded-xl border border-dashed border-rule text-sm text-text-secondary">
+            <Info className="text-text-tertiary mt-0.5" size={20} />
+            <div>
+              <span className="font-medium text-text-primary">Couldn't be read: </span>
+              {listOf(unread)}. <ReportProblemButton error={`Couldn't be read: ${listOf(unread)}`} area="dashboard" />
+            </div>
+          </div>
+        )}
         {missing.length > 0 && (
           <div className="flex items-start gap-3 px-4 py-3 rounded-xl border border-dashed border-rule text-sm text-text-secondary">
             <Info className="text-text-tertiary mt-0.5" size={20} />
             <div>
               <span className="font-medium text-text-primary">Not in this backup: </span>
               {listOf(missing)}.
-              {!overview.encrypted && overview.total_calls === 0 && (
+              {!overview.encrypted && overview.total_calls === 0 && !unreadable('calls') && (
                 <> Apple only includes call history when a backup is encrypted.</>
               )}
             </div>
@@ -494,6 +509,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
                 <ProportionBar items={[
                   { label: 'Answered', value: calls.answered, color: SERIES.sage },
                   { label: 'Missed', value: calls.missed, color: SERIES.missed },
+                  ...(calls.not_answered ? [{ label: 'Outgoing, not answered', value: calls.not_answered, color: SERIES.taupe }] : []),
                 ]} />
 
                 {calls.top_contacts.length > 0 && (
@@ -534,7 +550,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
           )}
 
           {/* Notes Insight */}
-          {overview.total_notes > 0 && (
+          {(overview.total_notes > 0 || deletedNotes > 0) && (
             <InsightCard title="Notes" icon={NoteIcon} onViewAll={() => onNavigate('notes')}>
               <div className="space-y-0.5">
                 <MiniStat label="Total notes" value={notes.total.toLocaleString()} />
@@ -544,6 +560,7 @@ function DashboardContent({ udid, stats, onNavigate, hasBrowserHistory }: {
                 {notes.longest_chars > 0 && (
                   <MiniStat label="Longest note" value={`${notes.longest_chars.toLocaleString()} chars`} />
                 )}
+                {deletedNotes > 0 && <MiniStat label="In Recently Deleted" value={deletedNotes.toLocaleString()} />}
               </div>
             </InsightCard>
           )}
@@ -579,7 +596,7 @@ function listOf(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
-export default function BackupDashboard({ udid, stats, loading, error, onNavigate, hasBrowserHistory }: Props) {
+export default function BackupDashboard({ udid, stats, loading, error, onNavigate }: Props) {
   if (loading) return <LoadingSkeleton />;
 
   if (error) {
@@ -596,5 +613,5 @@ export default function BackupDashboard({ udid, stats, loading, error, onNavigat
 
   if (!stats) return null;
 
-  return <DashboardContent udid={udid} stats={stats} onNavigate={onNavigate} hasBrowserHistory={hasBrowserHistory} />;
+  return <DashboardContent udid={udid} stats={stats} onNavigate={onNavigate} />;
 }

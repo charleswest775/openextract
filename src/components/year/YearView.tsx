@@ -1,7 +1,7 @@
 import { useMemo, useState, KeyboardEvent, FocusEvent, MouseEvent } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { DayCounts, useYearCounts, useYearPeople } from '../../hooks/useYearCounts';
-import { TimelineEntryType, TimelineFilters } from '../../types/timeline';
+import { DEFAULT_FILTERS, TimelineEntryType, TimelineFilters } from '../../types/timeline';
 import { identifiersForPerson } from '../../lib/people';
 import { buildYearGrid, formatDay, shadeLevels } from '../../lib/yearGrid';
 import TimelineTypeChips, { TYPE_CONFIG } from '../timeline/TimelineTypeChips';
@@ -21,7 +21,7 @@ export interface YearSelection {
 
 export const DEFAULT_YEAR_SELECTION: YearSelection = {
   year: null,
-  types: new Set(['message', 'call', 'photo', 'voicemail', 'note', 'browser']),
+  types: DEFAULT_FILTERS.types,
   contactIdentifier: '',
   identifiers: null,
 };
@@ -34,7 +34,7 @@ interface Props {
 }
 
 // Photos, notes and web visits aren't tied to anyone.
-const PERSON_TYPES = new Set<TimelineEntryType>(['message', 'call', 'voicemail']);
+const PERSON_TYPES = new Set<TimelineEntryType>(['message', 'whatsapp', 'call', 'voicemail']);
 const NOT_PERSON_TYPES = new Set<TimelineEntryType>(['photo', 'note', 'browser']);
 
 const COUNT_WORDS: Record<TimelineEntryType, [string, string]> = {
@@ -83,7 +83,6 @@ export default function YearView({ udid, selection, onSelectionChange, onOpenDay
   const grid = useMemo(() => (counts ? buildYearGrid(counts.year) : null), [counts?.year]);
 
   const totals = useMemo(() => {
-    // The engine doesn't count WhatsApp by day yet, so its chip stays hidden here (and out of the selection above)
     const out: Record<TimelineEntryType, number> = { message: 0, whatsapp: 0, call: 0, photo: 0, voicemail: 0, note: 0, browser: 0 };
     for (const day of Object.values(counts?.days ?? {})) {
       for (const { type } of TYPE_CONFIG) out[type] += day[type] ?? 0;
@@ -274,7 +273,7 @@ export default function YearView({ udid, selection, onSelectionChange, onOpenDay
 
       {/* The grid */}
       {counts && grid && !noData && (
-        <div style={{ flex: 1, overflowY: 'auto', padding: '20px 28px' }}>
+        <div className="flex-1 overflow-y-auto" style={{ padding: '20px 28px' }}>
           <div style={{ overflowX: 'auto' }}>
             <div
               data-year-grid

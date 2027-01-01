@@ -9,13 +9,17 @@ export function useUpdates() {
   const [state, setState] = useState<UpdatesState | null>(null);
   const api = typeof window !== 'undefined' ? window.openextract?.updates : undefined;
 
+  const reload = useCallback(async () => {
+    if (api) setState(await api.getState());
+  }, [api]);
+
   useEffect(() => {
     if (!api) return;
-    let alive = true;
-    api.getState().then(s => { if (alive) setState(s); });
-    const off = api.onStatus(status => setState(s => (s ? { ...s, status } : s)));
-    return () => { alive = false; off(); };
-  }, [api]);
+    reload();
+    const offStatus = api.onStatus(status => setState(s => (s ? { ...s, status } : s)));
+    const offChanged = api.onChanged(reload);
+    return () => { offStatus(); offChanged(); };
+  }, [api, reload]);
 
   const setAutoCheck = useCallback(async (enabled: boolean) => {
     if (!api) return;
@@ -31,6 +35,7 @@ export function useUpdates() {
 
   return {
     state,
+    reload,
     setAutoCheck,
     askLater,
     check: () => api?.check(),

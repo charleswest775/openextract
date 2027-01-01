@@ -34,7 +34,7 @@ function fakeAutoUpdater({ active = true } = {}) {
  * Load a fresh updater.ts and call initUpdater. `autoCheck` is the stored
  * updatesAutoCheck value (undefined = never stored, like a new install).
  */
-async function setup({ isPackaged = true, active = true, autoCheck, flatpak = false, window = true, userData } = {}) {
+async function setup({ isPackaged = true, active = true, autoCheck, flatpak = false, window = true, userData, askUnpackaged } = {}) {
   userData ??= freshDir('updater-userdata');
   const env = createElectron({ paths: { userData }, isPackaged });
   const autoUpdater = fakeAutoUpdater({ active });
@@ -64,7 +64,7 @@ async function setup({ isPackaged = true, active = true, autoCheck, flatpak = fa
   else delete process.env.FLATPAK_ID;
   let timers;
   try {
-    ({ timers } = await captureLongTimers(() => updater.initUpdater({ store, getWindow: () => win, beforeInstall })));
+    ({ timers } = await captureLongTimers(() => updater.initUpdater({ store, getWindow: () => win, beforeInstall, askUnpackaged })));
   } finally {
     if (savedFlatpak === undefined) delete process.env.FLATPAK_ID;
     else process.env.FLATPAK_ID = savedFlatpak;
@@ -72,7 +72,9 @@ async function setup({ isPackaged = true, active = true, autoCheck, flatpak = fa
 
   const statuses = () => (win ? win.webContents.sent.filter(([ch]) => ch === 'updates:status').map(([, s]) => s) : []);
   const networkCalls = () => autoUpdater.calls.filter(c => c === 'checkForUpdates' || c === 'downloadUpdate');
-  return { env, invoke: env.invoke, autoUpdater, data, win, timers, order, statuses, networkCalls, userData };
+  /** How often the window was told to read the question's state again. */
+  const told = () => (win ? win.webContents.sent.filter(([ch]) => ch === 'updates:changed').length : 0);
+  return { env, invoke: env.invoke, told, autoUpdater, data, win, timers, order, statuses, networkCalls, userData };
 }
 
 /** Make a check find version 2.0.0, the way electron-updater reports it. */
@@ -143,10 +145,17 @@ describe('no network unless the user opted in', () => {
     assert.equal(state.autoCheck, null);
   });
 
-  test('once the week is over, the question is asked again', async () => {
+  test('once the week is over, the question can be asked again', async () => {
     const u = await setup({ autoCheck: null });
     u.data.set('updatesAskAfter', Date.now() - 1);
     assert.equal((await u.invoke('updates:get-state')).askLater, false);
+  });
+
+  test('an answer given in Settings reaches the card, and the other way round', async () => {
+    const u = await setup({ autoCheck: null });
+    await u.invoke('updates:set-auto-check', false);
+    await u.invoke('updates:ask-later');
+    assert.equal(u.told(), 2);
   });
 
   test('the Check for updates button checks, whatever the automatic setting', async () => {
@@ -177,6 +186,12 @@ describe('builds that can\'t update themselves', () => {
       assert.deepEqual(u.networkCalls(), []);
     });
   }
+
+  test('the end-to-end tests\' unpackaged build can be made to ask', async () => {
+    const u = await setup({ isPackaged: false, active: false, askUnpackaged: true });
+    assert.equal((await u.invoke('updates:get-state')).supported, true);
+    assert.deepEqual(u.networkCalls(), []);
+  });
 });
 
 describe('what the renderer sees', () => {

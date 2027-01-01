@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { noteWindowErrors } from './components/shared/CrashNotice';
+import { watchFocus } from './lib/focus';
 
 // Hearth fonts — Fraunces (display serif), Geist (body sans), IBM Plex Mono (captions/times)
 import '@fontsource/fraunces/400.css';
@@ -21,6 +22,7 @@ document.documentElement.classList.add(`platform-${window.openextract?.platform 
 
 // Errors nothing else caught go to the report's details (nothing is sent by itself).
 noteWindowErrors();
+watchFocus();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

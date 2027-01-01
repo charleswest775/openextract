@@ -37,6 +37,14 @@ contextBridge.exposeInMainWorld('openextract', {
   writeNewFile: (folder: string, baseName: string, extension: string, content: string) =>
     ipcRenderer.invoke('fs:writeNewFile', folder, baseName, extension, content).catch(handlerSaid),
 
+  // Save everything: its folder, the page in it to start from, and a line of counts for the activity log
+  everything: {
+    folder: (parent: string, name: string) => ipcRenderer.invoke('everything:folder', parent, name).catch(handlerSaid),
+    page: (folder: string, html: string) => ipcRenderer.invoke('everything:page', folder, html).catch(handlerSaid),
+    done: (counts: { ok: boolean; ms: number; selected: number; saved: number; failed: number }) =>
+      ipcRenderer.send('everything:done', counts),
+  },
+
   // Open URL in system browser
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
 
@@ -95,6 +103,12 @@ contextBridge.exposeInMainWorld('openextract', {
       const listener = (_event: any, status: any) => callback(status);
       ipcRenderer.on('updates:status', listener);
       return () => ipcRenderer.removeListener('updates:status', listener);
+    },
+    // The "check automatically?" question was answered, on its card or in Settings: read getState again.
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('updates:changed', listener);
+      return () => ipcRenderer.removeListener('updates:changed', listener);
     },
   },
 

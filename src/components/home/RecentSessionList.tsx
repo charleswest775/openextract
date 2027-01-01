@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { RecentSession } from '../../lib/appState';
+import { giveFocus } from '../../lib/focus';
 import { backupMenuWords, sessionKey } from '../../lib/foundBackups';
 import { PhoneIcon, CaseIcon, ChevronRightIcon, MoreIcon } from '../shared/Icons';
 import { nameBesideNickname } from '../../lib/nicknames';
@@ -34,7 +35,10 @@ function formatSubtitle(session: RecentSession, ownName?: string): string {
   return parts.join(' · ') || session.subtitle;
 }
 
-/** A row's ⋯ menu: Nickname…, Show in Finder, Move to Trash…, Remove from list. Escape or a click elsewhere closes it. */
+/**
+ * A row's ⋯ menu: Nickname…, Show in Finder, Move to Trash…, Remove from list. Escape, a click elsewhere or
+ * Tab past its end closes it; the up and down arrows go through it.
+ */
 function RowMenu({ session, name, busy, onNickname, onMove, onRemove }: {
   session: RecentSession;
   /** As the row shows it: the nickname, or the iPhone's own name. */
@@ -46,33 +50,50 @@ function RowMenu({ session, name, busy, onNickname, onMove, onRemove }: {
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const words = backupMenuWords(window.openextract?.platform ?? '');
+  const items = () => [...box.current!.querySelectorAll<HTMLElement>('[role=menuitem]')];
 
   useEffect(() => {
     if (!open) return;
-    const outside = (e: MouseEvent) => {
+    giveFocus(items()[0]);
+    const outside = (e: Event) => {
       if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      giveFocus(button.current!);
     };
     document.addEventListener('mousedown', outside);
+    document.addEventListener('focusin', outside);
     document.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('mousedown', outside);
+      document.removeEventListener('focusin', outside);
       document.removeEventListener('keydown', escape);
     };
   }, [open]);
 
   const pick = (action: () => void) => () => {
     setOpen(false);
+    giveFocus(button.current!);
     action();
+  };
+
+  const onArrow = (e: ReactKeyboardEvent) => {
+    const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const all = items();
+    all[(all.indexOf(document.activeElement as HTMLElement) + by + all.length) % all.length].focus();
   };
 
   const item = 'block w-full text-left px-3 py-2 text-sm text-text-primary hover:bg-[var(--bg-elevated)] disabled:opacity-50';
   return (
     <div ref={box} className="relative flex-shrink-0 pr-3">
       <button
+        ref={button}
         type="button"
         onClick={() => setOpen(o => !o)}
         aria-haspopup="menu"
@@ -88,6 +109,7 @@ function RowMenu({ session, name, busy, onNickname, onMove, onRemove }: {
         <div
           role="menu"
           aria-label={name}
+          onKeyDown={onArrow}
           className="absolute right-3 top-10 z-30 min-w-[13rem] py-1 rounded-xl"
           style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-strong)', boxShadow: '0 10px 28px rgba(30,26,22,0.18)' }}
         >

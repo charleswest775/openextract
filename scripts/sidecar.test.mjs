@@ -245,6 +245,22 @@ describe('PythonSidecar with a running engine', () => {
     }
   });
 
+  test("a call isn't timed while the computer sleeps, and has its whole limit again once it wakes", async () => {
+    const call = sidecar.call('hold', { overnight: true }, 200);
+    sidecar.sleeping(true);
+    await new Promise(resolve => setTimeout(resolve, 450)); // the lid closed for longer than the limit
+    sidecar.sleeping(false);
+    await sidecar.call('release');
+    assert.deepEqual(await call, { overnight: true });
+    // Awake, it's timed as before
+    const late = sidecar.call('hold', {}, 150);
+    sidecar.sleeping(true);
+    sidecar.sleeping(false);
+    await assert.rejects(late, { message: 'Sidecar call timed out: hold' });
+    await sidecar.call('release');
+    assert.equal(sidecar.pending.size, 0);
+  });
+
   test('a call that keeps reporting progress runs past its time limit', async () => {
     // Like a big backup over a slow connection: longer than its limit, but never
     // a whole limit between two progress reports.
@@ -274,6 +290,35 @@ describe('PythonSidecar with a running engine', () => {
     // Answer the stalled call (late, ignored) so later tests start with nothing held.
     assert.deepEqual(await sidecar.call('release'), { released: 1 });
     assert.equal(sidecar.pending.size, 0);
+  });
+
+  test('a screen is answered in the middle of a save, on its own time limit, and neither times the other out', async t => {
+    const { sidecar } = fakeSidecar();
+    t.after(() => sidecar.stop());
+    await sidecar.start();
+    const seen = [];
+    sidecar.notificationHandler = n => seen.push(n.method);
+    const order = [];
+    // The save's limit is shorter than the screen's answer takes, and the screen's than the save does
+    const save = sidecar.call('save', { count: 12, every: 60 }, 400).then(r => (order.push('save'), r));
+    const screens = [1, 2].map(n => sidecar.call('screen', { n, ms: 550 }, 700).then(r => (order.push(n), r)));
+    assert.deepEqual(await Promise.all(screens), [{ screen: 1 }, { screen: 2 }]);
+    assert.equal(await save, 'saved');
+    assert.deepEqual(order, [1, 2, 'save']);
+    assert.ok(seen.length === 12 && seen.every(m => m === 'export.progress'), `the window isn't told which call it's on: ${seen}`);
+  });
+
+  test('a screen the engine never answers in the middle of a save times out by its own limit', async t => {
+    const { sidecar } = fakeSidecar();
+    t.after(() => sidecar.stop());
+    await sidecar.start();
+    const save = sidecar.call('save', { count: 50, every: 30 }, 60_000);
+    save.catch(() => {});
+    const t0 = Date.now();
+    await assert.rejects(sidecar.call('screen', { n: 1, stall: true }, 300), /timed out: screen/);
+    assert.ok(Date.now() - t0 < 5_000, 'not by the save\'s');
+    // The engine is still on it, so the save is told so as well, once it has waited as long again
+    await assert.rejects(save, /still busy with something/);
   });
 
   test('the engine\'s stderr is appended to the log file', async () => {

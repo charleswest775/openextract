@@ -59,8 +59,11 @@ test("a recording's line: when, how long, its folder outside it, and when it was
 
 test('chips: favourite, how it was made, and audio that isn\'t in the backup', () => {
   assert.deepEqual(vm.memoChips(memo()), []);
-  assert.deepEqual(vm.memoChips(memo({ is_favorite: true, is_enhanced: true, recorded_on_watch: true, is_layered: true, is_spatial: true })),
-    ['Favorite', 'Enhanced', 'Recorded on Apple Watch', 'Layered', 'Spatial audio']);
+  assert.deepEqual(vm.memoChips(memo({ is_favorite: true, is_enhanced: true, recorded_on_watch: true, is_layered: true, is_spatial: true, has_transcript: true })),
+    ['Favorite', 'Recorded on Apple Watch', 'Transcript']);
+  // Only where opening the recording shows one: a transcript lies in the sound file; older iOS versions don't say
+  assert.deepEqual(vm.memoChips(memo({ has_transcript: true, audio_available: false })), ['Audio not in this backup']);
+  assert.deepEqual(vm.memoChips(memo({ has_transcript: null })), []);
   assert.deepEqual(vm.memoChips(memo({ is_favorite: null, recorded_on_watch: null })), [], 'unknown is not a chip');
   assert.deepEqual(vm.memoChips(memo({ audio_available: false, audio_missing_reason: 'in_icloud_only' })), ['Kept in iCloud only']);
   assert.deepEqual(vm.memoChips(memo({ audio_available: false, audio_missing_reason: 'not_in_backup' })), ['Audio not in this backup']);
@@ -121,9 +124,8 @@ test('empty states: calm when Voice Memos wasn\'t used, an error or an old forma
   assert.deepEqual([old.kind, old.title], ['unsupported', "This version of Voice Memos can't be read yet"]);
   const broken = vm.emptyCopy(null, 'Voice Memos are in this backup but could not be read. The backup may be incomplete or damaged.');
   assert.deepEqual([broken.kind, broken.title], ['error', "Couldn't read the voice memos"]);
-  // Transcripts are read only when a recording is opened, so search can't promise to find their words
   assert.deepEqual(vm.noMatchCopy('roof'), {
-    title: 'No recordings match "roof"', detail: "Try a recording's name or its folder. Transcripts are searched once you've opened the recording.",
+    title: 'No recordings match "roof"', detail: "Try a recording's name or its folder.",
   });
 });
 
@@ -133,6 +135,13 @@ test('what a save reports: what was written, and what wasn\'t in the backup', ()
   assert.equal(vm.voiceMemoSaveDetail({ count: 3, not_in_backup: 2, failed: 1 }, 'recordings'),
     "Audio files, as recorded. 2 recordings weren't in the backup. 1 recording couldn't be copied");
   assert.equal(vm.voiceMemoSaveDetail({ count: 5, not_in_backup: 2 }, 'csv'), 'A spreadsheet of the recordings', 'every row is written');
+});
+
+test('the only recording that could not be saved is named', () => {
+  const said = missing_memo => vm.voiceMemoSaveDetail({ count: 10, not_in_backup: 1, missing_memo }, 'recordings');
+  assert.equal(said({ title: 'Permit comments call', reason: 'in_icloud_only' }), 'Audio files, as recorded. "Permit comments call" is only in iCloud');
+  assert.equal(said({ title: 'Permit comments call', reason: 'not_in_backup' }), `Audio files, as recorded. "Permit comments call" wasn't in the backup`);
+  assert.equal(said({ title: ' ', reason: 'in_icloud_only' }), 'Audio files, as recorded. "Untitled recording" is only in iCloud', 'as the screen calls it');
 });
 
 test('a save says which recordings the backup lists but couldn\'t give, and those from Recently Deleted (OE-270)', () => {
@@ -183,7 +192,7 @@ test('Voice Memos is a section shown only with recordings or when unreadable, an
     total_messages: 1, total_whatsapp_messages: 0, photos_in_backup: 1, total_contacts: 1, total_calls: 1,
     total_notes: 1, total_voicemails: 1, total_calendar_events: 1,
   };
-  const ids = o => s.availableData(o, true).map(x => x.id);
+  const ids = o => s.availableData(o).map(x => x.id);
   assert.ok(!ids({ ...base, total_voice_memos: 0, voice_memos_status: 'not_in_backup' }).includes('voice_memos'));
   assert.ok(!ids(base).includes('voice_memos'), 'an older engine without the numbers: no section');
   assert.ok(ids({ ...base, total_voice_memos: 2, voice_memos_status: 'ok' }).includes('voice_memos'));
@@ -191,9 +200,9 @@ test('Voice Memos is a section shown only with recordings or when unreadable, an
   // Every recording in Recently Deleted: still shown, so they can be played and saved
   const deletedOnly = { ...base, total_voice_memos: 0, total_deleted_voice_memos: 2, voice_memos_status: 'ok' };
   assert.ok(ids(deletedOnly).includes('voice_memos'));
-  assert.ok(!s.missingKinds(deletedOnly, true).includes('voice memos'));
+  assert.ok(!s.missingKinds(deletedOnly).includes('voice memos'));
   assert.ok(!ids({ ...base, total_voice_memos: 0, total_deleted_voice_memos: 0, voice_memos_status: 'no_records' }).includes('voice_memos'));
-  assert.ok(!s.missingKinds({ ...base, total_voice_memos: 0 }, true).includes('voice memos'));
+  assert.ok(!s.missingKinds({ ...base, total_voice_memos: 0 }).includes('voice memos'));
   assert.deepEqual(s.SCOPED.voice_memos, { placeholder: 'Search voice memos', items: 'recordings' });
   assert.equal(s.sectionFor('voice_memos').label, 'Voice Memos');
 });
@@ -205,7 +214,7 @@ function deletedOnlyStats() {
     total_messages: 1, total_conversations: 1, total_photos: 1, total_videos: 0, photos_in_backup: 1, total_contacts: 1, total_calls: 1,
     total_notes: 1, total_voicemails: 1, total_whatsapp_messages: 0, total_whatsapp_chats: 0, whatsapp_status: 'not_in_backup',
     total_podcasts: 0, total_podcasts_followed: 0, total_podcast_episodes_listened: 0, podcasts_status: 'not_in_backup',
-    total_voice_memos: 0, total_voice_memo_seconds: 0, total_deleted_voice_memos: 2, total_voice_memos_with_audio: 2, voice_memos_status: 'ok',
+    total_voice_memos: 0, total_voice_memo_seconds: 0, total_deleted_voice_memos: 2, total_voice_memos_with_audio: 2, total_deleted_voice_memos_with_audio: 2, voice_memos_status: 'ok',
     total_calendar_events: 0, total_subscribed_events: 0, total_calendars: 0, total_calendars_with_events: 0, calendar_status: 'not_in_backup',
   };
   return {
@@ -229,8 +238,8 @@ test('every recording in Recently Deleted: the home tile, Backup details and Sav
   // Home: the tile, with no number (none outside Recently Deleted), saying where they are
   const BackupHome = loadTs('src/components/explore/BackupHome.tsx').default;
   const ctx = {
-    udid: 'u1', session: null, stats: null, overview, hasBrowserHistory: false, index: { entries: [], addressBook: [], loadingTypes: new Set() },
-    data: s.availableData(overview, false), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
+    udid: 'u1', session: null, stats: null, overview, index: { entries: [], addressBook: [], loadingTypes: new Set() },
+    data: s.availableData(overview), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
   };
   const home = renderToStaticMarkup(createElement(BackupHome, { ctx, onSearch: () => {} }));
   const tile = home.match(/<button[^>]*aria-label="Voice Memos[",][\s\S]*?<\/button>/)?.[0] ?? '';
@@ -238,16 +247,16 @@ test('every recording in Recently Deleted: the home tile, Backup details and Sav
   assert.match(tile, />In Recently Deleted</);
   // Backup details: its card, with how many are in Recently Deleted
   const BackupDashboard = loadTs('src/components/explore/BackupDashboard.tsx').default;
-  const details = renderToStaticMarkup(createElement(BackupDashboard, { stats, loading: false, error: null, onNavigate: () => {}, hasBrowserHistory: false }))
+  const details = renderToStaticMarkup(createElement(BackupDashboard, { stats, loading: false, error: null, onNavigate: () => {} }))
     .replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
   assert.match(details, /\|In Recently Deleted\|2\|/);
   // Save to computer: offered, counting what a save writes
   const ExportPanel = loadTs('src/components/explore/ExportPanel.tsx').default;
-  const panel = renderToStaticMarkup(createElement(ExportPanel, { udid: 'u1', overview, hasBrowserHistory: false })).replace(/<[^>]+>/g, '|');
-  assert.match(panel, /Voice Memos\|+2 voice memos, as the recordings themselves or a spreadsheet/);
+  const panel = renderToStaticMarkup(createElement(ExportPanel, { udid: 'u1', overview })).replace(/<[^>]+>/g, '|');
+  assert.match(panel, /Voice Memos\|+2 voice memos, all from Recently Deleted, as the recordings themselves or a spreadsheet/);
   // With some outside Recently Deleted too, the save's count is all of them
-  const both = renderToStaticMarkup(createElement(ExportPanel, { udid: 'u1', overview: { ...overview, total_voice_memos: 3 }, hasBrowserHistory: false }));
-  assert.match(both, /5 voice memos, as the recordings/);
+  const both = renderToStaticMarkup(createElement(ExportPanel, { udid: 'u1', overview: { ...overview, total_voice_memos: 3, total_voice_memos_with_audio: 5 } }));
+  assert.match(both, /5 voice memos, with 2 from Recently Deleted, as the recordings/);
 });
 
 test('after a save, the thank-you card names what was saved', () => {

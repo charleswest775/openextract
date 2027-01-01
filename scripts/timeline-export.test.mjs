@@ -41,6 +41,10 @@ const message = (when, text, over = {}) => ({
   id: `message:${++n}`, type: 'message', timestamp: at(when), contactName: 'Mom', contactIdentifier: '+15035550123',
   message: { text, isFromMe: false, sender: '+15035550123', messageType: 'text', conversationName: 'Mom', service: 'iMessage', ...over },
 });
+// A text in a group: the conversation's name isn't who wrote it
+const inCrew = (when, text, over = {}) => ({
+  ...message(when, text, { sender: 'Priya Raman', conversationName: 'Cottonwood crew', isGroup: true, ...over }), contactName: 'Cottonwood crew', contactIdentifier: 'chat812',
+});
 const call = (when, over = {}) => ({
   id: `call:${++n}`, type: 'call', timestamp: at(when), contactName: 'Dad', contactIdentifier: '+15035550188',
   call: { direction: 'incoming', status: 'answered', duration: 0, app: 'com.apple.Telephony', ...over },
@@ -128,13 +132,14 @@ test('what each kind of entry says', () => {
   assert.equal(describe(message(DAY, null, { messageType: 'digital_touch' })), 'Received: [Digital Touch]');
   assert.equal(describe(message(DAY, '', { messageType: 'sticker' })), 'Received: [sticker]');
   assert.equal(describe(message(DAY, null, { messageType: '' })), 'Received: [No text]');
-  // Group changes, unsent messages and FaceTime calls: the engine's words
-  assert.equal(describe(message(DAY, null, { messageType: 'group_member_left', eventText: 'Theo left the conversation' })),
-    'Received: [Theo left the conversation]');
+  // Unsent messages: the engine's words
   assert.equal(describe(message(DAY, null, { messageType: 'unsent', eventText: 'You unsent a message', isFromMe: true })),
     'Sent: [You unsent a message]');
 
   assert.equal(describe(call(DAY, { status: 'missed' })), 'Incoming - Missed');
+  assert.equal(describe(call(DAY, { status: 'missed', duration: 26 })), 'Incoming - Missed', 'its voicemail\'s length');
+  // One you made that nobody answered isn't "missed"
+  assert.equal(describe(call(DAY, { direction: 'outgoing', status: 'missed' })), 'Outgoing - Not answered');
   assert.equal(describe(call(DAY, { direction: 'outgoing', duration: 3725 })), 'Outgoing - Answered - 62:05');
   assert.equal(describe(call(DAY, { status: 'declined', duration: 0 })), 'Incoming - declined');
 
@@ -152,6 +157,27 @@ test('what each kind of entry says', () => {
 
   assert.equal(describe(visit(DAY)), '[Safari] NHL Scores (https://www.nhl.com/scores)');
   assert.equal(describe(visit(DAY, { browserName: 'firefox', title: '' })), '[Firefox] www.nhl.com (https://www.nhl.com/scores)');
+});
+
+test('a text in a group says who wrote it, in every format, as in a WhatsApp group', () => {
+  // It said only "Received:", with the group's name beside it
+  assert.equal(describe(inCrew(DAY, 'Please congratulate Maren')), 'Received from Priya Raman: Please congratulate Maren');
+  assert.equal(describe(inCrew(DAY, 'Hi all', { sender: '+15415550144' })), 'Received from +15415550144: Hi all');
+  const heic = { attachment_id: 1, filename: 'a/IMG_4127.HEIC', mime_type: 'image/heic', transfer_name: 'IMG_4127.HEIC' };
+  assert.equal(describe(inCrew(DAY, null, { messageType: 'attachment', attachments: [heic] })), 'Received from Priya Raman: [Photo: IMG_4127.HEIC]');
+  assert.equal(describe(inCrew(DAY, null, { messageType: 'facetime', eventText: 'FaceTime call' })), 'Received from Priya Raman: [FaceTime call]');
+  // Yours is just Sent, and with one person the conversation is the person already
+  assert.equal(describe(inCrew(DAY, 'Thank you!', { isFromMe: true, sender: 'me' })), 'Sent: Thank you!');
+  assert.equal(describe(message(DAY, 'hi', { isGroup: false, sender: 'Mom' })), 'Received: hi');
+  // One the iPhone kept no sender for
+  assert.equal(describe(inCrew(DAY, 'hi', { sender: '' })), 'Received: hi');
+  // A change to the group is no one's: no Sent/Received, whoever made it
+  assert.equal(describe(inCrew(DAY, null, { messageType: 'group_member_left', eventText: 'Theo left the conversation' })), '[Theo left the conversation]');
+  assert.equal(describe(inCrew(DAY, null, { messageType: 'group_renamed', eventText: 'You named the conversation "Crew"', isFromMe: true, sender: 'me' })),
+    '[You named the conversation "Crew"]');
+  const entry = inCrew(DAY, 'Please congratulate Maren');
+  assert.ok(formatTimeline([entry], 'txt').includes(' · Message · Cottonwood crew\nReceived from Priya Raman: Please congratulate Maren\n'));
+  for (const format of ['html', 'pdf']) assert.ok(formatTimeline([entry], format).includes('>Received from Priya Raman: Please congratulate Maren</div>'), format);
 });
 
 test('what a WhatsApp message says', () => {

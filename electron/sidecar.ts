@@ -86,6 +86,11 @@ export class PythonSidecar {
   private firstWords = '';
   private programMissing = false;
   private readonly FIRST_WORDS_MAX = 4000;
+  // The call the engine has said it's on, out of turn: a screen's, in the middle of a save (python/main.py,
+  // _answer_meanwhile). Null when it's on the earliest.
+  private outOfTurn: string | null = null;
+  // The computer is asleep, or about to be (sleeping)
+  private asleep = false;
 
   /**
    * Called for every JSON-RPC *notification* received from the sidecar.
@@ -113,6 +118,7 @@ export class PythonSidecar {
       });
       this.process = proc;
       this.buffer = '';
+      this.outOfTurn = null;
       this.firstWords = '';
       this.programMissing = false;
 
@@ -199,7 +205,8 @@ export class PythonSidecar {
    * The engine works on one call at a time, in the order they were sent, so a
    * call's time limit starts only when the engine has answered every call sent to
    * `proc` before it. Otherwise thumbnails asked for during a long export would time
-   * out while they wait their turn.
+   * out while they wait their turn. In the middle of a save it does answer the screens,
+   * and says which call it's on then (onCall): that one is timed, and the save isn't.
    *
    * That holds for a call the app gave up on, too. The engine doesn't know, and is
    * still working on it: a screen opened after a save timed out used to time out
@@ -209,14 +216,26 @@ export class PythonSidecar {
    */
   private startClock(proc: any): void {
     const req = this.working(proc);
-    if (!req || req.timeout || req.stuck) return;
+    if (!req || req.timeout || req.stuck || this.asleep) return;
     req.timeout = req.gaveUp
       ? setTimeout(() => this.engineStuck(req), Math.min(req.timeoutMs, this.MAX_WAIT_AFTER_TIMEOUT_MS))
       : setTimeout(() => this.giveUp(req), req.timeoutMs);
   }
 
-  /** The call `proc` is working on: the earliest it hasn't answered. */
+  /** The engine is on call `id` now, out of turn, until it has answered it. */
+  private onCall(id: string): void {
+    const before = this.working(this.process);
+    if (!this.pending.has(id)) return;
+    if (before?.timeout) clearTimeout(before.timeout);
+    if (before) before.timeout = null;
+    this.outOfTurn = id;
+    this.startClock(this.process);
+  }
+
+  /** The call `proc` is working on: the earliest it hasn't answered, unless it said it's on another (onCall). */
   private working(proc: any): PendingRequest | undefined {
+    const now = this.outOfTurn === null ? undefined : this.pending.get(this.outOfTurn);
+    if (now?.proc === proc) return now;
     for (const [, req] of this.pending) {
       if (req.proc === proc) return req;
     }
@@ -262,12 +281,28 @@ export class PythonSidecar {
     this.startClock(proc);
   }
 
+  /**
+   * The computer is going to sleep, or has woken: nobody is timed meanwhile. The clock goes on in a
+   * sleep, so a save started in the evening and a lid closed until morning came to its limit the
+   * moment the lid opened, though the engine carries on where it was.
+   */
+  sleeping(asleep: boolean): void {
+    this.asleep = asleep;
+    const req = this.working(this.process);
+    if (asleep && req?.timeout) {
+      clearTimeout(req.timeout);
+      req.timeout = null;
+    }
+    this.startClock(this.process);
+  }
+
   /** The engine is done with call `id`: start the clock of the next one in line. */
   private finish(id: string): PendingRequest | undefined {
     const req = this.pending.get(id);
     if (!req) return undefined;
     if (req.timeout) clearTimeout(req.timeout);
     this.pending.delete(id);
+    if (this.outOfTurn === id) this.outOfTurn = null;
     this.startClock(req.proc);
     return req.gaveUp ? undefined : req;
   }
@@ -286,6 +321,10 @@ export class PythonSidecar {
         // JSON-RPC *notifications* have no `id` field (or id === null/undefined)
         // and a `method` field.  Route them to notificationHandler rather than
         // trying to resolve a pending request.
+        if (message.method === 'engine.on' && message.id === undefined) {
+          this.onCall(message.params?.id);
+          continue;
+        }
         if (message.method !== undefined && message.id === undefined) {
           this.restartClock(this.process);
           // Progress of a call nobody waits for any more would show as the next save's.

@@ -1,14 +1,20 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type Ref, type RefObject } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { VoiceMemoIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
+import PickCircle from '../shared/PickCircle';
 import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import Highlight from '../shared/Highlight';
+import { clickPicks, pickedWords, usePicks } from '../../hooks/usePicks';
+import { useFoundRow } from '../../hooks/useFoundRow';
+import { useItemKeys } from '../../hooks/useItemKeys';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveVoiceMemos } from '../../lib/saveData';
+import { soundName } from '../../lib/soundName';
+import { alsoWords } from '../../lib/alsoSaved';
 import { matches } from '../../lib/search';
 import { handOver } from '../../lib/openFile';
 import {
@@ -70,11 +76,14 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
   const [limit, setLimit] = useState(PAGE);
   // Which Save's dialog is open: what the screen shows, or every recording
   const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  const [format, setFormat] = useState<VoiceMemoSaveFormat>('recordings');
   const { busy, run } = useSaveAction('voice_memos');
   // The blob: URL holding the open recording's sound, and which recording's sound is wanted
   const audioUrl = useRef<string | null>(null);
   const wanted = useRef<number | null>(null);
   const alive = useRef(false);
+  // The open recording's player with the button under it
+  const playerBox = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     loadMemos();
@@ -89,6 +98,12 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
       freeAudio();
     };
   }, []);
+
+  // A recording opened low in the window had its player half cut off and its button out of sight below. Not
+  // while it loads: the player is taller than that line. Nor its transcript, which can be a long one.
+  useEffect(() => {
+    if (player && player.kind !== 'loading') playerBox.current?.scrollIntoView({ block: 'nearest' });
+  }, [player]);
 
   function freeAudio() {
     if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
@@ -217,6 +232,18 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
     if (alive.current) setTranscripts(prev => ({ ...prev, [memo.id]: result }));
   }
 
+  // A search looks through every transcript, so those not read yet are read when one is typed, one after another.
+  // It said "No recordings match" for a word that was in one, until that recording had been opened. Not when the
+  // screen opens: a transcript is in the sound file, which has to be taken out of the backup whole.
+  const searching = query.trim() !== '';
+  const unread = searching && memos.some(m => m.has_transcript && m.audio_available && !transcripts[m.id]);
+  useEffect(() => {
+    if (!searching) return;
+    let going = true;
+    (async () => { for (const m of memos) if (going && alive.current) await loadTranscript(m); })();
+    return () => { going = false; };
+  }, [searching, memos]);
+
   const lists = useMemo(() => memoLists(memos, folders), [memos, folders]);
   const every = allLists(lists);
   const current: MemoList = every.find(l => l.id === listId) ?? lists.all;
@@ -235,28 +262,56 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
     setListId(id);
   }
 
-  // Save saves what the screen shows (the list open, the search); Save all every recording,
-  // Recently Deleted too (SaveButtons). In-app report OE-245: Save on Recently Deleted saved them all.
+  // Only those whose sound is in the backup can be picked: with one kept in iCloud ticked too, Save said 10 and
+  // the window 9. The picks stay when a search hides them; another list starts afresh
+  const withSound = (list: VoiceMemo[]) => list.filter(m => m.audio_available);
+  const { picked, selecting, pick } = usePicks(`${udid} ${current.id}`, () => withSound(shown).map(m => String(m.id)));
+  const listRef = useRef<HTMLElement>(null);
+  const keys = useItemKeys(listRef);
+  const foundRow = useFoundRow(query);
+
+  // The same functions every time, so only the rows that change are drawn again
+  const act = {
+    click: (memo: VoiceMemo, e: MouseEvent) => (memo.audio_available && clickPicks(selecting, e) ? pick(String(memo.id), e.shiftKey) : toggle(memo)),
+    openInApp, cantPlay,
+  };
+  const latest = useRef(act);
+  latest.current = act;
+  const click = useCallback((memo: VoiceMemo, e: MouseEvent) => latest.current.click(memo, e), []);
+  const elsewhere = useCallback((memo: VoiceMemo) => void latest.current.openInApp(memo), []);
+  const unplayable = useCallback((memo: VoiceMemo) => latest.current.cantPlay(memo), []);
+
+  // Save saves the recordings picked, else what the screen shows (the list open, the search); Save all every
+  // recording, Recently Deleted too (SaveButtons). In-app report OE-245: Save on Recently Deleted saved them all.
   const narrowed = shown.length < memos.length;
-  const toSave = choosing === 'shown' && narrowed ? shown : memos;
+  const toSave = selecting ? memos.filter(m => picked.has(String(m.id))) : choosing === 'shown' && narrowed ? shown : memos;
   const [savingScope, setSavingScope] = useState<SaveScope>('shown');
+  const hasSound = withSound(toSave).length > 0, pickedFormat = hasSound ? format : 'csv';
+
+  function chooseSave(scope: SaveScope) {
+    setFormat('recordings');
+    setChoosing(scope);
+  }
 
   function save(format: VoiceMemoSaveFormat) {
     const scope = choosing;
     setChoosing(null);
     setSavingScope(scope ?? 'shown');
-    const ids = scope === 'shown' && narrowed ? shown.map(m => m.id) : undefined;
-    run(() => saveVoiceMemos(udid, format, ids ? { memoIds: ids, inFolder: true } : {}));
+    const ids = toSave === memos ? undefined : toSave.map(m => m.id);
+    // One recording picked goes straight into the folder that's chosen, by its name
+    const one = selecting && format === 'recordings' && toSave.length === 1;
+    run(() => saveVoiceMemos(udid, format, !ids ? {} : one ? { memoIds: ids, name: memoName(toSave[0]) } : { memoIds: ids, inFolder: true }));
   }
 
-  function saveTitle(): string {
-    if (choosing === 'all' || !narrowed) return `Save all ${plural(memos.length, 'recording')}`;
-    const from = current.id !== ALL_RECORDINGS ? ` in ${current.label}` : '';
-    return `Save ${plural(shown.length, 'recording')}${from}`;
-  }
-
-  function saveOne(memo: VoiceMemo) {
-    run(() => saveVoiceMemos(udid, 'recordings', { memoIds: [memo.id], name: memoName(memo) }));
+  // A spreadsheet lists every recording; audio files are only of those whose audio is in the backup. With one
+  // kept in iCloud the window said 11 for either, and then "Saved 10 voice memos"
+  function saveTitle(format: VoiceMemoSaveFormat): string {
+    const list = format === 'csv' ? toSave : withSound(toSave);
+    const count = plural(list.length, 'recording');
+    if (toSave === memos) {
+      return `Save ${list.length === memos.length ? 'all ' : ''}${count}${alsoWords('voice_memos', list.filter(m => m.is_deleted).length, list.length)}`;
+    }
+    return `Save ${count}${current.id !== ALL_RECORDINGS ? ` in ${current.label}` : ''}`;
   }
 
   const countOf = (l: MemoList) => (query ? l.memos.filter(keep).length : l.memos.length);
@@ -270,7 +325,17 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
         count={memos.length > 0
           ? (query ? `${shown.length} of ${plural(current.memos.length, 'recording')}` : plural(current.memos.length, 'recording'))
           : undefined}
-        actions={<SaveButtons onSave={setChoosing} narrowed={narrowed} busy={busy} busyScope={savingScope} disabled={shown.length === 0} />}
+        actions={
+          <SaveButtons
+            onSave={chooseSave}
+            opening={current === lists.all && !query && !selecting}
+            narrowed={narrowed}
+            what={selecting ? pickedWords(picked.size) : plural(withSound(shown).length || shown.length, 'recording')}
+            busy={busy}
+            busyScope={savingScope}
+            disabled={!selecting && (shown.length === 0 || unread)}
+          />
+        }
       />
       {loading && (
         <div className="flex justify-center py-12 text-accent">
@@ -300,7 +365,7 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
             )}
           </nav>
 
-          <section aria-label={current.label} className="flex-1 min-w-0 overflow-y-auto">
+          <section ref={listRef} {...keys} aria-label={current.label} className="flex-1 min-w-0 overflow-y-auto">
             <div className="px-6 pt-5 pb-3 border-b border-rule">
               <h2 className="text-2xl text-text-primary">{current.label}</h2>
               <div className="text-sm text-text-secondary mt-0.5">
@@ -313,7 +378,7 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
             {current.memos.length === 0 && (
               <div className="px-6 py-8 text-sm text-text-secondary">{listEmptyText(current.id)}</div>
             )}
-            {current.memos.length > 0 && shown.length === 0 && (
+            {current.memos.length > 0 && shown.length === 0 && !unread && (
               <div className="text-center px-6 py-8">
                 <div className="text-sm text-text-primary">{noMatchCopy(query).title}</div>
                 <div className="text-xs text-text-secondary mt-1">{noMatchCopy(query).detail}</div>
@@ -327,18 +392,26 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
                     memo={m}
                     query={query}
                     open={expanded === m.id}
-                    found={memoSelectId(m) === selectId}
+                    found={memoSelectId(m) === selectId ? foundRow : undefined}
                     showFolder={!inFolder}
                     player={player?.id === m.id ? player : null}
                     opening={opening[m.id] ?? null}
                     transcript={transcripts[m.id]}
-                    onToggle={() => toggle(m)}
-                    onSave={() => saveOne(m)}
-                    onOpenInApp={() => openInApp(m)}
-                    onCantPlay={() => cantPlay(m)}
+                    playerBox={playerBox}
+                    picked={picked.has(String(m.id))}
+                    selecting={selecting}
+                    onPick={pick}
+                    onToggle={click}
+                    onOpenInApp={elsewhere}
+                    onCantPlay={unplayable}
                   />
                 ))}
               </ul>
+            )}
+            {unread && (
+              <div className="flex justify-center py-8 text-accent">
+                <OrganicLoader size={48} />
+              </div>
             )}
             {shown.length > limit && (
               <div className="px-6 py-4">
@@ -352,8 +425,11 @@ export default function VoiceMemoExplorer({ udid, query, selectId }: Props) {
       )}
       {choosing && (
         <SaveDialog
-          title={saveTitle()}
-          formats={toSave.some(m => m.audio_available) ? [FORMATS.recordings, FORMATS.csv] : [FORMATS.csv]}
+          title={saveTitle(pickedFormat)}
+          titles={hasSound ? [saveTitle('recordings'), saveTitle('csv')] : []}
+          formats={hasSound ? [FORMATS.recordings, FORMATS.csv] : [FORMATS.csv]}
+          format={pickedFormat}
+          onFormat={setFormat}
           onSave={save}
           onCancel={() => setChoosing(null)}
         />
@@ -407,75 +483,81 @@ function SidebarButton({ title, count, current, onClick, quiet = false }: {
   );
 }
 
-function MemoRow({ memo, query, open, found, showFolder, player, opening, transcript, onToggle, onSave, onOpenInApp, onCantPlay }: {
+const MemoRow = memo(function MemoRow({ memo, query, open, found, showFolder, player, opening, transcript, playerBox, picked, selecting, onPick, onToggle, onOpenInApp, onCantPlay }: {
   memo: VoiceMemo;
   query: string;
   open: boolean;
-  /** The recording a search found: tinted and scrolled to. */
-  found: boolean;
+  /** Brings the recording a search found into view. */
+  found: Ref<HTMLLIElement> | undefined;
   showFolder: boolean;
   player: Player | null;
   opening: string | null;
   transcript: Transcript | undefined;
-  onToggle: () => void;
-  onSave: () => void;
-  onOpenInApp: () => void;
-  onCantPlay: () => void;
+  playerBox: RefObject<HTMLDivElement>;
+  picked: boolean;
+  selecting: boolean;
+  onPick: (id: string, shift: boolean) => void;
+  onToggle: (memo: VoiceMemo, e: MouseEvent) => void;
+  onOpenInApp: (memo: VoiceMemo) => void;
+  onCantPlay: (memo: VoiceMemo) => void;
 }) {
   const name = memoName(memo);
   const chips = memoChips(memo);
+  const picks = selecting && memo.audio_available; // what a click on it does
+  // These stay as they were when the first one is picked, which every row hears of
+  const line = useMemo(() => memoLine(memo, { showFolder }), [memo, showFolder]);
+  const face = useMemo(() => (
+    <>
+      <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
+        memo.audio_available && !memo.is_deleted ? 'bg-accent-wash text-accent' : 'bg-sand text-text-secondary'
+      }`}>
+        <VoiceMemoIcon size={20} />
+      </span>
+      <div className="flex-1 min-w-0">
+        <div className="text-[16px] font-medium text-text-primary truncate"><Highlight text={name} query={query} /></div>
+        <div className="text-sm text-text-secondary">{line}</div>
+        {chips.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mt-1.5">
+            {chips.map(c => (
+              <span key={c} className="px-2 py-0.5 rounded-full bg-sand text-xs text-text-secondary">{c}</span>
+            ))}
+          </div>
+        )}
+      </div>
+      <ChevronDown size={20} className={`text-text-tertiary transition-transform flex-shrink-0 ${open ? 'rotate-180' : ''}`} />
+    </>
+  ), [memo, query, open, showFolder]);
   return (
-    <li
-      ref={found ? el => el?.scrollIntoView?.({ block: 'center' }) : undefined}
-      className={`border-b border-rule ${found ? 'bg-accent-wash' : ''}`}
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="w-full px-6 py-3.5 flex items-center gap-4 text-left hover:bg-surface transition-colors"
-      >
-        <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
-          memo.audio_available && !memo.is_deleted ? 'bg-accent-wash text-accent' : 'bg-sand text-text-secondary'
-        }`}>
-          <VoiceMemoIcon size={20} />
-        </span>
-        <div className="flex-1 min-w-0">
-          <div className="text-[16px] font-medium text-text-primary truncate"><Highlight text={name} query={query} /></div>
-          <div className="text-sm text-text-secondary">{memoLine(memo, { showFolder })}</div>
-          {chips.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mt-1.5">
-              {chips.map(c => (
-                <span key={c} className="px-2 py-0.5 rounded-full bg-sand text-xs text-text-secondary">{c}</span>
-              ))}
-            </div>
-          )}
-        </div>
-        <ChevronDown size={20} className={`text-text-tertiary transition-transform flex-shrink-0 ${open ? 'rotate-180' : ''}`} />
-      </button>
+    <li ref={found} data-list-item={open ? 'open' : ''} className={`border-b border-rule ${picked || found ? 'bg-accent-wash' : ''}`}>
+      <div className={`flex items-center pl-4 transition-colors ${picked ? '' : 'hover:bg-surface'}`}>
+        {memo.audio_available
+          ? <PickCircle name={`${name}, ${line}`} on={picked} onPick={shift => onPick(String(memo.id), shift)} />
+          : <span className="w-10 flex-shrink-0" />}
+        <button
+          type="button"
+          onClick={e => onToggle(memo, e)}
+          aria-expanded={picks ? undefined : open}
+          aria-pressed={picks ? picked : undefined}
+          className="flex-1 min-w-0 pl-2 pr-6 py-3.5 flex items-center gap-4 text-left focus-visible:-outline-offset-2"
+        >
+          {face}
+        </button>
+      </div>
       {open && (
-        <div className="pl-[80px] pr-6 pb-4 flex flex-col gap-3">
-          <Sound memo={memo} player={player} onCantPlay={onCantPlay} />
-          {memo.audio_available && (
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="pl-[120px] pr-6 pb-4 flex flex-col gap-3">
+          <div ref={playerBox} className="flex flex-col gap-3 scroll-mb-4">
+            <Sound memo={memo} player={player} onCantPlay={() => onCantPlay(memo)} />
+            {memo.audio_available && (
               <button
                 type="button"
-                className="hearth-ghost-btn !px-3 !py-1.5"
+                className="hearth-ghost-btn !px-3 !py-1.5 self-start"
                 aria-label={`Open "${name}" in another app`}
-                onClick={onOpenInApp}
+                onClick={() => onOpenInApp(memo)}
               >
                 Open in another app
               </button>
-              <button
-                type="button"
-                className="hearth-ghost-btn !px-3 !py-1.5"
-                aria-label={`Save "${name}"`}
-                onClick={onSave}
-              >
-                Save
-              </button>
-            </div>
-          )}
+            )}
+          </div>
           {opening && <div role="status" className="text-sm text-text-secondary">{opening}</div>}
           {memo.has_transcript && memo.audio_available && (
             <TranscriptBlock transcript={transcript} query={query} />
@@ -484,7 +566,7 @@ function MemoRow({ memo, query, open, found, showFolder, player, opening, transc
       )}
     </li>
   );
-}
+});
 
 /** The player, or what's said instead of one. */
 function Sound({ memo, player, onCantPlay }: { memo: VoiceMemo; player: Player | null; onCantPlay: () => void }) {
@@ -498,6 +580,8 @@ function Sound({ memo, player, onCantPlay }: { memo: VoiceMemo; player: Player |
           controls
           src={player.url}
           aria-label={`Recording: ${memoName(memo)}`}
+          // What its own Download calls the file; without it, a random name
+          title={soundName({ transfer_name: `${memoName(memo)}.m4a`, filename: '' }, 'audio', 'audio/mp4')}
           className="w-full max-w-md"
           onError={onCantPlay}
         />

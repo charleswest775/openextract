@@ -55,6 +55,8 @@ process.stderr.write('fake engine starting\n');
 line({ status: 'ready' });
 
 const held = [];
+const screens = [];
+let saving = false;
 let seq = 0;
 
 const handlers = {
@@ -131,6 +133,27 @@ const handlers = {
     if (params.stall) held.push({ id, params });
     else line({ id, result: { reports: params.count } });
   },
+
+  // A long save: a progress report every params.every ms, params.count of them, and no answer till then. A
+  // `screen` call that comes meanwhile is answered out of turn, as python/main.py does: it says which it's
+  // on, and answers after params.ms with no progress sent (or never, with params.stall).
+  save: async (id, params) => {
+    saving = true;
+    for (let i = 1; i <= params.count; i++) {
+      await sleep(params.every);
+      while (screens.length) {
+        const screen = screens.shift();
+        line({ jsonrpc: '2.0', method: 'engine.on', params: { id: screen.id } });
+        if (screen.params.stall) return;
+        await sleep(screen.params.ms);
+        line({ id: screen.id, result: { screen: screen.params.n } });
+      }
+      line({ jsonrpc: '2.0', method: 'export.progress', params: { done: i } });
+    }
+    saving = false;
+    line({ id, result: 'saved' });
+  },
+  screen: (id, params) => (saving ? screens.push({ id, params }) : line({ id, result: { screen: params.n } })),
 
   // Things a stray print, a library or a broken engine could put on stdout.
   noise: id => {

@@ -52,7 +52,7 @@ export default function ReturnedView({ found, onGetMyData, onBrowseForBackup }: 
           </div>
         </div>
 
-        <PrivacyFooter variant="compact" />
+        <PrivacyFooter />
       </div>
     </div>
   );

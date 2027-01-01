@@ -154,6 +154,8 @@ class _EveryMessageSaved:
         self.backup.get_file.return_value = None  # no attachment's file is in this backup
         self.backup.get_file_again.return_value = None
         self.listed = self._listed()
+        # A save holds the reactions too, and says how many of each (message_counts.py)
+        self.reactions = sum(m["is_reaction"] for m in self.listed)
 
     def _listed(self) -> list:
         """Every message of the chat, read page by page the way the screen reads it."""
@@ -165,6 +167,11 @@ class _EveryMessageSaved:
                 return messages
             offset = page["next_offset"]
 
+    def _holds_all(self, result: dict, more: int = 0) -> None:
+        """The save's result counts every message, and the reactions apart."""
+        self.assertEqual((result["message_count"], result["reaction_count"]),
+                         (len(self.listed) - self.reactions + more, self.reactions))
+
     def _out(self) -> str:
         return tempfile.mkdtemp(dir=self.tmp.name)
 
@@ -173,10 +180,12 @@ class _EveryMessageSaved:
         kinds = {m["message_type"] for m in self.listed}
         self.assertTrue({"text", "attachment", "link", "unsent", "facetime", "audio", "system",
                          "location_started_by_me"} <= kinds, kinds)
-        self.assertTrue(any(m["is_reaction"] for m in self.listed))
+        self.assertGreater(self.reactions, 0)
         self.assertEqual(self.hidden & {m["message_id"] for m in self.listed}, set())
-        total = self.extractor.get_messages(self.backup, CHAT, CONTACTS, limit=1)["total"]
-        self.assertEqual(total, len(self.listed) + len(self.hidden))
+        page = self.extractor.get_messages(self.backup, CHAT, CONTACTS, limit=1)
+        self.assertEqual(page["total"], len(self.listed) + len(self.hidden))
+        # What the screen says there are: neither the reactions nor what no screen shows
+        self.assertEqual(page["message_total"], len(self.listed) - self.reactions)
 
     def test_the_screen_reads_each_message_once(self):
         ids = [m["message_id"] for m in self.listed]
@@ -187,7 +196,7 @@ class _EveryMessageSaved:
             with self.subTest(fmt=fmt):
                 result = self.extractor.export_conversation(self.backup, CHAT, CONTACTS, fmt, self._out(),
                                                             display_name="Rowan Ellis")
-                self.assertEqual(result["message_count"], len(self.listed))
+                self._holds_all(result)
                 with open(result["file"], encoding="utf-8-sig") as f:
                     lines = f.read().splitlines()
                 self.assertEqual(len(lines), len(self.listed) + (fmt == "csv"))
@@ -195,7 +204,7 @@ class _EveryMessageSaved:
     def test_a_web_page_save_holds_every_message(self):
         result = self.extractor.export_conversation(self.backup, CHAT, CONTACTS, "html", self._out(),
                                                     display_name="Rowan Ellis")
-        self.assertEqual(result["message_count"], len(self.listed))
+        self._holds_all(result)
         with open(result["file"], encoding="utf-8") as f:
             self.assertEqual(len(re.findall(r'<div class="msg (?:sent|received)">', f.read())), len(self.listed))
 
@@ -208,7 +217,7 @@ class _EveryMessageSaved:
         for part in planned["parts"]:
             result = self.extractor.export_conversation(self.backup, CHAT, CONTACTS, "pdf_source", self._out(),
                                                         display_name="Rowan Ellis", part=part)
-            self.assertEqual(result["message_count"], part["messages"], part["label"])
+            self.assertEqual(result["message_count"] + result["reaction_count"], part["messages"], part["label"])
             with open(result["file"], encoding="utf-8") as f:
                 bubbles += len(re.findall(r'<div class="msg (?:sent|received)">', f.read()))
         self.assertEqual(bubbles, len(self.listed))
@@ -216,7 +225,7 @@ class _EveryMessageSaved:
     def test_a_pdf_save_in_one_file_holds_every_message(self):
         result = self.extractor.export_conversation(self.backup, CHAT, CONTACTS, "pdf_source", self._out(),
                                                     display_name="Rowan Ellis")
-        self.assertEqual(result["message_count"], len(self.listed))
+        self._holds_all(result)
 
     def test_saving_with_others_keeps_each_conversation_whole(self):
         for mode in ("separate", "merged"):
@@ -224,7 +233,7 @@ class _EveryMessageSaved:
                 result = self.extractor.export_conversations(
                     self.backup, [CHAT, OTHER_CHAT], {CHAT: "Rowan Ellis", OTHER_CHAT: "Someone"}, CONTACTS,
                     "txt", self._out(), mode=mode)
-                self.assertEqual(result["message_count"], len(self.listed) + 5)
+                self._holds_all(result, 5)
 
 
 class TestEveryMessageSaved(_EveryMessageSaved, unittest.TestCase):

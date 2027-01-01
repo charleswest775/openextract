@@ -37,10 +37,12 @@ export function hooksRuntime() {
       const c = current, k = c.i++;
       if (!same(c.slots[k]?.deps, deps)) c.queue.push({ k, fn, deps });
     },
+    useLayoutEffect: (fn, deps) => R.useEffect(fn, deps),
   };
   function mount(Component, props) {
     const c = { slots: [], i: 0, queue: [] };
-    return function render() {
+    /** Draws it again; render.unmount() takes it away. */
+    function render() {
       current = c;
       c.i = 0;
       let out;
@@ -50,7 +52,9 @@ export function hooksRuntime() {
         c.slots[k] = { deps, cleanup: fn() };
       }
       return out;
-    };
+    }
+    render.unmount = () => { for (const s of c.slots) s?.cleanup?.(); };
+    return render;
   }
   return { R, mount };
 }

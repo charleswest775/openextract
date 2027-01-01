@@ -227,6 +227,8 @@ class TestChosenRecordings(SaveCase):
     def test_several(self):
         result = self.save(memo_ids=[vb.FORMULA, vb.ICLOUD, vb.UNTITLED, 999])
         self.assertEqual((result["count"], result["not_in_backup"], result["failed"]), (2, 1, 0))
+        # Just one isn't there, so it's named; with none, or several, there's no one to name
+        self.assertEqual(result["missing_memo"], {"title": "Permit call", "reason": "in_icloud_only"})
         self.assertEqual(len(_files(self.out)), 2)
 
     def test_audio_not_in_the_backup_writes_nothing(self):

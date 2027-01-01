@@ -2,7 +2,7 @@
 // fetched with `python -m corpus.fetch`. Its terms forbid screenshots and redistribution: only
 // counts are recorded, and its exports go to the scratch folder, which is deleted.
 import * as path from 'node:path';
-import { check, launch, num, pdfStats, sleep, timed, timing } from '../harness.mjs';
+import { check, launch, num, pdfStats, PHOTOS_HEADER, sleep, timed, timing } from '../harness.mjs';
 
 export default {
   name: 'hickman',
@@ -17,14 +17,15 @@ export default {
       if (!check('backup opens', r.opened, r)) return;
       timing('open hickman backup', r.ms);
       const tiles = await app.homeTiles();
-      await app.open('Photos', /in this backup/);
+      await app.open('Photos', PHOTOS_HEADER);
       await sleep(2000);
       const t = await app.text();
-      const header = num(t.match(/([\d,]+) photos? (?:and videos|or video) in this backup/i)?.[1]);
+      const header = num(t.match(PHOTOS_HEADER)?.[1]);
       const icloud = num(t.match(/([\d,]+) more are only in iCloud/)?.[1]) ?? 0;
-      check('Photos tile = 146', tiles.Photos === 146, tiles.Photos);
-      check('Photos header = 146', header === 146, header);
-      check('85 more only in iCloud', icloud === 85, icloud);
+      // 146 originals, and 3 edited photos whose original is only in iCloud
+      check('Photos tile = 149', tiles.Photos === 149, tiles.Photos);
+      check('Photos header = 149', header === 149, header);
+      check('82 more only in iCloud', icloud === 82, icloud);
       for (const mode of ['separate', 'merged']) {
         await app.open('Messages', /\d+ conversations/);
         await app.click('Select');

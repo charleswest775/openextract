@@ -436,7 +436,8 @@ class VoiceMemoExtractor:
         ``unreadable`` (files the backup lists that couldn't be had from it,
         which used to be counted as not in the backup) and
         ``recently_deleted`` (how many of those copied are in Recently
-        Deleted). A CSV alone opens no audio file, so its not_in_backup is
+        Deleted), and, when just one isn't in the backup, ``missing_memo``
+        (its ``title`` and ``reason``), so it can be named. A CSV alone opens no audio file, so its not_in_backup is
         what the list says. Nothing to save is an error with ``empty_reason``
         and writes nothing; a library that can't be read passes its error
         through.
@@ -477,12 +478,14 @@ class VoiceMemoExtractor:
         the counts.
         """
         done = {"files": [], "audio": {}, "transcripts": {}, "why": {}, "exported": 0, "not_in_backup": 0,
-                "missing_from_folder": 0, "unreadable": 0, "failed": 0, "recently_deleted": 0, "first_error": None}
+                "missing_from_folder": 0, "unreadable": 0, "failed": 0, "recently_deleted": 0, "first_error": None,
+                "missing_memo": None}
         available = [m for m in memos if m.get("audio_available")]
         for memo in memos:
             if not memo.get("audio_available"):
                 done["audio"][memo["id"]] = _MISSING_WORDS.get(memo.get("audio_missing_reason"), _MISSING_WORDS["not_in_backup"])
                 done["not_in_backup"] += 1
+                done["missing_memo"] = {"title": memo.get("title"), "reason": memo.get("audio_missing_reason")}
         progress = ExportProgress(on_progress, len(available))
         handled = 0
         if available:
@@ -545,8 +548,9 @@ class VoiceMemoExtractor:
 
     @staticmethod
     def _counts(done) -> dict:
-        return {key: done[key] for key in ("not_in_backup", "missing_from_folder", "unreadable", "failed",
-                                           "recently_deleted")}
+        counts = {key: done[key] for key in ("not_in_backup", "missing_from_folder", "unreadable", "failed",
+                                             "recently_deleted")}
+        return {**counts, "missing_memo": done["missing_memo"]} if done["not_in_backup"] == 1 else counts
 
     def _write_folder(self, reading, memos, output_dir, on_progress) -> dict:
         if not any(m.get("audio_available") for m in memos):

@@ -46,14 +46,16 @@ const SCREEN_NAMES: Record<Screen, string> = {
 
 /** Kinds of data a save can be of. */
 export const KINDS = [
+  'everything',
   'conversation', 'conversations', 'photos', 'voicemails', 'calls', 'notes', 'contacts', 'bundle', 'person',
   'browser_history', 'whatsapp_chat', 'whatsapp_chats', 'podcasts', 'voice_memos', 'calendar',
-  'recovered_messages', 'timeline', 'file', 'chat_media', 'phone_files',
+  'recovered_messages', 'timeline', 'file', 'chat_media', 'chat_pictures', 'phone_files',
 ] as const;
 export type Kind = typeof KINDS[number];
 
 /** What a save was of, one and many: "a conversation" / "3 conversations". */
 const KIND_NOUNS: Record<Kind, [string, string]> = {
+  everything: ['kind of data', 'kinds of data'],
   conversation: ['conversation', 'conversations'], conversations: ['conversation', 'conversations'],
   photos: ['photo', 'photos'], voicemails: ['voicemail', 'voicemails'], calls: ['call', 'calls'],
   notes: ['note', 'notes'], contacts: ['contact', 'contacts'], bundle: ['data bundle', 'data bundles'],
@@ -63,6 +65,7 @@ const KIND_NOUNS: Record<Kind, [string, string]> = {
   calendar: ['calendar event', 'calendar events'], recovered_messages: ['recovered message', 'recovered messages'],
   timeline: ['Timeline', 'Timelines'], file: ['file', 'files'],
   chat_media: ['file from a chat', 'files from chats'],
+  chat_pictures: ['photo or video from chats, without the messages', 'photos and videos from chats, without the messages'],
   phone_files: ['file from the Files app', 'files from the Files app'],
 };
 
@@ -90,6 +93,11 @@ export const COUNTS = {
   not_converted: "couldn't be made into an MP3",
   kept_heic: "couldn't be made into a JPEG",
   messages: 'messages',
+  // One person's history, kind by kind (with `messages`)
+  whatsapp: 'WhatsApp messages',
+  calls: 'calls',
+  voicemails: 'voicemails',
+  notes: 'shared notes',
   files_not_in_backup: "files weren't in the backup",
   files_failed: "files couldn't be read",
 } as const;
@@ -200,7 +208,7 @@ const SAVE_KINDS: Record<string, Kind> = {
   export_bundle: 'bundle', export_person: 'person', export_browser_history: 'browser_history',
   export_whatsapp_chat: 'whatsapp_chat', export_whatsapp_chats: 'whatsapp_chats', export_podcasts: 'podcasts',
   export_voice_memos: 'voice_memos', export_calendar: 'calendar', export_recovered_messages: 'recovered_messages',
-  'pdf:page': 'timeline', write_file: 'file', save_chat_media: 'chat_media', export_files: 'phone_files',
+  'pdf:page': 'timeline', write_file: 'file', save_chat_media: 'chat_media', save_chat_pictures: 'chat_pictures', export_files: 'phone_files',
 };
 
 // The params that list what was chosen to save: only how many there are is kept.
@@ -262,7 +270,7 @@ function saveFormat(method: string, params: any): Format | undefined {
   // "Saved 168 voice memos" beside the audio files' save, as if both were recordings (OE-270).
   if (method === 'export_photos' || method === 'export_voicemails' || method === 'export_voice_memos'
       || method === 'export_podcasts') return f === 'csv' ? 'csv' : 'files';
-  if (method === 'save_chat_media' || method === 'export_files') return 'files';
+  if (method === 'save_chat_media' || method === 'save_chat_pictures' || method === 'export_files') return 'files';
   return isOneOf(FORMATS, f) ? f : undefined;
 }
 
@@ -290,15 +298,18 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
       const items = n.messages;
       delete n.messages;
       const media = ok ? result?.media : undefined;
+      const held = ok ? result?.counts : undefined;
       return safeEvent({
         t, e: 'saved', kind, format: saveFormat(method, params), ok, ms, method: ok ? undefined : method,
         n: {
           ...n, saved: items, selected: params?.message_ids || params?.whatsapp_message_ids ? items : undefined,
+          messages: held?.message, whatsapp: held?.whatsapp, calls: held?.call, voicemails: held?.voicemail, notes: held?.note,
           files_not_in_backup: media?.not_in_backup, files_failed: media?.failed,
         },
       });
     }
-    for (const key of SELECTION_PARAMS) {
+    // What was chosen is chats, and what's counted is their photos: "460 of 97" would say nothing
+    for (const key of kind === 'chat_pictures' ? [] : SELECTION_PARAMS) {
       const len = lengthOf(params?.[key]);
       if (len !== undefined) n.selected = (n.selected ?? 0) + len;
     }
@@ -358,6 +369,17 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
     default:
       return null;
   }
+}
+
+/**
+ * Save everything, once it's over: how many kinds of data were ticked, saved and not. Each kind's own
+ * save has its entry already; this one says they were one save. `ok` is false when it was cut short.
+ */
+export function everythingSaved(counts: any): ActivityEvent | null {
+  return safeEvent({
+    t: Date.now(), e: 'saved', kind: 'everything', ok: counts?.ok, ms: counts?.ms,
+    n: { selected: counts?.selected, saved: counts?.saved, failed: counts?.failed },
+  });
 }
 
 // ── Reading it ────────────────────────────────────────────────────────────
@@ -429,7 +451,14 @@ function listCounts(c: Partial<Record<CountKey, number>>): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
+/** What one person's history can hold, one and many. */
+const PERSON_KINDS: [CountKey, string, string][] = [
+  ['messages', 'message', 'messages'], ['whatsapp', 'WhatsApp message', 'WhatsApp messages'], ['calls', 'call', 'calls'],
+  ['voicemails', 'voicemail', 'voicemails'], ['notes', 'shared note', 'shared notes'],
+];
+
 function savedSentence(ev: ActivityEvent): string {
+  if (ev.kind === 'everything') return everythingSentence(ev);
   const as = ev.format && FORMAT_WORDS[ev.format] ? ` ${FORMAT_WORDS[ev.format]}` : '';
   if (ev.ok === false) {
     return `Tried to save ${ev.kind ? KIND_NOUNS[ev.kind][1] : 'something'}${as}, but it didn't work${took(ev.ms)}`;
@@ -444,7 +473,11 @@ function savedSentence(ev: ActivityEvent): string {
   // histories" was one person's (OE-396).
   if (ev.kind === 'person') {
     const what = c.saved !== undefined && c.selected !== undefined ? "part of a person's history" : "a person's history";
-    return `Saved ${what}${as}${c.saved ? `, with ${n(c.saved)} ${c.saved === 1 ? 'item' : 'items'}` : ''}${rest}`;
+    const kinds = PERSON_KINDS.filter(([key]) => c[key]).map(([key, one, many]) => `${n(c[key]!)} ${c[key] === 1 ? one : many}`);
+    // Without the counts by kind (0.27.6 and earlier), only how many in all
+    const held = kinds.length ? `${kinds.slice(0, -1).join(', ')}${kinds.length > 1 ? ' and ' : ''}${kinds[kinds.length - 1]}`
+      : c.saved ? `${n(c.saved)} ${c.saved === 1 ? 'item' : 'items'}` : '';
+    return `Saved ${what}${as}${held ? `, with ${held}` : ''}${rest}`;
   }
   const held = c.messages ? `, with ${n(c.messages)} ${c.messages === 1 ? 'message' : 'messages'}` : '';
   const saved = c.saved;
@@ -456,6 +489,14 @@ function savedSentence(ev: ActivityEvent): string {
   else what = ev.kind === 'timeline' ? 'the Timeline' : ev.kind === 'conversation' ? 'a conversation'
     : ev.kind === 'whatsapp_chat' ? 'a WhatsApp chat' : ev.kind ? `${KIND_NOUNS[ev.kind][1]}` : 'a file';
   return `Saved ${what}${listsWords(c)}${as}${held}${rest}`;
+}
+
+/** "Saved everything: 9 kinds of data (took 3 minutes)", "Saved everything: 8 of 9 kinds of data; 1 couldn't be saved". */
+function everythingSentence(ev: ActivityEvent): string {
+  const { saved = 0, selected = saved, failed } = ev.n ?? {};
+  const which = `${saved === selected ? n(saved) : `${n(saved)} of ${n(selected)}`} ${noun('everything', selected)}`;
+  if (ev.ok === false) return `Started to save everything, and it stopped after ${which}${took(ev.ms)}`;
+  return `Saved everything: ${which}${failed ? `; ${n(failed)} couldn't be saved` : ''}${took(ev.ms)}`;
 }
 
 const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {
@@ -564,6 +605,8 @@ export function summarizeActivity(events: ActivityEvent[]): { days: number; line
       case 'search': bump('Searched'); break;
       case 'saved': {
         if (ev.ok === false) break;
+        // Each kind it saved is counted on its own
+        if (ev.kind === 'everything') { bump('Saved everything'); break; }
         const as = ev.format && FORMAT_WORDS[ev.format] ? ` ${FORMAT_WORDS[ev.format]}` : '';
         bump(`Saved ${ev.kind === 'timeline' ? 'the Timeline' : ev.kind ? KIND_NOUNS[ev.kind][1] : 'files'}${as}`);
         saved += ev.n?.saved ?? 0;

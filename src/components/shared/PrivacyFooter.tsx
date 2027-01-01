@@ -1,26 +1,19 @@
+import { useEffect, useState } from 'react';
+import { askApi } from '../../lib/ask';
 import { LockIcon } from './Icons';
 
-interface Props {
-  variant?: 'full' | 'compact' | 'minimal';
-}
-
-export default function PrivacyFooter({ variant = 'compact' }: Props) {
-  if (variant === 'full') {
-    return (
-      <div className="bg-surface rounded-md px-4 py-3 flex items-center gap-2">
-        <LockIcon className="text-apple-success flex-shrink-0" size={18} />
-        <span className="text-xs text-text-tertiary">
-          100% local processing. Your data never leaves your computer.
-        </span>
-      </div>
-    );
-  }
-
+/** On the first screens and at the end of Settings. In a build with Ask, a question and what's read for it do leave. */
+export default function PrivacyFooter() {
+  // null until the app has said whether this build has Ask: the line keeps its room, and never says what isn't so
+  const [ask, setAsk] = useState<boolean | null>(null);
+  useEffect(() => {
+    Promise.resolve(askApi()?.available()).then(ok => setAsk(!!ok), () => setAsk(false));
+  }, []);
   return (
-    <div className="flex items-center gap-1.5 mt-4">
+    <div className={`flex items-center gap-1.5 mt-4 ${ask === null ? 'invisible' : ''}`}>
       <LockIcon className="text-apple-success flex-shrink-0" size={16} />
       <span className="text-xs text-text-tertiary">
-        100% local. Your data never leaves your computer.
+        OpenExtract only reads your backup, and nothing in it leaves this computer{ask ? ' unless you ask a question' : ''}.
       </span>
     </div>
   );

@@ -14,7 +14,8 @@ export default {
       timing('launch to welcome screen', app.launchMs);
       const text = await app.text();
       check('welcome screen offers both ways in', /Back up my iPhone/.test(text) && /Open a backup folder/.test(text));
-      check('says the data stays on this computer', /never leaves your computer/i.test(text));
+      const onlyReads = /OpenExtract only reads your backup, and nothing in it leaves this computer\./;
+      check('says it only reads the backup, and that nothing in it leaves this computer', !!(await app.waitForText(onlyReads, 10_000)), text.slice(-300));
       // The version arrives from the main process after the screen first paints, so wait for it
       // rather than reading the text once (on a slow runner it wasn't there yet).
       const version = await app.api('getVersion');
@@ -25,8 +26,11 @@ export default {
       check('"Back up my iPhone" opens', await app.click('Back up my iPhone'));
       const backupScreen = await app.waitForText(/plug|connect|cable|no iPhone|looking for|Apple Devices|iTunes/, 60_000);
       check('backup screen explains how to connect an iPhone', !!backupScreen, (await app.text()).slice(0, 400));
-      // An installed app asks "Keep OpenExtract up to date?" in the corner Start Backup is in. A
-      // development build never asks, so check the notices' place as well as what's at the button.
+      // On Windows without Apple Devices it asks for that first
+      const steps = await app.waitForText(/unlock it, and tap Trust if it asks\.|Install Apple Devices first|Can't reach your iPhone/, 60_000);
+      check('with every step on the iPhone said from the start', !!steps, (await app.text()).slice(0, 400));
+      // Notices come up in the corner Start Backup is in. There's none in a fresh development
+      // build, so check the notices' place as well as what's at the button.
       const start = await app.eval(() => {
         const button = document.querySelector('[data-start-bar] button');
         const r = button?.getBoundingClientRect();
@@ -62,6 +66,8 @@ export default {
       // Settings: text size scales the whole window and is remembered.
       check('Settings opens', await app.click('Settings'));
       await app.waitFor(() => document.querySelector('[role=dialog][aria-label=Settings]'));
+      const settings = () => app.eval(() => document.querySelector('[role=dialog][aria-label=Settings]')?.innerText.trim() ?? '');
+      check('Settings ends with the same line', onlyReads.test((await settings()).split('\n').at(-1)), (await settings()).slice(-300));
       const sizes = await app.eval(() => [...document.querySelectorAll('[role=radiogroup][aria-label="Text size"] [role=radio]')].map(r => r.textContent.trim()));
       check('three text sizes', sizes?.length === 3, sizes);
       for (const size of ['large', 'larger', 'default']) {

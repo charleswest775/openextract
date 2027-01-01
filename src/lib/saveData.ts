@@ -6,16 +6,17 @@
  * print-ready page through exportMessagesPdf, a page built here goes through exportHtmlPdf.
  */
 import { exportHtmlPdf, exportMessagesPdf, exportFolder, sidecarCall, type PdfExportMethod, type PdfSplit } from './ipc';
-import { savePlaceChosen } from './saving';
+import { savePlaceAsked, savePlaceChosen } from './saving';
 import { chatName, type MediaSource } from './whatsapp';
-import { mediaSaveSummary, type ChatMediaSaveResult } from './chatMedia';
-import type { DateFilter } from './chatDates';
+import { mediaSaveSummary, picturesSaved, type ChatMediaSaveResult, type ChatPicturesResult } from './chatMedia';
+import { thatMatch, type ChatFilter, type DateFilter } from './chatDates';
 import { voiceMemoSaveDetail } from './voiceMemos';
 import { filesSaveDetail } from './files';
+import { notesSaveDetail } from './notes';
 import type { FilesExportResult } from '../types/files';
 import { calendarSaveDetail } from './calendar';
 import { CSV_BOM, formatTimeline, FORMAT_FILTERS, type ExportFormat } from './timelineExport';
-import type { TimelineEntry } from '../types/timeline';
+import type { TimelineEntry, TimelineEntryType } from '../types/timeline';
 import type { PodcastExportResult, PodcastSaveFormat } from '../types/podcasts';
 import type { VoiceMemoExportResult, VoiceMemoSaveFormat } from '../types/voiceMemos';
 import type { CalendarExportResult, CalendarSaveFormat } from '../types/calendar';
@@ -28,7 +29,37 @@ export interface SaveResult {
   path?: string;
   /** Something the person should read, such as why a PDF became several; keeps the notice up until dismissed. */
   note?: string;
+  /** The note is only good to know: it may go with the card that follows the save, when the person goes on. */
+  tip?: boolean;
+  /** Save everything: how each kind of data went. */
+  checklist?: SavedKind[];
+  /**
+   * Save everything, when it isn't all there: 'trouble' when something went wrong (the notice looks
+   * like an error's), 'stopped' when the person stopped it. No card follows either.
+   */
+  unfinished?: 'trouble' | 'stopped';
 }
+
+/** One kind of data in Save everything's checklist. */
+export interface SavedKind {
+  label: string;
+  /** "12,192 in 97 conversations", or why it wasn't saved. */
+  text: string;
+  /** Everything of it, all but some, or none. */
+  state: 'saved' | 'partly' | 'not_saved';
+  /** What of it couldn't be saved, or wasn't in the backup. */
+  notes: string[];
+}
+
+/** Save everything gives each save its folder, so it isn't asked for, and hears what the engine said of it. */
+export interface SaveInto {
+  folder: string;
+  /** What to call a folder the save makes for itself in there, where the engine lets it be chosen. */
+  name?: string;
+  heard: (result: any) => void;
+}
+
+const folderToSaveIn = (into?: SaveInto): Promise<string | null> => (into ? Promise.resolve(into.folder) : exportFolder());
 
 /**
  * Engine export methods report some failures in their result instead of throwing:
@@ -50,6 +81,7 @@ export async function saveTextFile(options: {
   filter: { name: string; extensions: string[] };
   content: string | (() => Promise<string> | string);
 }): Promise<string | null> {
+  savePlaceAsked();
   const filePath = await window.openextract.saveFile({
     title: options.title,
     defaultPath: options.defaultName,
@@ -70,6 +102,37 @@ export function csvEscape(value: string): string {
 /** "1 contact", "45 contacts" */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
+type KindWords = Record<TimelineEntryType, [one: string, many: string]>;
+
+/** What each kind of event is called, one and many. "Events" told nobody whether their calls were in it. */
+const KIND_WORDS: KindWords = {
+  message: ['message', 'messages'], whatsapp: ['WhatsApp message', 'WhatsApp messages'], call: ['call', 'calls'],
+  voicemail: ['voicemail', 'voicemails'], photo: ['photo or video', 'photos and videos'], note: ['note', 'notes'],
+  browser: ['page visit', 'page visits'],
+};
+
+/** The same between you and one person: the photos sent in your chats, and the notes you share. */
+export const PERSON_WORDS: KindWords = { ...KIND_WORDS, photo: ['photo', 'photos'], note: ['shared note', 'shared notes'] };
+
+type KindCounts = Partial<Record<TimelineEntryType, number>>;
+
+/** The kinds there are any of, in the order they're listed. */
+export function kindsIn(counts: KindCounts): TimelineEntryType[] {
+  return (Object.keys(KIND_WORDS) as TimelineEntryType[]).filter(kind => (counts[kind] ?? 0) > 0);
+}
+
+/** "3,876 messages, 14 calls and 1 note"; "" when there's none of anything. */
+export function whatsIn(counts: KindCounts, words: KindWords = KIND_WORDS): string {
+  return joinList(kindsIn(counts).map(kind => plural(counts[kind]!, ...words[kind])));
+}
+
+/** How many of each kind are in a list. */
+export function countKinds(entries: TimelineEntry[]): KindCounts {
+  const counts: KindCounts = {};
+  for (const e of entries) counts[e.type] = (counts[e.type] ?? 0) + 1;
+  return counts;
 }
 
 // ── Contacts ───────────────────────────────────────────────────────────────────
@@ -183,13 +246,13 @@ export function contactsToVcard(contacts: ContactRecord[]): string {
 }
 
 /**
- * What a contact cards save says, since it's one file with every card in it: programs that open
- * it can show only the first card, and it looks as if the rest weren't saved (OE-348, OE-394).
+ * What a contact cards save says, since it's one file with every card in it: some programs that open
+ * it show only the first card, and it looks as if the rest weren't saved (OE-348, OE-394). So it says
+ * where to import it. It used to name those programs, and people with every card feared some were missing.
  */
-function oneFileOfCards(count: number): string | undefined {
-  if (count < 2) return undefined;
-  return `All ${count.toLocaleString()} are in this one file. Opening it on a Windows PC, or in Outlook, can show only the first. `
-    + 'To get them all, import the file at contacts.google.com or icloud.com/contacts, or open it on a Mac.';
+function oneFileOfCards(count: number): string {
+  return `All ${count.toLocaleString()} are in this one file. `
+    + 'Import it at contacts.google.com or icloud.com/contacts, or open it on a Mac.';
 }
 
 /** Save contacts to one file the person names: contact cards or a spreadsheet. */
@@ -202,7 +265,7 @@ export async function saveContacts(contacts: ContactRecord[], format: 'vcf' | 'c
     content: vcf ? contactsToVcard(contacts) : contactsToCsv(contacts),
   });
   if (!path) return null;
-  return { title: `Saved ${plural(contacts.length, 'contact')}`, path, ...noted(vcf ? oneFileOfCards(contacts.length) : undefined) };
+  return { title: `Saved ${plural(contacts.length, 'contact')}`, path, ...(vcf && contacts.length > 1 ? { note: oneFileOfCards(contacts.length), tip: true } : {}) };
 }
 
 // ── Records: notes, calls, web history, recovered messages ─────────────────────
@@ -244,39 +307,42 @@ export async function saveNote(udid: string, note: { note_id: number | string; t
 export async function saveNotes(
   udid: string,
   format: NotesFormat,
-  opts: { noteIds?: (number | string)[]; mode?: 'merged' | 'separate' } = {},
+  opts: { noteIds?: (number | string)[]; mode?: 'merged' | 'separate'; into?: SaveInto } = {},
 ): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+  const outputDir = await folderToSaveIn(opts.into);
   if (!outputDir) return null;
   const mode = opts.mode ?? 'merged';
   const params: Record<string, unknown> = { udid, output_dir: outputDir, mode };
   if (opts.noteIds) params.note_ids = opts.noteIds;
   const result = await exportRecords('export_notes', params, format);
+  opts.into?.heard(result);
   const files: string[] = result?.files ?? result?.exported ?? [];
   return {
     title: `Saved ${plural(result?.count ?? 0, 'note')}`,
-    detail: mode === 'merged' ? 'In one file' : `In ${plural(files.length, 'file')}`,
+    detail: notesSaveDetail(mode === 'merged' ? 'In one file' : `In ${plural(files.length, 'file')}`, result ?? {}),
     path: mode === 'merged' || files.length === 1 ? savedFile(result) ?? outputDir : outputDir,
   };
 }
 
 /** Save calls into a folder the person picks: every call, or with `callIds` just those (what the screen shows). */
-export async function saveCalls(udid: string, format: RecordFormat, callIds?: string[]): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+export async function saveCalls(udid: string, format: RecordFormat, callIds?: string[], into?: SaveInto): Promise<SaveResult | null> {
+  const outputDir = await folderToSaveIn(into);
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir };
   if (callIds) params.call_ids = callIds;
   const result = await exportRecords('export_calls', params, format);
+  into?.heard(result);
   return { title: `Saved ${plural(result?.count ?? 0, 'call')}`, path: savedFile(result) ?? outputDir };
 }
 
 /** Save every page visit, from every browser, into a folder the person picks; with `visitIds`, just those (what the screen shows). */
-export async function saveBrowserHistory(udid: string, format: RecordFormat, visitIds?: string[]): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+export async function saveBrowserHistory(udid: string, format: RecordFormat, visitIds?: string[], into?: SaveInto): Promise<SaveResult | null> {
+  const outputDir = await folderToSaveIn(into);
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir };
   if (visitIds) params.visit_ids = visitIds;
   const result = await exportRecords('export_browser_history', params, format);
+  into?.heard(result);
   return { title: `Saved ${plural(result?.count ?? 0, 'page visit')}`, path: savedFile(result) ?? outputDir };
 }
 
@@ -400,11 +466,25 @@ export function personExportSpec(displayName: string, entries: TimelineEntry[], 
   return spec;
 }
 
-/** "214 photos and files", plus what couldn't be saved, for the notice. */
-function personSaveDetail(result: any): string {
-  const parts = [plural(result?.message_count ?? 0, 'event')];
+/** What a save of one person's history held, by the engine's counts: "3,876 messages, 14 calls and 1 shared note". */
+function personSaved(result: any): string {
+  return whatsIn(result?.counts ?? {}, PERSON_WORDS) || plural(result?.message_count ?? 0, 'item');
+}
+
+/**
+ * For the notice: "3,876 messages and 2 voicemails, with 2 recordings and 5 photos and files", plus what couldn't be
+ * saved. `titled`: the title already says how many of what.
+ */
+function personSaveDetail(result: any, titled: boolean): string | undefined {
   const media = result?.media;
-  if (media?.copied) parts.push(plural(media.copied, 'photo or file', 'photos and files'));
+  // `copied` has the voicemail recordings in it: someone who saved 11 voicemails was told of "11 photos and files"
+  const recordings = media?.recordings ?? 0, others = (media?.copied ?? 0) - recordings;
+  const copied = joinList([
+    ...(recordings > 0 ? [plural(recordings, 'recording')] : []),
+    ...(others > 0 ? [plural(others, 'photo or file', 'photos and files')] : []),
+  ]);
+  const files = copied && `with ${copied}`;
+  const held = titled ? files.replace(/^w/, 'W') : [personSaved(result), files].filter(Boolean).join(', ');
   const notes: string[] = [];
   if (media?.not_in_backup) notes.push(`${plural(media.not_in_backup, 'file')} ${media.not_in_backup === 1 ? "wasn't" : "weren't"} in the backup`);
   if (media?.failed) notes.push(`${plural(media.failed, 'file')} couldn't be copied`);
@@ -413,30 +493,38 @@ function personSaveDetail(result: any): string {
     notes.push(`${plural(result.not_converted, 'voicemail recording')} couldn't be made into an MP3, so ${one ? "it's" : "they're"} saved only as the iPhone's own ${one ? 'file' : 'files'}`);
   }
   for (const why of Object.values(result?.errors ?? {})) if (typeof why === 'string') notes.push(why);
-  return [parts.join(' and '), ...notes].join('. ');
+  return [held, ...notes].filter(Boolean).join('. ') || undefined;
 }
 
 /**
  * Save everything with one person into a folder the person picks: one file
  * (PDF, web page, spreadsheet or text) and a folder of every photo, video,
- * voice message, document and voicemail recording beside it.
+ * voice message, document and voicemail recording beside it. `title` is the notice's,
+ * or makes it from what was saved ("12 messages").
  */
-export async function savePerson(udid: string, spec: PersonExportSpec, format: RecordFormat, title: string): Promise<SaveResult | null> {
+export async function savePerson(
+  udid: string, spec: PersonExportSpec, format: RecordFormat, title: string | ((saved: string) => string),
+): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
   const params = { udid, output_dir: outputDir, ...spec };
   const result: any = format === 'pdf'
-    // The page is printed from a temporary folder; the originals go beside the PDF
-    ? await exportMessagesPdf('export_person', { ...params, media_dir: outputDir })
+    ? await exportMessagesPdf('export_person', params)
     : await sidecarCall('export_person', { ...params, format });
   // Nothing could be saved: { error, errors }
   if (result?.error) throw new Error(result.error);
-  return { title, detail: personSaveDetail(result), path: savedFile(result) ?? outputDir };
+  const titled = typeof title === 'function';
+  return {
+    title: titled ? title(personSaved(result)) : title,
+    detail: personSaveDetail(result, titled),
+    path: savedFile(result) ?? outputDir,
+  };
 }
 
 // ── Conversations ──────────────────────────────────────────────────────────────
 
-export type ConversationFormat = RecordFormat;
+/** How chats are saved: the messages, in a core format, or only the photos and videos sent in them. */
+export type ConversationFormat = RecordFormat | 'pictures';
 
 interface ConversationRef {
   chat_id: number;
@@ -459,7 +547,7 @@ type ExportMethods =
 const MESSAGES_EXPORT: ExportMethods = { one: 'export_conversation', many: 'export_conversations' };
 const WHATSAPP_EXPORT: ExportMethods = { one: 'export_whatsapp_chat', many: 'export_whatsapp_chats' };
 
-async function exportOne(methods: ExportMethods, params: Record<string, unknown>, format: ConversationFormat): Promise<any> {
+async function exportOne(methods: ExportMethods, params: Record<string, unknown>, format: RecordFormat): Promise<any> {
   return format === 'pdf'
     ? exportMessagesPdf(methods.one, params)
     : checkEngineResult(await sidecarCall(methods.one, { ...params, format }));
@@ -468,23 +556,29 @@ async function exportOne(methods: ExportMethods, params: Record<string, unknown>
 interface ManySaved {
   files: string[];
   message_count: number;
+  /** Messages: the reactions written among them, which aren't messages. */
+  reaction_count?: number;
   splits?: PdfSplit[];
   failed_files?: number;
   files_not_in_backup?: number;
+  /** A web page's: files the backup doesn't have, each marked where it would be. */
+  missing_files?: number;
   not_saved?: string[];
   not_saved_why?: string;
 }
 
-async function exportMany(methods: ExportMethods, params: Record<string, unknown>, format: ConversationFormat): Promise<ManySaved> {
+async function exportMany(methods: ExportMethods, params: Record<string, unknown>, format: RecordFormat): Promise<ManySaved> {
   const result: any = format === 'pdf'
     ? await exportMessagesPdf(methods.many, params)
     : checkEngineResult(await sidecarCall<{ files: string[]; message_count: number }>(methods.many, { ...params, format }));
   // Every file written, however the engine named them
   const files: string[] = Array.isArray(result?.files) ? result.files : result?.file ? [result.file] : [];
   return {
-    files, message_count: result?.message_count ?? 0, splits: result?.splits, failed_files: result?.failed_files,
+    files, message_count: result?.message_count ?? 0, reaction_count: result?.reaction_count,
+    splits: result?.splits, failed_files: result?.failed_files,
     files_not_in_backup: result?.files_not_in_backup,
     not_saved: result?.not_saved, not_saved_why: result?.not_saved_why,
+    missing_files: result?.missing_files,
   };
 }
 
@@ -576,20 +670,20 @@ function failedFilesNote(failed: number | undefined): string | undefined {
 }
 
 /**
- * The same for a PDF, whose photos are only drawn in it: "[Image couldn't be read: IMG_1.HEIC]"
- * on a page read as an error in the PDF (OE-393). `inPdf` is false for the other formats.
+ * The same for a PDF: "[Image couldn't be read: IMG_1.HEIC]" on a page read as an error in the
+ * PDF (OE-393). `inPdf` is false for the other formats.
  */
 function failedNote(failed: number | undefined, inPdf: boolean): string | undefined {
   if (!failed || !inPdf) return failedFilesNote(failed);
   return failed === 1
-    ? "1 photo couldn't be read from the backup, so the PDF has a label where it would be. It may still be in the backup, so keep the backup."
-    : `${plural(failed, 'photo')} couldn't be read from the backup, so the PDF has a label where each would be. They may still be in the backup, so keep the backup.`;
+    ? "1 photo or file couldn't be read from the backup, so the PDF has a label where it would be. It may still be in the backup, so keep the backup."
+    : `${plural(failed, 'photo or file', 'photos and files')} couldn't be read from the backup, so the PDF has a label where each would be. They may still be in the backup, so keep the backup.`;
 }
 
-/** "1,204 messages", and how many of a PDF's photos the backup never had. */
-function withMissingPhotos(detail: string, missing: number | undefined): string {
+/** "1,204 messages", and how many of a PDF's photos and files the backup never had. */
+function withMissingFiles(detail: string, missing: number | undefined): string {
   if (!missing) return detail;
-  return `${detail}. ${plural(missing, 'photo')} ${missing === 1 ? "isn't" : "aren't"} in this backup, so the PDF has a label where ${missing === 1 ? 'it' : 'each'} would be`;
+  return `${detail}. ${plural(missing, 'photo or file', 'photos and files')} ${missing === 1 ? "isn't" : "aren't"} in this backup, so the PDF has a label where ${missing === 1 ? 'it' : 'each'} would be`;
 }
 
 /** A one-conversation save's notice already says whose it is. */
@@ -597,27 +691,66 @@ function unnamed(splits: PdfSplit[] | undefined): PdfSplit[] | undefined {
   return splits?.map(s => ({ ...s, name: null }));
 }
 
-/** "1,204 messages", or "1,204 messages in 5 PDFs" when a save made several files. */
-function messagesIn(count: number, files: string[], noun = 'message'): string {
-  return files.length > 1 ? `${plural(count, noun)} in ${plural(files.length, 'PDF')}` : plural(count, noun);
+/**
+ * "1,417 messages and 23 reactions": what a save holds. A saved file keeps the reactions, so
+ * the notice says both, and the messages are as many as every screen says there are.
+ */
+function messagesAnd(result: { message_count: number; reaction_count?: number }): string {
+  const messages = plural(result.message_count, 'message');
+  return result.reaction_count ? `${messages} and ${plural(result.reaction_count, 'reaction')}` : messages;
 }
 
-/** Save one conversation into a folder the person picks; with `dates`, only its messages from them (chatDates.ts), as the screen shows. */
+/** "1,204 messages", or "1,204 messages in 5 PDFs" when a save made several files. */
+function messagesIn(result: { message_count: number; reaction_count?: number }, files: string[]): string {
+  return files.length > 1 ? `${messagesAnd(result)} in ${plural(files.length, 'PDF')}` : messagesAnd(result);
+}
+
+/**
+ * What a save of only a search's matches says, or null for a save that isn't one: it mustn't pass
+ * for the whole conversation. "Saved 10 messages with Karin", "Only those that match “lilac”".
+ */
+function onlyMatches(only: ChatFilter): string | null {
+  return only.message_ids && only.query ? thatMatch(only.query) : null;
+}
+
+/** The notice's title and detail for one chat saved: `whole` when it all was. */
+function savedOne(
+  whole: string, message: string, name: string, result: any, files: string[], only: ChatFilter,
+): { title: string; detail?: string } {
+  const matching = onlyMatches(only);
+  if (result?.message_count == null) return { title: whole, detail: undefined };
+  if (!matching) return { title: whole, detail: withMissingFiles(messagesIn(result, files), result.files_not_in_backup) };
+  return {
+    title: `Saved ${plural(result.message_count, message)} with ${name}`,
+    detail: withMissingFiles(`Only those ${matching}${files.length > 1 ? `, in ${plural(files.length, 'PDF')}` : ''}`, result.files_not_in_backup),
+  };
+}
+
+/**
+ * Save one conversation into a folder the person picks; with `only`, just its messages from some
+ * dates, or those a search found, as the screen has them (chatDates.ts).
+ */
 export async function saveConversation(
-  udid: string, convo: ConversationRef, format: ConversationFormat, dates: DateFilter = {},
+  udid: string, convo: ConversationRef, format: ConversationFormat, only: ChatFilter = {},
 ): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const params = { udid, chat_id: convo.chat_id, output_dir: outputDir, display_name: convo.display_name, ...dates };
+  if (format === 'pictures') return savePictures(udid, 'messages', [{ chat_id: convo.chat_id, name: convo.display_name || convo.chat_identifier }], outputDir, only);
+  const params = { udid, chat_id: convo.chat_id, output_dir: outputDir, display_name: convo.display_name, ...only };
   const result = await exportOne(MESSAGES_EXPORT, params, format);
   const files: string[] = result?.files ?? (result?.file ? [result.file] : []);
+  const name = convo.display_name || convo.chat_identifier;
   return {
-    title: `Saved your conversation with ${convo.display_name || convo.chat_identifier}`,
-    detail: result?.message_count != null
-      ? withMissingPhotos(messagesIn(result.message_count, files), result?.files_not_in_backup) : undefined,
+    ...savedOne(`Saved your conversation with ${name}`, 'message', name, result, files, only),
     path: files.length === 1 ? files[0] : outputDir,
     ...noted(notes(failedNote(result?.failed_files, format === 'pdf'), pdfSplitNote(unnamed(result?.splits), 'conversation'))),
   };
+}
+
+/** "6 conversations in 6 files", or of a search's matches: "Only those that match “lilac”, from 2 conversations in 2 files". */
+function savedFrom(chats: string, files: number, only: ChatFilter): string {
+  const matching = onlyMatches(only);
+  return `${matching ? `Only those ${matching}, from ` : ''}${chats} in ${plural(files, 'file')}`;
 }
 
 /** Save several conversations, one file each ('separate') or all in one ('merged'). */
@@ -626,20 +759,25 @@ export async function saveConversations(
   convos: ConversationRef[],
   format: ConversationFormat,
   mode: 'separate' | 'merged',
-  dates: DateFilter = {},
+  only: ChatFilter = {},
+  into?: SaveInto,
 ): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+  const outputDir = await folderToSaveIn(into);
   if (!outputDir) return null;
+  if (format === 'pictures') {
+    return savePictures(udid, 'messages', convos.map(c => ({ chat_id: c.chat_id, name: c.display_name || c.chat_identifier })), outputDir, only);
+  }
   const conversationNames: Record<number, string> = {};
   for (const c of convos) conversationNames[c.chat_id] = c.display_name || c.chat_identifier;
   const params = {
     udid, chat_ids: convos.map(c => c.chat_id), conversation_names: conversationNames,
-    output_dir: outputDir, mode, ...dates,
+    output_dir: outputDir, mode, ...only,
   };
   const result = await exportMany(MESSAGES_EXPORT, params, format);
+  into?.heard(result);
   return {
-    title: `Saved ${plural(result.message_count, 'message')}`,
-    detail: withMissingPhotos(`${savedOf(convos.length, result.not_saved, 'conversation')} in ${plural(result.files.length, 'file')}`, result.files_not_in_backup),
+    title: `Saved ${messagesAnd(result)}`,
+    detail: withMissingFiles(savedFrom(savedOf(convos.length, result.not_saved, 'conversation'), result.files.length, only), result.files_not_in_backup),
     path: result.files.length === 1 ? result.files[0] : outputDir,
     ...noted(notes(
       notSavedNote(result.not_saved, result.not_saved_why, 'conversation'),
@@ -655,17 +793,17 @@ export async function saveConversations(
 
 /** Save one WhatsApp chat into a folder the person picks. */
 export async function saveWhatsAppChat(
-  udid: string, chat: WhatsAppChatRef, format: ConversationFormat, dates: DateFilter = {},
+  udid: string, chat: WhatsAppChatRef, format: ConversationFormat, only: ChatFilter = {},
 ): Promise<SaveResult | null> {
   const outputDir = await exportFolder();
   if (!outputDir) return null;
-  const params = { udid, chat_id: chat.chat_id, output_dir: outputDir, display_name: chat.display_name, ...dates };
+  if (format === 'pictures') return savePictures(udid, 'whatsapp', [{ chat_id: chat.chat_id, name: chatName(chat) }], outputDir, only);
+  const params = { udid, chat_id: chat.chat_id, output_dir: outputDir, display_name: chat.display_name, ...only };
   const result = await exportOne(WHATSAPP_EXPORT, params, format);
   const files: string[] = result?.files ?? (result?.file ? [result.file] : []);
+  const name = chatName(chat);
   return {
-    title: `Saved your WhatsApp chat with ${chatName(chat)}`,
-    detail: result?.message_count != null
-      ? withMissingPhotos(messagesIn(result.message_count, files), result?.files_not_in_backup) : undefined,
+    ...savedOne(`Saved your WhatsApp chat with ${name}`, 'WhatsApp message', name, result, files, only),
     path: files.length === 1 ? files[0] : outputDir,
     ...noted(notes(failedNote(result?.failed_files, format === 'pdf'), pdfSplitNote(unnamed(result?.splits), 'chat'))),
   };
@@ -677,20 +815,23 @@ export async function saveWhatsAppChats(
   chats: WhatsAppChatRef[],
   format: ConversationFormat,
   mode: 'separate' | 'merged',
-  dates: DateFilter = {},
+  only: ChatFilter = {},
+  into?: SaveInto,
 ): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+  const outputDir = await folderToSaveIn(into);
   if (!outputDir) return null;
+  if (format === 'pictures') return savePictures(udid, 'whatsapp', chats.map(c => ({ chat_id: c.chat_id, name: chatName(c) })), outputDir, only);
   const conversationNames: Record<number, string> = {};
   for (const c of chats) conversationNames[c.chat_id] = chatName(c);
   const params = {
     udid, chat_ids: chats.map(c => c.chat_id), conversation_names: conversationNames,
-    output_dir: outputDir, mode, ...dates,
+    output_dir: outputDir, mode, ...only,
   };
   const result = await exportMany(WHATSAPP_EXPORT, params, format);
+  into?.heard(result);
   return {
     title: `Saved ${plural(result.message_count, 'WhatsApp message')}`,
-    detail: withMissingPhotos(`${savedOf(chats.length, result.not_saved, 'chat')} in ${plural(result.files.length, 'file')}`, result.files_not_in_backup),
+    detail: withMissingFiles(savedFrom(savedOf(chats.length, result.not_saved, 'chat'), result.files.length, only), result.files_not_in_backup),
     path: result.files.length === 1 ? result.files[0] : outputDir,
     ...noted(notes(
       notSavedNote(result.not_saved, result.not_saved_why, 'chat'),
@@ -698,6 +839,64 @@ export async function saveWhatsAppChats(
       pdfSplitNote(result.splits, 'chat'),
     )),
   };
+}
+
+// ── Chats' photos and videos, without the messages ─────────────────────────────
+
+/** Which chats' photos and videos, named as in PersonExportSpec: Messages' ids and WhatsApp's overlap. */
+type PicturesFrom = Partial<Pick<PersonExportSpec,
+  'display_name' | 'chat_ids' | 'conversation_names' | 'whatsapp_chat_ids' | 'whatsapp_names' | 'message_ids' | 'whatsapp_message_ids'>>;
+
+/**
+ * Save every photo and video from some chats (with `dates`, only those sent in them) into one
+ * folder inside the one picked: plain files, each named by its chat, the date and who sent it
+ * (python/chat_media.py). The engine never writes over a file: saving again, or from more chats,
+ * into the same folder copies only what isn't there yet. A save that couldn't go on throws,
+ * saying how far it got.
+ */
+async function copyPictures(udid: string, from: PicturesFrom, outputDir: string, dates: DateFilter): Promise<ChatPicturesResult> {
+  const result = await sidecarCall<ChatPicturesResult>('save_chat_pictures', { udid, ...from, output_dir: outputDir, ...dates });
+  if (!result || result.error) throw new Error(result?.error || 'The save did not finish.');
+  return result;
+}
+
+/** The photos and videos of the chats picked on Messages or WhatsApp. */
+async function savePictures(
+  udid: string, source: MediaSource, chats: { chat_id: number; name: string }[], outputDir: string, only: ChatFilter,
+): Promise<SaveResult> {
+  const ids = chats.map(c => c.chat_id);
+  const names = Object.fromEntries(chats.map(c => [c.chat_id, c.name]));
+  const { message_ids, query: _query, ...dates } = only;
+  const result = await copyPictures(udid, source === 'whatsapp'
+    ? { whatsapp_chat_ids: ids, whatsapp_names: names, ...(message_ids && { whatsapp_message_ids: message_ids }) }
+    : { chat_ids: ids, conversation_names: names, ...(message_ids && { message_ids }) }, outputDir, dates);
+  // "From 8 conversations" after saving 97 would read as if 89 had been left out
+  const noun = source === 'whatsapp' ? 'chat' : 'conversation';
+  const from = chats.length === 1 ? chats[0].name
+    : result.chats === chats.length ? plural(result.chats, noun)
+    : result.chats === 1 ? `the one ${noun} that has any` : `the ${plural(result.chats, noun)} that have any`;
+  const matching = onlyMatches(only);
+  return { ...picturesSaved(result, matching ? `messages ${matching}, ${chats.length === 1 ? 'with' : 'in'} ${from}` : from), path: result.folder ?? undefined };
+}
+
+/**
+ * The photos and videos sent between you and one person, or in one group (People), from their
+ * Messages and WhatsApp chats together, in a folder with their name. `entries` are what the page
+ * has of theirs: which chats they are, and with `onlyThese` (a search picked them out), which messages.
+ */
+export async function savePersonPictures(
+  udid: string, name: string, entries: TimelineEntry[], dates: DateFilter = {}, { onlyThese = false } = {},
+): Promise<SaveResult | null> {
+  const outputDir = await exportFolder();
+  if (!outputDir) return null;
+  const { chat_ids, whatsapp_chat_ids, message_ids, whatsapp_message_ids } = personExportSpec(name, entries, { onlyThese });
+  // One name for all of it, whatever WhatsApp calls them, so their files sort together
+  const named = (ids: number[]) => Object.fromEntries(ids.map(id => [id, name]));
+  const result = await copyPictures(udid, {
+    display_name: name, chat_ids, conversation_names: named(chat_ids), whatsapp_chat_ids, whatsapp_names: named(whatsapp_chat_ids),
+    ...(onlyThese ? { message_ids, whatsapp_message_ids } : {}),
+  }, outputDir, dates);
+  return { ...picturesSaved(result, name), path: result.folder ?? undefined };
 }
 
 // ── A chat's files (the Media view) ────────────────────────────────────────────
@@ -748,8 +947,9 @@ export async function savePodcasts(
   udid: string,
   format: PodcastSaveFormat,
   shown?: { podcastIds: number[]; episodeIds: number[] },
+  into?: SaveInto,
 ): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+  const outputDir = await folderToSaveIn(into);
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir, format };
   if (shown) {
@@ -757,6 +957,7 @@ export async function savePodcasts(
     params.episode_ids = shown.episodeIds;
   }
   const result = checkEngineResult(await sidecarCall<PodcastExportResult>('export_podcasts', params));
+  into?.heard(result);
   return {
     title: `Saved ${plural(result.count ?? 0, 'podcast')}`,
     detail: format === 'opml' ? 'Subscription list for another podcast app'
@@ -779,14 +980,15 @@ export async function savePodcasts(
 export async function saveVoiceMemos(
   udid: string,
   format: VoiceMemoSaveFormat,
-  opts: { memoIds?: number[]; name?: string; inFolder?: boolean } = {},
+  opts: { memoIds?: number[]; name?: string; inFolder?: boolean; into?: SaveInto } = {},
 ): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+  const outputDir = await folderToSaveIn(opts.into);
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir, format };
   if (opts.memoIds) params.memo_ids = opts.memoIds;
   if (opts.memoIds && opts.inFolder) params.in_folder = true;
   const result = checkEngineResult(await sidecarCall<VoiceMemoExportResult>('export_voice_memos', params));
+  opts.into?.heard(result);
   const one = opts.memoIds?.length === 1 && opts.name;
   return {
     title: one ? `Saved "${opts.name}"` : `Saved ${plural(result.count ?? 0, 'voice memo')}`,
@@ -806,14 +1008,15 @@ export async function saveVoiceMemos(
  */
 export async function saveFiles(
   udid: string,
-  opts: { fileIds?: string[]; name?: string; inFolder?: boolean } = {},
+  opts: { fileIds?: string[]; name?: string; inFolder?: boolean; into?: SaveInto } = {},
 ): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+  const outputDir = await folderToSaveIn(opts.into);
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir };
   if (opts.fileIds) params.file_ids = opts.fileIds;
   if (opts.fileIds && opts.inFolder) params.in_folder = true;
   const result = checkEngineResult(await sidecarCall<FilesExportResult>('export_files', params));
+  opts.into?.heard(result);
   return {
     title: opts.name ? `Saved "${opts.name}"` : `Saved ${plural(result.count ?? 0, 'file')}`,
     detail: filesSaveDetail(result, !!opts.name),
@@ -834,14 +1037,16 @@ export async function saveFiles(
 export async function saveCalendar(
   udid: string,
   format: CalendarSaveFormat,
-  opts: { calendarId?: number; eventIds?: number[] } = {},
+  opts: { calendarId?: number; eventIds?: number[]; into?: SaveInto } = {},
 ): Promise<SaveResult | null> {
-  const outputDir = await exportFolder();
+  const outputDir = await folderToSaveIn(opts.into);
   if (!outputDir) return null;
   const params: Record<string, unknown> = { udid, output_dir: outputDir, format };
   if (opts.calendarId != null) params.calendar_id = opts.calendarId;
   if (opts.eventIds) params.event_ids = opts.eventIds;
+  if (opts.into?.name) params.folder_name = opts.into.name;
   const result = checkEngineResult(await sidecarCall<CalendarExportResult>('export_calendar', params));
+  opts.into?.heard(result);
   return {
     title: `Saved ${plural(result.count ?? 0, 'event')}`,
     detail: calendarSaveDetail(result, format, opts.calendarId != null),

@@ -3,7 +3,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { check, launch, num, sleep, timing } from '../harness.mjs';
+import { check, launch, noReactions, num, sleep, timing } from '../harness.mjs';
 
 export default {
   name: 'empty',
@@ -18,7 +18,7 @@ export default {
       if (!check('backup opens', r.opened, r)) return;
       timing('open sparse backup', r.ms);
       const tiles = await app.homeTiles();
-      check('Messages and Address book tiles have the answer key\'s counts', tiles.Messages === key.messages.length && tiles['Address book'] === key.contacts.length, tiles);
+      check('Messages and Address book tiles have the answer key\'s counts', tiles.Messages === noReactions(key.messages).length && tiles['Address book'] === key.contacts.length, tiles);
       const home = await app.text();
       check('home says which kinds of data aren\'t in this backup', /Not in this backup/.test(home), home.slice(0, 400));
       await app.page.screenshot({ path: `${out}/empty-home.png` }).catch(() => {});
@@ -115,7 +115,7 @@ export default {
       // Timeline and Year still work with messages only.
       await app.open('Timeline', /[\d,]+ events/);
       const events = num((await app.text()).match(/([\d,]+) events/)?.[1]);
-      check('Timeline counts only messages', events > 0 && events <= key.messages.length, events);
+      check('Timeline counts only messages', events > 0 && events <= noReactions(key.messages).length, events);
       await app.open('Year', /\d{4} · [\d,]+ events/);
       check('Year view renders', /\d{4} · [\d,]+ events/.test(await app.text()));
       await app.open('Recover deleted messages', /Look for deleted messages/);
@@ -138,7 +138,7 @@ export default {
       check(`encrypted iOS ${enc.expected.ios} backup opens`, r2.opened, r2);
       if (r2.opened) {
         const t2 = await app.homeTiles();
-        check('its message count matches the answer key', t2.Messages === enc.expected.messages.length, t2);
+        check('its message count matches the answer key', t2.Messages === noReactions(enc.expected.messages).length, t2);
         const waEnc = (await app.api('call', 'list_whatsapp_chats', { udid: enc.expected.udid })).value?.data;
         check('it has no WhatsApp either, and says so calmly', !enc.expected.whatsapp && !('WhatsApp' in t2)
           && waEnc?.empty_reason === 'not_in_backup' && !waEnc?.error, waEnc);
