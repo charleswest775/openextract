@@ -13,7 +13,7 @@ import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import MissingFilesNote from '../shared/MissingFilesNote';
 import DateRange from '../shared/DateRange';
-import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { checkEngineResult, plural } from '../../lib/saveData';
 import { TimelinePhotoLightbox } from '../timeline/TimelineEntryCard';
@@ -22,7 +22,7 @@ import {
   ALL_PHOTOS, albumCount, AlbumNode, albumTitle, hasSidebar, HIDDEN, isFolder, PhotoAlbum, photoSidebar, saveLabel, savedTitle,
 } from '../../lib/photoAlbums';
 import {
-  datesWords, hasDates, isOfKind, isVideo, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
+  datesWords, hasDates, isOfKind, isVideo, mayHaveHeic, PhotoDates, photoDates, pickedWords, pickingHint, pickPhoto, savedNarrowedTitle,
 } from '../../lib/photoSelection';
 import {
   PersonMatch, PhotoPerson, PhotoPersonFace, peopleSavedTitle, peopleShowing, peopleShown, personDescription,
@@ -354,79 +354,65 @@ export default function PhotoExplorer({ udid, open }: Props) {
     }
   }, [hasMore, selectedAlbum, pickedPeople, personMatch]);
 
-  // What's shown is what's saved: the photos picked, else what the people, the dates and the kind
-  // leave of the album. Into the same month folders as Save all, so saving into a folder used
-  // before adds only what's new.
-  function handleSave() {
-    const chosen = pickedPhotos;
+  // What a save takes, and what its notice calls it. Save: what's shown, which is the photos picked,
+  // else what the people, the dates and the kind leave of the album. Save all: every photo and video,
+  // hidden ones too (python/photos.py LIBRARY), whatever the screen shows.
+  function whatToSave(scope: SaveScope): { title: string; only: Record<string, unknown> } {
+    if (scope === 'all') return { title: 'Saved all photos and videos', only: { album_id: '__library__' } };
+    // The album, Favorites or Hidden on screen; nothing for All Photos.
+    const album_id = selectedAlbum ?? undefined;
+    if (pickedPhotos.length > 0) {
+      return { title: `Saved ${pickedWords(pickedPhotos)}`, only: { album_id, uuids: pickedPhotos.map(p => p.uuid) } };
+    }
     const dates = datesRef.current;
-    const kind = kindFilter;
     const { from, to } = range;
-    const personIds = pickedPeople;
-    const match = personMatch;
-    const whose = personIds.map(id => people.find(p => p.id === id) ?? { name: null });
-    run(async () => {
-      const outputDir = await exportFolder();
-      if (!outputDir) return null;
-      const only = chosen.length > 0
-        ? { uuids: chosen.map(p => p.uuid) }
-        : {
-          ...dates,
-          kind: kind !== 'all' ? kind : undefined,
-          // The people picked, as on screen.
-          ...(personIds.length > 0 ? { person_ids: personIds, person_match: match } : {}),
-        };
-      const result = checkEngineResult(await sidecarCall<PhotoExportResult>('export_photos', {
-        udid,
-        output_dir: outputDir,
-        options: {
-          include_videos: true,
-          format: 'original',
-          jpeg_quality: 90,
-          folder_structure: 'by_date',
-          export_originals_if_edited: true,
-          include_metadata_sidecar: false,
-          // The album, Favorites or Hidden on screen; nothing for All Photos.
-          album_id: selectedAlbum ?? undefined,
-          ...only,
-        },
-      }));
-      const title = chosen.length > 0 ? `Saved ${pickedWords(chosen)}`
-        : whose.length > 0 ? peopleSavedTitle(whose, match) + datesWords(from, to)
-        : hasDates(dates) || kind !== 'all' ? savedNarrowedTitle(albumTitle(selectedAlbum, albums), kind, from, to)
-        : savedTitle(selectedAlbum, albums);
-      return { title, detail: photoSaveDetail(result), path: photoSavePath(outputDir, result) };
-    });
-  }
-
-  // Save all: every photo and video, hidden ones too (python/photos.py LIBRARY), whatever the
-  // screen shows. Into the same month folders as Save, so a folder used before gets only what's new.
-  function handleSaveAll() {
-    run(async () => {
-      const outputDir = await exportFolder();
-      if (!outputDir) return null;
-      const result = checkEngineResult(await sidecarCall<PhotoExportResult>('export_photos', {
-        udid,
-        output_dir: outputDir,
-        options: {
-          include_videos: true,
-          format: 'original',
-          jpeg_quality: 90,
-          folder_structure: 'by_date',
-          export_originals_if_edited: true,
-          include_metadata_sidecar: false,
-          album_id: '__library__',
-        },
-      }));
-      return { title: 'Saved all photos and videos', detail: photoSaveDetail(result), path: photoSavePath(outputDir, result) };
-    });
+    const whose = pickedPeople.map(id => people.find(p => p.id === id) ?? { name: null });
+    return {
+      title: whose.length > 0 ? peopleSavedTitle(whose, personMatch) + datesWords(from, to)
+        : hasDates(dates) || kindFilter !== 'all' ? savedNarrowedTitle(albumTitle(selectedAlbum, albums), kindFilter, from, to)
+        : savedTitle(selectedAlbum, albums),
+      only: {
+        album_id,
+        ...dates,
+        kind: kindFilter !== 'all' ? kindFilter : undefined,
+        // The people picked, as on screen.
+        ...(pickedPeople.length > 0 ? { person_ids: pickedPeople, person_match: personMatch } : {}),
+      },
+    };
   }
 
   const [savingScope, setSavingScope] = useState<SaveScope>('shown');
+  const [choosing, setChoosing] = useState<SaveScope | null>(null);
+  // Videos alone, or photos picked that are all JPEGs or PNGs already, have nothing to choose between.
   function chooseSave(scope: SaveScope) {
+    if (scope === 'all' || mayHaveHeic(pickedPhotos, kindFilter)) setChoosing(scope);
+    else save(scope, 'originals');
+  }
+
+  // Save and Save all go into the same year and month folders, so saving into a folder used
+  // before adds only what's new.
+  function save(scope: SaveScope, format: 'originals' | 'jpeg') {
+    const { title, only } = whatToSave(scope);
+    setChoosing(null);
     setSavingScope(scope);
-    if (scope === 'all') handleSaveAll();
-    else handleSave();
+    run(async () => {
+      const outputDir = await exportFolder();
+      if (!outputDir) return null;
+      const result = checkEngineResult(await sidecarCall<PhotoExportResult>('export_photos', {
+        udid,
+        output_dir: outputDir,
+        options: {
+          include_videos: true,
+          format: format === 'jpeg' ? 'jpeg' : 'original',
+          jpeg_quality: 90,
+          folder_structure: 'by_date',
+          export_originals_if_edited: true,
+          include_metadata_sidecar: false,
+          ...only,
+        },
+      }));
+      return { title, detail: photoSaveDetail(result), path: photoSavePath(outputDir, result) };
+    });
   }
 
   async function handlePhotoClick(photo: PhotoAsset) {
@@ -559,13 +545,13 @@ export default function PhotoExplorer({ udid, open }: Props) {
     && (selectedAlbum === null || selectedAlbum === ALL_PHOTOS) && !(hiddenAlbum && albumCount(hiddenAlbum) > 0);
   const nothingShown = !loading && !hasMore && filteredPhotos.length === 0;
 
-  // Escape stops picking, unless a photo is open on top (Escape closes that).
+  // Escape stops picking, unless a photo or the Save dialog is open on top (Escape closes that).
   useEffect(() => {
-    if (!selecting || viewing) return;
+    if (!selecting || viewing || choosing) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') clearPicks(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selecting, viewing]);
+  }, [selecting, viewing, choosing]);
 
   // A short page (or a filter that hides most of it) can leave the grid too
   // short to scroll, and then no scroll event comes to load the next page.
@@ -804,6 +790,15 @@ export default function PhotoExplorer({ udid, open }: Props) {
           udid={udid}
           filename={viewing.filename}
           onClose={() => setViewing(null)}
+        />
+      )}
+
+      {choosing && (
+        <SaveDialog
+          title={whatToSave(choosing).title.replace(/^Saved/, 'Save')}
+          formats={[FORMATS.originals, FORMATS.jpeg]}
+          onSave={format => save(choosing, format)}
+          onCancel={() => setChoosing(null)}
         />
       )}
 

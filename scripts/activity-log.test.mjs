@@ -197,6 +197,13 @@ test('describeCall: photos, PDF handler, a failed save', () => {
   assert.deepEqual(photos.n, { saved: 120, already_there: 4, failed: 0, not_in_backup: 30, missing_from_folder: 2 });
   assert.equal(log.describeEvent(photos), "Saved 120 photos; 4 were already in the folder, 30 weren't in the backup, 2 were missing from the backup's folder");
 
+  // HEIC photos saved as JPEGs: a report says so, and how many had to stay HEIC.
+  const jpegs = log.describeCall('export_photos', { output_dir: '/Users/jane', options: { format: 'jpeg' } },
+    { ok: true, result: { exported: 120, already_there: 0, errors: 0, not_in_backup: 0, kept_heic: 2 } });
+  assert.equal(jpegs.format, 'jpeg');
+  assert.equal(log.describeEvent(jpegs), "Saved 120 photos as JPEGs; 2 couldn't be made into a JPEG");
+  assert.equal(log.describeCall('export_photos', { options: { format: 'original' } }, { ok: true, result: { exported: 1 } }).format, 'files');
+
   // OE-270: a Voice Memos spreadsheet read like a second save of the recordings themselves.
   const sheet = log.describeCall('export_voice_memos', { format: 'csv', output_dir: '/Users/jane' },
     { ok: true, result: { status: 'success', count: 12, not_in_backup: 0, failed: 0 } }, 4000);

@@ -1,7 +1,8 @@
 // Keeps every Save dialog's formats consistent (src/components/shared/SaveDialog.tsx):
 // each list is made of FORMATS entries only, never an inline { id, label, detail } object;
 // the kind's own format (original files, audio, contact cards, podcast subscriptions, voice
-// memo recordings, calendar files, the data bundle) comes first when it has one, then the core formats in one fixed order, PDF ·
+// memo recordings, calendar files, the data bundle) comes first when it has one, then the same files
+// converted (photos as JPEGs), then the core formats in one fixed order, PDF ·
 // web page · spreadsheet · plain text; nothing offers Markdown; and each screen offers what
 // it can make. Read from the source, so a new screen or list is checked as soon as it's written.
 // Run with: node --test scripts/save-formats.test.mjs
@@ -17,6 +18,8 @@ const SAVE_DIALOG = 'src/components/shared/SaveDialog.tsx';
 
 // A kind's own format comes first, then the core formats in this order.
 const NATIVE = ['originals', 'audio', 'vcf', 'opml', 'recordings', 'ics', 'bundle'];
+// The same files made into another kind, straight after the kind's own: never the one picked first.
+const CONVERTED = ['jpeg'];
 const CORE = ['pdf', 'html', 'csv', 'txt'];
 
 /** Every .ts/.tsx file under src/components, as paths from the repo root. */
@@ -91,6 +94,9 @@ function orderProblem(ids, known) {
   const natives = ids.filter(id => NATIVE.includes(id));
   if (natives.length > 1) return `more than one kind's own format: ${natives.join(', ')}`;
   if (natives.length === 1 && ids[0] !== natives[0]) return `${natives[0]} must come first`;
+  const converted = ids.findIndex(id => CONVERTED.includes(id));
+  if (converted !== -1 && converted !== natives.length) return `${ids[converted]} must come straight after the kind's own format`;
+  if (converted === 0) return `${ids[0]} needs the original files before it`;
   const core = ids.filter(id => CORE.includes(id));
   const ordered = [...core].sort((a, b) => CORE.indexOf(a) - CORE.indexOf(b));
   if (core.join() !== ordered.join()) return `the core formats must be in the order ${CORE.join(', ')}, not ${core.join(', ')}`;
@@ -105,8 +111,8 @@ const KNOWN = FORMAT_KEYS.map(([key]) => key);
 test('FORMATS: each entry\'s id is its name, and each is a core or a kind\'s own format', () => {
   assert.ok(FORMAT_KEYS.length >= 9, `could not read FORMATS from ${SAVE_DIALOG}`);
   for (const [key, id] of FORMAT_KEYS) assert.equal(id, key, `FORMATS.${key} has id '${id}'`);
-  assert.deepEqual([...KNOWN].sort(), [...CORE, ...NATIVE].sort(),
-    'a new format must be added to CORE or NATIVE in scripts/save-formats.test.mjs, so the order rule knows where it goes');
+  assert.deepEqual([...KNOWN].sort(), [...CORE, ...NATIVE, ...CONVERTED].sort(),
+    'a new format must be added to CORE, NATIVE or CONVERTED in scripts/save-formats.test.mjs, so the order rule knows where it goes');
   assert.ok(!/\bmd\b|markdown/i.test(formatsBlock), 'Markdown is not a format');
 });
 
@@ -182,6 +188,7 @@ const SCREENS = {
   // Recordings only when some audio is in the backup
   'src/components/explore/VoiceMemoExplorer.tsx': [['recordings', 'csv'], ['csv']],
   'src/components/explore/CalendarExplorer.tsx': [['ics', 'csv']],
+  'src/components/explore/PhotoExplorer.tsx': [['originals', 'jpeg']],
 };
 
 test('each screen offers the formats it can make', () => {
@@ -198,6 +205,8 @@ test('the Save to this computer panel: Notes in one file as PDF, web page or tex
     kinds[m[1]] = [...m[2].matchAll(/FORMATS\.([a-z]+)/g)].map(f => f[1]);
   }
   assert.deepEqual(kinds.notes, ['pdf', 'html', 'txt']);
+  assert.deepEqual(kinds.photos, ['originals', 'jpeg']);
+  assert.deepEqual(kinds.files, ['originals']);
   for (const kind of ['messages', 'whatsapp', 'calls', 'browser_history']) assert.deepEqual(kinds[kind], CORE, kind);
   assert.match(src, /formats=\{\[FORMATS\.bundle\]\}/);
 });
@@ -229,6 +238,10 @@ test('the rule itself: what it lets through and what it stops', () => {
   assert.match(lists("<SaveDialog formats={[FORMATS.html, { id: 'md', label: 'Markdown', detail: 'x' }]} />")[0], /not a FORMATS entry/);
   assert.match(lists('<SaveDialog formats={SOME_LIST} />')[0], /can't read the list/);
   assert.equal(orderProblem(['vcf', 'csv'], KNOWN), null);
+  assert.equal(orderProblem(['originals', 'jpeg'], KNOWN), null);
+  assert.match(orderProblem(['jpeg', 'originals'], KNOWN), /originals must come first/);
+  assert.match(orderProblem(['originals', 'csv', 'jpeg'], KNOWN), /straight after/);
+  assert.match(orderProblem(['jpeg'], KNOWN), /needs the original files/);
   assert.equal(orderProblem(['pdf', 'html', 'txt'], KNOWN), null);
   assert.match(orderProblem(['html', 'pdf', 'csv', 'txt'], KNOWN), /order pdf, html, csv, txt/);
   assert.match(orderProblem(['csv', 'vcf'], KNOWN), /vcf must come first/);

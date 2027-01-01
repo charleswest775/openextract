@@ -42,6 +42,13 @@ test('the export summary leaves out what is zero', () => {
   assert.equal(photoExportSummary({ exported: 10, errors: 0, not_in_backup: 4 }), '10 exported · 4 only in iCloud, not in this backup');
 });
 
+test('the export summary says which photos stayed HEIC in a save as JPEGs', () => {
+  assert.equal(photoExportSummary({ exported: 12, errors: 0, kept_heic: 0 }), '12 exported');
+  assert.equal(photoExportSummary({ exported: 12, errors: 0, kept_heic: 1 }), "12 exported · 1 couldn't be made a JPEG, so it's saved as HEIC");
+  assert.equal(photoExportSummary({ exported: 12, errors: 1, kept_heic: 3 }),
+    "12 exported · 3 couldn't be made JPEGs, so they're saved as HEIC · 1 couldn't be copied");
+});
+
 test('the export summary with every part, in that order', () => {
   const s = photoExportSummary({ exported: 31_000, errors: 1_250, not_in_backup: 250_000 });
   assert.equal(s, `${n(31_000)} exported · ${n(250_000)} only in iCloud, not in this backup · ${n(1_250)} couldn't be copied`);

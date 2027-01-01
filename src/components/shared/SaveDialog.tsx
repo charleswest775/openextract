@@ -23,6 +23,10 @@ export const FORMATS = {
   txt: { id: 'txt', label: 'Plain text', detail: 'TXT, opens in any text editor' },
   vcf: { id: 'vcf', label: 'Contact cards', detail: 'vCard, imports into Contacts, Outlook or Google' },
   originals: { id: 'originals', label: 'Original files', detail: 'Copied as they are in the backup' },
+  jpeg: {
+    id: 'jpeg', label: 'JPEG photos',
+    detail: 'Turns HEIC photos into JPEG, which opens on any computer. Videos and other files are copied as they are',
+  },
   audio: { id: 'audio', label: 'Audio files', detail: 'One file per voicemail, plays in any music app' },
   opml: { id: 'opml', label: 'Podcast subscriptions', detail: 'OPML, imports into most podcast apps' },
   recordings: { id: 'recordings', label: 'Audio files', detail: 'One file per recording, as recorded' },

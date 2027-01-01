@@ -37,6 +37,7 @@
   "export whatsapp csv": { "default": 20000 },
   "export whatsapp txt": { "default": 20000 },
   "export photos originals": { "default": 60000 },
+  "export photos jpeg": { "default": 60000 },
   "export contacts vcf": { "default": 10000 },
   "export contacts csv": { "default": 10000 },
   "export calls pdf": { "default": 45000 },

@@ -15,7 +15,7 @@ import { check, csvRows, launch, localDay, looksValid, num, pdfStats, sleep, tim
 export const PANEL_EXPORTS = {
   messages: ['pdf', 'html', 'csv', 'txt'],
   whatsapp: ['pdf', 'html', 'csv', 'txt'],
-  photos: ['originals'],
+  photos: ['originals', 'jpeg'],
   contacts: ['vcf', 'csv'],
   calls: ['pdf', 'html', 'csv', 'txt'],
   voicemail: ['audio'],
@@ -608,13 +608,14 @@ export default {
         await prompts();
       }
 
-      // Photos: Save on All Photos copies the originals.
+      // Photos: Save on All Photos copies the originals, the first of its two choices. (maren has no HEIC
+      // photos: python/tests/test_photo_save_as_jpeg.py checks the JPEGs.)
       await app.open('Photos', /in this backup/);
       {
         const dir = path.join(root, 'photos-save-all');
         const res = await run(dir, 'Save', 'only', { timeoutMs: 600_000 });
         const media = res.files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f));
-        ok('Photos: Save on All Photos', res, { pass: media.length === key.photos.length, detail: { media: media.length } });
+        ok('Photos: Save on All Photos', res, { pass: media.length === key.photos.length && res.saved !== 'no dialog', detail: { media: media.length, saved: res.saved } });
         await prompts();
         // Only the changed one is saved again, beside it; the rest are there already
         await keeps("Photos: saving again keeps what's in the folder and copies only what's missing", res, [media[0]], 'Save', 'only', 1, { timeoutMs: 600_000 });
@@ -635,7 +636,8 @@ export default {
         const dir = path.join(root, 'photos-picked');
         const res = await run(dir, 'Save 3 selected', 'only', { timeoutMs: 120_000 });
         const media = res.files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f));
-        ok('Photos: Save 3 selected saves just those 3', res, { pass: media.length === 3, detail: { media: media.length } });
+        // None of the three is a HEIC, so there's nothing to choose: it goes straight to the folder
+        ok('Photos: Save 3 selected saves just those 3', res, { pass: media.length === 3 && res.saved === 'no dialog', detail: { media: media.length, saved: res.saved } });
         await prompts();
         const again = await run(dir, 'Save 3 selected', 'only', { timeoutMs: 120_000, keep: true });
         check('Photos: saving them again copies nothing and says they were there',

@@ -337,6 +337,7 @@ export interface PhotoAlbum {
 
 export interface ExportOptions {
   include_videos: boolean;
+  /** 'jpeg': HEIC photos made into JPEGs, everything else copied as it is. */
   format: 'original' | 'jpeg';
   jpeg_quality: number;          // 60–100
   folder_structure: 'flat' | 'by_date' | 'by_album';

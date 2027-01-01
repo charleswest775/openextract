@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Photos: save HEIC photos as JPEGs, which open on any computer. Save on Photos, and Photos & videos on Save to computer, now ask: Original files, picked first, or JPEG photos. Many Windows PCs can't open the HEIC photos an iPhone takes without an add-on from Microsoft, so saved photos could look broken there. Each JPEG keeps the photo's date, place, camera and colours. Videos, screenshots and photos that are JPEGs already are copied as they are. If a photo can't be made a JPEG, it's saved as HEIC and the notice says so. Saving again into the same folder converts only what's new
+
 ## [0.27.7] - 2026-12-31
 
 Voicemails now save as MP3s you can play anywhere, in one folder with a page to find and play them on. Saved messages start with the newest, and you can save only some dates of a chat. Any save that takes a while shows how far it has got. Your backups says where each backup is, and keeps every one you've opened, even several of the same iPhone. And when your iPhone doesn't show up, Back up my iPhone gives you steps to try.
