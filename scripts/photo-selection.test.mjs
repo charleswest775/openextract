@@ -8,7 +8,7 @@ import { loadTs } from './test-helpers/load-ts.mjs';
 import { enUS, onlyIn, rerunInTimeZones } from './test-helpers/time-zones.mjs';
 
 const {
-  pickPhoto, pickedWords, pickingHint, photoDates, hasDates, datesWords, savedNarrowedTitle, isVideo, isOfKind,
+  pickPhoto, pickedWords, pickingHint, photoDates, hasDates, datesWords, savedNarrowedTitle, isVideo, isOfKind, mayHaveHeic,
 } = loadTs('src/lib/photoSelection.ts');
 const { saveLabel, albumTitle, ALL_PHOTOS, FAVORITES } = loadTs('src/lib/photoAlbums.ts');
 
@@ -71,6 +71,16 @@ test('anything with a length counts as a video, as the grid draws it', () => {
   assert.equal(isVideo(photo('unknown', 4)), true);
   assert.equal(isVideo(photo('video')), true);
   assert.equal(isVideo(photo('live_photo')), false);
+});
+
+test('originals or JPEGs is asked only when there may be HEIC photos to save', () => {
+  const named = (...names) => names.map(filename => ({ filename }));
+  assert.equal(mayHaveHeic(named('IMG_0001.JPG', 'IMG_0002.HEIC'), 'all'), true);
+  assert.equal(mayHaveHeic(named('img_0003.heif'), 'photo'), true);
+  assert.equal(mayHaveHeic(named('IMG_0001.JPG', 'IMG_0004.PNG', 'IMG_0005.MOV'), 'all'), false);
+  // Nothing picked: what's shown. Only videos never have one
+  for (const kind of ['all', 'photo', 'live_photo', 'screenshot']) assert.equal(mayHaveHeic([], kind), true, kind);
+  assert.equal(mayHaveHeic([], 'video'), false);
 });
 
 test('English numbers in what is picked', { skip: !enUS && 'needs an en-US locale' }, () => {

@@ -66,7 +66,7 @@ const KIND_NOUNS: Record<Kind, [string, string]> = {
   phone_files: ['file from the Files app', 'files from the Files app'],
 };
 
-export const FORMATS = ['pdf', 'csv', 'txt', 'html', 'json', 'vcf', 'ics', 'xlsx', 'md', 'zip', 'files'] as const;
+export const FORMATS = ['pdf', 'csv', 'txt', 'html', 'json', 'vcf', 'ics', 'xlsx', 'md', 'zip', 'files', 'jpeg'] as const;
 export type Format = typeof FORMATS[number];
 
 /** Counts an entry can carry. */
@@ -88,6 +88,7 @@ export const COUNTS = {
   deleted: 'in Deleted',
   no_recording: 'had no recording in the backup',
   not_converted: "couldn't be made into an MP3",
+  kept_heic: "couldn't be made into a JPEG",
   messages: 'messages',
   files_not_in_backup: "files weren't in the backup",
   files_failed: "files couldn't be read",
@@ -220,6 +221,7 @@ const RESULT_COUNTS: Record<string, CountKey> = {
   parts: 'parts',
   no_recording: 'no_recording',
   not_converted: 'not_converted',
+  kept_heic: 'kept_heic',
   // A conversation's save, and the files in it that it couldn't copy or draw (OE-393)
   message_count: 'messages', failed_files: 'files_failed', files_not_in_backup: 'files_not_in_backup',
 };
@@ -254,6 +256,8 @@ function resultCounts(result: any): Partial<Record<CountKey, number>> {
 function saveFormat(method: string, params: any): Format | undefined {
   if (method.startsWith('pdf:')) return 'pdf';
   const f = typeof params?.format === 'string' ? params.format.toLowerCase() : undefined;
+  // Photos: the originals, or HEIC ones made into JPEGs
+  if (method === 'export_photos' && params?.options?.format === 'jpeg') return 'jpeg';
   // These save files, unless only a spreadsheet was asked for. A Voice Memos spreadsheet read
   // "Saved 168 voice memos" beside the audio files' save, as if both were recordings (OE-270).
   if (method === 'export_photos' || method === 'export_voicemails' || method === 'export_voice_memos'
@@ -380,6 +384,7 @@ function took(ms: number | undefined): string {
 const FORMAT_WORDS: Partial<Record<Format, string>> = {
   pdf: 'as a PDF', csv: 'as a spreadsheet (CSV)', xlsx: 'as a spreadsheet', txt: 'as text', html: 'as a webpage',
   json: 'as data (JSON)', vcf: 'as contact cards', ics: 'as a calendar file', md: 'as Markdown', zip: 'as a zip file',
+  jpeg: 'as JPEGs',
 };
 
 const TIMES = ['never', 'once', 'twice'];
@@ -402,6 +407,7 @@ const LEFT_OVER = {
   failed: ["couldn't be saved", "couldn't be saved"],
   no_recording: ['had no recording in the backup', 'had no recording in the backup'],
   not_converted: ["couldn't be made into an MP3", "couldn't be made into an MP3"],
+  kept_heic: ["couldn't be made into a JPEG", "couldn't be made into a JPEG"],
   files_not_in_backup: ["file wasn't in the backup", "files weren't in the backup"],
   files_failed: ["file couldn't be read", "files couldn't be read"],
 } as const;

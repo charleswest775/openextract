@@ -68,9 +68,9 @@ const KINDS: KindInfo[] = [
     what: (n, o) => {
       const hidden = o?.hidden_photos_in_backup ?? 0;
       const which = n != null ? plural(n, 'photo or video', 'photos and videos') : 'Every photo and video';
-      return `${which}${hidden > 0 ? `, including ${hidden.toLocaleString()} hidden` : ''}, as the original files`;
+      return `${which}${hidden > 0 ? `, including ${hidden.toLocaleString()} hidden` : ''}, as the original files or as JPEGs`;
     },
-    formats: [FORMATS.originals],
+    formats: [FORMATS.originals, FORMATS.jpeg],
   },
   {
     id: 'contacts', label: 'Address book', icon: ContactIcon, count: o => o.total_contacts,
@@ -123,9 +123,9 @@ const KINDS: KindInfo[] = [
   },
 ];
 
-// "Web page, readable document, spreadsheet or plain text"
+// "Web page, readable document, spreadsheet or plain text", "Original files or JPEG photos"
 function formatChoices(formats: SaveFormat[]): string {
-  const names = formats.map((f, i) => (i === 0 ? f.label : f.label.toLowerCase()));
+  const names = formats.map((f, i) => (i === 0 ? f.label : f.label.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase())));
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
 }
 
@@ -217,7 +217,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
       case 'files':
         return saveFiles(udid);
       default:
-        return saveToFolder(kind);
+        return saveToFolder(kind, format);
     }
   }
 
@@ -243,7 +243,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
     return next;
   }
 
-  async function saveToFolder(kind: Kind): Promise<SaveResult | null> {
+  async function saveToFolder(kind: Kind, format: string): Promise<SaveResult | null> {
     const outputDir = await exportFolder();
     if (!outputDir) return null;
     switch (kind) {
@@ -253,7 +253,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
           output_dir: outputDir + '/Photos',
           options: {
             include_videos: true,
-            format: 'original', jpeg_quality: 90,
+            format: format === 'jpeg' ? 'jpeg' : 'original', jpeg_quality: 90,
             folder_structure: 'flat', export_originals_if_edited: true,
             include_metadata_sidecar: false,
             // Every photo, hidden ones too (python/photos.py LIBRARY); All Photos leaves them out.

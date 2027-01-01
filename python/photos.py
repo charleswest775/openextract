@@ -36,8 +36,10 @@ from typing import Optional
 import backup_files
 from app_copies import AppCopies, NotEnoughSpace, is_openable, join_name, split_name
 from app_copies import ProgressCallback as CopyProgress
+from attachment_files import _flatten
 from export_progress import ExportProgress, ProgressCallback
-from save_files import SaveStopped, make_folder, saving_into
+from messages import _in_time
+from save_files import FileNotSaved, SaveStopped, make_folder, saving_into
 from save_names import SaveNames, copy_new, holds, same_file, write_new
 from ios_backup_core.db import connect_readonly
 from ios_backup_core.extractors.photos import (
@@ -275,7 +277,13 @@ _EXIF_ORIENTATION = 0x0112
 _EXIF_IFD = 0x8769
 _EXIF_DATE_TAKEN = 0x9003         # DateTimeOriginal
 _EXIF_DATE_TAKEN_OFFSET = 0x9011  # OffsetTimeOriginal
+_EXIF_DATE_TAKEN_MS = 0x9291      # SubSecTimeOriginal
+_EXIF_CAMERA = 0x0110             # Model
 _JPEG_MAX_EXIF = 65533            # bytes in one JPEG marker segment
+
+# The photos "jpeg" turns into JPEGs: many programs on Windows can't open them. Everything else
+# an iPhone saves (JPEG, PNG, GIF, videos) is copied as it is.
+_HEIC_EXTENSIONS = (".heic", ".heif")
 
 
 def _date_taken(photo: dict) -> Optional[datetime.datetime]:
@@ -338,6 +346,84 @@ def _jpeg_exif(img, taken: Optional[datetime.datetime]) -> bytes:
     except Exception:
         return b""
     return data if len(data) <= _JPEG_MAX_EXIF else b""
+
+
+def _shot(exif, size: tuple) -> Optional[tuple]:
+    """Which photo a JPEG was made from: when it was taken, to the millisecond, with what camera, and its size.
+
+    None when its EXIF doesn't say all of that (a picture saved from the web, say).
+    """
+    details = exif.get_ifd(_EXIF_IFD)
+    shot = (details.get(_EXIF_DATE_TAKEN), details.get(_EXIF_DATE_TAKEN_MS), exif.get(_EXIF_CAMERA))
+    return (*shot, tuple(size)) if all(shot) else None
+
+
+def _is_jpeg_of(path: str, shot: tuple) -> bool:
+    """Whether ``path`` is the JPEG an earlier save made of the photo ``shot`` (_shot). Reads only its header."""
+    try:
+        with Image.open(path) as saved:
+            return saved.format == "JPEG" and _shot(saved.getexif(), saved.size) == shot
+    except Exception:
+        return False
+
+
+class _HeicAsJpeg:
+    """A HEIC photo as the JPEG a save writes: upright, with the HEIC's EXIF and colours."""
+
+    def __init__(self, source: str, taken: Optional[datetime.datetime], quality: int):
+        self._source = source
+        self._quality = quality
+        self._exif = b""
+        self._shot: Optional[tuple] = None
+        self._made = False
+        self._data: Optional[bytes] = None
+        try:
+            with Image.open(source) as img:  # its header: nothing is decoded yet
+                self._exif = _jpeg_exif(img, taken)
+                if self._exif:
+                    written = Image.Exif()
+                    written.load(self._exif)
+                    self._shot = _shot(written, img.size)
+        except Exception:
+            pass  # can't be read: data() says so
+
+    def data(self) -> Optional[bytes]:
+        """The JPEG, made the first time it's asked for; None if the photo can't be read, or not in time."""
+        if not self._made:
+            self._made = True
+            try:
+                self._data = _in_time(self._convert, self._source)
+            except FileNotSaved:
+                self._data = None
+        return self._data
+
+    def is_at(self, path: str) -> bool:
+        """Whether the file at ``path`` is this JPEG.
+
+        A photo an iPhone took is known by its EXIF, so saving again into a folder doesn't convert
+        every photo in it a second time, or add a second copy of each when a later version's
+        converter writes other bytes. One without that much EXIF is converted and compared.
+        """
+        if self._shot:
+            return _is_jpeg_of(path, self._shot)
+        data = self.data()
+        return data is not None and holds(path, data)
+
+    def _convert(self) -> Optional[bytes]:
+        try:
+            with Image.open(self._source) as img:
+                flat = _flatten(Image, img)
+                out = io.BytesIO()
+                # iPhone photos are Display P3: without the profile, other programs show them duller.
+                # A greyscale picture's own isn't for the RGB pixels it may have become.
+                icc = img.info.get("icc_profile") if img.mode in ("RGB", "RGBA") else None
+                flat.save(out, format="JPEG", quality=self._quality, exif=self._exif, icc_profile=icc)
+                return out.getvalue()
+        except Exception as e:
+            # Without the path: it has the photo's name in it, and this log goes into reports
+            print(f"[photos] a HEIC couldn't be made a JPEG, so it's saved as it is: {type(e).__name__}",
+                  file=sys.stderr, flush=True)
+            return None
 
 
 class PhotoExtractor:
@@ -1375,7 +1461,8 @@ class PhotoExtractor:
 
         Options:
           include_videos (bool)             - default True
-          format (str)                      - "original" | "jpeg"
+          format (str)                      - "original" | "jpeg": HEIC photos made into JPEGs,
+                                              everything else copied as it is
           jpeg_quality (int)                - 60-100, default 90
           folder_structure (str)            - "flat" | "by_date"
           include_metadata_sidecar (bool)   - default False
@@ -1402,6 +1489,8 @@ class PhotoExtractor:
         ``exported`` counts the photos now in the folder, ``already_there`` the ones
         among them an earlier save had put there, which weren't copied again.
         ``folders`` lists the subfolders they're in ("2026/12", "Unknown Date").
+        ``kept_heic`` counts the HEIC photos that couldn't be made into JPEGs, so they were
+        copied as they are; they're in ``exported`` too.
         """
         if options is None:
             options = {}
@@ -1448,6 +1537,7 @@ class PhotoExtractor:
 
         exported = 0
         already_there = 0
+        kept_heic = 0
         # The subfolders the saved photos are in ("2026/12", "Unknown Date"), so the
         # app can say where they went: by_date puts none in the folder chosen (OE-359).
         folders: set = set()
@@ -1484,28 +1574,27 @@ class PhotoExtractor:
                 base, ext = os.path.splitext(filename)
                 taken = _date_taken(photo)
 
-                jpeg = None
-                if fmt == "jpeg" and ext.lower() in (".heic", ".heif") and HAS_PIL:
-                    with Image.open(source) as img:
-                        exif = _jpeg_exif(img, taken)
-                        rgb = img.convert("RGB") if img.mode in ("RGBA", "P", "LA") else img
-                        buf = io.BytesIO()
-                        rgb.save(buf, format="JPEG", quality=jpeg_quality, exif=exif)
-                    jpeg = buf.getvalue()
+                heic = fmt == "jpeg" and ext.lower() in _HEIC_EXTENSIONS
+                jpeg = _HeicAsJpeg(source, taken, jpeg_quality) if heic and HAS_PIL else None
 
                 # No room, the folder gone or not allowed stops the save (OE-329); one photo's own problem doesn't
                 with saving_into(output_dir):
                     subfolder = self._export_subfolder(photo, folder_structure)
                     dest_dir = os.path.join(output_dir, subfolder) if subfolder else output_dir
                     os.makedirs(dest_dir, exist_ok=True)
+                    dest_path, there = None, False
                     if jpeg is not None:
-                        dest_path, there = names.place(dest_dir, base + ".jpg", lambda p: holds(p, jpeg))
-                        if not there:
-                            write_new(dest_path, jpeg)
-                    else:
+                        dest_path = names.find(dest_dir, base + ".jpg", jpeg.is_at)
+                        there = dest_path is not None
+                        if not there and jpeg.data() is not None:
+                            dest_path, _ = names.place(dest_dir, base + ".jpg", lambda p: False)
+                            write_new(dest_path, jpeg.data())
+                    if dest_path is None:
+                        # The original: what was asked for, or a HEIC that couldn't be made a JPEG
                         dest_path, there = names.place(dest_dir, filename, lambda p: same_file(p, source))
                         if not there:
                             copy_new(source, dest_path)
+                        kept_heic += heic
                     if not there:
                         _set_file_date(dest_path, taken)
                     else:
@@ -1547,6 +1636,7 @@ class PhotoExtractor:
             "output_dir": output_dir,
             # Relative to output_dir, with "/" on every computer; empty for a flat save.
             "folders": sorted(folders),
+            "kept_heic": kept_heic,
         }
 
     # ── Private helpers ──────────────────────────────────────────────────────

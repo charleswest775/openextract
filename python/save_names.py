@@ -13,7 +13,7 @@ import shutil
 import time
 import unicodedata
 import uuid
-from typing import Callable
+from typing import Callable, Optional
 
 _NUMBER = re.compile(r" \(\d+\)$")
 # Windows can hold a file just written (a virus scan, OneDrive) for a moment
@@ -40,13 +40,10 @@ class SaveNames:
 
     def place(self, folder: str, name: str, is_this_file: Callable[[str], bool]) -> tuple:
         """(the path for the file, whether that path already holds it)."""
-        used, before = self._names_in(folder)
-        # Any number, not just up to the first free name: "(2)" stays it when the first is deleted
-        for real in before.get(_unnumbered(name), ()):
-            path = os.path.join(folder, real)
-            if path not in self._taken and os.path.isfile(path) and is_this_file(path):
-                self._taken.add(path)
-                return path, True
+        there = self.find(folder, name, is_this_file)
+        if there is not None:
+            return there, True
+        used, _ = self._names_in(folder)
         base, ext = os.path.splitext(name)
         n = 1
         while True:
@@ -59,6 +56,17 @@ class SaveNames:
                 self._taken.add(path)
                 return path, False
             n += 1
+
+    def find(self, folder: str, name: str, is_this_file: Callable[[str], bool]) -> Optional[str]:
+        """The path of the file when it was in the folder before this save, or None. Claims no new name."""
+        _, before = self._names_in(folder)
+        # Any number, not just up to the first free name: "(2)" stays it when the first is deleted
+        for real in before.get(_unnumbered(name), ()):
+            path = os.path.join(folder, real)
+            if path not in self._taken and os.path.isfile(path) and is_this_file(path):
+                self._taken.add(path)
+                return path
+        return None
 
     def _names_in(self, folder: str) -> tuple:
         if folder not in self._folders:

@@ -60,6 +60,14 @@ export function pickedWords(photos: readonly { kind: string; duration: number }[
   return videos > 0 ? count(videos, 'video') : count(stills, 'photo');
 }
 
+/**
+ * Whether what's being saved can have HEIC photos in it, so it's worth asking whether to save
+ * them as JPEGs: the photos picked say by their names; otherwise anything but videos can.
+ */
+export function mayHaveHeic(picked: readonly { filename: string }[], kind: string): boolean {
+  return picked.length > 0 ? picked.some(p => /\.hei[cf]$/i.test(p.filename)) : kind !== 'video';
+}
+
 /** Under the header while picking: what's picked, or how to pick. */
 export function pickingHint(photos: readonly { kind: string; duration: number }[]): string {
   return photos.length > 0

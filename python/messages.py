@@ -272,7 +272,7 @@ def _in_time(convert, key: str):
         _stuck.append(worker)
         _too_slow.add(key)
         # Without the path: it has names in it, and this log goes into reports
-        print(f"[save] a picture took over {_CONVERT_TIMEOUT_S:g} s to open, so it's labelled instead"
+        print(f"[save] a picture took over {_CONVERT_TIMEOUT_S:g} s to open, so the save went on without waiting"
               f" ({len(_stuck)} still opening)", file=sys.stderr, flush=True)
         raise FileNotSaved(TOO_SLOW)
     return answer[0] if answer else None

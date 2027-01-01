@@ -74,6 +74,8 @@ export interface PhotoExportResult {
   missing_from_folder?: number;
   /** The subfolders they're in, relative to the folder chosen: "2026/12", "Unknown Date". */
   folders?: string[];
+  /** HEIC photos that couldn't be made into JPEGs, so they were copied as they are. In `exported` too. */
+  kept_heic?: number;
 }
 
 /**
@@ -83,8 +85,13 @@ export interface PhotoExportResult {
 export function photoExportSummary(result: PhotoExportResult): string {
   const there = result.already_there ?? 0;
   const parts = [`${(result.exported - there).toLocaleString()} exported`];
+  const heic = result.kept_heic ?? 0;
   if (there > 0) {
     parts.push(there === 1 ? '1 was already in that folder' : `${there.toLocaleString()} were already in that folder`);
+  }
+  if (heic > 0) {
+    parts.push(heic === 1 ? "1 couldn't be made a JPEG, so it's saved as HEIC"
+      : `${heic.toLocaleString()} couldn't be made JPEGs, so they're saved as HEIC`);
   }
   if (result.not_in_backup) {
     parts.push(`${result.not_in_backup.toLocaleString()} only in iCloud, not in this backup`);
