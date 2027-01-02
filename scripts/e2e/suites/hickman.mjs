@@ -39,10 +39,13 @@ export default {
           el?.click();
           return !!el;
         }), 'pdf', { mode });
-        const stats = res.files.map(f => pdfStats(path.join(dir, f)));
+        // The voice messages, videos and documents a page can't show are in a folder beside the PDF they're from
+        const pdfs = res.files.filter(f => f.endsWith('.pdf') && !f.includes('/')), beside = res.files.filter(f => f.includes('/'));
+        const stats = pdfs.map(f => pdfStats(path.join(dir, f)));
         timing(`hickman export all conversations pdf ${mode}`, res.ms ?? 0);
-        check(`all ${selected} conversations as PDF, ${mode}`, res.notice?.kind === 'status' && res.files.length === (mode === 'merged' ? 1 : selected) && stats.every(s => s.header && s.pages > 0),
-          { notice: res.notice?.text.split('\n')[0], files: res.files.length });
+        check(`all ${selected} conversations as PDF, ${mode}`, res.notice?.kind === 'status' && pdfs.length === (mode === 'merged' ? 1 : selected) && stats.every(s => s.header && s.pages > 0),
+          { notice: res.notice?.text.split('\n')[0], pdfs: pdfs.length });
+        check(`and nothing else but the files beside them, ${mode}`, pdfs.length + beside.length === res.files.length && beside.every(f => pdfs.some(p => f.startsWith(p.slice(0, -4)))), { beside, others: res.files.filter(f => !pdfs.includes(f) && !beside.includes(f)) });
         await app.click('Done');
       }
       // WhatsApp: this backup has it. Counts only, like everything else here.
