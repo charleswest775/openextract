@@ -4,6 +4,7 @@ import { useNicknames } from '../../hooks/useNicknames';
 import NicknameDialog from '../shared/NicknameDialog';
 import MissingDataCard from './MissingDataCard';
 import { SaveEverythingButton } from './SaveEverything';
+import AskAiNote from '../ai/AskAiNote';
 import {
   ChartIcon, ChevronRightIcon, ClockIcon, YearIcon, ExportIcon, FolderIcon, NoteIcon, RecoverIcon, VoicemailIcon,
 } from '../shared/Icons';
@@ -197,6 +198,8 @@ export default function BackupHome({ ctx }: { ctx: ExploreContext }) {
               .filter(Boolean).join(' · ')}
           </p>
         </div>
+
+        <AskAiNote />
 
         <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
           {tiles.map(t => {

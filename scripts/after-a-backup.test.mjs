@@ -17,7 +17,8 @@ const REFUSED = 'Failed to decrypt backup: Failed to decrypt keys: incorrect pas
 async function app(t, { opensWith = null, made = {}, hasPassword = false, fails = 0 }) {
   const calls = [], logged = [];
   const had = globalThis.window;
-  globalThis.window = { openextract: { platform: 'darwin', addSession: s => logged.push(s), onNotification: () => () => {}, activity: { screen() {} } } };
+  // addEventListener: App listens for the Ask AI button (src/lib/askAi.ts)
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, openextract: { platform: 'darwin', addSession: s => logged.push(s), onNotification: () => () => {}, activity: { screen() {} } } };
   t.after(() => { globalThis.window = had; });
 
   const phone = { udid: 'U1', name: 'iPhone', ios_version: '26.1', trusted: true, answering: true, encrypts_backups: hasPassword };

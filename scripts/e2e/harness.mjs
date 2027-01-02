@@ -80,6 +80,23 @@ function devElectron() {
 }
 
 /**
+ * Whether the packaged app under test carries the OpenExtract AI add-on (resources/ai-addon/*.mcpb,
+ * beside the executable, or in Contents/Resources on a Mac), which turns Ask AI on. A development
+ * build never does here: launch() leaves out the variables that would.
+ */
+export function carriesAddon(target) {
+  if (!target.app) return false;
+  const resources = process.platform === 'darwin'
+    ? path.join(target.app, '..', '..', 'Resources')
+    : path.join(path.dirname(target.app), 'resources');
+  try {
+    return fs.readdirSync(path.join(resources, 'ai-addon')).some(f => f.endsWith('.mcpb'));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Starts OpenExtract with a throwaway profile (or `profile`, to test what a second launch
  * remembers). With `target.app` it starts that executable (a packaged or installed build);
  * otherwise the development build from this checkout, with the renderer from dist/ and the
@@ -93,6 +110,12 @@ export async function launch(target, { profile, extraArgs = [], env = {}, asksAb
   const args = [`--user-data-dir=${userData}`, ...extraArgs];
   if (process.platform === 'linux') args.push('--no-sandbox');
   const options = { args, timeout: 120_000, env: { ...process.env, ...env } };
+  // The suites test the app without Ask AI (a development build, or a package built without the
+  // add-on, as Pre-release check makes): a development build would turn it on from these variables
+  // (electron/aiAddon.ts), so they're left out unless a suite asks for them.
+  for (const name of ['OPENEXTRACT_AI_INDEX_URL', 'OPENEXTRACT_AI_BUNDLED_MCPB']) {
+    if (!(name in env)) delete options.env[name];
+  }
   if (target.app) {
     options.executablePath = target.app;
   } else {

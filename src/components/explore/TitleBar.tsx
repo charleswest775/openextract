@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { HelpIcon, SettingsIcon } from '../shared/Icons';
 import { AskIcon } from '../ask/AskIcons';
 import PayItForwardButton from '../shared/PayItForwardButton';
+import AskAiButton from '../ai/AskAiButton';
 
 interface Props {
   left?: ReactNode;
@@ -53,6 +54,7 @@ export default function TitleBar({ left, center, onLogo, onHelp, onSettings, onA
           <span className="hidden lg:inline">Ask</span>
         </button>
       )}
+      <AskAiButton />
       <button
         onClick={onHelp}
         title="Help and feedback"

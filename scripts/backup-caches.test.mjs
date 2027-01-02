@@ -27,6 +27,6 @@ test('every cache kept outside a screen is one of them', () => {
     // A Map or Set made as the file loads, with nothing in it, is something remembered
     /^(?:export )?const \w+ = new (?:Map|Set)(?:<.*>)?\(\);/m.test(fs.readFileSync(path.join(src, f), 'utf-8')));
   const unregistered = kept.filter(f => !/clearWithBackup\(/.test(fs.readFileSync(path.join(src, f), 'utf-8'))).map(f => f.replaceAll('\\', '/'));
-  // Listeners, not anything from a backup
-  assert.deepEqual(unregistered.sort(), ['lib/nicknames.ts', 'lib/saving.ts'].sort(), unregistered.join(', '));
+  // Listeners, not anything from a backup (lib/askAi.ts: Ask AI, in builds that carry the add-on)
+  assert.deepEqual(unregistered.sort(), ['lib/askAi.ts', 'lib/nicknames.ts', 'lib/saving.ts'].sort(), unregistered.join(', '));
 });
