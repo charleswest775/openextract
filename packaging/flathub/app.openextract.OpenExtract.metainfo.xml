@@ -67,6 +67,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.27.8" date="2027-01-01">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.8</url>
+      <description>
+        <p>One button now saves everything OpenExtract can read in a backup, into one folder: messages, photos, contacts, voicemails and the rest. Photos can be saved as JPEGs, which open on any computer, and put all in one folder, in a folder for each album, or by month. You can save only some dates of your calls, web history and every chat at once, or only the photos and videos from your chats. A photo you edited on your iPhone now looks the way you left it. And you can keep looking around while OpenExtract saves.</p>
+      </description>
+    </release>
     <release version="0.27.7" date="2026-12-31">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.7</url>
       <description>

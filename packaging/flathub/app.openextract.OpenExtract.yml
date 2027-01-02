@@ -28,8 +28,8 @@ modules:
     buildsystem: simple
     sources:
       - type: file
-        url: https://github.com/charleswest775/openextract/releases/download/v0.27.7/openextract_0.27.7_amd64.deb
-        sha256: 0c9481c2afd57ce6da5e9b085103764cffc9e766ad71506975ff1bf74b591103
+        url: https://github.com/charleswest775/openextract/releases/download/v0.27.8/openextract_0.27.8_amd64.deb
+        sha256: 101b00815d251d204d09f3e4cd6fd45fa029ca5c2063023257d80c518af1e03e
         dest-filename: openextract.deb
         only-arches:
           - x86_64

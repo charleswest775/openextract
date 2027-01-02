@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.8] - 2027-01-01
+
 One button now saves everything OpenExtract can read in a backup, into one folder: messages, photos, contacts, voicemails and the rest. Photos can be saved as JPEGs, which open on any computer, and put all in one folder, in a folder for each album, or by month. You can save only some dates of your calls, web history and every chat at once, or only the photos and videos from your chats. A photo you edited on your iPhone now looks the way you left it. And you can keep looking around while OpenExtract saves.
 
 ### Added
