@@ -34,6 +34,11 @@ export default {
       // Encrypted: a wrong password is refused clearly and can be retried.
       const wrong = await app.openBackup(enc.dir, 'not-the-password');
       check('wrong password is refused with a message', !wrong.opened && wrong.password && !!wrong.passwordError, wrong);
+      check('and in plain words', /didn't open this backup/.test(wrong.passwordError ?? '') && !/decrypt|passphrase/i.test(wrong.passwordError ?? ''), wrong.passwordError);
+      // Someone who can't remember it finds out what to do, in order (OE-154, OE-292).
+      await app.click("Can't remember it?");
+      const help = await app.waitFor(() => document.querySelector('[data-forgot-password]')?.innerText, null, 5_000);
+      check('a forgotten password: reset the iPhone first, then a new backup', /Reset All Settings[\s\S]*Back up my iPhone/.test(help ?? ''), help);
       await app.page.fill('input[type=password]', enc.password);
       const t0 = performance.now();
       await app.click('Unlock');

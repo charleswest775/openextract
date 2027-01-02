@@ -1,5 +1,6 @@
 import { TimelineEntry } from '../types/timeline';
 import { attachmentLabels } from './attachmentSummary';
+import { callOutcome } from './calls';
 import { formatDate, formatTime, formatDuration } from './dates';
 
 export type ExportFormat = 'pdf' | 'html' | 'csv' | 'txt';
@@ -17,6 +18,7 @@ function escapeCsv(s: string): string {
   return s;
 }
 
+type MessagePayload = NonNullable<TimelineEntry['message']>;
 type WhatsAppPayload = NonNullable<TimelineEntry['whatsapp']>;
 
 // What a WhatsApp message without words was, in the words WhatsApp's own chat
@@ -60,6 +62,21 @@ export function whatsAppSender(w: WhatsAppPayload): string | null {
   return w.sender === w.conversationName ? null : w.sender;
 }
 
+/** Something that happened to a group ("Theo left the conversation"), which is no one's message. */
+export function isGroupNotice(m: MessagePayload): boolean {
+  return !!m.messageType?.startsWith('group_');
+}
+
+/** Who wrote a text, when that's worth saying: someone in a group (not you, not a notice), as whatsAppSender. */
+export function messageSender(m: MessagePayload): string | null {
+  return m.isGroup && !m.isFromMe && !isGroupNotice(m) ? m.sender || null : null;
+}
+
+// "Sent: On my way", "Received: See you", and in a group "Received from Ana: See you"
+function saidBy(isFromMe: boolean, sender: string | null, said: string): string {
+  return isFromMe ? `Sent: ${said}` : sender ? `Received from ${sender}: ${said}` : `Received: ${said}`;
+}
+
 function whatsAppDescription(w: WhatsAppPayload): string {
   const text = w.text?.trim();
   const label = text ? captionLabel(w) : null;
@@ -68,9 +85,7 @@ function whatsAppDescription(w: WhatsAppPayload): string {
     : `[${w.eventText || whatsAppMediaLabel(w) || w.attachmentLabel || 'Message'}]`;
   // A notice ("Riley joined") is no one's: no Sent/Received in front
   if (w.messageType === 'system' || (!w.isFromMe && !w.sender)) return said;
-  if (w.isFromMe) return `Sent: ${said}`;
-  const by = whatsAppSender(w);
-  return by ? `Received from ${by}: ${said}` : `Received: ${said}`;
+  return saidBy(w.isFromMe, whatsAppSender(w), said);
 }
 
 /** What each kind of entry is called in a saved Timeline. */
@@ -83,7 +98,6 @@ function entryDescription(e: TimelineEntry): string {
   switch (e.type) {
     case 'message': {
       const m = e.message!;
-      const dir = m.isFromMe ? 'Sent' : 'Received';
       const typeLabels: Record<string, string> = {
         attachment: '[Attachment]',
         audio: '[Audio message]',
@@ -99,20 +113,21 @@ function entryDescription(e: TimelineEntry): string {
       };
       // Its files by name ("[Photo: IMG_4127.HEIC]"), after its words or in place of them
       const files = attachmentLabels(m.attachments, m.messageType).map(l => `[${l}]`).join(' ');
-      if (files) return `${dir}: ${m.text ? `${m.text} ${files}` : files}`;
+      if (files) return saidBy(m.isFromMe, messageSender(m), m.text ? `${m.text} ${files}` : files);
       const photos = m.photos?.length ?? 0;
       const photoLabel = photos > 1 ? `[${photos} photos]` : photos === 1 ? '[Photo]' : null;
       const text = m.text || (m.eventText && `[${m.eventText}]`) || photoLabel || typeLabels[m.messageType]
         || `[${m.messageType || 'No text'}]`;
-      return `${dir}: ${text}`;
+      return isGroupNotice(m) ? text : saidBy(m.isFromMe, messageSender(m), text);
     }
     case 'call': {
       const c = e.call!;
       const parts = [
         c.direction === 'incoming' ? 'Incoming' : 'Outgoing',
-        c.status === 'missed' ? 'Missed' : c.status === 'answered' ? 'Answered' : c.status,
+        callOutcome(c) || c.status,
       ];
-      if (c.duration > 0) parts.push(formatDuration(c.duration));
+      // A missed call's length is its voicemail's, which has a line of its own
+      if (c.duration > 0 && c.status !== 'missed') parts.push(formatDuration(c.duration));
       return parts.join(' - ');
     }
     case 'photo': {

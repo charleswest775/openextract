@@ -44,7 +44,10 @@ export default {
         && all.includes('Files/Recently Deleted/Old drafts/Draft 1.txt'), all);
       await app.eval(() => document.querySelector('nav[aria-label=Folders] button[title="Trips"]')?.click());
       await app.waitForText(/Trips\s+4 files/, 5_000);
-      await saved('Save on a folder', 'Save', kept.filter(f => f.folder === 'Trips' || f.folder.startsWith('Trips/')));
+      const trips = kept.filter(f => f.folder === 'Trips' || f.folder.startsWith('Trips/'));
+      const buttons = await app.eval(() => [...document.querySelectorAll('[data-save-buttons] button')].map(b => b.textContent.trim()));
+      check('on a folder there is one Save, which says how many', buttons.join() === `Save ${trips.length} files`, buttons);
+      await saved('Save on a folder', buttons[0], trips);
       const one = await saved('one file', () => app.eval(() => {
         const el = document.querySelector('button[aria-label=\'Save "Budget.csv"\']');
         el?.click();

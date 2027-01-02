@@ -547,7 +547,7 @@ test("a WhatsApp chat's address is never compared as a phone number", () => {
 
 // ── The People tile on a backup's home page (BackupHome.tsx) ─────────────────
 
-test("the People tile shows no number until everyone is read, then the final one, never one it takes back", () => {
+test("the People tile shows no number until it's known who there is, then the final one, never one it takes back", () => {
   const { peopleTileCount } = loadTs('src/components/explore/BackupHome.tsx');
   const ALL = ['message', 'whatsapp', 'call', 'photo', 'voicemail', 'note', 'browser'];
   const card = { id: 1, display_name: 'Riley Okafor', phones: ['+1 503 555 0142', '+44 7700 900999'], emails: [] };
@@ -555,15 +555,17 @@ test("the People tile shows no number until everyone is read, then the final one
   // Riley's other number, only on WhatsApp: just their card says it's theirs
   const rileyUk = wa('Riley O', '+447700900999', 9, { chatId: 12 });
   const sam = call('Sam Achebe', '+15035550177', 6);
-  const index = (entries, addressBook, loading) => ({ entries, addressBook, loadingTypes: new Set(loading) });
+  const index = (entries, addressBook, loading, unread = []) => ({ entries, addressBook, unread, loadingTypes: new Set(loading) });
 
   // Just opened: nothing read
-  assert.equal(peopleTileCount(index([], null, ALL)), undefined);
+  assert.equal(peopleTileCount(index([], null, ALL, null)), undefined);
   // Everything but the address book: counted now, it would be 3, with Riley twice
   assert.equal(gatherPeople([riley, rileyUk, sam]).length, 3);
   assert.equal(peopleTileCount(index([riley, rileyUk, sam], null, ['photo', 'note'])), undefined);
-  // The address book, with texts still coming: a later text can join two people too
-  assert.equal(peopleTileCount(index([rileyUk, sam], [card], ['message'])), undefined);
+  // The address book, with the list of chats still coming: another chat can join two people too
+  assert.equal(peopleTileCount(index([rileyUk, sam], [card], ['message'], null)), undefined);
+  // That list in, and none of the messages: it says who they're with, so this is the final number
+  assert.equal(peopleTileCount(index([sam], [card], ['message', 'whatsapp'], [{ entry: riley, count: 900 }, { entry: rileyUk, count: 3 }])), 2);
   // Everyone read: the final number, 2, is the first one shown. Photos, notes and web history don't hold it.
   assert.equal(peopleTileCount(index([riley, rileyUk, sam], [card], ['photo', 'note', 'browser'])), 2);
   // A kind that couldn't be read (its error takes it off loadingTypes) doesn't hold it forever,
@@ -580,8 +582,8 @@ test("the People tile shows no number until everyone is read, then the final one
     const BackupHome = loadTs('src/components/explore/BackupHome.tsx').default;
     const tile = idx => {
       const ctx = {
-        udid: 'u1', session: null, stats: null, overview: null, hasBrowserHistory: false, index: idx,
-        data: s.availableData(null, false), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
+        udid: 'u1', session: null, stats: null, overview: null, index: idx,
+        data: s.availableData(null), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
       };
       const home = renderToStaticMarkup(createElement(BackupHome, { ctx, onSearch: () => {} }));
       return home.match(/<button[^>]*aria-label="People[",][^>]*>/)?.[0] ?? '';

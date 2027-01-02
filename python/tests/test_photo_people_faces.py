@@ -140,12 +140,24 @@ class GridThumbnails(unittest.TestCase):
         self.assertEqual(image.size, (200, 150))
         self.assertGreater(image.getpixel((100, 75))[1], 150)  # the original's green, not the thumbnail's red
 
-    def test_videos_keep_their_play_tile(self):
+    def test_a_video_shows_the_iphones_thumbnail_of_it(self):
+        # Every video was a dark tile with a file name, though the backup had its picture. iOS 15's
+        # is smaller than asked for, which is fine: a video has nothing else to draw one from.
         backup = _EncryptedBackup({
-            THUMBS + "IMG_0002.MOV/5005.JPG": _jpeg(os.path.join(self.tmp, "t", "5005.jpg"), (480, 360)),
+            THUMBS + "IMG_0002.MOV/5003.JPG": _jpeg(os.path.join(self.tmp, "t", "5003.jpg"), (120, 90)),
             "Media/DCIM/100APPLE/IMG_0002.MOV": os.path.join(self.tmp, "IMG_0002.MOV"),
         })
-        open(backup.files["Media/DCIM/100APPLE/IMG_0002.MOV"], "wb").close()
+        with mock.patch.object(backup, "get_file", wraps=backup.get_file) as get_file:
+            result = self._thumb(backup, "dcim:Media/DCIM/100APPLE/IMG_0002.MOV")
+        self.assertEqual((result.get("width"), result.get("height"), result.get("error")), (120, 90, None))
+        self.assertEqual([call.args[0] for call in get_file.call_args_list],
+                         [THUMBS + "IMG_0002.MOV/5003.JPG"])  # the video itself isn't copied out
+
+    def test_a_video_the_backup_has_no_thumbnail_of_keeps_its_play_tile(self):
+        backup = _EncryptedBackup({
+            THUMBS + "IMG_0001.HEIC/5005.JPG": _jpeg(os.path.join(self.tmp, "t", "5005.jpg"), (480, 360)),
+            "Media/DCIM/100APPLE/IMG_0002.MOV": os.path.join(self.tmp, "IMG_0002.MOV"),
+        })
         with mock.patch.object(backup, "get_file", wraps=backup.get_file) as get_file:
             self.assertEqual(self._thumb(backup, "dcim:Media/DCIM/100APPLE/IMG_0002.MOV").get("error"), "video")
         get_file.assert_not_called()  # known by its name: the video isn't copied out of the backup

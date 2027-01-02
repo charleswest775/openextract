@@ -14,15 +14,17 @@ interface Props {
   actions?: ReactNode;
 }
 
-/** The one header every screen in a backup uses: title, count, search and actions. */
+/**
+ * The one header every screen in a backup uses: title, count, search and actions. The count gives way
+ * first when there's little room, and where title and buttons don't fit side by side, the buttons go under it.
+ */
 export default function PageHeader({ title, count, search, actions }: Props) {
   return (
-    <header className="h-16 px-6 flex items-center gap-4 border-b border-rule bg-base flex-shrink-0">
-      <div className="flex items-baseline gap-3 min-w-0">
+    <header className="min-h-16 px-6 py-3 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-b border-rule bg-base flex-shrink-0">
+      <div className="flex-1 flex items-baseline gap-3">
         <h1 className="text-2xl text-text-primary whitespace-nowrap">{title}</h1>
-        {count != null && <span className="text-sm text-text-tertiary truncate">{count}</span>}
+        {count != null && <span className="flex-1 w-0 text-sm text-text-tertiary truncate">{count}</span>}
       </div>
-      <div className="flex-1" />
       {search && <SearchField {...search} className="w-44 lg:w-64" />}
       {actions}
     </header>

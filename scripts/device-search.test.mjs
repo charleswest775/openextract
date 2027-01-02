@@ -144,12 +144,13 @@ test('steps to try come only when the search worked and found no iPhone, after 2
   }
 });
 
-test('the steps go from unlocking to restarting, and check in Apple Devices on Windows or Finder on a Mac', () => {
+test('the steps go from the cable to restarting, and check in Apple Devices on Windows or Finder on a Mac', () => {
   const inOrder = (steps, ...says) => {
     assert.equal(steps.length, says.length, steps.join(' | '));
     says.forEach((say, i) => assert.match(steps[i], say));
   };
-  const first = [/^Unlock your iPhone.*tap Trust/, /another cable.*only charge/, /straight into the computer.*hub, dock or keyboard/];
+  // Unlocking and Trust are in the line above them
+  const first = [/another cable.*only charge/, /straight into the computer.*hub, dock or keyboard/];
   inOrder(noIphoneSteps('win32'), ...first, /Apple Devices/, /Restart your iPhone and this computer/);
   inOrder(noIphoneSteps('darwin'), ...first, /Finder/, /Restart your iPhone and this computer/);
   // Linux has neither to check in.

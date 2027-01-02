@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { backupPlace, saveFolder, sidecarCall, syncedFolder } from '../../lib/ipc';
 import { formatCopied, formatQuiet, quietFor } from '../../lib/backupProgress';
 import { canBackUp, type DeviceInfo } from '../../lib/deviceSearch';
-import { nextStep, roomWarning, type BackupPlace } from '../../lib/backupSetup';
+import { folderName, nextStep, roomWarning, type BackupPlace } from '../../lib/backupSetup';
 import { ArrowLeftIcon, PhoneIcon, FolderIcon, LockIcon } from '../shared/Icons';
 import { ReportProblemButton } from '../shared/Feedback';
 import { useIphones } from '../../hooks/useIphones';
@@ -63,7 +63,8 @@ function formatClock(ms: number): string {
 interface Props {
   onBack: () => void;
   // existingPassword: the backup is encrypted with the password the iPhone already had.
-  onBackupComplete?: (udid: string, backupPath: string, existingPassword: boolean) => Promise<void> | void;
+  // password: the one typed here, so it isn't asked for again. It's only ever in memory.
+  onBackupComplete?: (udid: string, backupPath: string, existingPassword: boolean, password?: string) => Promise<void> | void;
 }
 
 export default function BackupFlow({ onBack, onBackupComplete }: Props) {
@@ -89,6 +90,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
   const [existingPasswordUsed, setExistingPasswordUsed] = useState(false);
   // The iPhone that was backed up. It can be unplugged, so no longer selected, before Open is clicked.
   const [backedUpUdid, setBackedUpUdid] = useState('');
+  const [opening, setOpening] = useState(false);
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
   useEffect(() => () => { unsubscribeRef.current?.(); }, []);
@@ -211,10 +213,11 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
 
       setExistingPasswordUsed(!!result.existing_password);
       setBackedUpUdid(selectedDevice.udid);
-      // Opening leaves this screen. With two backups there now, the user needs to read where
-      // each one is first, and opens the new one with the button.
-      if (!result.earlier_backup) {
-        await onBackupComplete?.(selectedDevice.udid, result.backup_path, !!result.existing_password);
+      // Opening leaves this screen, or asks for a password on top of it. With two backups there
+      // now, or a password that wasn't set here, the user needs to read that it's done first, and
+      // opens it with the button.
+      if (!result.earlier_backup && !result.existing_password) {
+        await openBackup(selectedDevice.udid, result.backup_path, false);
       }
     } catch (err: any) {
       setBackupError(err.message || 'Backup failed');
@@ -229,11 +232,13 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
     }
   };
 
-  const handleReset = () => {
-    setStatus('idle');
-    setProgress(null);
-    setBackupError(null);
-    setBackupPath(null);
+  const openBackup = async (udid: string, path: string, existing: boolean) => {
+    setOpening(true);
+    try {
+      await onBackupComplete?.(udid, path, existing, (useEncryption && password) || undefined);
+    } finally {
+      setOpening(false);
+    }
   };
 
   // An iPhone that doesn't trust this computer yet, or didn't answer the search, can't be backed up.
@@ -378,7 +383,7 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
               <div className="p-4 rounded-lg bg-green-50 border border-green-200 flex items-start gap-3">
                 <svg className="text-green-500 flex-shrink-0 mt-0.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
                 <div>
-                  <p className="text-sm font-medium text-gray-900" title={backupPath ?? undefined}>Backup complete!</p>
+                  <p className="text-sm font-medium text-gray-900" title={backupPath ?? undefined}>Backup saved in {folderName(place?.folder ?? '')}</p>
                   {/* Kept short: the paths are in the title tooltips. */}
                   {earlierBackup && (
                     <p className="text-xs text-gray-500 mt-0.5" title={earlierBackup} data-earlier-backup>
@@ -392,17 +397,13 @@ export default function BackupFlow({ onBack, onBackupComplete }: Props) {
 
           {/* Action buttons */}
           <div className="flex gap-3">
-            {status === 'success' && earlierBackup && backupPath && (
+            {status === 'success' && backupPath && (
               <button
-                onClick={() => onBackupComplete?.(backedUpUdid, backupPath, existingPasswordUsed)}
-                className="px-5 py-2.5 bg-accent text-white rounded-lg text-sm font-medium hover:bg-accent-hover transition-colors"
+                onClick={() => openBackup(backedUpUdid, backupPath, existingPasswordUsed)}
+                disabled={opening}
+                className="px-5 py-2.5 bg-accent text-white rounded-lg text-sm font-medium hover:bg-accent-hover transition-colors disabled:opacity-50"
               >
-                Open the new backup
-              </button>
-            )}
-            {status === 'success' && !earlierBackup && (
-              <button onClick={handleReset} className="px-5 py-2.5 bg-accent text-white rounded-lg text-sm font-medium hover:bg-accent-hover transition-colors">
-                Back Up Again
+                {opening ? 'Opening…' : 'Open the new backup'}
               </button>
             )}
           </div>

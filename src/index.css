@@ -112,7 +112,23 @@ svg.lucide {
 *:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+  scroll-margin: 6px; /* what Tab scrolls to comes into view with its outline */
+}
+*:where(:not([role="dialog"], h1, :root[data-by-mouse] :is([data-given-focus], [data-pressable], [role="region"]))):focus-visible {
   border-radius: 4px;
+}
+/* Where the app itself put the focus (src/lib/focus.ts), or a click in a part that scrolls did: not outlined for
+   someone with a mouse, who never went there */
+:root[data-by-mouse] :is([role="dialog"], h1, [data-given-focus], [data-pressable], [role="region"]):focus-visible {
+  outline: none;
+}
+/* Column names that stay put over the rows would cover the outline round both, and let it through at their edges */
+:root:not([data-by-mouse]) [role="region"]:focus-visible thead.sticky {
+  clip-path: inset(2px 2px 0);
+}
+/* A row as wide as the list it scrolls in: outside the row, the list cuts the outline off at both sides */
+:is(.overflow-y-auto, .overflow-auto) :is(button, [role="button"]).w-full:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ===== Selection ===== */
@@ -175,15 +191,27 @@ body.ask-open .notice-stack {
 }
 
 /* One card at a time. The ones that follow a save come first in the stack (App.tsx), and the rest
-   wait their turn: behind the first card, and while a notice is up on its own (Notices.tsx). */
+   wait their turn: behind the first card, and while a notice is up on its own (Notices.tsx). None
+   shows while a window such as Save or Settings is open: behind its gray a card's buttons still
+   looked usable, and a click on them closed the window. */
 .notice-stack > * ~ *,
-body:has(.save-notices > *) .notice-stack {
+body:has(.save-notices > *) .notice-stack,
+body:has([aria-modal="true"]) .notice-stack {
   display: none;
 }
 
+/* "Keep OpenExtract up to date?" is last in line (UpdateNotice.tsx, lib/updateQuestion.ts). Its
+   "Check automatically" comes up just where the button that closed the card before it was, so it
+   stays out of sight for a moment, where a second click can't say yes by accident. */
+.update-question {
+  animation: update-question-waits 1.2s step-end;
+}
+@keyframes update-question-waits {
+  from { visibility: hidden; }
+}
+
 /* Back up my iPhone has Start Backup in the same corner (StartBar in SetupCards.tsx), and a
-   notice would cover it: on a first run, "Keep OpenExtract up to date?" did. Notices wait until
-   the backup starts or the person leaves the screen. */
+   notice would cover it. Notices wait until the backup starts or the person leaves the screen. */
 body:has([data-start-bar]) .notice-stack {
   display: none;
 }

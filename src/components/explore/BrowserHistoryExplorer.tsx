@@ -1,9 +1,17 @@
-import { useState, useEffect, Component } from 'react';
+import { useState, useEffect, useRef, Component } from 'react';
 import type { ReactNode } from 'react';
+import { sidecarCall } from '../../lib/ipc';
 import PageHeader from '../shared/PageHeader';
-import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import EmptyState from '../shared/EmptyState';
+import SomeUnreadable from '../shared/SomeUnreadable';
+import { ReportProblemButton } from '../shared/Feedback';
+import { GlobeIcon } from '../shared/Icons';
+import { SaveButtons } from '../shared/SaveDialog';
+import ListSaveDialog from './ListSaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
+import { useScreenHeading } from '../../hooks/useScreenHeading';
 import { plural, saveBrowserHistory, type RecordFormat } from '../../lib/saveData';
+import { thatMatch } from '../../lib/chatDates';
 import OrganicLoader from '../shared/OrganicLoader';
 import type { HistoryVisit } from '../../lib/browserHistoryStats';
 import BrowserHistoryOverview from './BrowserHistoryOverview';
@@ -35,64 +43,53 @@ interface Props {
   query: string;
   /** The visit a search found, as a timeline id ("browser:…"): marked and scrolled to. */
   selectId?: string;
-  preloadedVisits?: HistoryVisit[] | null;
-  preloadedLoading?: boolean;
 }
 
-export default function BrowserHistoryExplorer({ udid, query, selectId, preloadedVisits, preloadedLoading }: Props) {
+export default function BrowserHistoryExplorer({ udid, query, selectId }: Props) {
   const [visits, setVisits] = useState<HistoryVisit[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [incomplete, setIncomplete] = useState<string | null>(null);
   const [view, setView] = useState<'overview' | 'history'>('overview');
+  const page = useRef<HTMLDivElement>(null);
+  useScreenHeading(page, [view]);
   const [drillDomain, setDrillDomain] = useState<string | null>(null);
   const [drillDate, setDrillDate] = useState<string | null>(null);
   const { busy: exporting, run } = useSaveAction('browser_history');
-  // The open Save dialog: the visits the list shows (by id), or every visit (no ids)
-  const [choosing, setChoosing] = useState<{ scope: SaveScope; ids?: string[] } | null>(null);
-  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
+  // What the open Save dialog is for: the visits the screen shows
+  const [choosing, setChoosing] = useState<HistoryVisit[] | null>(null);
 
   useEffect(() => {
-    if (preloadedVisits !== undefined) {
-      // preloadedVisits=null means still loading; non-null array means ready
-      if (preloadedVisits !== null) {
-        setVisits(preloadedVisits);
-      }
-    } else {
-      // No preload provided — fetch ourselves
-      loadHistory();
-    }
-  }, [preloadedVisits, udid]);
-
-  async function loadHistory() {
+    let live = true;
     setLoading(true);
-    try {
-      const res = await window.openextract.call('list_browser_history', { udid });
-      if (res.success && res.data) {
-        setVisits(res.data.visits || []);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }
+    setError(null);
+    sidecarCall<{ visits?: HistoryVisit[]; error?: string; incomplete?: string }>('list_browser_history', { udid })
+      .then(result => {
+        if (!live) return;
+        setVisits(result.visits ?? []);
+        setError(result.error ?? null);
+        setIncomplete(result.incomplete ?? null);
+      })
+      .catch(err => { if (live) setError(err?.message || String(err)); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [udid]);
 
-  // Save saves the visits the list shows (a browser, a day, a site, a search); Save all every
-  // visit from every browser (SaveButtons). The charts show everything, so there it's one Save.
-  function handleExport(format: RecordFormat) {
-    const asked = choosing;
+  // Save saves the visits the list shows (a browser, a day, a site, a search), and over the
+  // charts, which show everything, every visit (SaveButtons). Of the dates picked in its window (`ids`)
+  const narrowed = !!choosing && choosing.length < visits.length;
+  function handleExport(format: RecordFormat, ids?: string[]) {
     setChoosing(null);
-    setSavingScope(asked?.scope ?? 'shown');
-    run(() => saveBrowserHistory(udid, format, asked?.ids));
-  }
-
-  function chooseFromList(scope: SaveScope, shown: HistoryVisit[]) {
-    setChoosing(scope === 'shown' && shown.length < visits.length ? { scope, ids: shown.map(v => v.visit_id) } : { scope: 'all' });
+    run(() => saveBrowserHistory(udid, format, ids));
   }
 
   // Both views open the same dialog
   const saveDialog = choosing && (
-    <SaveDialog
-      title={choosing.ids ? `Save ${plural(choosing.ids.length, 'page visit')}`
-        : visits.length > 0 ? `Save all ${plural(visits.length, 'page visit')}` : 'Save web history'}
-      formats={RECORD_FORMATS}
+    <ListSaveDialog
+      title={narrowed && query ? `Save page visits ${thatMatch(query)}` : 'Save web history'}
+      noun="page visit"
+      rows={choosing.map(v => ({ id: v.visit_id, date: v.visit_date }))}
+      whole={!narrowed}
       onSave={handleExport}
       onCancel={() => setChoosing(null)}
     />
@@ -122,12 +119,11 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
     setView('overview');
   }
 
-  const isLoading = loading || (preloadedVisits === null && (preloadedLoading ?? false));
-
   // In history view, BrowserHistoryTable renders its own header. A search always lists the visits.
-  if (view === 'history' || query || selectId) {
+  if (!loading && !error && (view === 'history' || query || selectId)) {
     return (
-      <div className="h-full flex flex-col">
+      <div ref={page} className="h-full flex flex-col">
+        <SomeUnreadable words={incomplete} area="browser_history" />
         <BrowserHistoryTable
           visits={visits}
           udid={udid}
@@ -136,9 +132,8 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
           initialDomainFilter={drillDomain}
           initialDateFilter={drillDate}
           onBack={query || selectId ? undefined : handleBackToOverview}
-          onSave={chooseFromList}
+          onSave={setChoosing}
           saving={exporting}
-          savingScope={savingScope}
         />
         {saveDialog}
       </div>
@@ -147,19 +142,27 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
 
   // Overview
   return (
-    <div className="h-full flex flex-col">
+    <div ref={page} className="h-full flex flex-col">
       <PageHeader
         title="Web history"
         count={visits.length > 0 ? plural(visits.length, 'page visit') : undefined}
-        actions={<SaveButtons onSave={() => setChoosing({ scope: 'all' })} narrowed={false} busy={exporting} disabled={visits.length === 0} />}
+        actions={<SaveButtons onSave={() => setChoosing(visits)} busy={exporting} disabled={visits.length === 0} />}
       />
+
+      <SomeUnreadable words={incomplete} area="browser_history" />
 
       {/* Body */}
       <div className="flex-1 overflow-hidden">
-        {isLoading ? (
+        {loading ? (
           <div className="h-full flex items-center justify-center text-accent">
             <OrganicLoader size={96} />
           </div>
+        ) : error ? (
+          <EmptyState
+            icon={GlobeIcon}
+            title="Couldn't read the web history"
+            detail={<>{error}<div><ReportProblemButton error={error} area="browser_history" className="mt-2" /></div></>}
+          />
         ) : (
           <BrowserHistoryErrorBoundary>
             <BrowserHistoryOverview

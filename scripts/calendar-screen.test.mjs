@@ -1,10 +1,10 @@
 // Tests for the Calendar screen (src/components/explore/CalendarExplorer.tsx):
 // what it asks the engine for, the list of calendars (the person's own grouped
 // by account, then the quiet Other calendars, never part of All calendars),
-// Upcoming and Past split at the backup's date, the agenda's days and rows
+// the agenda as one list, newest first, with its days and rows
 // (all-day, several days, floating, in a time zone), a repeating event listed
-// once with how it repeats, an event's details, search, saving (what the agenda
-// shows, or every calendar with Save all), and the empty and unreadable states. The component runs in
+// once with how it repeats, an event's details, search (in every calendar), saving (what's
+// listed, or every calendar with Save all), and the empty and unreadable states. The component runs in
 // a small stand-in for React's hooks (as in podcasts-screen.test.mjs) and
 // renders with react-dom/server. The file re-runs itself in other time zones
 // (last line): an all-day or floating event must land on the same day in all of
@@ -19,8 +19,7 @@ import { enUS, rerunInTimeZones } from './test-helpers/time-zones.mjs';
 
 // ── A stand-in for React's hooks ─────────────────────────────────────────────
 
-// With `memo`, useMemo keeps its value until a dependency changes, as React's does
-function hooksRuntime({ memo = false } = {}) {
+function hooksRuntime() {
   let current = null;
   const R = {
     useState(init) {
@@ -40,17 +39,8 @@ function hooksRuntime({ memo = false } = {}) {
       if (prev && deps && prev.deps && deps.length === prev.deps.length && deps.every((d, j) => Object.is(d, prev.deps[j]))) return;
       c.queue.push({ k, fn, deps });
     },
-    useMemo: memo
-      ? (fn, deps) => {
-        const c = current;
-        if (!c) return fn(); // a child react-dom renders (Highlight)
-        const k = c.i++;
-        const prev = c.slots[k];
-        if (prev && deps && prev.deps && deps.length === prev.deps.length && deps.every((d, j) => Object.is(d, prev.deps[j]))) return prev.value;
-        c.slots[k] = { deps, value: fn() };
-        return c.slots[k].value;
-      }
-      : fn => fn(),
+    useLayoutEffect: (fn, deps) => R.useEffect(fn, deps),
+    useMemo: fn => fn(),
     useCallback: fn => fn,
   };
 
@@ -94,6 +84,9 @@ function findAll(tree, test, out = []) {
   return out;
 }
 
+/** What a link says: its one Highlight's text. */
+const shown = link => link.props.children.props.text;
+
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)); };
 const plain = s => s.replace(/\s+/g, ' ');
 
@@ -122,7 +115,6 @@ const BIRTHDAYS = calendar({ id: 5, title: 'Birthdays', kind: 'birthdays', accou
 const CALENDARS = [PERSONAL, HOME, WORK, HOLIDAYS, BIRTHDAYS];
 
 // The backup was made on Nov 20, 2026
-const BACKUP = '2026-11-20T18:00:00+00:00';
 const EVENTS = [
   // Home: a trip after the backup, a weekly series that started in January, a floating appointment, a cancelled evening
   allDay('2026-12-24', '2026-12-26', { id: 10, calendar_id: 1, title: 'Trip to the coast', days: 3, alarms: [{ seconds_before: -32400 }, { seconds_before: 54000 }] }),
@@ -149,6 +141,7 @@ const EVENTS = [
   allDay('2026-07-04', '2026-07-04', { id: 40, calendar_id: 4, title: 'Independence Day' }),
   allDay('2026-11-26', '2026-11-26', { id: 41, calendar_id: 4, title: 'Thanksgiving' }),
 ];
+const OWN = [10, 20, 13, 12, 21, 11]; // the person's own, as listed: newest day first
 
 const engine = method => {
   if (method === 'list_calendars') return { calendars: CALENDARS };
@@ -156,7 +149,7 @@ const engine = method => {
   throw new Error(`unexpected ${method}`);
 };
 
-function screen(t, answers, extra = {}, { memo = false, stubs: more = {} } = {}) {
+function screen(t, answers) {
   const bridge = fakeBridge({
     call: async (method, params) => {
       const a = answers(method, params);
@@ -164,10 +157,9 @@ function screen(t, answers, extra = {}, { memo = false, stubs: more = {} } = {})
     },
     openExternal: () => {},
     saveFolder: async () => '/Users/jane/Desktop',
-    ...extra,
   });
   t.after(bridge.restore);
-  const { R, mount } = hooksRuntime({ memo });
+  const { R, mount } = hooksRuntime();
   const saves = [];
   const areas = [];
   const stubs = {
@@ -175,16 +167,20 @@ function screen(t, answers, extra = {}, { memo = false, stubs: more = {} } = {})
     '../../hooks/useSaveAction': { useSaveAction: area => { areas.push(area); return { busy: false, run: fn => { saves.push(fn); } }; } },
     '../shared/Feedback': { ReportProblemButton: ({ area }) => createElement('button', { 'data-report': area }, 'Report this problem') },
     '../shared/OrganicLoader': () => createElement('span', { 'data-loader': '' }),
-    ...more,
   };
   const CalendarExplorer = loadTs('src/components/explore/CalendarExplorer.tsx', { stubs }).default;
-  return { bridge, saves, areas, mount: props => mount(CalendarExplorer, { udid: 'u1', query: '', backupDate: BACKUP, ...props }) };
+  return { bridge, saves, areas, mount: props => mount(CalendarExplorer, { udid: 'u1', query: '', ...props }) };
 }
 
 const calls = bridge => bridge.calls.filter(c => c[0] === 'call').map(c => [c[1], c[2]]);
 const html = probe => renderToStaticMarkup(probe.out);
 const navButton = (probe, title) => find(probe.out, el => el.props?.title === title && typeof el.props?.onClick === 'function' && 'dot' in el.props);
-const header = probe => find(probe.out, el => typeof el.props?.onView === 'function');
+// The header's Save and Save all (SaveDialog.tsx SaveButtons)
+const saveButtons = probe => find(probe.out, el => typeof el.props?.onSave === 'function' && 'narrowed' in el.props);
+/** The words on the header's Save buttons, left to right. */
+const buttonsOf = probe => [...renderToStaticMarkup(saveButtons(probe)).matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => m[1].replace(/<[^>]+>/g, ''));
+const shownIds = probe => findAll(probe.out, el => el.props?.event && typeof el.props?.onToggle === 'function').map(r => r.props.event.id);
+const sorted = ids => [...ids].sort((a, b) => a - b);
 const eventRow = (probe, id) => findAll(probe.out, el => el.props?.event && typeof el.props?.onToggle === 'function').find(r => r.props.event.id === id);
 
 async function opened(t, answers = engine, props = {}) {
@@ -206,7 +202,7 @@ async function pick(probe, title) {
 
 // ── With events ──────────────────────────────────────────────────────────────
 
-test('opens on All calendars, upcoming first: the person\'s own events, grouped by account, other calendars apart', async t => {
+test('opens on All calendars: the person\'s own events in one list, grouped by account at the left, other calendars apart', async t => {
   const { bridge, probe, areas } = await opened(t);
   assert.deepEqual(calls(bridge), [['list_calendars', { udid: 'u1' }], ['list_calendar_events', { udid: 'u1' }]]);
   assert.ok(areas.every(a => a === 'calendar'), 'saves report under Calendar');
@@ -223,38 +219,29 @@ test('opens on All calendars, upcoming first: the person\'s own events, grouped 
   assert.doesNotMatch(out, /Birthdays/);
   assert.match(out, />Personal<[\s\S]*?No events/);
   assert.match(out, /style="background-color:#CC73E1"/, 'each calendar has its colour');
-  // Upcoming, as of the backup: the meeting and the trip; not Thanksgiving (another calendar), nothing past
-  assert.match(out, /aria-pressed="true"[^>]*>Upcoming <span class="tabular-nums">2<\/span>/);
-  assert.match(out, />Past <span class="tabular-nums">4<\/span>/);
-  assert.ok(out.indexOf('Design review') < out.indexOf('Trip to the coast'), 'upcoming runs forward');
-  assert.doesNotMatch(out, /Thanksgiving|Independence Day/);
-  assert.doesNotMatch(out, /Dentist|Kickoff/);
+  assert.doesNotMatch(out, /Thanksgiving|Independence Day/, 'another calendar\'s');
   if (enUS) {
-    // The backup's day on this computer's calendar (Nov 21 east of about UTC+6)
-    const day = new Date(BACKUP).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    assert.ok(out.includes(`Upcoming and past as of the backup on ${day}. A repeating event is listed once, on the day it started.`));
     assert.match(out, /Thursday, December 24, 2026/, 'the trip under its own day');
     assert.match(out, />Dec 24 – Dec 26</, 'several days');
+    assert.match(out, /Monday, March 2, 2026/, 'a floating event is on its own day in every zone');
+    assert.match(plain(out), />9:00 – 10:00 AM</, 'and at its own time');
   }
   assert.doesNotMatch(out, /<img/);
   assert.doesNotMatch(out, /\bError\b/);
 });
 
-test('Past runs back from the backup a day at a time: the series once, at its start, with how it repeats', async t => {
+test('the one list runs from the newest day back, with what\'s still to come on top; the series once, at its start', async t => {
   const { probe } = await opened(t);
-  header(probe).props.onView('past');
-  const out = html({ out: probe.rerender() });
-  assert.match(out, /aria-pressed="true"[^>]*>Past/);
-  const order = ['Book club', 'Dentist', 'Kickoff', 'Climbing'].map(x => out.indexOf(x));
-  assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), `newest first: ${order}`);
+  assert.deepEqual(shownIds(probe), OWN);
+  const out = html(probe);
+  assert.doesNotMatch(out, /Upcoming|Past|as of|aria-pressed/, 'nothing divides it, and no line says where');
   assert.equal(out.split('>Climbing<').length, 2, 'a repeating event is listed once');
   assert.match(out, />Repeats every week on Tuesday</);
+  assert.match(out, />A repeating event is listed once, on the day it started\.</);
   assert.match(out, />Cancelled</);
   assert.match(out, /line-through/);
-  if (enUS) {
-    assert.match(out, /Monday, March 2, 2026/, 'a floating event is on its own day in every zone');
-    assert.match(plain(out), />9:00 – 10:00 AM</, 'and at its own time');
-  }
+  // With none of them listed, there's nothing to say about repeating
+  assert.doesNotMatch(html({ out: probe.rerender({ query: 'dentist' }) }), /A repeating event/);
 });
 
 test('an event\'s details: when, where, who and their answers, alerts, links (through openExternal), notes, calendar', async t => {
@@ -278,11 +265,36 @@ test('an event\'s details: when, where, who and their answers, alerts, links (th
   assert.match(out, /Work/);
   const details = find(row.type(row.props), el => el.props?.event && el.props?.calendar !== undefined && !el.props.onToggle);
   const tree = details.type(details.props);
-  find(tree, el => el.type === 'button' && el.props.children === 'Open the meeting link').props.onClick();
-  find(tree, el => el.type === 'button' && el.props.children === "Open the event's link").props.onClick();
+  const links = findAll(tree, el => el.type === 'button');
+  assert.deepEqual(links.map(shown), ['https://meet.example.com/abc', 'https://example.com/agenda'], 'the address itself is what you click');
+  links.forEach(l => l.props.onClick());
   assert.deepEqual(bridge.calls.filter(c => c[0] === 'openExternal'), [
     ['openExternal', 'https://meet.example.com/abc'], ['openExternal', 'https://example.com/agenda'],
   ]);
+});
+
+test('an event\'s address is somebody else\'s text: shown as written, once, and only http and https are links', async t => {
+  const odd = 'https://example.com/?q=<b>50%25</b>&to=https://other.example.com/a%20b';
+  const withUrl = over => method => (method === 'list_calendar_events'
+    ? { events: [event({ id: 30, calendar_id: 1, title: 'Call', start: '2026-12-01T17:00:00+00:00', ...over })] } : engine(method));
+  const linksOf = async over => {
+    const { bridge, probe } = await opened(t, withUrl(over));
+    eventRow(probe, 30).props.onToggle();
+    probe.rerender();
+    const row = eventRow(probe, 30);
+    const details = find(row.type(row.props), el => el.props?.event && el.props?.calendar !== undefined && !el.props.onToggle);
+    const links = findAll(details.type(details.props), el => el.type === 'button');
+    links.forEach(l => l.props.onClick());
+    return { links, markup: renderToStaticMarkup(row), sent: bridge.calls.filter(c => c[0] === 'openExternal').map(c => c[1]) };
+  };
+  let r = await linksOf({ url: ` ${odd} `, conference_url: odd });
+  assert.deepEqual(r.links.map(shown), [odd], 'the same address twice is one link');
+  assert.deepEqual(r.sent, [odd]);
+  assert.ok(r.markup.includes('?q=&lt;b&gt;50%25&lt;/b&gt;&amp;to='), 'its text is never read as markup');
+  for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'message:%3Cabc@example.com%3E', 'x-apple.systempreferences:', 'example.com']) {
+    r = await linksOf({ url });
+    assert.deepEqual([r.links.length, r.sent], [0, []], url);
+  }
 });
 
 test('an all-day event\'s alerts are a time of day, as the spreadsheet says them', async t => {
@@ -297,8 +309,6 @@ test('an all-day event\'s alerts are a time of day, as the spreadsheet says them
 
 test('a repeating event\'s details: how it repeats and the dates it skipped; a floating one says it has no time zone', async t => {
   const { probe } = await opened(t);
-  header(probe).props.onView('past');
-  probe.rerender();
   eventRow(probe, 11).props.onToggle();
   probe.rerender();
   let out = renderToStaticMarkup(eventRow(probe, 11));
@@ -314,7 +324,7 @@ test('a repeating event\'s details: how it repeats and the dates it skipped; a f
   assert.equal(eventRow(probe, 11).props.open, false, 'one open at a time');
 });
 
-test('another calendar opens on its own, apart from All calendars, on what\'s coming', async t => {
+test('another calendar opens on its own, apart from All calendars', async t => {
   const { bridge, probe } = await opened(t);
   await pick(probe, 'US Holidays');
   const out = html(probe);
@@ -326,9 +336,7 @@ test('another calendar opens on its own, apart from All calendars, on what\'s co
   assert.match(out, />All day</);
   if (enUS) assert.match(out, /Thursday, November 26, 2026/, 'an all-day holiday on its own day in every zone');
   assert.equal(calls(bridge).filter(([m]) => m === 'list_calendar_events').length, 1, 'the events were read once');
-  // Its Past: the other holiday
-  header(probe).props.onView('past');
-  assert.match(html({ out: probe.rerender() }), /Independence Day/);
+  assert.deepEqual(shownIds(probe), [41, 40], 'newest first here too');
   // A calendar of the person's own
   await pick(probe, 'Work');
   const work = html(probe);
@@ -338,14 +346,12 @@ test('another calendar opens on its own, apart from All calendars, on what\'s co
   assert.doesNotMatch(work, /Trip to the coast/);
 });
 
-test('with nothing coming, a calendar opens on its past', async t => {
+test('a calendar without events says so', async t => {
   const { probe } = await opened(t);
-  await pick(probe, 'Home');
-  assert.match(html(probe), /aria-pressed="true"[^>]*>Upcoming/, 'Home has the trip');
-  const past = EVENTS.filter(e => e.id !== 10);
-  const s2 = await opened(t, method => (method === 'list_calendar_events' ? { events: past } : engine(method)));
-  await pick(s2.probe, 'Home');
-  assert.match(html(s2.probe), /aria-pressed="true"[^>]*>Past/);
+  await pick(probe, 'Personal');
+  assert.match(html(probe), />No events\.</);
+  assert.equal(saveButtons(probe).props.disabled, true);
+  assert.deepEqual(buttonsOf(probe), ['Save']);
 });
 
 test('with no other calendar that has events, there\'s no Other calendars heading', async t => {
@@ -370,26 +376,80 @@ test('with no events of the person\'s own, the screen opens on the first other c
 test('the search box looks through titles, places, notes and people, and says where matches are', async t => {
   const { probe } = await opened(t);
   let out = html({ out: probe.rerender({ query: 'pat doe' }) });
-  assert.match(out, /1 of 6 events/);
+  assert.match(out, /1 of 8 events/);
   assert.match(out, /Design review/);
   assert.match(out, /1 event matches/);
   assert.doesNotMatch(out, /1 event match</);
   assert.match(out, /No matches/, 'Home has none');
   out = html({ out: probe.rerender({ query: 'bright smiles' }) });
-  assert.match(out, /No upcoming events match &quot;bright smiles&quot;/, 'a match in the past isn\'t in Upcoming');
-  assert.match(out, />Past <span class="tabular-nums">1<\/span>/);
+  assert.deepEqual(shownIds(probe), [12]);
   out = html({ out: probe.rerender({ query: 'xylophone' }) });
-  assert.match(out, /0 of 6 events/);
+  assert.match(out, /0 of 8 events/);
   assert.match(out, /No events match &quot;xylophone&quot;/);
   assert.match(out, /Try an event&#x27;s title, its place, its notes or someone on it\./);
 });
 
-// The header's Save and Save all (SaveDialog.tsx SaveButtons)
-const saveButtons = probe => find(probe.out, el => typeof el.props?.onSave === 'function' && 'narrowed' in el.props);
-const shownIds = probe => findAll(probe.out, el => el.props?.event && typeof el.props?.onToggle === 'function').map(r => r.props.event.id);
-const sorted = ids => [...ids].sort((a, b) => a - b);
+test('while searching, All calendars lists and counts the matches of every calendar; without a search only your own', async t => {
+  const { probe } = await opened(t);
+  const line = title => navButton(probe, title).props.line;
+  assert.equal(line('All calendars'), '6 events in your calendars');
+  let out = html({ out: probe.rerender({ query: 'thanksgiving' }) });
+  assert.deepEqual(shownIds(probe), [41]);
+  assert.equal(line('All calendars'), '1 event matches');
+  assert.equal(line('US Holidays'), 'Holidays · 1 event matches');
+  assert.match(out, /1 of 8 events/);
+  assert.match(out, /8 events in 3 calendars/, 'the three it looked in');
+  // A calendar that's open stays by itself, and says the match is elsewhere
+  await pick(probe, 'Work');
+  out = html(probe);
+  assert.deepEqual(shownIds(probe), []);
+  assert.match(out, /0 of 2 events/);
+  assert.match(out, /No events in this calendar match &quot;thanksgiving&quot;/);
+  assert.equal(line('All calendars'), '1 event matches');
+  // The search cleared: the holidays are out again
+  await pick(probe, 'All calendars');
+  probe.rerender({ query: '' });
+  assert.deepEqual(shownIds(probe), OWN);
+});
 
-test('Save saves the events the agenda shows; Save all every event in every calendar', async t => {
+test('opened on an event a search found: in its own calendar, with everything about it', async t => {
+  for (const [id, calendar] of [[40, 'US Holidays'], [41, 'US Holidays'], [13, 'Home'], [20, 'Work']]) {
+    const event = EVENTS.find(e => e.id === id);
+    const { probe } = await opened(t, engine, { found: event, query: event.title });
+    assert.equal(navButton(probe, calendar).props.current, true, event.title);
+    assert.deepEqual(shownIds(probe), [id]);
+    assert.equal(eventRow(probe, id).props.open, true, event.title);
+  }
+  // Another calendar opens as always, and back in its own it's open again
+  const { probe } = await opened(t, engine, { found: EVENTS.find(e => e.id === 13) });
+  await pick(probe, 'Work');
+  assert.ok(findAll(probe.out, el => el.props?.event && el.props.open).length === 0);
+  await pick(probe, 'Home');
+  assert.equal(eventRow(probe, 13).props.open, true);
+  // By its web address, as the search over everything finds it
+  const link = await opened(t, engine, { query: 'meet.example.com' });
+  assert.deepEqual(shownIds(link.probe), [20]);
+});
+
+test('Save all is there only on the list the screen opens with; everywhere else one Save says its number', async t => {
+  // Charles, 2027-01-01 (AT): people searched, pressed Save all and got everything
+  const { probe } = await opened(t);
+  const at = () => buttonsOf(probe);
+  assert.deepEqual(at(), ['Save all', 'Save 6 events']);
+  probe.rerender({ query: 'dentist' });
+  assert.deepEqual(at(), ['Save 1 event']);
+  probe.rerender({ query: '' });
+  assert.deepEqual(at(), ['Save all', 'Save 6 events'], 'the search cleared');
+  await pick(probe, 'Work');
+  assert.deepEqual(at(), ['Save 2 events']);
+  await pick(probe, 'All calendars');
+  assert.deepEqual(at(), ['Save all', 'Save 6 events']);
+  // Nothing left out of the list: one plain Save
+  const s = await opened(t, method => (method === 'list_calendars' ? { calendars: [HOME, WORK] } : { events: EVENTS.filter(e => e.calendar_id !== 4) }));
+  assert.deepEqual(buttonsOf(s.probe), ['Save']);
+});
+
+test('Save saves the events listed; Save all every event in every calendar', async t => {
   // Charles's rule for every save (2026-12-03, after in-app report OE-245): Save is what's on
   // screen, Save all is everything. Before, Save on All calendars wrote the holidays too.
   const { bridge, probe, saves } = await opened(t, (method, params) => (
@@ -402,13 +462,9 @@ test('Save saves the events the agenda shows; Save all every event in every cale
       : engine(method)
   ));
   assert.equal(saveButtons(probe).props.disabled, false);
-  assert.equal(saveButtons(probe).props.narrowed, true);
-  const upcoming = shownIds(probe);
-  assert.ok(upcoming.length > 0, 'the agenda opens on Upcoming');
-  assert.ok(upcoming.every(id => [10, 11, 12, 13, 20, 21].includes(id)), `your own calendars only: ${upcoming}`);
   saveButtons(probe).props.onSave('shown');
   let dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.equal(dialog.props.title, `Save ${upcoming.length} upcoming event${upcoming.length === 1 ? '' : 's'}`);
+  assert.equal(dialog.props.title, 'Save 6 events');
   assert.deepEqual(dialog.props.formats.map(f => f.id), ['ics', 'csv']);
   assert.equal(dialog.props.formats[0].label, 'Calendar file');
   dialog.props.onSave('ics');
@@ -416,65 +472,41 @@ test('Save saves the events the agenda shows; Save all every event in every cale
   let [method, params] = calls(bridge).at(-1);
   assert.equal(method, 'export_calendar');
   assert.deepEqual({ ...params, event_ids: sorted(params.event_ids) },
-    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics', event_ids: sorted(upcoming) });
-  assert.equal(result.title, `Saved ${upcoming.length} event${upcoming.length === 1 ? '' : 's'}`);
+    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics', event_ids: sorted(OWN) });
+  assert.equal(result.title, 'Saved 6 events');
 
   // Save all: every calendar, the holidays too
   probe.rerender();
   saveButtons(probe).props.onSave('all');
   dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.equal(dialog.props.title, 'Save all 8 events');
+  assert.equal(dialog.props.title, 'Save all 8 events, with 2 from subscribed calendars');
   dialog.props.onSave('ics');
   result = await saves[1]();
   assert.deepEqual(calls(bridge).at(-1), ['export_calendar', { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics' }]);
   assert.deepEqual(result, { title: 'Saved 8 events', detail: '3 calendar files, for Calendar, Outlook or Google', path: '/Users/jane/Desktop/Calendar' });
 
-  // One calendar open: the events its agenda shows, as its own file
+  // One calendar open: all its events at once, as its own file
   probe.rerender();
   await pick(probe, 'Work');
-  const work = shownIds(probe);
-  assert.ok(work.length > 0 && work.every(id => id === 20 || id === 21), `${work}`);
   saveButtons(probe).props.onSave('shown');
   dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
-  assert.match(dialog.props.title, /^Save \d+ (upcoming|past) events? from "Work"$/);
+  assert.equal(dialog.props.title, 'Save 2 events from "Work"');
   dialog.props.onSave('ics');
   result = await saves[2]();
   [method, params] = calls(bridge).at(-1);
   assert.deepEqual({ ...params, event_ids: sorted(params.event_ids) },
-    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics', calendar_id: 2, event_ids: sorted(work) });
+    { udid: 'u1', output_dir: '/Users/jane/Desktop', format: 'ics', calendar_id: 2, event_ids: [20, 21] });
   assert.equal(result.path, '/Users/jane/Desktop/Work.ics');
-});
 
-test('without the backup\'s date, upcoming and past are as of today', async t => {
-  const { probe } = await opened(t, engine, { backupDate: null });
-  assert.match(html(probe), /Upcoming and past as of today\./);
-});
-
-test('without the backup\'s date, "today" is taken once, so the agenda isn\'t rebuilt on every render', async t => {
-  const real = loadTs('src/lib/calendar.ts');
-  let built = 0;
-  // "Today" is pinned (as calendar.test.mjs passes splitPoint a `now`) to the day the fixture is set on,
-  // so the meeting is still coming whatever the real date is
-  const today = new Date(BACKUP);
-  const lib = {
-    ...real,
-    splitPoint: backup => real.splitPoint(backup, today),
-    agenda: (...args) => { built++; return real.agenda(...args); },
-  };
-  const s = screen(t, engine, {}, { memo: true, stubs: { '../../lib/calendar': lib } });
-  const probe = s.mount({ backupDate: null });
-  await settle();
-  probe.rerender();
-  await settle();
-  probe.rerender();
-  const before = built;
-  assert.ok(before > 0, 'the agenda was built');
-  await new Promise(r => setTimeout(r, 5));
-  probe.rerender();
-  probe.rerender();
-  assert.equal(built, before, 'and not built again while nothing changed');
-  assert.match(html(probe), /Upcoming and past as of today\./);
-  assert.match(html(probe), /Design review/);
+  // A search in All calendars: what it found, in any calendar
+  await pick(probe, 'All calendars');
+  probe.rerender({ query: 'thanksgiving' });
+  saveButtons(probe).props.onSave('shown');
+  dialog = find(probe.rerender(), el => Array.isArray(el.props?.formats));
+  assert.equal(dialog.props.title, 'Save 1 event');
+  dialog.props.onSave('ics');
+  await saves[3]();
+  assert.deepEqual(calls(bridge).at(-1)[1].event_ids, [41]);
 });
 
 // ── Without events ───────────────────────────────────────────────────────────

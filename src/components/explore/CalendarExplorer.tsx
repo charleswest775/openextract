@@ -7,14 +7,16 @@ import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import Highlight from '../shared/Highlight';
+import { useFoundRow } from '../../hooks/useFoundRow';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveCalendar } from '../../lib/saveData';
+import { alsoWords } from '../../lib/alsoSaved';
 import { matches } from '../../lib/search';
 import {
   agenda, agendaEmptyText, alertText, answerText, calendarColor, calendarFacts, calendarLine, calendarName, changedText,
-  defaultView, emptyCopy, eventChips, eventMatchFields, eventName, groupCalendars, isOwnCalendar, matchCount, noMatchCopy,
-  organizerText, personName, placeLine, placeLines, repeatText, skippedText, splitEvents, splitNote, splitPoint,
-  timeText, webAddress, whenText, zoneNote, type AgendaDay, type AgendaView,
+  emptyCopy, eventChips, eventMatchFields, eventName, groupCalendars, isOwnCalendar, matchCount, noMatchCopy,
+  organizerText, personName, placeLine, placeLines, repeatText, skippedText, timeText, webAddress, whenText, zoneNote,
+  type AgendaDay,
 } from '../../lib/calendar';
 import type {
   Calendar, CalendarEvent, CalendarEventsResult, CalendarSaveFormat, CalendarsResult,
@@ -24,11 +26,11 @@ interface Props {
   udid: string;
   /** What the top search box holds; the agenda shows only events that match. */
   query: string;
-  /** When the backup was made (the overview's last_backup): where Upcoming and Past divide. */
-  backupDate?: string | null;
+  /** The event a search found, to open on: in its own calendar. */
+  found?: CalendarEvent;
 }
 
-/** The left list's first entry: every event in the person's own calendars. */
+/** The left list's first entry: every event in the person's own calendars, and, while searching, every match in any calendar. */
 const ALL = 'all';
 type Selection = typeof ALL | number;
 
@@ -45,20 +47,18 @@ const PAGE = 300;
  * The Calendar app's events (Calendar.sqlitedb): the person's own calendars,
  * grouped by account, and, quietly below them, calendars that come from
  * elsewhere (holidays, birthdays, Found in Mail, subscriptions) that have events,
- * which are opened one at a time and never mixed into All calendars. The agenda splits
- * at the backup's date into Upcoming and Past, a day at a time; a repeating
- * event is listed once, at its first start, with how it repeats.
+ * which are opened one at a time and are part of All calendars only while searching. The
+ * agenda is one list, newest day first; a repeating event is listed once, at its first
+ * start, with how it repeats.
  */
-export default function CalendarExplorer({ udid, query, backupDate }: Props) {
+export default function CalendarExplorer({ udid, query, found }: Props) {
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [emptyReason, setEmptyReason] = useState<string | null>(null);
   const [list, setList] = useState<EventList | null>(null);
   const asked = useRef(false);
-  const [selected, setSelected] = useState<Selection | null>(null);
-  // The Upcoming / Past choice, per calendar
-  const [views, setViews] = useState<Record<string, AgendaView>>({});
+  const [selected, setSelected] = useState<Selection | null>(found?.calendar_id ?? null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [limit, setLimit] = useState(PAGE);
   // Which Save's dialog is open: the events shown, or every event in every calendar
@@ -129,22 +129,22 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
     setList(result);
   }
 
-  // Without the backup's date the split is now, taken once, so the agenda isn't rebuilt on every render
-  const split = useMemo(() => splitPoint(backupDate), [backupDate]);
   const events = list?.events ?? [];
+  const loaded = !!list && !list.error;
+  const searching = !!query && loaded;
+  // All calendars: the person's own, and every calendar while searching, so a flight found in Mail is found
+  const inAll = calendars.filter(c => c.event_count > 0 && (searching || isOwnCalendar(c)));
+  const allCount = inAll.reduce((n, c) => n + c.event_count, 0);
   const inView = useMemo(
-    () => events.filter(e => (calendar ? e.calendar_id === calendar.id : ownIds.has(e.calendar_id))),
-    [events, calendar, ownIds],
+    () => events.filter(e => (calendar ? e.calendar_id === calendar.id : searching || ownIds.has(e.calendar_id))),
+    [events, calendar, ownIds, searching],
   );
-  const matching = useMemo(() => (query ? inView.filter(e => matches(query, ...eventMatchFields(e))) : inView), [inView, query]);
-  const parts = useMemo(() => splitEvents(matching, split.at), [matching, split]);
-  const view: AgendaView = views[key] ?? defaultView(inView, split.at);
-  const days = useMemo(() => agenda(view === 'upcoming' ? parts.upcoming : parts.past, view), [parts, view]);
-  const total = list && !list.error ? inView.length : calendar ? calendar.event_count : ownCount;
+  const shownEvents = useMemo(() => (query ? inView.filter(e => matches(query, ...eventMatchFields(e))) : inView), [inView, query]);
+  const days = useMemo(() => agenda(shownEvents), [shownEvents]);
+  const total = loaded ? inView.length : calendar ? calendar.event_count : allCount;
   const names = useMemo(() => new Map(calendars.map(c => [c.id, c])), [calendars]);
 
   // While searching, each calendar's line says how many of its events match
-  const searching = !!query && !!list && !list.error;
   const matchCounts = useMemo(() => {
     const counts = new Map<number, number>();
     if (searching) {
@@ -152,26 +152,17 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
     }
     return counts;
   }, [events, query, searching]);
-  const matchesIn = (ids: (id: number) => boolean) => [...matchCounts].reduce((n, [id, c]) => n + (ids(id) ? c : 0), 0);
-  const anyMatch = matchCounts.size > 0;
+  const allMatches = [...matchCounts.values()].reduce((n, c) => n + c, 0);
 
-  useEffect(() => { setLimit(PAGE); setExpanded(null); }, [key, view]);
+  // The event a search found, while its calendar is the one open
+  const foundHere = calendar && calendar.id === found?.calendar_id ? found : undefined;
+  const foundRow = useFoundRow(query);
+  useEffect(() => { setLimit(PAGE); setExpanded(foundHere?.id ?? null); }, [key]);
 
-  function choose(next: Selection) {
-    setSelected(next);
-  }
-
-  function chooseView(v: AgendaView) {
-    setViews(prev => ({ ...prev, [key]: v }));
-  }
-
-  // Save saves the events the agenda shows: Upcoming or Past, of the open calendar (or your own
-  // calendars), after the search. Save all every event in every calendar, the other calendars
-  // (holidays, birthdays, subscriptions) too (SaveButtons). Before, Save on All calendars saved
-  // those other calendars as well, and Save on one calendar both its Upcoming and its Past.
-  const shownEvents = view === 'upcoming' ? parts.upcoming : parts.past;
+  // Save saves the events listed. Save all, every event in every calendar, the other calendars
+  // (holidays, birthdays, subscriptions) too, is there on the list the screen opens with (SaveButtons).
   const everyCount = calendars.reduce((n, c) => n + c.event_count, 0);
-  const narrowed = shownEvents.length < (list && !list.error ? events.length : everyCount);
+  const narrowed = shownEvents.length < (loaded ? events.length : everyCount);
 
   function save(format: CalendarSaveFormat) {
     const scope = choosing ?? 'shown';
@@ -183,29 +174,30 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
   }
 
   function saveTitle(): string {
-    if (choosing === 'all' || !narrowed) return `Save all ${plural(everyCount, 'event')}`;
-    const which = `${plural(shownEvents.length, view === 'upcoming' ? 'upcoming event' : 'past event')}`;
+    // More than the page's own number: it leaves the other calendars out
+    if (choosing === 'all' || !narrowed) return `Save all ${plural(everyCount, 'event')}${alsoWords('calendar', everyCount - ownCount, everyCount)}`;
+    const which = plural(shownEvents.length, 'event');
     return calendar ? `Save ${which} from "${calendarName(calendar)}"` : `Save ${which}`;
   }
 
   // The page of days shown: the first `limit` events, whole days where they fit
   const shownDays: AgendaDay[] = [];
-  let budget = limit;
+  let budget = Math.max(limit, days.flatMap(d => d.events).findIndex(e => e.id === foundHere?.id) + 1);
   for (const d of days) {
     if (budget <= 0) break;
     shownDays.push(budget >= d.events.length ? d : { ...d, events: d.events.slice(0, budget) });
     budget -= d.events.length;
   }
-  const listed = days.reduce((n, d) => n + d.events.length, 0);
 
   return (
     <div className="h-full flex flex-col">
       <PageHeader
         title="Calendar"
         count={hasEvents
-          ? (searching ? `${matching.length} of ${plural(total, 'event')}` : plural(total, 'event'))
+          ? (searching ? `${shownEvents.length} of ${plural(total, 'event')}` : plural(total, 'event'))
           : undefined}
-        actions={<SaveButtons onSave={setChoosing} narrowed={hasEvents && narrowed} busy={busy} busyScope={savingScope} disabled={shownEvents.length === 0} />}
+        actions={<SaveButtons onSave={setChoosing} opening={!query && selection === fallback} narrowed={narrowed}
+          what={plural(shownEvents.length, 'event')} busy={busy} busyScope={savingScope} disabled={shownEvents.length === 0} />}
       />
       {loading && (
         <div className="flex justify-center py-12 text-accent">
@@ -219,13 +211,13 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
       )}
       {!loading && hasEvents && (
         <div className="flex-1 flex min-h-0">
-          <nav aria-label="Calendars" className="w-[300px] flex-shrink-0 border-r border-rule overflow-y-auto">
+          <nav aria-label="Calendars" className="w-[200px] lg:w-[300px] flex-shrink-0 border-r border-rule overflow-y-auto">
             <ListButton
               current={!calendar}
-              onClick={() => choose(ALL)}
+              onClick={() => setSelected(ALL)}
               dot={null}
               title="All calendars"
-              line={searching ? matchCount(matchesIn(id => ownIds.has(id))) : `${plural(ownCount, 'event')} in your calendars`}
+              line={searching ? matchCount(allMatches) : `${plural(ownCount, 'event')} in your calendars`}
             />
             {groups.mine.map(g => (
               <div key={g.key}>
@@ -234,10 +226,10 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
                   <ListButton
                     key={c.id}
                     current={calendar?.id === c.id}
-                    onClick={() => choose(c.id)}
+                    onClick={() => setSelected(c.id)}
                     dot={calendarColor(c)}
                     title={calendarName(c)}
-                    line={calendarLine(c, searching ? matchesIn(id => id === c.id) : c.event_count, searching)}
+                    line={calendarLine(c, searching ? matchCounts.get(c.id) ?? 0 : c.event_count, searching)}
                   />
                 ))}
               </div>
@@ -248,10 +240,10 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
                 key={c.id}
                 quiet
                 current={calendar?.id === c.id}
-                onClick={() => choose(c.id)}
+                onClick={() => setSelected(c.id)}
                 dot={calendarColor(c)}
                 title={calendarName(c)}
-                line={calendarLine(c, searching ? matchesIn(id => id === c.id) : c.event_count, searching)}
+                line={calendarLine(c, searching ? matchCounts.get(c.id) ?? 0 : c.event_count, searching)}
               />
             ))}
           </nav>
@@ -259,17 +251,14 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
           <section aria-label={calendar ? calendarName(calendar) : 'All calendars'} className="flex-1 min-w-0 overflow-y-auto">
             <CalendarHeader
               calendar={calendar}
-              ownCalendars={calendars.filter(c => isOwnCalendar(c) && c.event_count > 0).length}
-              ownCount={ownCount}
-              view={view}
-              upcoming={parts.upcoming.length}
-              past={parts.past.length}
-              counted={!!list && !list.error}
-              onView={chooseView}
+              allCount={allCount}
+              allCalendars={inAll.length}
             />
-            <p className="px-8 py-3 text-xs text-text-tertiary border-b border-rule">
-              {splitNote(split, inView.some(e => e.recurrence))}
-            </p>
+            {shownEvents.some(e => e.recurrence) && (
+              <p className="px-8 py-3 text-xs text-text-tertiary border-b border-rule">
+                A repeating event is listed once, on the day it started.
+              </p>
+            )}
             {!list && (
               <div className="flex justify-center py-8 text-accent">
                 <OrganicLoader size={56} />
@@ -282,17 +271,17 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
                 detail={<>{list.error}<div><ReportProblemButton error={list.error} area="calendar" className="mt-2" /></div></>}
               />
             )}
-            {list && !list.error && listed === 0 && (
-              searching && !anyMatch ? (
+            {loaded && shownEvents.length === 0 && (
+              searching && allMatches === 0 ? (
                 <div className="text-center px-8 py-8">
                   <div className="text-sm text-text-primary">{noMatchCopy(query).title}</div>
                   <div className="text-xs text-text-secondary mt-1">{noMatchCopy(query).detail}</div>
                 </div>
               ) : (
-                <div className="px-8 py-8 text-sm text-text-secondary">{agendaEmptyText(view, searching ? query : '')}</div>
+                <div className="px-8 py-8 text-sm text-text-secondary">{agendaEmptyText(query)}</div>
               )
             )}
-            {list && !list.error && shownDays.map(d => (
+            {loaded && shownDays.map(d => (
               <div key={d.key}>
                 <div className="sticky top-0 z-10 bg-base px-8 py-2 border-b border-rule text-sm font-medium text-text-secondary">
                   {d.label}
@@ -301,6 +290,7 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
                   {d.events.map(e => (
                     <EventRow
                       key={e.id}
+                      rowRef={e.id === foundHere?.id ? foundRow : undefined}
                       event={e}
                       query={query}
                       open={expanded === e.id}
@@ -312,10 +302,10 @@ export default function CalendarExplorer({ udid, query, backupDate }: Props) {
                 </ul>
               </div>
             ))}
-            {list && !list.error && listed > limit && (
+            {loaded && shownEvents.length > limit && (
               <div className="px-8 py-4">
                 <button type="button" className="hearth-ghost-btn" onClick={() => setLimit(n => n + PAGE)}>
-                  Show {Math.min(PAGE, listed - limit).toLocaleString()} more of {plural(listed, 'event')}
+                  Show {Math.min(PAGE, shownEvents.length - limit).toLocaleString()} more of {plural(shownEvents.length, 'event')}
                 </button>
               </div>
             )}
@@ -387,19 +377,14 @@ function ListButton({ current, onClick, dot, title, line, quiet = false }: {
   );
 }
 
-function CalendarHeader({ calendar, ownCalendars, ownCount, view, upcoming, past, counted, onView }: {
+function CalendarHeader({ calendar, allCount, allCalendars }: {
   calendar: Calendar | null;
-  ownCalendars: number;
-  ownCount: number;
-  view: AgendaView;
-  upcoming: number;
-  past: number;
-  /** The events have been read, so the Upcoming and Past counts are known. */
-  counted: boolean;
-  onView: (view: AgendaView) => void;
+  /** All calendars' events, and how many calendars they're in. */
+  allCount: number;
+  allCalendars: number;
 }) {
   // As the home tile counts them: only calendars with events (every iPhone has an empty Default)
-  const facts = calendar ? calendarFacts(calendar) : [ownCount ? `${plural(ownCount, 'event')} in ${plural(ownCalendars, 'calendar')}` : 'No events in your calendars'];
+  const facts = calendar ? calendarFacts(calendar) : [allCount ? `${plural(allCount, 'event')} in ${plural(allCalendars, 'calendar')}` : 'No events in your calendars'];
   return (
     <div className="px-8 pt-6 pb-4 border-b border-rule">
       <div className="flex items-start gap-4">
@@ -417,27 +402,12 @@ function CalendarHeader({ calendar, ownCalendars, ownCount, view, upcoming, past
           <div className="text-sm text-text-secondary break-all select-all">{calendar.subscription_url}</div>
         </div>
       )}
-      <div role="group" aria-label="Which events" className="mt-4 inline-flex rounded-full border border-rule bg-surface p-0.5">
-        {(['upcoming', 'past'] as const).map(v => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={view === v}
-            onClick={() => onView(v)}
-            className={`px-3.5 py-1 rounded-full text-sm transition-colors ${
-              view === v ? 'bg-accent-wash text-accent font-medium' : 'text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            {v === 'upcoming' ? 'Upcoming' : 'Past'}
-            {counted && <> <span className="tabular-nums">{(v === 'upcoming' ? upcoming : past).toLocaleString()}</span></>}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
 
-function EventRow({ event, query, open, calendar, showCalendar, onToggle }: {
+function EventRow({ rowRef, event, query, open, calendar, showCalendar, onToggle }: {
+  rowRef?: React.Ref<HTMLLIElement>;
   event: CalendarEvent;
   query: string;
   open: boolean;
@@ -450,14 +420,14 @@ function EventRow({ event, query, open, calendar, showCalendar, onToggle }: {
   const place = placeLine(event);
   const cancelled = event.status === 'cancelled';
   return (
-    <li className="border-b border-rule">
+    <li ref={rowRef} className="border-b border-rule">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
         className="w-full px-8 py-3.5 flex items-start gap-4 text-left hover:bg-surface transition-colors"
       >
-        <span className="w-[150px] flex-shrink-0 text-sm text-text-secondary tabular-nums pt-0.5">{timeText(event)}</span>
+        <span className="w-20 lg:w-[150px] flex-shrink-0 text-sm text-text-secondary tabular-nums pt-0.5">{timeText(event)}</span>
         {showCalendar && (
           <span
             className="w-2.5 h-2.5 rounded-full flex-shrink-0 mt-2"
@@ -480,7 +450,7 @@ function EventRow({ event, query, open, calendar, showCalendar, onToggle }: {
         </div>
         <ChevronDown size={20} className={`text-text-tertiary transition-transform flex-shrink-0 ${open ? 'rotate-180' : ''}`} />
       </button>
-      {open && <EventDetails event={event} query={query} calendar={calendar} />}
+      {open && <div className="pl-8 lg:pl-[198px] pr-8 pb-5"><EventDetails event={event} query={query} calendar={calendar} /></div>}
     </li>
   );
 }
@@ -494,19 +464,19 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function EventDetails({ event, query, calendar }: { event: CalendarEvent; query: string; calendar: Calendar | null }) {
+/** Everything about an event. `calendar` is left out where it isn't known. */
+export function EventDetails({ event, query, calendar }: { event: CalendarEvent; query: string; calendar?: Calendar | null }) {
   const zone = zoneNote(event);
   const repeats = repeatText(event);
   const skipped = skippedText(event);
   const changed = changedText(event);
   const place = placeLines(event);
-  const link = webAddress(event.url);
-  const meeting = webAddress(event.conference_url);
+  const addresses = [...new Set([webAddress(event.conference_url), webAddress(event.url)])].filter((a): a is string => a !== null);
   const organizer = organizerText(event.organizer);
   // An all-day event's alerts are a time of day ("On the day at 9:00 AM")
   const alerts = (event.alarms ?? []).map(a => alertText(a, event.all_day));
   return (
-    <div className="pl-[198px] pr-8 pb-5 flex flex-col gap-3 max-w-4xl">
+    <div className="flex flex-col gap-3 max-w-4xl">
       <Fact label="When">
         {whenText(event)}
         {zone && <div className="text-xs text-text-tertiary mt-0.5">{zone}</div>}
@@ -521,18 +491,18 @@ function EventDetails({ event, query, calendar }: { event: CalendarEvent; query:
           {place.map(p => <div key={p}><Highlight text={p} query={query} /></div>)}
         </Fact>
       )}
-      {(link || meeting) && (
-        <div className="flex flex-wrap gap-2">
-          {meeting && (
-            <button type="button" className="hearth-ghost-btn !px-3 !py-1.5" onClick={() => window.openextract.openExternal(meeting)}>
-              Open the meeting link
+      {addresses.length > 0 && (
+        <div className="flex flex-col items-start gap-1">
+          {addresses.map(a => (
+            <button
+              key={a}
+              type="button"
+              className="text-sm text-accent hover:underline text-left break-all select-text"
+              onClick={() => window.openextract.openExternal(a)}
+            >
+              <Highlight text={a} query={query} />
             </button>
-          )}
-          {link && link !== meeting && (
-            <button type="button" className="hearth-ghost-btn !px-3 !py-1.5" onClick={() => window.openextract.openExternal(link)}>
-              Open the event's link
-            </button>
-          )}
+          ))}
         </div>
       )}
       {(organizer || event.attendees.length > 0) && (
@@ -543,7 +513,7 @@ function EventDetails({ event, query, calendar }: { event: CalendarEvent; query:
               {event.attendees.map((a, i) => (
                 <li key={`${a.email ?? a.name ?? ''}-${i}`} className="flex flex-wrap gap-x-2">
                   <span><Highlight text={personName(a)} query={query} />{a.is_me ? ' (you)' : ''}</span>
-                  {a.name && a.email && <span className="text-text-tertiary"><Highlight text={a.email} query={query} /></span>}
+                  {a.name && a.email && <span className="text-text-tertiary break-all"><Highlight text={a.email} query={query} /></span>}
                   {answerText(a.status) && <span className="text-text-secondary">· {answerText(a.status)}</span>}
                 </li>
               ))}
@@ -558,12 +528,14 @@ function EventDetails({ event, query, calendar }: { event: CalendarEvent; query:
           <div className="whitespace-pre-wrap"><Highlight text={event.notes.trim()} query={query} /></div>
         </Fact>
       )}
-      <Fact label="Calendar">
-        <span className="inline-flex items-center gap-2">
-          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: calendarColor(calendar) }} />
-          {calendarName(calendar)}
-        </span>
-      </Fact>
+      {calendar !== undefined && (
+        <Fact label="Calendar">
+          <span className="inline-flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: calendarColor(calendar) }} />
+            {calendarName(calendar)}
+          </span>
+        </Fact>
+      )}
     </div>
   );
 }

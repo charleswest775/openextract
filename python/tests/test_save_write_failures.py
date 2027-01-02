@@ -330,14 +330,14 @@ def test_no_room_for_the_page_stops_the_save_in_plain_words(saver, monkeypatch):
 
 def test_no_room_for_the_folder_of_files_stops_the_save(saver, monkeypatch):
     saver.add("IMG_1.jpg")
-    real = os.makedirs
+    real = os.mkdir
 
-    def makedirs(path, *args, **kwargs):
+    def mkdir(path, *args, **kwargs):
         if str(path).endswith("_attachments"):
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), path)
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "makedirs", makedirs)
+    monkeypatch.setattr(os, "mkdir", mkdir)
     stops(NO_ROOM, saver.save)
     assert list(saver.out.iterdir()) == []
 

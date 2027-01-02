@@ -49,11 +49,16 @@ test('the summary counts each kind, says what failed, and reads well for one', (
     "1,410 messages · Call history couldn't be read · 1 voicemail · 45 contacts · 1 photo or video · 24 people · 2 files couldn't be copied",
   );
   assert.equal(
-    bundleSummary({ path: '/x', schema_version: '0.1', files: [], failed_files: 1, counts: { people: 1 }, errors: { people: 'x' } }),
+    bundleSummary({ path: '/x', schema_version: '0.1', files: [], failed_files: 1, counts: { people: 0 }, errors: { people: 'x' } }),
     "People couldn't be read · 1 file couldn't be copied",
   );
+  // The file holds the reactions, but they aren't messages: the number is the one every screen shows
+  assert.equal(bundleSummary({ path: '/x', schema_version: '0.1', files: [], failed_files: 0, counts: { messages: 1410, calls: 3 }, reactions: 197, errors: {} }),
+    '1,213 messages and 197 reactions · 3 calls');
   assert.equal(bundleSummary({ path: '/x', schema_version: '0.1', files: [], failed_files: 0, counts: {}, errors: {} }),
     'Nothing to save from this backup');
+  // Only some of them: how many, and that it isn't all
+  assert.equal(bundleSummary({ path: '/x', schema_version: '0.1', files: [], counts: { calls: 9 }, errors: { calls: 'Some calls could not be read.' }, failed_files: 0 }), "9 calls, and some couldn't be read");
 });
 
 test('progress counts records', () => {

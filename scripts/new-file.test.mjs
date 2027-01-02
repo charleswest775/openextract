@@ -139,6 +139,35 @@ function loadPdf(fill) {
   return { pdf, temp, out };
 }
 
+test('nameNewFolder: a folder another program holds a file of (a virus scan) gets its name once it lets go', async () => {
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    const dir = freshDir('name-folder');
+    fs.mkdirSync(path.join(dir, 'Mom.partial'));
+    const fake = Object.create(fs);
+    let held = 2;
+    fake.renameSync = (...args) => { if (held-- > 0) throw systemError(code, 'rename'); return fs.renameSync(...args); };
+    const newFile = load(fake);
+    newFile.RENAME.retryMs = 1;
+    assert.equal(await newFile.nameNewFolder(path.join(dir, 'Mom.partial'), path.join(dir, 'Mom')), path.join(dir, 'Mom'));
+    assert.deepEqual(filesIn(dir), ['Mom']);
+  }
+});
+
+test('nameNewFolder: one that stays held, a folder gone, or a name taken by then is an error in plain words', async () => {
+  const dir = freshDir('name-folder');
+  const from = path.join(dir, 'Mom.partial');
+  fs.mkdirSync(from);
+  const held = load(Object.assign(Object.create(fs), { renameSync: () => { throw systemError('EPERM', 'rename'); } }));
+  Object.assign(held.RENAME, { waitMs: 5, retryMs: 1 });
+  await assert.rejects(held.nameNewFolder(from, path.join(dir, 'Mom')), { message: held.NOT_ALLOWED });
+  const newFile = load();
+  await assert.rejects(newFile.nameNewFolder(path.join(dir, 'nothing'), path.join(dir, 'Mom')), { message: newFile.UNFINISHED });
+  // Even an empty folder, which a rename would take the place of
+  fs.mkdirSync(path.join(dir, 'Mom'));
+  await assert.rejects(newFile.nameNewFolder(from, path.join(dir, 'Mom')), { message: newFile.UNFINISHED });
+  assert.deepEqual(filesIn(dir), ['Mom', 'Mom.partial']);
+});
+
 test('a PDF with no room in the temp folder to make it says so, and nothing is saved', async () => {
   const { NO_ROOM_FOR_PDF } = load();
   for (const failOn of [['mkdtempSync'], ['writeFileSync']]) {

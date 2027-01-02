@@ -15,10 +15,12 @@ import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from backup import BackupManager  # noqa: E402
+from everything_plan import EverythingPlan, _Sizes  # noqa: E402
 from stats import StatsComputer  # noqa: E402
 from voicemail import VoicemailExtractor  # noqa: E402
 from voicemail_audio import recording_name  # noqa: E402
@@ -317,6 +319,18 @@ class VoicemailCountsTest(unittest.TestCase):
         counts = VoicemailExtractor().check_voicemail(self.backup, leftovers=True)
         self.assertEqual(counts["lists"], {"voicemail": 2, "spam": 1, "deleted": 3})
         self.assertEqual((counts["recording_only"], counts["recording_only_named"]), (1, 0))
+
+    def test_the_numbers_beside_each_other_add_up(self):
+        """The main page's, Save everything's and Save to computer's: the bigger ones say how many of
+        theirs are deleted, the recording without a row included."""
+        app = SimpleNamespace(voicemail_extractor=VoicemailExtractor())
+        planned = EverythingPlan(app)._voicemail(self.backup, {}, _Sizes(self.backup))
+        self.assertEqual((planned["count"], planned["also"]), (6, 3))
+        self.assertEqual(StatsComputer()._voicemail_stats(self.backup)["total"], 3)
+        lists = app.voicemail_extractor.check_voicemail(self.backup, leftovers=True)["lists"]
+        self.assertEqual((sum(lists.values()), lists["deleted"]), (6, 3))
+        out = os.path.join(self.tmp.name, "all")
+        self.assertEqual(app.voicemail_extractor.export_voicemails(self.backup, {}, out)["exported"], 6)
 
     def test_check_holds_no_names_numbers_or_ids(self):
         text = repr(VoicemailExtractor().check_voicemail(self.backup, leftovers=True))

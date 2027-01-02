@@ -1,9 +1,8 @@
 /**
  * The Calendar screen's wording and decisions, kept apart from the component
  * so they can be tested: which calendars are the person's own and how they're
- * grouped, how events split into upcoming and past at the backup's date, the
- * agenda's days and order, what each row and detail says, and what to say when
- * there's nothing to show.
+ * grouped, the agenda's days and order, what each row and detail says, and what
+ * to say when there's nothing to show.
  *
  * Dates. An event's dates are one of three kinds (src/types/calendar.ts), and
  * each is read its own way, so nothing shifts by a day:
@@ -11,7 +10,7 @@
  *   as local days with the Date(y, m, d) constructor, never `new Date('YYYY-MM-DD')`,
  *   which is UTC midnight and the day before west of Greenwich.
  * - Floating: `wall_start`/`wall_end` are wall-clock times, read the same way
- *   (Date(y, m, d, h, min)) to sort and split, and shown from their own parts,
+ *   (Date(y, m, d, h, min)) to sort, and shown from their own parts,
  *   so 9:00 is 9:00 on any computer, even in an hour its clock skips.
  * - In a time zone: `start`/`end` are instants, shown on this computer's clock,
  *   with a note giving the time where the event was set when that differs.
@@ -112,7 +111,7 @@ export interface CalendarGroups {
   mine: CalendarGroup[];
   /**
    * Holidays, birthdays, Found in Mail and subscriptions that have events: opened one at a time,
-   * never part of All calendars. Empty ones are left out: iOS makes Birthdays, Found in Mail and
+   * and part of All calendars only while searching. Empty ones are left out: iOS makes Birthdays, Found in Mail and
    * the like on every iPhone, and Birthdays is always empty in a backup.
    */
   others: Calendar[];
@@ -245,45 +244,7 @@ export function eventDayKey(e: CalendarEvent): string | null {
   return start ? localDayKey(start) : null;
 }
 
-// ── Upcoming and past ──────────────────────────────────────────────────────
-
-/** Where upcoming and past divide: the backup's date, or now when the backup's date isn't known. */
-export interface SplitPoint {
-  at: Date;
-  fromBackup: boolean;
-}
-
-export function splitPoint(lastBackup: string | null | undefined, now: Date = new Date()): SplitPoint {
-  const at = parseInstant(lastBackup);
-  return at ? { at, fromBackup: true } : { at: now, fromBackup: false };
-}
-
-/** Not over yet at the split point: an event in progress then (an all-day event that day too) is upcoming. */
-export function isUpcoming(e: CalendarEvent, at: Date): boolean {
-  const end = eventEnd(e);
-  return !!end && end.getTime() > at.getTime();
-}
-
-export type AgendaView = 'upcoming' | 'past';
-
-export function splitEvents(events: CalendarEvent[], at: Date): { upcoming: CalendarEvent[]; past: CalendarEvent[] } {
-  const upcoming: CalendarEvent[] = [], past: CalendarEvent[] = [];
-  for (const e of events) (isUpcoming(e, at) ? upcoming : past).push(e);
-  return { upcoming, past };
-}
-
-/** The view a calendar opens on: what's coming when there is anything, else what's past. */
-export function defaultView(events: CalendarEvent[], at: Date): AgendaView {
-  return events.some(e => isUpcoming(e, at)) ? 'upcoming' : 'past';
-}
-
-/** The note under Upcoming / Past: where they divide, and (when it applies) how repeating events are listed. */
-export function splitNote(split: SplitPoint, anyRepeating: boolean): string {
-  const asOf = split.fromBackup
-    ? `Upcoming and past as of the backup on ${formatDate(split.at.toISOString())}.`
-    : 'Upcoming and past as of today.';
-  return anyRepeating ? `${asOf} A repeating event is listed once, on the day it started.` : asOf;
-}
+// ── The agenda ─────────────────────────────────────────────────────────────
 
 export interface AgendaDay {
   /** YYYY-MM-DD, or 'unknown'. */
@@ -313,11 +274,10 @@ function byStart(a: CalendarEvent, b: CalendarEvent): number {
 }
 
 /**
- * The agenda's days. Upcoming runs forward from the split; Past runs back from
- * it, newest day first, with each day's events still in the order they happen.
+ * The agenda's days, newest first, with each day's events in the order they happen.
  * Events with no date are last, under "Date unknown".
  */
-export function agenda(events: CalendarEvent[], view: AgendaView): AgendaDay[] {
+export function agenda(events: CalendarEvent[]): AgendaDay[] {
   const days: AgendaDay[] = [];
   const unknown: CalendarEvent[] = [];
   for (const e of [...events].sort(byStart)) {
@@ -327,7 +287,7 @@ export function agenda(events: CalendarEvent[], view: AgendaView): AgendaDay[] {
     if (last && last.key === key) last.events.push(e);
     else days.push({ key, label: dayLabel(key), events: [e] });
   }
-  if (view === 'past') days.reverse();
+  days.reverse();
   if (unknown.length) days.push({ key: UNKNOWN, label: 'Date unknown', events: unknown });
   return days;
 }
@@ -578,10 +538,15 @@ export function alertText(alarm: EventAlarm, allDay = false): string {
   return `${count(n, unit)} ${s > 0 ? 'before' : 'after'}`;
 }
 
-/** The words a search looks through for an event: title, place, notes and the people on it. */
+/** What the search over everything looks through for an event: title, place, notes and web address. */
+export function eventSearchFields(e: CalendarEvent): (string | null)[] {
+  return [e.title, e.location?.title ?? null, e.location?.address ?? null, e.notes, e.url, e.conference_url];
+}
+
+/** What the Calendar screen's search looks through: the people on it too. */
 export function eventMatchFields(e: CalendarEvent): (string | null)[] {
   return [
-    e.title, e.location?.title ?? null, e.location?.address ?? null, e.notes,
+    ...eventSearchFields(e),
     e.organizer?.name ?? null, e.organizer?.email ?? null,
     ...(e.attendees ?? []).flatMap(a => [a.name, a.email]),
   ];
@@ -622,10 +587,9 @@ export function emptyCopy(
   };
 }
 
-/** What an agenda with nothing in it says. */
-export function agendaEmptyText(view: AgendaView, query: string): string {
-  if (query) return `No ${view} events match "${query}"`;
-  return view === 'upcoming' ? 'No upcoming events.' : 'No past events.';
+/** What a calendar's agenda with nothing in it says; a search may have found events in another one. */
+export function agendaEmptyText(query: string): string {
+  return query ? `No events in this calendar match "${query}"` : 'No events.';
 }
 
 /** A search that finds nothing in any calendar. */

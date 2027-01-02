@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeftIcon, GlobeIcon } from '../shared/Icons';
+import { chatDates, inDates } from '../../lib/chatDates';
 import { formatDateTime } from '../../lib/dates';
-import { SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import { SaveButtons } from '../shared/SaveDialog';
 import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import { plural } from '../../lib/saveData';
@@ -19,10 +20,9 @@ interface Props {
   initialDateFilter?: string | null;
   /** Back to the charts; left out while a search is showing the list. */
   onBack?: () => void;
-  /** Save (the visits the filters and search leave) or Save all (every visit). */
-  onSave: (scope: SaveScope, shown: HistoryVisit[]) => void;
+  /** Save the visits the filters and search leave. */
+  onSave: (shown: HistoryVisit[]) => void;
   saving: boolean;
-  savingScope?: SaveScope;
 }
 
 export default function BrowserHistoryTable({
@@ -35,26 +35,29 @@ export default function BrowserHistoryTable({
   onBack,
   onSave,
   saving,
-  savingScope,
 }: Props) {
   const [domainFilter, setDomainFilter] = useState(initialDomainFilter || '');
   const [dateFilter, setDateFilter] = useState(initialDateFilter || '');
   const [browserFilter, setBrowserFilter] = useState<'all' | 'safari' | 'firefox'>('all');
 
-  const filtered = useMemo(() => visits.filter(v => {
-    if (browserFilter !== 'all' && v.browser !== browserFilter) return false;
-    if (dateFilter && !v.visit_date?.startsWith(dateFilter)) return false;
-    if (domainFilter && v.domain !== domainFilter) return false;
-    return matches(query, v.title, v.url, v.domain);
-  }), [visits, browserFilter, dateFilter, domainFilter, query]);
+  const filtered = useMemo(() => {
+    // The day on this computer's clock, as the chart counts it
+    const day = chatDates(dateFilter, dateFilter).filter;
+    return visits.filter(v => {
+      if (browserFilter !== 'all' && v.browser !== browserFilter) return false;
+      if (!inDates(v.visit_date, day)) return false;
+      if (domainFilter && v.domain !== domainFilter) return false;
+      return matches(query, v.title, v.url, v.domain);
+    });
+  }, [visits, browserFilter, dateFilter, domainFilter, query]);
 
-  const hasActiveFilter = !!dateFilter || !!domainFilter || !!query;
+  const picked = !!dateFilter || !!domainFilter;
 
   return (
     <div className="h-full flex flex-col">
       {/* Header: same shape as PageHeader, with a way back to the overview */}
-      <div className="h-16 px-6 border-b border-rule flex items-center justify-between gap-3 flex-shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="min-h-16 px-6 py-3 border-b border-rule flex flex-wrap items-center justify-end gap-x-3 gap-y-2 flex-shrink-0">
+        <div className="flex-1 flex items-center gap-3">
           {onBack && (
             <button
               onClick={onBack}
@@ -65,7 +68,7 @@ export default function BrowserHistoryTable({
             </button>
           )}
           <h1 className="text-2xl text-text-primary whitespace-nowrap">Web history</h1>
-          <span className="text-sm text-text-tertiary truncate">{plural(filtered.length, 'page visit')}</span>
+          <span className="flex-1 w-0 text-sm text-text-tertiary truncate">{plural(filtered.length, 'page visit')}</span>
         </div>
 
         <div className="flex items-center gap-2 flex-shrink-0">
@@ -100,10 +103,10 @@ export default function BrowserHistoryTable({
           </div>
 
           <SaveButtons
-            onSave={scope => onSave(scope, filtered)}
-            narrowed={filtered.length < visits.length}
+            onSave={() => onSave(filtered)}
+            opening={false}
+            what={plural(filtered.length, 'page visit')}
             busy={saving}
-            busyScope={savingScope}
             disabled={filtered.length === 0}
           />
         </div>
@@ -149,8 +152,8 @@ export default function BrowserHistoryTable({
         {filtered.length === 0 && (
           <EmptyState
             icon={GlobeIcon}
-            title={hasActiveFilter ? 'No pages match' : 'No web history in this backup'}
-            detail={hasActiveFilter ? 'Try a different word, or clear the site or date.' : undefined}
+            title={visits.length > 0 ? 'No pages match' : 'No web history in this backup'}
+            detail={picked ? 'Try a different word, or clear the site or date.' : query ? 'Try a different word.' : undefined}
           />
         )}
       </div>

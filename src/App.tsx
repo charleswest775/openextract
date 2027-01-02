@@ -1,12 +1,14 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useNicknames } from './hooks/useNicknames';
 import { useBackup, type BackupInfo } from './hooks/useBackup';
+import { useScreenHeading } from './hooks/useScreenHeading';
 import HomeScreen from './components/HomeScreen';
 import ExploreLayout from './components/explore/ExploreLayout';
 import BackupFlow from './components/backup/BackupFlow';
 import PasswordDialog from './components/shared/PasswordDialog';
 import BackupChooserDialog from './components/shared/BackupChooserDialog';
 import type { RecentSession } from './lib/appState';
+import { passwordErrorMessage, WRONG_PASSWORD } from './lib/backupPassword';
 import { backupMissingMessage, noBackupsMessage } from './lib/foundBackups';
 import FullDiskAccessDialog, { FULL_DISK_ACCESS_PREFIX } from './components/shared/FullDiskAccessDialog';
 import UpdateNotice from './components/shared/UpdateNotice';
@@ -56,6 +58,8 @@ export default function App() {
     if (screen === 'home') window.openextract?.activity?.screen('backups');
     else if (screen === 'create-backup') window.openextract?.activity?.screen('create_backup');
   }, [screen]);
+  const page = useRef<HTMLDivElement>(null);
+  useScreenHeading(page, [screen]);
   const backup = useBackup();
   const nickname = useNicknames();
   const [currentSession, setCurrentSession] = useState<RecentSession | null>(null);
@@ -84,7 +88,8 @@ export default function App() {
     if (session) lookingFor.current = null; // another one on the list, not the one that was missing
     const result = await backup.openBackup(udid, password, backupDir, lookingFor.current);
 
-    if (result.status === 'password_required') {
+    // A password typed in Back up my iPhone isn't this backup's when the iPhone already had another.
+    if (result.status === 'password_required' || (password && passwordErrorMessage(result.status) === WRONG_PASSWORD)) {
       setPendingOpen({ udid, backupDir, deviceName: session?.name ?? backupInfo?.device_name, session, backupInfo, hint: passwordHint });
       return;
     }
@@ -154,7 +159,7 @@ export default function App() {
     try {
       const result = await backup.openBackup(pendingOpen.udid, password, pendingOpen.backupDir, lookingFor.current);
       if (result.status === 'password_required') {
-        setPasswordError('Incorrect password. Please try again.');
+        setPasswordError(WRONG_PASSWORD);
       } else if (result.status === 'open' && result.info) {
         setCurrentSession(sessionFromInfo(result.info, pendingOpen.session));
         setScreen('explore');
@@ -164,7 +169,7 @@ export default function App() {
         setPendingOpen(null);
         setOpenError(result.status.slice(6));
       } else if (result.status.startsWith('error:')) {
-        setPasswordError(result.status.slice(6));
+        setPasswordError(passwordErrorMessage(result.status.slice(6)));
       }
     } finally {
       setUnlocking(false);
@@ -175,7 +180,7 @@ export default function App() {
     <FeedbackProvider>
     <CrashCatcher>
     <NoticeProvider>
-    <div className="h-screen flex flex-col bg-base text-text-primary">
+    <div ref={page} className="h-screen flex flex-col bg-base text-text-primary">
       {screen === 'home' && (
         <HomeScreen
           reload={homeReload}
@@ -211,8 +216,8 @@ export default function App() {
       {screen === 'create-backup' && (
         <BackupFlow
           onBack={() => setScreen('home')}
-          onBackupComplete={async (udid, backupPath, existingPassword) => {
-            await openAndNavigate(udid, undefined, backupPath, undefined, undefined,
+          onBackupComplete={async (udid, backupPath, existingPassword, password) => {
+            await openAndNavigate(udid, password, backupPath, undefined, undefined,
               existingPassword ? EXISTING_PASSWORD_HINT : undefined);
           }}
         />
@@ -225,7 +230,7 @@ export default function App() {
         <ExportCheckPrompt />
         <FixedReportNotice />
         <CrashNotice />
-        <UpdateNotice />
+        <UpdateNotice inBackup={screen === 'explore'} />
       </div>
 
       {/* "What's this worth to you?" before saves that skip the Save window */}
@@ -297,6 +302,11 @@ export default function App() {
           onCancel={() => {
             setPendingOpen(null);
             setPasswordError(null);
+          }}
+          onBackUp={() => {
+            setPendingOpen(null);
+            setPasswordError(null);
+            setScreen('create-backup');
           }}
         />
       )}

@@ -1,7 +1,6 @@
 // Tests for the Calendar screen's wording and decisions (src/lib/calendar.ts):
-// which calendars are the person's own and how they're grouped, how events
-// split into Upcoming and Past at the backup's date, the agenda's days and
-// order, what rows and details say, empty states, saves and the home tile.
+// which calendars are the person's own and how they're grouped, the agenda's
+// days and order, what rows and details say, empty states, saves and the home tile.
 //
 // Dates are the point of most of this file. All-day and floating events are
 // wall-calendar days and times, so they must read the same in every time zone
@@ -94,47 +93,9 @@ test('an all-day event is over at midnight after its last day; a timed one at it
   assert.equal(cal.eventEnd(event({ end: '2026-03-03T16:00:00+00:00' })).getTime(), new Date('2026-03-03T17:00:00Z').getTime());
 });
 
-// ── Upcoming and past ───────────────────────────────────────────────────────
+// ── The agenda ──────────────────────────────────────────────────────────────
 
-test('events split at the backup\'s date: an event still on then, an all-day one that day included, is upcoming', () => {
-  // The backup was made at 3 pm on July 4 on this computer's clock
-  const at = new Date(2026, 6, 4, 15, 0);
-  const split = cal.splitPoint(at.toISOString());
-  assert.equal(split.fromBackup, true);
-  assert.equal(split.at.getTime(), at.getTime());
-  const up = e => cal.isUpcoming(e, split.at);
-  assert.equal(up(allDay('2026-07-04')), true, 'the day of the backup is still upcoming');
-  assert.equal(up(allDay('2026-07-03')), false);
-  assert.equal(up(allDay('2026-07-01', '2026-07-04')), true, 'a trip still going on');
-  assert.equal(up(allDay('2026-07-05')), true);
-  assert.equal(up(floating('2026-07-04T14:00:00', '2026-07-04T14:30:00')), false);
-  assert.equal(up(floating('2026-07-04T14:00:00', '2026-07-04T16:00:00')), true, 'in progress');
-  assert.equal(up(floating('2026-07-04T16:00:00', null)), true);
-  assert.equal(up(event({ start: new Date(2026, 6, 4, 14).toISOString(), end: new Date(2026, 6, 4, 14, 59).toISOString() })), false);
-  assert.equal(up(event({ start: new Date(2026, 6, 4, 18).toISOString(), end: null })), true);
-  assert.equal(up(event({ start: null, end: null })), false, 'an event with no date is past');
-
-  const { upcoming, past } = cal.splitEvents([allDay('2026-07-03', '2026-07-03', { id: 1 }), allDay('2026-07-04', '2026-07-04', { id: 2 })], split.at);
-  assert.deepEqual([upcoming.map(e => e.id), past.map(e => e.id)], [[2], [1]]);
-  assert.equal(cal.defaultView([allDay('2026-07-05')], split.at), 'upcoming');
-  assert.equal(cal.defaultView([allDay('2026-07-03')], split.at), 'past', 'nothing upcoming: opens on the past');
-});
-
-test('without the backup\'s date, the split is now, and the note says so', () => {
-  const now = new Date(2026, 10, 20, 12);
-  assert.deepEqual(cal.splitPoint('', now), { at: now, fromBackup: false });
-  assert.deepEqual(cal.splitPoint(null, now), { at: now, fromBackup: false });
-  assert.equal(cal.splitNote({ at: now, fromBackup: false }, false), 'Upcoming and past as of today.');
-});
-
-test('the note names the backup\'s date, and how repeating events are listed only when there are some', { skip: !enUS && 'English words' }, () => {
-  const at = new Date(2026, 10, 20, 12);
-  assert.equal(cal.splitNote({ at, fromBackup: true }, false), 'Upcoming and past as of the backup on Nov 20, 2026.');
-  assert.equal(cal.splitNote({ at, fromBackup: true }, true),
-    'Upcoming and past as of the backup on Nov 20, 2026. A repeating event is listed once, on the day it started.');
-});
-
-test('the agenda: upcoming runs forward; past runs back a day at a time, each day in order; no date last', () => {
+test('the agenda is one list, newest day first, each day in the order it happens; no date last', () => {
   const list = [
     floating('2026-07-04T09:00:00', '2026-07-04T10:00:00', { id: 5 }),
     allDay('2026-07-04', '2026-07-04', { id: 4 }),
@@ -142,15 +103,14 @@ test('the agenda: upcoming runs forward; past runs back a day at a time, each da
     floating('2026-07-02T08:00:00', null, { id: 3 }),
     event({ id: 9, start: null, end: null }),
     floating('2026-07-04T09:00:00', '2026-07-04T09:30:00', { id: 6 }),
+    allDay('2031-01-01', '2031-01-01', { id: 7 }),
   ];
-  const up = cal.agenda(list, 'upcoming');
-  assert.deepEqual(up.map(d => d.key), ['2026-07-02', '2026-07-04', 'unknown']);
-  assert.deepEqual(up.map(d => d.events.map(e => e.id)), [[2, 3], [4, 5, 6], [9]], 'all-day first, then by time, then id');
-  const past = cal.agenda(list, 'past');
-  assert.deepEqual(past.map(d => d.key), ['2026-07-04', '2026-07-02', 'unknown'], 'newest day first');
-  assert.deepEqual(past[0].events.map(e => e.id), [4, 5, 6], 'a day still reads in the order it happens');
-  assert.equal(past.at(-1).label, 'Date unknown');
+  const days = cal.agenda(list);
+  assert.deepEqual(days.map(d => d.key), ['2031-01-01', '2026-07-04', '2026-07-02', 'unknown'], 'what is still to come stands above the rest');
+  assert.deepEqual(days.map(d => d.events.map(e => e.id)), [[7], [4, 5, 6], [2, 3], [9]], 'within a day all-day first, then by time, then id');
+  assert.equal(days.at(-1).label, 'Date unknown');
   assert.equal(list[0].id, 5, "the engine's list is left as it was");
+  assert.deepEqual(cal.agenda([]), []);
 });
 
 test('day headers name the day, the same day in every zone; a birthday without a year has none', () => {
@@ -429,9 +389,8 @@ test('empty states: calm when there are no events, an error or an old format to 
   assert.deepEqual([broken.kind, broken.title], ['error', "Couldn't read the calendar"]);
   assert.equal(cal.emptyCopy(null, null).kind, 'empty');
   assert.deepEqual(cal.noMatchCopy('zebra'), { title: 'No events match "zebra"', detail: "Try an event's title, its place, its notes or someone on it." });
-  assert.equal(cal.agendaEmptyText('upcoming', ''), 'No upcoming events.');
-  assert.equal(cal.agendaEmptyText('past', ''), 'No past events.');
-  assert.equal(cal.agendaEmptyText('past', 'zebra'), 'No past events match "zebra"');
+  assert.equal(cal.agendaEmptyText(''), 'No events.');
+  assert.equal(cal.agendaEmptyText('zebra'), 'No events in this calendar match "zebra"');
 });
 
 test('what a save says', () => {
@@ -473,8 +432,8 @@ test('the home tile and Backup details don\'t say every calendar has events (Hic
   const s = loadTs('src/components/explore/sections.ts');
   const BackupHome = loadTs('src/components/explore/BackupHome.tsx').default;
   const ctx = {
-    udid: 'u1', session: null, stats: null, overview, hasBrowserHistory: false, index: { entries: [], addressBook: [], loadingTypes: new Set() },
-    data: s.availableData(overview, false), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
+    udid: 'u1', session: null, stats: null, overview, index: { entries: [], addressBook: [], loadingTypes: new Set() },
+    data: s.availableData(overview), missing: [], activeTab: 'home', openTab: () => {}, onBack: () => {}, openSettings: () => {}, unfinished: false,
   };
   const home = renderToStaticMarkup(createElement(BackupHome, { ctx, onSearch: () => {} }));
   const tile = home.match(/<button[^>]*aria-label="Calendar[",][\s\S]*?<\/button>/)?.[0] ?? '';
@@ -489,7 +448,7 @@ test('the home tile and Backup details don\'t say every calendar has events (Hic
     errors: [],
   };
   const BackupDashboard = loadTs('src/components/explore/BackupDashboard.tsx').default;
-  const details = renderToStaticMarkup(createElement(BackupDashboard, { stats, loading: false, error: null, onNavigate: () => {}, hasBrowserHistory: false }))
+  const details = renderToStaticMarkup(createElement(BackupDashboard, { stats, loading: false, error: null, onNavigate: () => {} }))
     .replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
   assert.match(details, /\|Your calendars\|5\|Events\|1\|/);
   assert.doesNotMatch(details, /Events in them/);
@@ -501,7 +460,7 @@ test('Calendar is a section after Voice Memos, shown for holidays alone, listed 
     total_messages: 1, total_whatsapp_messages: 0, photos_in_backup: 1, total_contacts: 1, total_calls: 1,
     total_notes: 1, total_voicemails: 1,
   };
-  const ids = o => s.availableData(o, true).map(x => x.id);
+  const ids = o => s.availableData(o).map(x => x.id);
   assert.ok(!ids({ ...base, total_calendar_events: 0, total_subscribed_events: 0, calendar_status: 'not_in_backup' }).includes('calendar'));
   assert.ok(ids({ ...base, total_calendar_events: 0, total_subscribed_events: 5, calendar_status: 'ok' }).includes('calendar'));
   assert.ok(ids({ ...base, total_calendar_events: 4, total_subscribed_events: 0, calendar_status: 'ok' }).includes('calendar'));
@@ -509,9 +468,9 @@ test('Calendar is a section after Voice Memos, shown for holidays alone, listed 
   const order = s.DATA_SECTIONS.map(x => x.id);
   assert.equal(order.indexOf('voice_memos'), order.indexOf('podcasts') + 1, 'Voice Memos after Podcasts');
   assert.equal(order.indexOf('calendar'), order.indexOf('voice_memos') + 1, 'Calendar after Voice Memos');
-  assert.ok(s.missingKinds({ ...base, total_calendar_events: 0, total_subscribed_events: 0 }, true).includes('calendar'));
-  assert.ok(!s.missingKinds({ ...base, total_calendar_events: 0, total_subscribed_events: 5 }, true).includes('calendar'));
-  assert.ok(!s.missingKinds({ ...base, total_calendar_events: 0, calendar_status: 'error' }, true).includes('calendar'));
+  assert.ok(s.missingKinds({ ...base, total_calendar_events: 0, total_subscribed_events: 0 }).includes('calendar'));
+  assert.ok(!s.missingKinds({ ...base, total_calendar_events: 0, total_subscribed_events: 5 }).includes('calendar'));
+  assert.ok(!s.missingKinds({ ...base, total_calendar_events: 0, calendar_status: 'error' }).includes('calendar'));
   assert.deepEqual(s.SCOPED.calendar, { placeholder: 'Search calendar', items: 'events' });
   assert.equal(s.sectionFor('calendar').label, 'Calendar');
   assert.notEqual(s.sectionFor('calendar').icon, s.YEAR.icon, 'Calendar and Year look different');

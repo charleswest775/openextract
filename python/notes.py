@@ -47,6 +47,16 @@ LOCKED_NOTE = (
 MERGED_NAME = "Notes"
 
 
+def _folder(note: dict) -> str:
+    """The iPhone's folder a note is in, as the Notes screen says it: "" for the standard one."""
+    return RECENTLY_DELETED if note.get("is_deleted") else note.get("folder") or ""
+
+
+def _deleted(notes: list) -> int:
+    """How many of these are in the iPhone's Recently Deleted folder."""
+    return sum(1 for n in notes if n.get("is_deleted"))
+
+
 class NoteExtractor:
     """Adapter wrapping the ios-backup-core NoteExtractor."""
 
@@ -72,8 +82,8 @@ class NoteExtractor:
         it's None), one file each ('separate') or all in one ('merged').
 
         format: 'txt', 'html', 'pdf_source' or 'pdf' (reportlab). Returns
-        {status: 'ok', exported: [paths], files: [paths], count} plus, merged,
-        file; an unknown format or mode is {error}; no matching note is
+        {status: 'ok', exported: [paths], files: [paths], count, recently_deleted}
+        (how many of those saved are in Recently Deleted) plus, merged, file; an unknown format or mode is {error}; no matching note is
         {status: 'error', message}. Never overwrites a file. ``on_progress`` hears
         how many are done, when each gets its own file (export_progress.py).
         """
@@ -91,7 +101,8 @@ class NoteExtractor:
             wanted = set(note_ids)
             notes = [n for n in all_notes if n["note_id"] in wanted]
         if not notes:
-            return {"status": "error", "message": "No matching notes found."}
+            unreadable = isinstance(all_notes_res, dict) and all_notes_res.get("error")
+            return {"status": "error", "message": unreadable or "No matching notes found."}
 
         files: list = []
         try:
@@ -113,7 +124,7 @@ class NoteExtractor:
         except Exception as e:  # noqa: BLE001 - the save's failure is the answer
             return {"status": "error", "message": f"Export failed: {e}"}
 
-        result = {"status": "ok", "exported": files, "files": files, "count": len(notes)}
+        result = {"status": "ok", "exported": files, "files": files, "count": len(notes), "recently_deleted": _deleted(notes)}
         if mode == "merged":
             result["file"] = files[0]
         return result
@@ -141,7 +152,7 @@ class NoteExtractor:
         """The plain-text layout every saved note has had (and the app's own
         notes file had): a header, a rule, then the note as written."""
         created, modified = self._dates(note)
-        folder = f"Folder: {RECENTLY_DELETED}\n" if note.get("is_deleted") else ""
+        folder = f"Folder: {_folder(note)}\n" if _folder(note) else ""
         return (f"Title: {note['title']}\nCreated: {created}\nModified: {modified}\n{folder}"
                 + "=" * 40 + "\n\n" + self._text(note))
 
@@ -156,16 +167,17 @@ class NoteExtractor:
 
         def dates(note) -> str:
             created, modified = self._dates(note)
-            deleted = f" · {RECENTLY_DELETED}" if note.get("is_deleted") else ""
-            return f"Created {created} · Edited {modified}{deleted}"
+            return " · ".join(filter(None, [f"Created {created}", f"Edited {modified}", _folder(note)]))
 
         if not merged:
             note = notes[0]
             return RecordDocument(title=note.get("title") or "Untitled", summary=dates(note),
                                   sections=[Section(text=body(note))])
+        # The Notes screen counts only the others (stats.py)
+        deleted = _deleted(notes)
         return RecordDocument(
             title="Notes",
-            summary=plural(len(notes), "note"),
+            summary=plural(len(notes), "note") + (f", with {deleted:,} from {RECENTLY_DELETED}" if 0 < deleted < len(notes) else ""),
             sections=[Section(heading=n.get("title") or "Untitled", meta=dates(n), text=body(n)) for n in notes],
         )
 
@@ -187,8 +199,8 @@ class NoteExtractor:
             c.drawString(50, height - 70, f"Created: {created}")
             c.drawString(50, height - 85, f"Modified: {modified}")
             y = height - 120
-            if note.get("is_deleted"):
-                c.drawString(50, height - 100, f"Folder: {RECENTLY_DELETED}")
+            if _folder(note):
+                c.drawString(50, height - 100, f"Folder: {_folder(note)}")
                 y -= 15
 
             c.setFont("Helvetica", 11)

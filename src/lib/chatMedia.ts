@@ -39,13 +39,31 @@ export interface ChatMediaResult {
 export type MediaKind = 'photos' | 'documents' | 'voice';
 export const MEDIA_KINDS: MediaKind[] = ['photos', 'documents', 'voice'];
 
-const KIND_NAMES: Record<MediaKind, string> = {
-  photos: 'Photos & videos', documents: 'Documents', voice: 'Voice messages',
-};
+/** What photos and videos are called, one of them and several. */
+export type PictureWords = [one: string, many: string];
 
-/** "Photos & videos", "Documents", "Voice messages". */
-export function mediaKindName(kind: MediaKind): string {
-  return KIND_NAMES[kind];
+/** Only photos or only videos are called that: "Photos and videos 16" left people unsure whether anyone had sent a video. */
+export function pictureWords(videos: number | undefined, total: number): PictureWords {
+  if (total > 0 && videos === 0) return ['photo', 'photos'];
+  if (total > 0 && videos === total) return ['video', 'videos'];
+  return ['photo or video', 'photos and videos'];
+}
+
+/** The same for the files the view has under photos and videos, whether or not the backup has them. */
+export function picturesShown(items: ChatMediaItem[], source: MediaSource): PictureWords {
+  return pictureWords(items.filter(i => itemKind(i, source) === 'video').length, items.length);
+}
+
+/** "Photos", "Videos" or "Photos & videos", "Documents", "Voice messages". */
+export function mediaKindName(kind: MediaKind, [, pictures]: PictureWords): string {
+  if (kind === 'photos') return (pictures[0].toUpperCase() + pictures.slice(1)).replace(' and ', ' & ');
+  return kind === 'documents' ? 'Documents' : 'Voice messages';
+}
+
+/** "Photos & videos 19, Documents 3": what the view's buttons say, for a screen reader, without the kinds there are none of. */
+export function mediaCounts(byKind: Record<MediaKind, ChatMediaItem[]>, pictures: PictureWords): string {
+  return MEDIA_KINDS.filter(k => byKind[k].length > 0).map(k => `${mediaKindName(k, pictures)} ${byKind[k].length.toLocaleString()}`).join(', ')
+    || 'No photos, videos or files';
 }
 
 /** What the file is, as a chat bubble would draw it. */
@@ -206,17 +224,43 @@ export function mediaSaveSummary(r: ChatMediaSaveResult): string {
   return parts.join(' · ');
 }
 
+/** What save_chat_pictures reports: the same, with how many chats the saved photos and videos came from. */
+export interface ChatPicturesResult extends ChatMediaSaveResult {
+  chats: number;
+  /** How many were videos, of all that were sent: those not in this backup too. */
+  videos?: number;
+}
+
+/**
+ * The notice after saving only the photos and videos of one or more chats. `from` is whose
+ * they are: a chat's name, or "43 conversations".
+ *   "Saved 460 photos and videos", "From 43 conversations · 12 not in this backup"
+ */
+export function picturesSaved(r: ChatPicturesResult, from: string): { title: string; detail: string } {
+  const [one, many] = pictureWords(r.videos, r.exported + r.not_in_backup + r.errors);
+  const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const saved = r.exported - r.already_there;
+  const parts: string[] = [];
+  if (r.exported > 0) parts.push(`From ${from}`);
+  if (saved > 0 && r.already_there > 0) parts.push(`${r.already_there.toLocaleString()} more ${r.already_there === 1 ? 'was' : 'were'} already in that folder`);
+  if (r.not_in_backup > 0) parts.push(`${r.not_in_backup.toLocaleString()} not in this backup`);
+  if (r.errors > 0) parts.push(`${r.errors.toLocaleString()} couldn't be copied`);
+  const title = saved > 0 ? `Saved ${count(saved)}`
+    : r.exported > 0 ? `${count(r.exported)} ${r.exported === 1 ? 'was' : 'were'} already saved there` : 'Nothing saved';
+  return { title, detail: parts.length > 0 ? parts.join(' · ') : 'There are no photos or videos to save here' };
+}
+
 /** "Saving 3 of 12 files…", counting the file it's on. */
 export function mediaSaveProgress(done: number, total: number): string {
   const current = Math.min(done + 1, total);
   return `Saving ${current.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? 'file' : 'files'}…`;
 }
 
-/** What Save on the Media view is called: "Save 120 photos & videos", "Save 1 document". */
-export function saveShownLabel(kind: MediaKind, count: number): string {
+/** What Save on the Media view is called: "Save 120 photos", "Save 1 document". */
+export function saveShownLabel(kind: MediaKind, count: number, pictures: PictureWords): string {
   if (count === 0) return 'Save';
   const n = count.toLocaleString();
-  if (kind === 'photos') return `Save ${n} ${count === 1 ? 'photo or video' : 'photos & videos'}`;
+  if (kind === 'photos') return `Save ${n} ${count === 1 ? pictures[0] : pictures[1].replace(' and ', ' & ')}`;
   if (kind === 'documents') return `Save ${n} ${count === 1 ? 'document' : 'documents'}`;
   return `Save ${n} ${count === 1 ? 'voice message' : 'voice messages'}`;
 }

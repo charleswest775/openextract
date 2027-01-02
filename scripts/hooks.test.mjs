@@ -120,6 +120,11 @@ test('normalizeWhatsApp: a message in a one-to-one chat is with that number', ()
   assert.equal(e.message, undefined);
 });
 
+test('normalizeWhatsApp: a starred message says so, for the search', () => {
+  assert.equal(normalizeWhatsApp(waMsg(1, local(2024, 3, 10), 'Key', { starred: true }), WA_RILEY).whatsapp.starred, true);
+  assert.ok(!('starred' in normalizeWhatsApp(waMsg(1, local(2024, 3, 10), 'Key'), WA_RILEY).whatsapp));
+});
+
 test("normalizeWhatsApp: who a chat is with, by kind of chat", () => {
   const at = local(2024, 3, 10, 12);
   // A group, broadcast list or channel is the chat itself, like a group text
@@ -324,6 +329,11 @@ test('the type filter and the search box narrow the list', () => {
   assert.deepEqual(filtered(index, { searchQuery: 'cafe' }), ['message:2']);
   assert.deepEqual(filtered(index, { searchQuery: '"at noon"' }), ['message:2']);
   assert.deepEqual(filtered(index, { searchQuery: 'nothing like this' }), []);
+  // What the rest of the filters leave, whichever kinds are ticked: whose photos and videos People saves
+  const everyKind = filters => useTimeline(index, { types: new Set(['photo']), ...filters }).everyKind.map(e => e.id);
+  assert.deepEqual(everyKind({ searchQuery: 'cafe' }), ['message:2']);
+  assert.deepEqual(everyKind({ contactIdentifier: '+15035550123' }), ['call:3', 'message:2', 'message:1']);
+  assert.deepEqual(everyKind({}), ['call:3', 'message:2', 'message:1']);
 });
 
 test("picking a person shows their records, and never camera-roll photos from while you were in touch", () => {
@@ -827,7 +837,7 @@ function emptyBackup(method) {
     case 'list_photos': return { photos: [], total: 0 };
     case 'list_voicemails': return { voicemails: [] };
     case 'list_notes': return { notes: [] };
-    case 'has_browser_history': return { has_any: false };
+    case 'list_browser_history': return { visits: [] };
     case 'list_contacts': return { contacts: [] };
     default: throw new Error(`the fake engine has no ${method}`);
   }
@@ -868,6 +878,27 @@ test("WhatsApp that's there but can't be read says so, and stops loading", async
   await failed.load();
   assert.ok(!failed.slots[LOADING].has('whatsapp'));
   assert.deepEqual(failed.slots[ERRORS], { whatsapp: 'The engine stopped' });
+});
+
+test('every row of a conversation is read, though its number of messages leaves the reactions out', async () => {
+  // 501 rows, the oldest the first message, then a reaction, so 500 messages: a read that went by
+  // the messages would stop at the end of the first page of 500 and leave the oldest one out
+  const rows = Array.from({ length: 501 }, (_, i) => msg(i + 1, new Date(Date.UTC(2024, 0, 1) + i * 60_000), `m${i + 1}`, { is_reaction: i === 1 }));
+  const conv = { ...MOM_CHAT, message_count: 500, row_count: 501 };
+  const fake = fakeIndex((method, params) => {
+    if (method === 'list_conversations') return { conversations: [conv] };
+    if (method !== 'get_messages') return emptyBackup(method);
+    const end = rows.length - params.offset;
+    const messages = rows.slice(Math.max(0, end - params.limit), Math.max(0, end));
+    return { messages, total: rows.length, message_total: 500, next_offset: params.offset + messages.length };
+  });
+  await fake.load();
+  const read = fake.slots[RAW].filter(e => e.type === 'message').map(e => e.id);
+  assert.equal(read.length, 500);
+  assert.ok(read.includes('message:1') && !read.includes('message:2'), 'the first message is there, the reaction is not');
+  const index = fake.render();
+  assert.equal(index.messageCap, null, 'nothing was left out');
+  assert.equal(index.counts.message, conv.message_count, 'as many as the Messages screen says');
 });
 
 test('WhatsApp chats are read a page at a time, newest chat first, apart from Messages', async () => {
@@ -981,6 +1012,68 @@ test('past its allowance, WhatsApp says how much was read, and the oldest chats 
   await settle();
 });
 
+test("photos are listed after the chats: it takes the engine seconds, and the screens' own questions wait behind it", async () => {
+  const answers = [];
+  const fake = fakeIndex((method, params) => {
+    if (method === 'list_photos') return { photos: [{ uuid: 'P1', filename: 'IMG_1.JPG', date_created: '2024-01-01T10:00:00+00:00', file_hash: 'h', kind: 'photo' }], total: 1 };
+    if (method === 'list_conversations') return { conversations: [MOM_CHAT] };
+    if (method === 'list_whatsapp_chats') return { conversations: [WA_RILEY] };
+    if (method !== 'get_messages' && method !== 'get_whatsapp_messages') return emptyBackup(method);
+    return new Promise(done => answers.push(() => done(method === 'get_messages'
+      ? { messages: [msg(1, local(2024, 2, 1), 'hi')], total: 1, next_offset: 1 } : { messages: [waMsg(2, local(2024, 2, 2), 'hey')], total: 1 })));
+  });
+  const index = await fake.load();
+  const asked = () => fake.calls.map(([method]) => method);
+  assert.equal(answers.length, 2, 'both apps\' chats are being read');
+  assert.ok(asked().includes('list_contacts') && !asked().includes('list_photos'), asked().join());
+  answers[0]();
+  await settle();
+  assert.ok(!asked().includes('list_photos'));
+  answers[1]();
+  await settle();
+  assert.equal(asked().at(-1), 'list_photos');
+  assert.equal(fake.slots[LOADING].size, 0);
+  assert.deepEqual(fake.slots[RAW].map(e => e.type).sort(), ['message', 'photo', 'whatsapp']);
+
+  // Closing the backup, or reading it again, before then: the old read asks for none
+  answers.length = 0;
+  index.refresh();
+  await settle();
+  const before = asked().filter(m => m === 'list_photos').length;
+  index.refresh();
+  answers.forEach(answer => answer());
+  await settle();
+  assert.equal(asked().filter(m => m === 'list_photos').length, before);
+});
+
+test("the index says which chats it hasn't read, and reads those of whoever is open before the rest", async () => {
+  const PAT = { ...MOM_CHAT, chat_id: 13, chat_identifier: '+15035550199', display_name: 'Pat', message_count: 700, row_count: 720, last_message_date: '2023-01-01T00:00:00+00:00' };
+  const answers = [];
+  const fake = fakeIndex((method, params) => {
+    if (method === 'list_conversations') return { conversations: [MOM_CHAT, PAT] };
+    if (method === 'list_whatsapp_chats') return { conversations: [WA_RILEY] };
+    if (method === 'get_whatsapp_messages') return { messages: [waMsg(2, local(2024, 2, 2), 'hey')], total: 1 };
+    if (method !== 'get_messages') return emptyBackup(method);
+    const size = params.chat_id === PAT.chat_id ? PAT.row_count : MOM_CHAT.message_count;
+    return new Promise(done => answers.push(() => done({
+      messages: Array.from({ length: Math.min(500, size - params.offset) }, (_, i) => msg(params.chat_id * 10_000 + params.offset + i, local(2024, 2, 1), 'hi')), total: size })));
+  });
+  const index = await fake.load();
+  const unread = () => fake.render().unread.map(c => [c.entry.type, c.entry.contactName, c.entry.contactIdentifier, c.count]);
+  // WhatsApp is read; neither conversation is, though Mom's has begun
+  assert.deepEqual(unread(), [['message', 'Mom', '+15035550123', 1532], ['message', 'Pat', '+15035550199', 700]]);
+  index.readFirst(fake.render().unread.filter(c => c.entry.contactName === 'Pat'));
+  for (let n = 0; n < 3; n++) { answers.shift()(); await settle(); }
+  const pages = fake.calls.filter(([m]) => m === 'get_messages').map(([, p]) => `${p.chat_id}@${p.offset}`);
+  assert.deepEqual(pages, ['12@0', '13@0', '13@500', '12@500']);
+  // Pat's is there, whole; of Mom's nothing yet, and it's still said to be missing
+  assert.equal(fake.slots[RAW].filter(e => e.type === 'message').every(e => e.contactName === 'Pat'), true);
+  assert.deepEqual(unread().map(c => c[1]), ['Mom']);
+  while (answers.length) { answers.shift()(); await settle(); }
+  assert.deepEqual(unread(), []);
+  assert.equal(fake.slots[LOADING].size, 0);
+});
+
 test('a WhatsApp read that a newer load replaced writes nothing', async () => {
   let release;
   const first = new Promise(r => { release = r; });
@@ -1074,7 +1167,7 @@ const QUIET_ENGINE = {
   list_photos: { photos: [], total: 0 },
   list_voicemails: { voicemails: [], empty_reason: 'not_in_backup' },
   list_notes: { notes: [] },
-  has_browser_history: { has_any: false },
+  list_browser_history: { visits: [] },
   list_contacts: { contacts: [] },
   list_whatsapp_chats: { conversations: [], empty_reason: 'not_in_backup' },
 };
@@ -1110,6 +1203,20 @@ test("call history the engine couldn't read is still an error", async () => {
   assert.equal(index.loadingTypes.has('call'), false);
   assert.equal(index.errors.call, error);
   assert.deepEqual(Object.keys(index.errors), ['call']);
+});
+
+test('the calendar and the albums are read for the search, and change nothing on the Timeline', async () => {
+  const [events, albums] = [[{ id: 1, title: 'Dentist' }], [{ id: '7', title: 'Halloween' }]];
+  const calls = { list_calls: { calls: [], total: 0 } };
+  const { index } = await loadIndex({ ...QUIET_ENGINE, ...calls, list_calendar_events: { events }, list_albums: { albums } });
+  assert.deepEqual([index.events, index.eventsProblem, index.albums, index.entries, index.errors], [events, null, albums, [], {}]);
+  // No calendar in the backup is calm; one that couldn't be read is said, and neither keeps the search waiting
+  const none = (await loadIndex({ ...QUIET_ENGINE, ...calls, list_calendar_events: { events: [], empty_reason: 'not_in_backup' } })).index;
+  assert.deepEqual([none.events, none.eventsProblem, none.albums, none.errors], [[], null, [], {}]);
+  for (const answer of [{ events: [], error: 'damaged' }, () => { throw new Error('damaged'); }]) {
+    const bad = (await loadIndex({ ...QUIET_ENGINE, ...calls, list_calendar_events: answer })).index;
+    assert.deepEqual([bad.events, bad.eventsProblem, bad.errors], [[], 'damaged', {}]);
+  }
 });
 
 // ── A conversation whose reading ran out of time (OE-354) ─────────────────────

@@ -66,7 +66,7 @@ const phoneCard = (props, platform) => renderToStaticMarkup(createElement(cards(
 
 test('with nothing plugged in it says what to do and that it is waiting, with nothing to click', () => {
   const html = phoneCard({});
-  assert.match(words(html), /Connect your iPhone Plug it into this computer with its cable, then unlock it\. Waiting for your iPhone\. It shows up here by itself\./);
+  assert.match(words(html), /Connect your iPhone Plug it into this computer with its cable, unlock it, and tap Trust if it asks\. Waiting for your iPhone\.$/);
   assert.doesNotMatch(html, /<button/);
   assert.match(words(phoneCard({ looked: false })), /Looking for your iPhone…/); // not known yet
 });
@@ -75,8 +75,8 @@ test('when none shows up for a while, numbered steps to try come under the waiti
   assert.doesNotMatch(phoneCard({}), /<ol|<li/);
   for (const [platform, app] of [['win32', /Apple Devices/], ['darwin', /Finder/]]) {
     const html = phoneCard({ needsHelp: true }, platform);
-    assert.match(words(html), /Waiting for your iPhone\. It shows up here by itself\. Not showing up\? .*Unlock your iPhone.*only charge.*hub.*Restart/);
-    assert.equal([...html.matchAll(/<li>/g)].length, 5);
+    assert.match(words(html), /Waiting for your iPhone\. Not showing up\? Try these in order: Try another cable.*only charge.*hub.*Restart/);
+    assert.equal([...html.matchAll(/<li>/g)].length, 4);
     assert.match(html, app);
   }
 });

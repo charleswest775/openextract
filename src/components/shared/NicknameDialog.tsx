@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NICKNAME_MAX, saveNickname } from '../../lib/nicknames';
+import Dialog from './Dialog';
 
 interface Props {
   udid: string;
@@ -38,9 +39,7 @@ export default function NicknameDialog({ udid, ownName, nickname, onClose }: Pro
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div
-        role="dialog"
-        aria-modal="true"
+      <Dialog
         aria-labelledby="nickname-title"
         className="bg-base rounded-xl shadow-xl w-[400px] p-6"
       >
@@ -75,7 +74,7 @@ export default function NicknameDialog({ udid, ownName, nickname, onClose }: Pro
             </button>
           </div>
         </form>
-      </div>
+      </Dialog>
     </div>
   );
 }

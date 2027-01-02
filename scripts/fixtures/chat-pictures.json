@@ -1,0 +1,187 @@
+{
+  "about": "Which files sent in a chat are photos and videos, and which of the two. The Media view (mediaKindOf in src/lib/chatMedia.ts) and saving only the photos and videos (picture_kind in python/chat_media.py) are both held to this, so a save has what the view shows.",
+  "cases": [
+    {
+      "what": "a photo",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": "image/jpeg",
+        "transfer_name": "IMG_1.JPG"
+      },
+      "picture": "photo"
+    },
+    {
+      "what": "an iPhone video",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": "video/quicktime",
+        "transfer_name": "IMG_2.MOV"
+      },
+      "picture": "video"
+    },
+    {
+      "what": "a photo with no type but a known extension",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": null,
+        "transfer_name": "IMG_3.HEIC"
+      },
+      "picture": "photo"
+    },
+    {
+      "what": "a video with no type but a known extension",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": null,
+        "transfer_name": "clip.3GP"
+      },
+      "picture": "video"
+    },
+    {
+      "what": "the file's own extension, over the name it was sent with",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": null,
+        "filename": "~/Library/SMS/Attachments/ab/IMG_4.heic",
+        "transfer_name": "notes.txt"
+      },
+      "picture": "photo"
+    },
+    {
+      "what": "a sticker",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": "image/png",
+        "transfer_name": "s.png",
+        "is_sticker": true
+      },
+      "picture": null
+    },
+    {
+      "what": "a voice message",
+      "source": "messages",
+      "message_type": "audio",
+      "attachment": {
+        "mime_type": "audio/x-caf",
+        "transfer_name": "Audio Message.caf"
+      },
+      "picture": null
+    },
+    {
+      "what": "a document",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": "application/pdf",
+        "transfer_name": "a.pdf"
+      },
+      "picture": null
+    },
+    {
+      "what": "a contact card",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": "text/vcard",
+        "transfer_name": "Riley.vcf"
+      },
+      "picture": null
+    },
+    {
+      "what": "a file nothing is known about",
+      "source": "messages",
+      "message_type": "attachment",
+      "attachment": {
+        "mime_type": null,
+        "transfer_name": ""
+      },
+      "picture": null
+    },
+    {
+      "what": "a WhatsApp photo",
+      "source": "whatsapp",
+      "message_type": "image",
+      "attachment": {
+        "mime_type": "image/jpeg",
+        "transfer_name": "Photo"
+      },
+      "picture": "photo"
+    },
+    {
+      "what": "a WhatsApp photo with no type and no name",
+      "source": "whatsapp",
+      "message_type": "image",
+      "attachment": {
+        "mime_type": null,
+        "transfer_name": null
+      },
+      "picture": "photo"
+    },
+    {
+      "what": "a WhatsApp video with no type and no name",
+      "source": "whatsapp",
+      "message_type": "video",
+      "attachment": {
+        "mime_type": null,
+        "transfer_name": null
+      },
+      "picture": "video"
+    },
+    {
+      "what": "a WhatsApp GIF, which is a video file",
+      "source": "whatsapp",
+      "message_type": "gif",
+      "attachment": {
+        "mime_type": "video/mp4",
+        "transfer_name": "x.mp4"
+      },
+      "picture": "photo"
+    },
+    {
+      "what": "a WhatsApp sticker",
+      "source": "whatsapp",
+      "message_type": "sticker",
+      "attachment": {
+        "mime_type": "image/webp",
+        "transfer_name": "s.webp"
+      },
+      "picture": null
+    },
+    {
+      "what": "a picture sent as a document",
+      "source": "whatsapp",
+      "message_type": "document",
+      "attachment": {
+        "mime_type": "image/jpeg",
+        "transfer_name": "scan.jpg"
+      },
+      "picture": null
+    },
+    {
+      "what": "a view-once photo",
+      "source": "whatsapp",
+      "message_type": "view_once",
+      "attachment": {
+        "mime_type": "image/jpeg",
+        "transfer_name": "View-once photo"
+      },
+      "picture": "photo"
+    },
+    {
+      "what": "a WhatsApp voice message",
+      "source": "whatsapp",
+      "message_type": "audio",
+      "attachment": {
+        "mime_type": "audio/ogg",
+        "transfer_name": "v.opus"
+      },
+      "picture": null
+    }
+  ]
+}

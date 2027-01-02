@@ -33,7 +33,9 @@ test('calls read like the engine says them, with how long they lasted', () => {
   assert.equal(wa.callTitle(call({ outcome: 'missed' })), 'Missed voice call');
   assert.equal(wa.callTitle(call({ outcome: 'declined', is_video: true })), 'Declined video call');
   assert.equal(wa.callTitle(call({ outcome: 'failed' })), 'Failed voice call');
-  assert.equal(wa.callTitle(call({ outcome: 'no_answer', direction: 'outgoing' })), 'Unanswered voice call');
+  // One of yours nobody answered isn't "missed", whatever WhatsApp's own record calls it
+  assert.equal(wa.callTitle(call({ outcome: 'no_answer', direction: 'outgoing' })), 'Outgoing voice call, not answered');
+  assert.equal(wa.callTitle(call({ outcome: 'missed', direction: 'outgoing', is_video: true })), 'Outgoing video call, not answered');
   assert.equal(wa.callTitle(call({ outcome: 'answered_elsewhere' })), 'Voice call answered on another device');
   assert.equal(wa.callTitle(call({ outcome: 'unknown', is_video: null })), 'WhatsApp call');
   assert.equal(wa.callTitle(call({ outcome: 'unknown', is_video: true })), 'Incoming video call');
@@ -46,7 +48,8 @@ test('calls read like the engine says them, with how long they lasted', () => {
   assert.equal(wa.callLength(call({ outcome: 'missed', duration: 12 })), '', 'a missed call has no length');
 
   assert.equal(wa.isMissedCall(call({ outcome: 'missed' })), true);
-  assert.equal(wa.isMissedCall(call({ outcome: 'no_answer' })), true);
+  assert.equal(wa.isMissedCall(call({ outcome: 'no_answer', direction: 'outgoing' })), false);
+  assert.equal(wa.callLength(call({ outcome: 'no_answer', direction: 'outgoing', duration: 12 })), '');
   assert.equal(wa.isMissedCall(call()), false);
   assert.equal(wa.durationText(59.6), '1:00');
   assert.equal(wa.durationText(undefined), '0 s');
@@ -220,7 +223,7 @@ test('WhatsApp has a section when its chats were left out of the backup, and is 
     total_messages: 1, total_whatsapp_messages: 0, photos_in_backup: 1, total_contacts: 1, total_calls: 1,
     total_notes: 1, total_voicemails: 1,
   };
-  const ids = o => s.availableData(o, true).map(x => x.id);
+  const ids = o => s.availableData(o).map(x => x.id);
   assert.ok(ids({ ...base, whatsapp_status: 'chats_left_out' }).includes('whatsapp'));
   assert.ok(!ids({ ...base, whatsapp_status: 'not_in_backup' }).includes('whatsapp'));
   assert.ok(!ids({ ...base, whatsapp_status: 'no_records' }).includes('whatsapp'));
@@ -228,7 +231,7 @@ test('WhatsApp has a section when its chats were left out of the backup, and is 
   assert.equal(s.whatsappChatsLeftOut({ whatsapp_status: 'error' }), false);
   assert.equal(s.whatsappChatsLeftOut(null), false);
   assert.equal(s.whatsappUnreadable({ whatsapp_status: 'chats_left_out' }), false, 'nothing to report: it was read');
-  assert.ok(!s.missingKinds({ ...base, whatsapp_status: 'chats_left_out' }, true).includes('whatsapp'));
+  assert.ok(!s.missingKinds({ ...base, whatsapp_status: 'chats_left_out' }).includes('whatsapp'));
 });
 
 test('search matches step through a chat in arrival order, not by date or id', () => {

@@ -28,7 +28,7 @@ import sqlite3
 from typing import Optional
 
 from ios_backup_core.contacts import resolve_contact
-from ios_backup_core.db import connect_readonly, get_database
+from ios_backup_core.db import open_database
 from ios_backup_core.text import parse_attributed_body
 from ios_backup_core.timestamps import apple_to_iso as apple_date_to_iso
 
@@ -128,8 +128,8 @@ class MessageRecoveryExtractor:
     local_tz = None
 
     def recover_messages(self, backup, contacts: dict) -> dict:
-        db_path = get_database(backup, "Library/SMS/sms.db", "HomeDomain")
-        if not db_path:
+        conn = open_database(backup, "Library/SMS/sms.db")
+        if conn is None:
             return {
                 "conversations": [],
                 "messages_by_conversation": {},
@@ -137,7 +137,6 @@ class MessageRecoveryExtractor:
                 "schema_support": {"recently_deleted": False},
             }
 
-        conn = connect_readonly(db_path, backup)
         conn.row_factory = sqlite3.Row
         if not _table_exists(conn, "chat_message_join"):
             # An iOS 5 sms.db (no chats; see ios_backup_core's is_legacy_sms_db).

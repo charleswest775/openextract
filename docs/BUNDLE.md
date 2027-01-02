@@ -2,8 +2,9 @@
 
 A data bundle is a folder OpenExtract saves from an iPhone backup: messages, calls,
 voicemail, contacts, photo details and people, in plain JSON that any tool can read,
-with a SHA-256 hash of every file. In the app it's **Save to computer → For other tools →
-Export a data bundle**.
+with a SHA-256 hash of every file. In the app it's **Save to computer → For other programs →
+Data files for programs (JSON)**. It's for developers and other tools, not a copy to keep and
+read: **Save everything**, at the top of that screen, makes that.
 
 > **Experimental.** This is format version `0.1`. Until it reaches `1.0` the format can
 > still change from one version of OpenExtract to the next. Every bundle says which
@@ -159,7 +160,8 @@ file; these are the fields, briefly.
 | `attachments` | `[{id, filename, mime, size, backup_path, path, sha256, in_backup}]`: `path` is the copy in the bundle and `sha256` its hash (both `null` when not copied); `in_backup` is false when the backup has no file for it |
 
 **calls.jsonl**: `id`, `date_utc`, `address`, `contact_name`, `direction` (`incoming` or
-`outgoing`), `status` (`answered`, `missed`, …), `duration` (seconds), `app`, and `source`:
+`outgoing`), `status` (`answered`, `missed`, …; an `outgoing` call that's `missed` is one nobody
+answered), `duration` (seconds), `app`, and `source`:
 `call_history` for the iPhone's call log, `voicemail` for a voicemail with no call record
 (listed as a missed call, as the app's call list does), `messages` for a FaceTime row in
 sms.db. Without an encrypted backup, iOS leaves call history out
@@ -178,7 +180,8 @@ Transcripts are empty for now: iOS keeps them outside voicemail.db.
 **photos.jsonl**: `id` (the asset's UUID), `filename`, `kind`, `date_created_utc`,
 `date_modified_utc`, `width`, `height`, `duration`, `favorite`, `hidden`, `latitude`,
 `longitude`, `album_ids` (ids in albums.json), `path` and `sha256` (the copied file, when
-photo files were asked for). Hidden photos are included.
+photo files were asked for). Hidden photos are included. A photo or video edited on the
+iPhone is as it looks there: `filename` has the edit's file type, and the copied file is the edit.
 
 **albums.json** `{"schema_version", "albums": [...]}`: `id`, `title`, `kind` (`smart`,
 `user`, `folder`, `shared`), `parent_id` (the folder it's in), `count`.

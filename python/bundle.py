@@ -349,7 +349,7 @@ class BundleExporter:
 
         total = 0
         if conversations:
-            total += sum(int(c.get("message_count") or 0) for c in conversations["conversations"])
+            total += sum(int(c.get("row_count") or 0) for c in conversations["conversations"])
         total += len(calls["calls"]) if calls else 0
         total += len(voicemails["voicemails"]) if voicemails else 0
         total += len(cards) if listed_cards and "contacts" in chosen else 0
@@ -394,6 +394,10 @@ class BundleExporter:
             section.setdefault("count", 0)
             section.setdefault("first_utc", None)
             section.setdefault("last_utc", None)
+            # Written as far as it could be read
+            incomplete = section.pop("incomplete", None)
+            if incomplete:
+                section.setdefault("error", incomplete)
             if "error" in section:
                 section["empty_reason"] = None
             elif section["count"] == 0:
@@ -416,6 +420,8 @@ class BundleExporter:
             "counts": {t: sections[t]["count"] for t in TYPES if sections[t]["included"]},
             "errors": {t: sections[t]["error"] for t in TYPES if sections[t].get("error")},
             "failed_files": state.failed,
+            # Of the messages.jsonl lines counted: reactions, which the app doesn't count as messages
+            "reactions": state.reactions,
         }
 
     # ── Reading ──────────────────────────────────────────────────────────────
@@ -436,26 +442,21 @@ class BundleExporter:
         elif result.get("error") and not result.get(key):
             sections[name]["error"] = str(result["error"])
             return None
+        if result.get("incomplete"):
+            sections[name]["incomplete"] = str(result["incomplete"])
         result.setdefault(key, [])
         return result
 
     def _read_photos(self, backup, sections: dict) -> Optional[dict]:
         def read():
-            from photos import LIBRARY  # every photo, hidden ones too
-            out, offset, last = [], 0, {}
-            while True:
-                last = self.photos.list_photos(backup, offset=offset, limit=_PAGE, album_id=LIBRARY)
-                out.extend(last.get("photos") or [])
-                if last.get("error") or offset + _PAGE >= int(last.get("total") or 0):
-                    break
-                offset += _PAGE
-            result = {"photos": out}
-            if last.get("error"):
-                result["error"] = last["error"]
-            if last.get("not_in_backup") is not None:
-                result["not_in_backup"] = last["not_in_backup"]
-            if last.get("fallback_reason"):
-                result["fallback_reason"] = last["fallback_reason"]
+            from photos import EVERY_PHOTO, LIBRARY  # every photo, hidden ones too
+            listed = self.photos.list_photos(backup, offset=0, limit=EVERY_PHOTO, album_id=LIBRARY)
+            result = {"photos": listed.get("photos") or []}
+            result.update({said: listed[said] for said in ("error", "incomplete") if listed.get(said)})
+            if listed.get("not_in_backup") is not None:
+                result["not_in_backup"] = listed["not_in_backup"]
+            if listed.get("fallback_reason"):
+                result["fallback_reason"] = listed["fallback_reason"]
             return result
         return self._read(sections, "photos", read, "photos")
 
@@ -502,6 +503,7 @@ class BundleExporter:
                     handle = (msg.get("sender_handle") or None) if not from_me else None
                     if handle:
                         handles.add(handle)
+                    state.reactions += bool(msg.get("is_reaction"))
                     out.write({
                         "id": msg.get("message_id"),
                         "chat_id": chat_id,
@@ -860,6 +862,7 @@ class _State:
     def __init__(self):
         self.done = 0
         self.failed = 0
+        self.reactions = 0  # of the messages written
         self.progress: Optional[ExportProgress] = None
 
     def report(self) -> None:

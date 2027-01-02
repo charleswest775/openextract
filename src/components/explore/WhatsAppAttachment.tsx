@@ -10,8 +10,6 @@ export {
   Sound,
   Viewer,
   VideoViewer,
-  keepTabInside,
   useAlive,
-  useDialogFocus,
   useOpener,
 } from './MediaAttachment';

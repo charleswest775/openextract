@@ -82,7 +82,7 @@ def _calls_without_their_voicemail(backup, contacts: dict, extractor) -> list:
     if not marked:
         return []
     rows = extractor._inner.voicemail_rows(backup)
-    if "error" in rows:
+    if "error" in rows or "incomplete" in rows:
         return []  # there may be voicemails, so none can be said to be missing
     times = sorted([r["date"] for r in rows["rows"] if isinstance(r["date"], int)] + _removed_times(backup))
     calls = []

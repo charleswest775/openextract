@@ -4,6 +4,8 @@
 // id of the folder it's in (parent_id). An engine from before then sends a flat list
 // with no Favorites, Hidden or folders, which shows as before.
 
+import { shownCount, shownWords, type Shown } from './photoSelection';
+
 export interface PhotoAlbum {
   id: string;
   title: string;
@@ -77,34 +79,76 @@ export function photoSidebar(list: PhotoAlbum[]): PhotoSidebar {
   return { allPhotos, smart, albums, shared };
 }
 
+/** The folders an album is in, one inside the other. */
+export function foldersOf(id: string, list: PhotoAlbum[]): Set<string> {
+  const folders = new Set<string>();
+  for (let at = list.find(a => a.id === id); at?.parent_id && !folders.has(at.parent_id);) {
+    const { parent_id } = at;
+    folders.add(parent_id);
+    at = list.find(a => a.id === parent_id);
+  }
+  return folders;
+}
+
+/** Whether any album has photos to put in a folder of its own: not Favorites or Hidden, nor a folder of albums. */
+export function hasAlbums(list: PhotoAlbum[]): boolean {
+  return list.some(a => !a.id.startsWith('__') && !isFolder(a) && albumCount(a) > 0);
+}
+
 /** Whether the sidebar is worth showing: an album, or Favorites or Hidden with photos in them. */
 export function hasSidebar(sidebar: PhotoSidebar): boolean {
   return sidebar.albums.length > 0 || sidebar.shared.length > 0 || sidebar.smart.some(a => albumCount(a) > 0);
 }
 
 /**
- * The save button's label for the album on screen (null is All Photos): for the photos
- * picked when there are any, or "Save these" when the dates or a kind narrow the grid.
- * All Photos is plain "Save": "Save all" is the button beside it that saves every photo,
- * hidden ones too (SaveButtons).
+ * What the Save button saves, after "Save ": "14 videos", "17 favorites", "5 hidden photos", "3 selected"
+ * for the photos picked. "Save these" beside "Save all" made people stop and work out which was which.
+ * Undefined while there's no count to say. `shown` is what the grid shows.
  */
-export function saveLabel(selected: string | null, picked = 0, narrowed = false): string {
-  if (picked > 0) return `Save ${picked.toLocaleString()} selected`;
-  if (narrowed) return 'Save these';
-  if (selected === null || selected === ALL_PHOTOS) return 'Save';
-  if (selected === FAVORITES) return 'Save favorites';
-  if (selected === HIDDEN) return 'Save hidden';
-  return 'Save album';
+export function saveWhat({ selected, favorites }: PhotosOn, shown: Shown, picked = 0): string | undefined {
+  if (picked > 0) return `${picked.toLocaleString()} selected`;
+  const n = shownCount(shown);
+  if (!n) return undefined;
+  if (favorites && shown.kind === 'all') return `${n.toLocaleString()} ${n === 1 ? 'favorite' : 'favorites'}`;
+  const words = shownWords(shown)!;
+  return selected === HIDDEN ? words.replace(' ', ' hidden ') : words;
+}
+
+/** How many are in Hidden, which All Photos leaves out, as on the iPhone. */
+export function hiddenCount(sidebar: Pick<PhotoSidebar, 'smart'>): number {
+  const hidden = sidebar.smart.find(a => a.id === HIDDEN);
+  return hidden ? albumCount(hidden) : 0;
+}
+
+/**
+ * The button beside it, there when some are in Hidden: "Save all 210, hidden too". The full number, so that
+ * 210 beside "Save 205 photos and videos" shows that the hidden ones are the difference: nobody could tell
+ * that the other button leaves them out.
+ */
+export function saveAllLabel(sidebar: Pick<PhotoSidebar, 'allPhotos' | 'smart'>): string {
+  const all = (sidebar.allPhotos ? albumCount(sidebar.allPhotos) : 0) + hiddenCount(sidebar);
+  return `Save all ${all.toLocaleString()}, hidden too`;
+}
+
+/** Said on hover there: "Every photo and video, with the 5 in Hidden". */
+export function saveAllHint(sidebar: Pick<PhotoSidebar, 'smart'>): string {
+  return `Every photo and video, with the ${hiddenCount(sidebar).toLocaleString()} in Hidden`;
+}
+
+/** What's open in the sidebar: an album (Hidden too; null is All Photos), and whether only its favorites show. */
+export interface PhotosOn {
+  selected: string | null;
+  favorites: boolean;
 }
 
 /** What the "saved" message is titled. */
-export function savedTitle(selected: string | null, albums: PhotoAlbum[]): string {
-  const title = albumTitle(selected, albums);
-  return title === null ? 'Saved photos and videos' : `Saved ${title}`;
+export function savedTitle(on: PhotosOn, albums: PhotoAlbum[]): string {
+  return `Saved ${albumTitle(on, albums) ?? 'photos and videos'}`;
 }
 
-/** The title of the album on screen, or null for All Photos. */
-export function albumTitle(selected: string | null, albums: PhotoAlbum[]): string | null {
-  const album = selected === null ? undefined : albums.find(a => a.id === selected);
-  return !album || album.id === ALL_PHOTOS ? null : album.title;
+/** What's open, by name: "Dad", "Favorites", "Favorites in Dad", or null for All Photos. */
+export function albumTitle({ selected, favorites }: PhotosOn, albums: PhotoAlbum[]): string | null {
+  const title = selected === null ? null : albums.find(a => a.id === selected)?.title ?? null;
+  if (!favorites) return title;
+  return title === null ? 'Favorites' : `Favorites in ${title}`;
 }

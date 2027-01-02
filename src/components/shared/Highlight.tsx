@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
-import { highlightRanges, parseQuery } from '../../lib/search';
+import { highlightRanges, parseQuery, startsAWord } from '../../lib/search';
 
 interface Props {
   text: string;
   query: string;
-  /** Start this many characters before the first match, so it shows in a one-line preview. 0 shows all of it. */
+  /** Start this many characters before the first match, or the first that starts a word, so it shows in a one-line preview. 0 shows all of it. */
   around?: number;
   /** For text on a dark or colored background. */
   markClassName?: string;
@@ -16,7 +16,8 @@ export default function Highlight({ text, query, around = 0, markClassName = 'te
   if (ranges.length === 0) return <>{text}</>;
 
   let start = 0;
-  if (around > 0 && ranges[0][0] > around) start = ranges[0][0] - Math.floor(around / 2);
+  const [first] = ranges.find(([at]) => startsAWord(text, at)) ?? ranges[0];
+  if (around > 0 && first > around) start = first - Math.floor(around / 2);
   const parts: JSX.Element[] = [];
   let at = start;
   ranges.forEach(([from, to], i) => {

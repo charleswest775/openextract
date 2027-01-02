@@ -135,6 +135,12 @@ test("One person's history: what was saved, not how many ids were sent (OE-396)"
   assert.deepEqual(whole.n, { saved: 2310, files_not_in_backup: 3, files_failed: 1 });
   assert.equal(log.describeEvent(whole),
     "Saved a person's history as a PDF, with 2,310 items; 3 files weren't in the backup, 1 file couldn't be read (took 8 seconds)");
+  // With the engine's counts by kind it says what they were: "items" named nothing
+  const kinds = log.describeCall('pdf:export_person', { udid: 'u', display_name: 'Jane Appleseed', ...ids },
+    { ok: true, result: { ...result, message_count: 2316, counts: { message: 2310, whatsapp: 0, call: 5, voicemail: 0, note: 1, 'Jane Appleseed': 4 } } });
+  assertNoPrivate(kinds);
+  assert.equal(log.describeEvent(kinds),
+    "Saved a person's history as a PDF, with 2,310 messages, 5 calls and 1 shared note; 3 files weren't in the backup, 1 file couldn't be read");
   // Dates, a search or the Photos chip picked some of it out
   const part = log.describeCall('export_person', { udid: 'u', format: 'csv', ...ids, message_ids: [1, 2], whatsapp_message_ids: [] },
     { ok: true, result: { message_count: 2 } });
@@ -146,7 +152,7 @@ test("One person's history: what was saved, not how many ids were sent (OE-396)"
     "Tried to save people's histories, but it didn't work");
 });
 
-test('A conversation as a PDF: how many messages, and the photos it could only label (OE-393)', () => {
+test('A conversation as a PDF: how many messages, and the files it could only label (OE-393)', () => {
   const ev = log.describeCall('pdf:export_conversation', { udid: 'u', chat_id: 3, display_name: 'Jane Appleseed' },
     { ok: true, result: { files: ['/Users/jane/Jane Appleseed.pdf'], message_count: 8412, failed_files: 2, files_not_in_backup: 140 } }, 1_630_800);
   assertNoPrivate(ev);
@@ -190,6 +196,18 @@ test('Voicemail: counting its lists, and the list tab opened (OE-342/343)', () =
   assert.equal(log.describeEvent(log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail' })), 'Looked at Voicemail');
 });
 
+test('Save everything: how many kinds, and nothing else of what the window sends', () => {
+  const { everythingSaved } = log;
+  const said = counts => log.describeEvent(everythingSaved(counts));
+  assert.equal(said({ ok: true, ms: 190_000, selected: 9, saved: 9, failed: 0 }), 'Saved everything: 9 kinds of data (took 3 minutes)');
+  assert.equal(said({ ok: true, ms: 10, selected: 9, saved: 8, failed: 1 }), "Saved everything: 8 of 9 kinds of data; 1 couldn't be saved");
+  assert.equal(said({ ok: false, ms: 10, selected: 9, saved: 4, failed: 1 }), 'Started to save everything, and it stopped after 4 of 9 kinds of data');
+  const entry = everythingSaved({ ok: true, ms: 10, selected: 9, saved: 9, failed: 0, folder: '/Users/maren', saved_from: "Maren's iPhone" });
+  assert.doesNotMatch(JSON.stringify(entry), /maren/i);
+  // Beside the entries of each kind's own save, it adds nothing to what was saved in all
+  assert.deepEqual(log.summarizeActivity([entry]).lines, ['Saved everything']);
+});
+
 test('describeCall: photos, PDF handler, a failed save', () => {
   const photos = log.describeCall('export_photos', { output_dir: '/Users/jane' },
     { ok: true, result: { exported: 120, already_there: 4, errors: 0, not_in_backup: 30, missing_from_folder: 2 } });
@@ -229,6 +247,15 @@ test('describeCall: photos, PDF handler, a failed save', () => {
     { ok: true, result: { error: "There isn't enough space to save here.", folder: '/Users/jane/Karin media' } });
   assert.equal(stopped.ok, false);
   assert.ok(!JSON.stringify(stopped).includes('Karin'));
+
+  // Only the photos and videos of several chats: how many, never whose, and not "3 of 97", which are chats
+  const pictures = log.describeCall('save_chat_pictures', {
+    udid: 'u', source: 'messages', chat_ids: [1, 2], conversation_names: { 1: 'Karin Lindqvist', 2: 'Theo' }, output_dir: '/Users/jane',
+  }, { ok: true, result: { exported: 460, already_there: 0, not_in_backup: 12, errors: 0, chats: 2, folder: '/Users/jane/Messages photos and videos' } });
+  assertNoPrivate(pictures);
+  assert.ok(!JSON.stringify(pictures).includes('Karin'));
+  assert.deepEqual([pictures.kind, pictures.format, pictures.n], ['chat_pictures', 'files', { saved: 460, already_there: 0, not_in_backup: 12, failed: 0 }]);
+  assert.equal(log.describeEvent(pictures), "Saved 460 photos and videos from chats, without the messages; 12 weren't in the backup");
 
   const pdf = log.describeCall('pdf:export_notes', { note_ids: [1, 2] }, { ok: true, result: { files: ['/x/y.pdf'] } });
   assert.equal(pdf.kind, 'notes');
@@ -348,7 +375,7 @@ test('every part of the app an engine call belongs to has a plain name', () => {
     list_notes: 'Notes', get_messages: 'Messages', list_conversations: 'Messages', open_backup: 'Opening the backup',
     get_backup_stats: 'Backup details', 'backup.start': 'Back up my iPhone', recover_messages: 'Recover deleted',
     list_browser_history: 'Web history', get_year_counts: 'Year and Timeline', 'app:window': 'OpenExtract itself',
-    list_chat_media: 'Chat media', save_chat_media: 'Saving',
+    list_chat_media: 'Chat media', save_chat_media: 'Saving', save_chat_pictures: 'Saving',
   };
   for (const [method, area] of Object.entries(cases)) assert.equal(areas.engineArea(method), area, method);
   // Every method the engine answers has one.

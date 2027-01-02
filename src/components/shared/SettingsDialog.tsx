@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useUpdates, releaseNotesUrl } from '../../hooks/useUpdates';
+import Dialog from './Dialog';
+import PrivacyFooter from './PrivacyFooter';
 import { SettingsIcon } from './Icons';
 import { useFeedback } from './Feedback';
 import { showAsk } from '../../lib/payItForward';
@@ -44,7 +46,7 @@ export default function SettingsDialog({ onClose }: Props) {
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Settings" className="bg-base rounded-xl shadow-xl w-[480px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
+      <Dialog aria-label="Settings" className="bg-base rounded-xl shadow-xl w-[480px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-3 mb-5">
           <div className="w-10 h-10 rounded-full bg-elevated flex items-center justify-center">
             <SettingsIcon className="text-text-secondary" size={20} />
@@ -126,7 +128,8 @@ export default function SettingsDialog({ onClose }: Props) {
           <button className="hearth-ghost-btn" onClick={() => { onClose(); showAsk({ mode: 'header' }); }}>Pay it forward</button>
           <button className="hearth-ghost-btn" onClick={() => { onClose(); openFeedback(); }}>Report a problem or send feedback</button>
         </div>
-      </div>
+        <PrivacyFooter />
+      </Dialog>
     </div>
   );
 }

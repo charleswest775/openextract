@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from collections import Counter
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from photos import LIBRARY, SMART_ALBUMS, PhotoExtractor  # noqa: E402
@@ -172,6 +173,24 @@ class _SelectionTests:
                         self.assertEqual(_uuids(photos), _uuids(expected))
                         self.assertEqual(page["in_backup"], len(expected))
 
+    @unittest.skipUnless(SMART_ALBUMS, "needs ios-backup-core with Favorites and Hidden")
+    def test_the_first_page_says_how_many_of_each_kind_there_are(self):
+        # For "14 videos" and "Save 14 videos", before the rest of the pages are read
+        self.backup.lose(6)
+        for album_id in (None, LIBRARY, ALBUM, FAVORITES, HIDDEN):
+            for dates in ({}, {"date_from": _taken(0), "date_to": _taken(9.5)}, {"date_from": _taken(40)}):
+                with self.subTest(album_id=album_id, dates=dates):
+                    photos, _ = _page_through(self.extractor, self.backup, album_id, 100, **dates)
+                    first = self.extractor.list_photos(self.backup, 0, 1, album_id, **dates)
+                    self.assertEqual(first["kinds"], dict(Counter(p["kind"] for p in photos)))
+                    self.assertEqual(sum(first["kinds"].values()), first["in_backup"])
+        self.assertEqual(self.extractor.list_photos(self.backup, 0, 1)["kinds"], {"photo": 4, "video": 2})
+
+    def test_kinds_in_a_backup_without_a_photos_library(self):
+        os.remove(self.backup.photos_db)
+        self.assertEqual(self.extractor.list_photos(self.backup, 0, 1)["kinds"], {"photo": 7, "video": 2})
+        self.assertEqual(self.extractor.list_photos(self.backup, 0, 1, date_from=_taken(0))["kinds"], {})
+
     def test_the_range_in_all_photos(self):
         # July 1 to 4: 1 and 2; 3 is hidden, 4 trashed, and 5 only in iCloud.
         photos, page = _page_through(self.extractor, self.backup, date_from=_taken(0), date_to=_taken(4))
@@ -255,6 +274,23 @@ class _SelectionTests:
         self.extractor._inner.list_photos = lambda *a, **k: calls.append(a) or real(*a, **k)
         self.extractor.export_photos(self.backup, self.out, {"uuids": ["UUID-7"]})
         self.assertEqual(calls, [])
+
+    def test_a_save_lists_the_library_once_however_big_it_is(self):
+        """The library reads every row again for each page: 49 videos of 30,000 took 150 pages and 34 seconds."""
+        rows = [{"filename": f"IMG_{i:04}.MOV", "kind": "video" if i % 300 == 0 else "photo", "file_hash": ""} for i in range(1000)]
+        asked = []
+
+        def list_photos(backup, offset=0, limit=100, album_id=None):
+            asked.append(album_id)
+            return {"photos": rows[offset:offset + limit], "total": len(rows)}
+        self.extractor.list_photos = list_photos
+        result = self.extractor.export_photos(self.backup, self.out, {"kind": "video"})
+        self.assertEqual((result["errors"], asked), (4, [None]))  # four videos, none with a file here
+
+        # The data bundle too
+        from bundle import BundleExporter
+        listed = BundleExporter(None, None, None, self.extractor)._read_photos(self.backup, {"photos": {}})
+        self.assertEqual((len(listed["photos"]), asked), (1000, [None, "__library__"]))
 
     def test_a_photo_with_an_ios_6_uuid_can_be_picked(self):
         # iOS 6 keeps ZUUID as the UUID's 16 bytes; list_photos gives the uppercase string.

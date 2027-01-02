@@ -19,6 +19,8 @@ export interface BackupStatsOverview {
   device_name: string;
   product_type: string;
   ios_version: string;
+  /** '' when the backup doesn't say. */
+  serial_number?: string;
   last_backup: string;
   encrypted: boolean;
   size_gb: number;
@@ -38,7 +40,11 @@ export interface BackupStatsOverview {
   hidden_photos_in_backup?: number;
   total_contacts: number;
   total_calls: number;
+  /** The backup isn't encrypted and has no call history: its calls are only the ones known from their voicemails. */
+  call_history_left_out?: boolean;
+  /** Notes not in Recently Deleted, and those in it, which the screen lists and a save writes too (older engines count both in the first). */
   total_notes: number;
+  total_deleted_notes?: number;
   total_voicemails: number;
   // WhatsApp (python/stats.py): messages in its listable chats, system rows
   // included, and the chats. Kept apart from total_messages, which is sms.db.
@@ -67,6 +73,8 @@ export interface BackupStatsOverview {
   total_deleted_voice_memos: number;
   /** Listed recordings (deleted ones too) whose audio is in the backup: 0 means an "Audio files" save has nothing to write. Read with ?? 1 (older engines). */
   total_voice_memos_with_audio: number;
+  /** How many of those are in Recently Deleted. */
+  total_deleted_voice_memos_with_audio?: number;
   /** Whether Voice Memos could be read: the section shows on 'error' and 'unsupported_format' too, to say so. */
   voice_memos_status: VoiceMemosStatus;
   // Calendar (python/stats.py, Calendar.sqlitedb): events in the person's own
@@ -79,6 +87,10 @@ export interface BackupStatsOverview {
   total_calendars_with_events: number;
   /** Whether Calendar could be read: the section shows on 'error' and 'unsupported_format' too, to say so. */
   calendar_status: CalendarStatus;
+  // Web history (python/stats.py): page visits in Safari and Firefox. Read with ?? 0 (older engines).
+  total_web_visits: number;
+  /** Kinds of data, by their screens' ids, that are in the backup and couldn't be read, or not all of it (lib/unreadable.ts). */
+  unreadable?: string[];
 }
 
 export interface MessageStats {
@@ -114,7 +126,10 @@ export interface CallStats {
   incoming: number;
   outgoing: number;
   answered: number;
+  /** Calls that came in and weren't answered. */
   missed: number;
+  /** Calls you made that weren't (older engines count them in `missed`). */
+  not_answered?: number;
   total_duration_seconds: number;
   avg_duration_seconds: number;
   longest_call_seconds: number;

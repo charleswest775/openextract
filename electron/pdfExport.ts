@@ -11,6 +11,13 @@
  * folder. No new dependencies, and nothing leaves the computer: the hidden
  * window may only read files inside that folder.
  *
+ * What a page can't show (a chat's videos, recordings and documents, and every
+ * original of a person's) the engine copies straight into the chosen folder, as
+ * "<the PDF's name>_attachments", and the PDF names each file. While it does, the
+ * folder's name ends in ".1a2b3c4d.partial"; it gets its own once the PDF is
+ * printed. So a save that's cut short, however it ends, leaves no folder that
+ * looks like a whole one, and what's left of it can be told from everything else.
+ *
  * A PDF holds its photos whole, so a long chat's can be gigabytes. The engine
  * plans a conversation's save first (plan_pdf_parts, python/pdf_parts.py): a
  * chat too big for one sensible file is split by year, and each part is saved
@@ -30,8 +37,9 @@
 const { app, BrowserWindow, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { fileURLToPath } = require('url');
-import { NO_ROOM_FOR_PDF, NOT_ALLOWED, UNFINISHED, safeBaseName, writeError, writeNewFile } from './newFile';
+import { NO_ROOM_FOR_PDF, NOT_ALLOWED, UNFINISHED, nameNewFolder, safeBaseName, writeError, writeNewFile } from './newFile';
 import { NOT_RUNNING, STILL_BUSY, TIMED_OUT } from './sidecar';
 
 type Sidecar = { call: (method: string, params: any, timeoutMs?: number) => Promise<any> };
@@ -69,17 +77,19 @@ export interface PdfStep {
 export interface PdfExportResult {
   files: string[];
   message_count: number;
+  /** Messages: the reactions in the PDFs too, which aren't messages (python/message_counts.py). */
+  reaction_count?: number;
   /** Conversations split into several PDFs; empty when every PDF fit in one file. */
   splits: PdfSplit[];
   /** How many records the engine says it saved (notes, calls, page visits), when it says. */
   count?: number;
-  /** Where export_person copied a person's photos and files (it's given media_dir). */
-  media_folder?: string;
-  /** Conversations and chats: photos the PDFs only label, as they couldn't be read or aren't in the backup. */
+  /** Conversations and chats: files the PDFs only label, as they couldn't be read or aren't in the backup. */
   failed_files?: number;
   files_not_in_backup?: number;
   /** export_person: how many files were copied, weren't in the backup, or couldn't be copied. */
-  media?: { copied: number; not_in_backup: number; failed: number };
+  media?: { copied: number; not_in_backup: number; failed: number; recordings?: number };
+  /** export_person: how many messages, calls and so on it saved. */
+  counts?: Partial<Record<typeof PERSON_KINDS[number], number>>;
   /** export_person: the parts that couldn't be read (e.g. WhatsApp), in plain words, by kind. */
   errors?: Record<string, string>;
   /**
@@ -94,11 +104,21 @@ export interface PdfExportResult {
   not_saved_why?: string;
 }
 
+/** The kinds export_person counts (python/person_export.py). */
+const PERSON_KINDS = ['message', 'whatsapp', 'call', 'voicemail', 'note'] as const;
+
+/** export_person's counts by kind: only those kinds, and only numbers. */
+function kindCounts(c: any): PdfExportResult['counts'] | undefined {
+  if (!c || typeof c !== 'object') return undefined;
+  const kinds = PERSON_KINDS.filter(kind => typeof c[kind] === 'number' && isFinite(c[kind]));
+  return kinds.length ? Object.fromEntries(kinds.map(kind => [kind, c[kind]])) : undefined;
+}
+
 /** export_person's file counts, when the engine sent numbers. */
 function mediaCounts(m: any): PdfExportResult['media'] | undefined {
   if (!m || typeof m !== 'object') return undefined;
   const n = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : 0);
-  return { copied: n(m.copied), not_in_backup: n(m.not_in_backup), failed: n(m.failed) };
+  return { copied: n(m.copied), not_in_backup: n(m.not_in_backup), failed: n(m.failed), ...(n(m.recordings) ? { recordings: m.recordings } : {}) };
 }
 
 /** export_person's unreadable parts, keeping only text. */
@@ -177,6 +197,9 @@ const PLANNED_METHODS = new Set<PdfExportMethod>([
   'export_conversation', 'export_conversations', 'export_whatsapp_chat', 'export_whatsapp_chats',
 ]);
 
+// The saves that copy files beside their PDF: those, and a person's history.
+const WITH_FILES = new Set<PdfExportMethod>([...PLANNED_METHODS, 'export_person']);
+
 // What each of the other saves is called in PdfStep
 const STEP_KIND: Partial<Record<PdfExportMethod, PdfStep['kind']>> = {
   export_person: 'person', export_notes: 'notes', export_calls: 'calls',
@@ -248,8 +271,8 @@ function defaultPageSize(): 'Letter' | 'A4' {
   return ['US', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'PR'].includes(country) ? 'Letter' : 'A4';
 }
 
-/** Render one local HTML file to a new PDF: `pdfPath`, or a numbered name if that's taken. Resolves to the file written. */
-async function htmlFileToPdf(htmlPath: string, pdfPath: string): Promise<string> {
+/** Render one local HTML file to a PDF. */
+async function htmlFileToPdf(htmlPath: string): Promise<Buffer> {
   const win = new BrowserWindow({
     show: false,
     width: 820,
@@ -270,13 +293,12 @@ async function htmlFileToPdf(htmlPath: string, pdfPath: string): Promise<string>
     win.webContents.on('render-process-gone', () => {
       rendererGone = true;
     });
-    let pdf: Buffer;
     let printing = false;
     try {
       // Resolves after the page's load event, so every <img> has loaded.
       await win.loadFile(htmlPath);
       printing = true;
-      pdf = await win.webContents.printToPDF({
+      return await win.webContents.printToPDF({
         printBackground: true,
         pageSize: defaultPageSize(),
         margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 },
@@ -290,7 +312,6 @@ async function htmlFileToPdf(htmlPath: string, pdfPath: string): Promise<string>
       }
       throw err;
     }
-    return writeNewFile(pdfPath, pdf);
   } finally {
     await closeWindow(win);
   }
@@ -377,52 +398,14 @@ function checkPrintable(pages: string[], staging: string): void {
   }
 }
 
-/** A name as the folder knows it: Macs and Windows ignore case, and a Mac how an accent is encoded. */
-function nameKey(name: string): string {
-  return name.normalize('NFC').toLowerCase();
-}
-
-/** The names in a folder (as nameKey), or null if it can't be read. */
-function namesIn(dir: string): Set<string> | null {
+/** Remove what this save put in the chosen folder and didn't finish: what's called `*<ending>`, and `folder`. */
+function removeUnfinished(chosenDir: string, ending: string, folder?: string): void {
   try {
-    return new Set(fs.readdirSync(dir).map(nameKey));
-  } catch {
-    return null;
-  }
-}
-
-/** True when two paths are the same folder on disk, however they're spelled. */
-function sameFolder(a: string, b: string): boolean {
-  try {
-    const sa = fs.statSync(a, { bigint: true });
-    const sb = fs.statSync(b, { bigint: true });
-    // Some network drives report no file ids; compare real paths there.
-    if (sa.ino !== BigInt(0) && sb.ino !== BigInt(0)) return sa.dev === sb.dev && sa.ino === sb.ino;
-    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Remove the folder of originals export_person copied for a PDF that couldn't be
- * made, so nothing is left behind and trying again doesn't copy everything into
- * "(2)". Only that exact folder, and only when it is a real folder (not a link)
- * directly inside the chosen folder that wasn't there before this export began:
- * the engine names a new one every time, so this is never the user's own.
- */
-function removeNewMediaFolder(mediaFolder: unknown, chosenDir: string, namesBefore: Set<string> | null): void {
-  if (typeof mediaFolder !== 'string' || !path.isAbsolute(mediaFolder) || !namesBefore) return;
-  const folder = path.resolve(mediaFolder);
-  const name = path.basename(folder);
-  if (!name || namesBefore.has(nameKey(name))) return;
-  try {
-    const stat = fs.lstatSync(folder);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) return;
-    if (!sameFolder(path.dirname(folder), chosenDir)) return;
-    fs.rmSync(folder, { recursive: true, force: true });
-  } catch (err) {
-    console.warn('[pdf-export] could not remove the folder of copied files', folder, err);
+    const left = fs.readdirSync(chosenDir).filter((name: string) => name.endsWith(ending)).map((name: string) => path.join(chosenDir, name));
+    for (const dir of folder ? [folder, ...left] : left) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (err: any) {
+    // Without the path: it has the conversation's name in it
+    console.warn('[pdf-export] could not remove the unfinished folder of files:', err?.code ?? '');
   }
 }
 
@@ -489,6 +472,7 @@ async function planJobs(
       date_from: params.date_from,
       date_to: params.date_to,
       query: params.query,
+      message_ids: params.message_ids,
     }, PDF_TIMEOUTS.planMs);
     groups = plan?.groups;
   } catch (err) {
@@ -540,10 +524,9 @@ interface JobResult {
 
 /**
  * Run one engine call into a fresh temporary folder and print what it wrote.
- * The engine is given the staging folder instead of `output_dir`; any other
- * folder in the params (export_person's media_dir, where a person's photos and
- * files are copied) is passed on as it is. If export_person's PDF can't be
- * made, the folder of originals it copied into the chosen folder is removed again.
+ * The engine is given the staging folder instead of `output_dir`, and for the
+ * files a PDF can't show, the chosen folder as `media_dir`. Their folder gets
+ * its name just before the PDF is written, and is removed again if that fails.
  */
 async function runJob(
   sidecar: Sidecar,
@@ -551,15 +534,18 @@ async function runJob(
   outputDir: string,
   onPrinting?: (page: number, pages: number) => void,
 ): Promise<JobResult> {
-  // What's in the chosen folder before a person's originals are copied into it
-  const namesBefore = job.method === 'export_person' ? namesIn(outputDir) : null;
+  const unfinished = `.${crypto.randomBytes(4).toString('hex')}.partial`;
+  const withFiles = WITH_FILES.has(job.method);
   const staging = newStagingDir();
   activeStagingDirs.add(staging);
-  let result: any;
+  let mediaFolder: string | undefined;
   try {
-    result = await sidecar.call(
+    const result = await sidecar.call(
       job.method,
-      { ...job.params, format: 'pdf_source', output_dir: staging },
+      {
+        ...job.params, format: 'pdf_source', output_dir: staging,
+        ...(withFiles ? { media_dir: outputDir, media_unfinished: unfinished } : {}),
+      },
       PDF_TIMEOUTS.saveMs,
     );
     if (result?.error) throw new Error(result.error);
@@ -578,23 +564,30 @@ async function runJob(
     const pdfFiles: string[] = [];
     for (const [i, page] of pages.entries()) {
       onPrinting?.(i + 1, pages.length);
-      const target = path.join(outputDir, `${path.basename(page, path.extname(page))}.pdf`);
-      pdfFiles.push(await htmlFileToPdf(page, target));
+      const pdf = await htmlFileToPdf(page);
+      if (withFiles && typeof result?.media_folder === 'string' && !mediaFolder) {
+        const name = path.basename(result.media_folder);
+        mediaFolder = await nameNewFolder(path.join(outputDir, name + unfinished), path.join(outputDir, name));
+      }
+      pdfFiles.push(writeNewFile(path.join(outputDir, `${path.basename(page, path.extname(page))}.pdf`), pdf));
     }
+    // None of its files could be copied (a film too big for that drive): the folder made for them is empty
+    if (withFiles && !mediaFolder) removeUnfinished(outputDir, unfinished);
     return {
       files: pdfFiles,
       message_count: result?.message_count ?? 0,
       extra: {
         ...(typeof result?.count === 'number' ? { count: result.count } : {}),
+        ...(typeof result?.reaction_count === 'number' ? { reaction_count: result.reaction_count } : {}),
         ...(typeof result?.failed_files === 'number' ? { failed_files: result.failed_files } : {}),
         ...(typeof result?.files_not_in_backup === 'number' ? { files_not_in_backup: result.files_not_in_backup } : {}),
-        ...(typeof result?.media_folder === 'string' ? { media_folder: result.media_folder } : {}),
+        ...(kindCounts(result?.counts) ? { counts: kindCounts(result?.counts) } : {}),
         ...(mediaCounts(result?.media) ? { media: mediaCounts(result?.media) } : {}),
         ...(partErrors(result?.errors) ? { errors: partErrors(result?.errors) } : {}),
       },
     };
   } catch (err) {
-    if (job.method === 'export_person') removeNewMediaFolder(result?.media_folder, outputDir, namesBefore);
+    if (withFiles) removeUnfinished(outputDir, unfinished, mediaFolder);
     throw err;
   } finally {
     activeStagingDirs.delete(staging);
@@ -606,10 +599,12 @@ async function runJob(
   }
 }
 
+type AddedUp = Pick<PdfExportResult, 'reaction_count' | 'failed_files' | 'files_not_in_backup'>;
+
 /** The counts that go for a whole save, over the PDFs it has printed so far. */
-function addedUp(a: JobResult['extra'], b: JobResult['extra']): Pick<PdfExportResult, 'failed_files' | 'files_not_in_backup'> {
-  const sums: Pick<PdfExportResult, 'failed_files' | 'files_not_in_backup'> = {};
-  for (const key of ['failed_files', 'files_not_in_backup'] as const) {
+function addedUp(a: JobResult['extra'], b: JobResult['extra']): AddedUp {
+  const sums: AddedUp = {};
+  for (const key of ['reaction_count', 'failed_files', 'files_not_in_backup'] as const) {
     if (a[key] !== undefined || b[key] !== undefined) sums[key] = (a[key] ?? 0) + (b[key] ?? 0);
   }
   return sums;
@@ -771,7 +766,7 @@ export async function exportHtmlToPdf(html: unknown, outputDir: unknown, baseNam
     } catch (err) {
       throw writeError(err, NO_ROOM_FOR_PDF);
     }
-    return { file: await htmlFileToPdf(page, target) };
+    return { file: writeNewFile(target, await htmlFileToPdf(page)) };
   } finally {
     activeStagingDirs.delete(staging);
     try {

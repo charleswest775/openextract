@@ -1,6 +1,6 @@
 // Tests for sharing OpenExtract (src/lib/share.ts, ShareButtons.tsx): the post windows the buttons
 // open, that only the link is filled in unless the person chose to use their own note, the share card
-// "Looks right" or a later save leads to (ExportCheckPrompt.tsx), and the same buttons on the thank-you screen.
+// a later save brings (ExportCheckPrompt.tsx), and the same buttons on the thank-you screen.
 // Run with: node --test scripts/share.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -110,7 +110,7 @@ test('when the clipboard fails, it still opens and never says it copied', async 
   assert.doesNotMatch(await b.click('Copy link'), /copied/i);
 });
 
-// ── The card "Looks right" leads to ──────────────────────────────────────────
+// ── The card after a save ────────────────────────────────────────────────────
 
 /** The export check, shown for a save. `offer` is support.offerShare's answer. */
 async function exportCheck(t, { offerAsk, offer }) {
@@ -126,6 +126,7 @@ async function exportCheck(t, { offerAsk, offer }) {
     optOutOfShareCard: async () => { optOuts.push(true); },
   };
   t.after(bridge.restore);
+  for (const m of ['dispatchEvent', 'addEventListener', 'removeEventListener']) window[m] = () => {}; // the question about updates, and the card going by itself, are update-question.test.mjs's
   const { R, mount } = hooksRuntime();
   const asks = [];
   const feedback = [];
@@ -144,9 +145,9 @@ async function exportCheck(t, { offerAsk, offer }) {
   return { asks, offers, optOuts, feedback, page, show, plainSave, async click(name) { buttonNamed(render(), name).props.onClick(); await settle(); return page(); }, render };
 }
 
-test('"Looks right" with the pay ask over: the share card, with no pay button and nothing about what was saved', async t => {
-  const c = await exportCheck(t, { offerAsk: false, offer: true });
-  const page = await c.click('Looks right');
+test('the share card has no pay button and nothing about what was saved', async t => {
+  const c = await exportCheck(t, { offer: true });
+  const page = await c.plainSave();
   assert.match(page, /Know someone who needs this\?/);
   assert.match(page, /Nothing goes out until you send it\./);
   for (const { label } of SHARE_NETWORKS) assert.ok(page.includes(`aria-label="Share on ${label}"`), label);
@@ -161,16 +162,13 @@ test('"Looks right" leads to the pay ask when that\'s still to come, and sharing
   const c = await exportCheck(t, { offerAsk: true, offer: true });
   assert.equal(await c.click('Looks right'), null);
   assert.deepEqual(c.asks, [{ mode: 'checked', area: 'messages' }]);
-  assert.deepEqual(c.offers, [], 'not even asked, so the month isn\'t used up');
 });
 
-for (const offer of [false, 'fails', undefined]) {
-  test(`"Looks right" just closes the card when sharing isn't due (offerShare: ${offer})`, async t => {
-    const c = await exportCheck(t, { offerAsk: false, offer });
-    assert.equal(await c.click('Looks right'), null);
-    assert.deepEqual(c.asks, []);
-  });
-}
+test('"Looks right" with the pay ask over just closes the card: no second one', async t => {
+  const c = await exportCheck(t, { offerAsk: false, offer: true });
+  assert.equal(await c.click('Looks right'), null);
+  assert.deepEqual([c.asks, c.offers], [[], []], 'sharing isn\'t even asked about, so the month isn\'t used up');
+});
 
 test('"Something\'s wrong" and "Don\'t ask again" never lead to sharing; the next check starts as a check', async t => {
   const c = await exportCheck(t, { offerAsk: false, offer: true });
@@ -179,8 +177,6 @@ test('"Something\'s wrong" and "Don\'t ask again" never lead to sharing; the nex
   c.show('photos', false);
   assert.equal(await c.click("Don't ask again"), null);
   assert.deepEqual(c.offers, []);
-  c.show('photos', false);
-  assert.match(await c.click('Looks right'), /Know someone/);
   c.show('calls', false);
   assert.match(c.page(), /Did that come out right\?/);
 });

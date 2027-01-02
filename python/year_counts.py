@@ -4,7 +4,7 @@ Per-day activity counts for the Year view.
 Counts what the Timeline shows, without loading it: the Timeline stops at
 200,000 messages, so counting its items would undercount big backups.
 
-Messages, Photos and Voicemail are grouped SQL queries. Calls, Notes and Web
+Messages, WhatsApp, Photos and Voicemail are grouped SQL queries. Calls, Notes and Web
 count the same extractor output the Timeline lists, because what it shows is
 decided in Python: Calls merges several databases, voicemail and FaceTime rows,
 Notes picks between note stores, and Web consolidates repeat visits. A bare
@@ -15,28 +15,32 @@ Days are in the computer's local time zone, as on the Overview.
 
 import json
 import re
+import sqlite3
 import weakref
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
-from ios_backup_core.db import connect_readonly, get_database
+from ios_backup_core.db import is_io_error, open_database
 from ios_backup_core.extractors.voicemail import VoicemailExtractor
-from ios_backup_core.text import _type_from_bundle_id
 
-from messages import NANOSECOND_THRESHOLD
-from photos import asset_table, not_hidden_filter
+from message_counts import is_message
+from messages import MESSAGES_UNREADABLE, NANOSECOND_THRESHOLD
+from photos import LIBRARY_UNREADABLE, asset_table, not_hidden_filter
 
 # The Timeline's entry types.
-ALL_TYPES = ("message", "call", "photo", "voicemail", "note", "browser")
+ALL_TYPES = ("message", "whatsapp", "call", "photo", "voicemail", "note", "browser")
 # The ones that belong to a person. The Timeline only guesses at the rest, by
 # showing whatever falls between a person's first and last message.
-PERSON_TYPES = ("message", "call", "voicemail")
+PERSON_TYPES = ("message", "whatsapp", "call", "voicemail")
 
 # Seconds between the Unix epoch (1970) and the Apple epoch (2001)
 _APPLE_UNIX_DELTA = 978307200
 
 _SMS_DB = "Library/SMS/sms.db"
+_WHATSAPP_DB = ("ChatStorage.sqlite", "AppDomainGroup-group.net.whatsapp.WhatsApp.shared")
+# WhatsApp keeps a message with no usable date as 0, or as a day in the year 4001. From here on the library has no date for it
+_WHATSAPP_NO_DATE = 4_000_000_000
 
 # Bucket per row, like apple_date_to_iso: an upgraded phone's sms.db can hold both units.
 _MESSAGE_SECONDS = (
@@ -76,6 +80,12 @@ def _local_day(iso: Optional[str]) -> Optional[str]:
         return None
 
 
+def _why(entry_type: str, error: Exception) -> str:
+    """Why a kind couldn't be counted. SQLite's own words for a damaged database say nothing to people."""
+    words = {"message": MESSAGES_UNREADABLE, "photo": LIBRARY_UNREADABLE}.get(entry_type)
+    return words if words and isinstance(error, sqlite3.Error) and not is_io_error(error) else str(error)
+
+
 def _by_year(day_counts: Iterable[tuple]) -> dict:
     """{year: {day: count}} from (day, count) pairs. SQLite gives NULL for dates it can't place."""
     years: dict = {}
@@ -106,16 +116,19 @@ class YearCounter:
     """Answers get_year_counts, caching per open backup and year."""
 
     def __init__(self, message_extractor, photo_extractor, call_extractor,
-                 note_extractor, browser_history_extractor):
+                 note_extractor, browser_history_extractor, whatsapp_extractor):
         self._messages = message_extractor
         self._photos = photo_extractor
         self._calls = call_extractor
         self._notes = note_extractor
         self._browser = browser_history_extractor
+        self._whatsapp = whatsapp_extractor
         # backup -> (type, person key or None) -> {year: {day: count}}. Reopening
         # a backup makes a new object, so its counts are read afresh.
         self._cache: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-        # backup -> type -> Counter of (address, day), for calls and voicemail
+        # backup -> type -> what to say of a kind only some of which could be read
+        self._incomplete: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+        # backup -> type -> Counter of (address, day), for WhatsApp, calls and voicemail
         self._addresses: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
     def year_counts(self, backup, contacts: dict, year: int,
@@ -127,7 +140,8 @@ class YearCounter:
         backup, whichever types and person were asked for. ``history_start`` is
         the first day with a message. Older messages are often kept only in
         iCloud, so a day before it is "not in this backup", not a quiet day.
-        ``errors`` says which types couldn't be read: each fails on its own.
+        ``errors`` says which types couldn't be read, or only some of which could, and
+        why: each fails on its own.
         """
         requested = list(ALL_TYPES) if types is None else list(types)
         unknown = [t for t in requested if t not in ALL_TYPES]
@@ -141,7 +155,7 @@ class YearCounter:
             try:
                 everyone[entry_type] = self._counts(backup, contacts, entry_type, None)
             except Exception as e:
-                errors[entry_type] = str(e)
+                errors[entry_type] = _why(entry_type, e)
                 everyone[entry_type] = {}
 
         days: dict = {}
@@ -156,7 +170,7 @@ class YearCounter:
                 try:
                     by_year = self._counts(backup, contacts, entry_type, person)
                 except Exception as e:
-                    errors[entry_type] = str(e)
+                    errors[entry_type] = _why(entry_type, e)
                     continue
             for day, count in by_year.get(year, {}).items():
                 days.setdefault(day, {})[entry_type] = count
@@ -168,8 +182,12 @@ class YearCounter:
             "days": days,
             "history_start": min(message_days) if message_days else None,
             "history_end": self._history_end(backup, everyone),
-            "errors": errors,
+            "errors": {**self.incomplete(backup), **errors},
         }
+
+    def incomplete(self, backup) -> dict:
+        """{type: what to say} of each kind counted so far that only some of could be read."""
+        return self._incomplete.get(backup, {})
 
     def messages_on_day(self, backup, contacts: dict, day: str) -> dict:
         """Every message on one local day, for the Timeline to open on it.
@@ -178,10 +196,9 @@ class YearCounter:
         big backup may not be in it. Not get_messages' date filter: its LIMIT
         counts the whole chat, not the dates asked for.
         """
-        db_path = get_database(backup, _SMS_DB, "HomeDomain")
-        if not db_path:
+        conn = open_database(backup, _SMS_DB)
+        if conn is None:
             return {"conversations": []}
-        conn = connect_readonly(db_path, backup)
         try:
             rows = conn.execute(
                 f"""SELECT cmj.chat_id, m.date, m.ROWID
@@ -230,43 +247,39 @@ class YearCounter:
             return self._photo_counts(backup)
         if entry_type == "note":
             # Not those in Recently Deleted, as the Timeline leaves them out (and deleted voicemails here)
-            notes = [n for n in self._notes.list_notes(backup).get("notes", []) if not n.get("is_deleted")]
+            notes = [n for n in self._listed(backup, entry_type, self._notes.list_notes(backup)).get("notes", [])
+                     if not n.get("is_deleted")]
             return _by_year((_local_day(n.get("created") or n.get("modified")), 1) for n in notes)
         if entry_type == "browser":
-            visits = self._browser.list_browser_history(backup, "all", 0, 0).get("visits", [])
+            visits = self._listed(backup, entry_type, self._browser.list_browser_history(backup, "all", 0, 0)).get("visits", [])
             return _by_year((_local_day(v.get("visit_date")), 1) for v in visits)
-        # Calls and voicemail have the address on each row.
+        # WhatsApp, calls and voicemail have who it's with on each row.
         rows = self._address_counts(backup, contacts, entry_type)
         return _by_year(
             (day, count) for (address, day), count in rows.items()
             if person is None or person.matches(address)
         )
 
+    def _listed(self, backup, entry_type: str, result: dict) -> dict:
+        """A reader's answer. Raises when the kind couldn't be read, and keeps what to say when only some of it could.
+
+        An unencrypted backup has no call history and says so in "error" too, with an
+        empty_reason. Only a database that couldn't be read is a failure.
+        """
+        if result.get("error") and not result.get("empty_reason"):
+            raise RuntimeError(result["error"])
+        if result.get("incomplete"):
+            self._incomplete.setdefault(backup, {})[entry_type] = result["incomplete"]
+        return result
+
     def _message_counts(self, backup, person: Optional[_Person]) -> dict:
-        db_path = get_database(backup, _SMS_DB, "HomeDomain")
-        if not db_path:
+        conn = open_database(backup, _SMS_DB)
+        if conn is None:
             return {}
-        conn = connect_readonly(db_path, backup)
         try:
-            columns = {r[1] for r in conn.execute("PRAGMA table_info(message)")}
-            # The Timeline leaves out tapbacks, and get_messages leaves out
-            # location balloons. A message joined to two chats is one message.
-            where = ["m.date > 0"]
-            params: list = []
-            if "associated_message_type" in columns:
-                where.append("COALESCE(m.associated_message_type, 0) = 0")
-            if "balloon_bundle_id" in columns:
-                hidden = [
-                    bundle for (bundle,) in conn.execute(
-                        "SELECT DISTINCT balloon_bundle_id FROM message WHERE balloon_bundle_id IS NOT NULL"
-                    )
-                    if _type_from_bundle_id(bundle) == "location"
-                ]
-                where.append(
-                    "(m.balloon_bundle_id IS NULL OR m.balloon_bundle_id NOT IN"
-                    " (SELECT value FROM json_each(?)))"
-                )
-                params.append(json.dumps(hidden))
+            # What the Timeline shows. A message joined to two chats is one message.
+            message, params = is_message(conn)
+            where = ["m.date > 0", message]
             if person is not None:
                 # Only chats the identifiers name: a group chat counts when the
                 # caller lists its chat_identifier, not because this person is in it.
@@ -294,6 +307,8 @@ class YearCounter:
         # original in the backup.
         conn = self._photos._inner._open_photos_db(backup)
         if conn is None:
+            if self._photos.library_damaged(backup):
+                raise RuntimeError(LIBRARY_UNREADABLE)
             return {}
         try:
             assets = asset_table(conn)
@@ -318,19 +333,42 @@ class YearCounter:
             conn.close()
 
     def _address_counts(self, backup, contacts: dict, entry_type: str) -> Counter:
-        """Counter of (address, day) for calls or voicemail, read once per backup."""
+        """Counter of (address, day) for WhatsApp, calls or voicemail, read once per backup."""
         cache = self._addresses.setdefault(backup, {})
         if entry_type not in cache:
-            read = self._call_rows if entry_type == "call" else self._voicemail_rows
+            read = {"whatsapp": self._whatsapp_rows, "call": self._call_rows, "voicemail": self._voicemail_rows}[entry_type]
             cache[entry_type] = read(backup, contacts)
         return cache[entry_type]
 
+    def _whatsapp_rows(self, backup, contacts: dict) -> Counter:
+        """Every message with a date in the chats the WhatsApp screen lists, by who the Timeline has it with:
+        the other person's number, or the chat itself when it's a group."""
+        # Not in this backup, or from a WhatsApp this app can't read yet: none, as on the Timeline
+        result = self._listed(backup, "whatsapp", self._whatsapp.list_conversations(backup, contacts))
+        if result.get("empty_reason"):
+            return Counter()
+        chats = {c["chat_id"]: (c["handle"] if c["chat_type"] == "individual" else c["chat_identifier"]) or ""
+                 for c in result["conversations"]}
+        conn = open_database(backup, *_WHATSAPP_DB)
+        if conn is None:
+            return Counter()
+        try:
+            days = conn.execute(
+                f"""SELECT ZCHATSESSION, COUNT(*),
+                           strftime('%Y-%m-%d', CAST(ZMESSAGEDATE AS INTEGER) + {_APPLE_UNIX_DELTA}, 'unixepoch', 'localtime') AS day
+                    FROM ZWAMESSAGE
+                    WHERE ZMESSAGEDATE > 0 AND ZMESSAGEDATE < {_WHATSAPP_NO_DATE}
+                    GROUP BY ZCHATSESSION, day""").fetchall()
+        finally:
+            conn.close()
+        rows: Counter = Counter()
+        for chat_id, count, day in days:
+            if chat_id in chats:
+                rows[(chats[chat_id], day)] += count
+        return rows
+
     def _call_rows(self, backup, contacts: dict) -> Counter:
-        result = self._calls.list_calls(backup, contacts, 0, 999999)
-        # An unencrypted backup has no call history and says so in "error" too,
-        # with an empty_reason. Only a database it couldn't read is a failure.
-        if result.get("error") and not result.get("empty_reason"):
-            raise RuntimeError(result["error"])
+        result = self._listed(backup, "call", self._calls.list_calls(backup, contacts, 0, 999999))
         rows: Counter = Counter()
         for call in result.get("calls", []):
             day = _local_day(call.get("date"))
@@ -340,9 +378,7 @@ class YearCounter:
 
     def _voicemail_rows(self, backup, contacts: dict) -> Counter:
         """Voicemails that aren't deleted, from every store, as the Voicemail list reads them."""
-        result = VoicemailExtractor().voicemail_rows(backup)
-        if "error" in result:
-            raise RuntimeError(f"Voicemail could not be read: {result['error']}")
+        result = self._listed(backup, "voicemail", VoicemailExtractor().voicemail_rows(backup))
         rows: Counter = Counter()
         for vm in result["rows"]:
             if vm["folder"] == "deleted" or not vm["date"] or vm["date"] <= 0:

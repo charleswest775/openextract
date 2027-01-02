@@ -36,6 +36,7 @@ import html
 import io
 import json
 import os
+import plistlib
 import re
 import shutil
 import sys
@@ -86,6 +87,7 @@ import podcasts_backup as pb  # noqa: E402
 import voice_memos_backup as vb  # noqa: E402
 import calendar_backup as cb  # noqa: E402
 import files_backup as fb  # noqa: E402
+import everything_plan  # noqa: E402
 
 # ── Performance budgets ──────────────────────────────────────────────────────
 # Seconds of wall-clock time for one cold call on a freshly started engine with
@@ -117,8 +119,8 @@ PERF_BUDGETS = {
 
 SEARCH_WORD = "bread"  # in Maren's busiest conversation more than once
 FAKE_UDID = "00000000-0000000000000000"  # no iPhone has it; no CI runner has an iPhone at all
-TIMELINE_TYPES = {"message", "call", "photo", "voicemail", "note", "browser"}
-PERSON_TYPES = {"message", "call", "voicemail"}
+TIMELINE_TYPES = {"message", "whatsapp", "call", "photo", "voicemail", "note", "browser"}
+PERSON_TYPES = {"message", "whatsapp", "call", "voicemail"}
 BACKUP_PHASES = {"negotiating", "waiting", "passcode", "backing_up", "finalizing"}
 
 
@@ -342,6 +344,11 @@ def case_check_backup_files(ctx):
         assert result["missing_by_area"] == {"photos": 0, "messages": 0, "other": 0}
 
 
+def messages_and_rows(expected) -> tuple[int, int]:
+    """How many messages an answer key has, and how many rows with the reactions to them (message_counts.py)."""
+    return sum(not msg["is_reaction"] for msg in expected["messages"]), len(expected["messages"])
+
+
 @contract("list_conversations")
 def case_list_conversations(ctx):
     m = ctx.maren
@@ -350,7 +357,10 @@ def case_list_conversations(ctx):
     conversations = result["conversations"]
     expected = {c["chat_identifier"]: c for c in m.expected["conversations"]}
     assert sorted(c["chat_identifier"] for c in conversations) == sorted(expected)
-    assert sum(c["message_count"] for c in conversations) == len(m.expected["messages"])
+    # Its messages, and every row it pages through, reactions too
+    messages, rows = messages_and_rows(m.expected)
+    assert messages < rows and sum(c["message_count"] for c in conversations) == messages
+    assert sum(c["row_count"] for c in conversations) == rows
     for c in conversations:
         assert isinstance(c["chat_id"], int) and isinstance(c["message_count"], int)
         assert isinstance(c["display_name"], str) and c["display_name"]
@@ -362,8 +372,10 @@ def case_list_conversations(ctx):
 def case_get_messages(ctx):
     m = ctx.maren
     conv = m.biggest_conversation
-    chat_id, total = conv["chat_id"], conv["message_count"]
+    chat_id, total = conv["chat_id"], conv["row_count"]
     page = m.rpc("get_messages", chat_id=chat_id, offset=0, limit=50)
+    # Offsets and total go by every row; what the screen says there are is the messages alone
+    assert page["message_total"] == conv["message_count"] < total
     assert (page["total"], page["offset"], page["limit"], page["next_offset"]) == (total, 0, 50, 50)
     assert len(page["messages"]) == 50
     ids = [msg["message_id"] for msg in page["messages"]]
@@ -381,7 +393,14 @@ def case_get_messages(ctx):
     # A date range with nothing in it
     empty = m.rpc("get_messages", chat_id=chat_id, offset=0, limit=50,
                   date_from="1990-01-01T00:00:00Z", date_to="1990-12-31T23:59:59Z")
-    assert empty["messages"] == [] and empty["total"] == 0
+    assert empty["messages"] == [] and empty["total"] == empty["message_total"] == 0
+    # A date range from one message to another: the messages in it, without the reactions
+    messages = m.messages_of(chat_id)
+    first, last = messages[total // 4]["date"], messages[total // 2]["date"]
+    within = [msg for msg in messages if first <= msg["date"] <= last]
+    some = m.rpc("get_messages", chat_id=chat_id, offset=0, limit=1, date_from=first, date_to=last)
+    assert (some["total"], some["message_total"]) == (len(within), sum(not msg["is_reaction"] for msg in within))
+    assert 0 < some["message_total"] < some["total"]
 
 
 @contract("get_attachment")
@@ -452,7 +471,7 @@ def case_get_message_offset(ctx):
     m = ctx.maren
     conv = m.biggest_conversation
     messages = m.messages_of(conv["chat_id"])
-    assert len(messages) == conv["message_count"]
+    assert len(messages) == conv["row_count"]
     for target in (messages[-1], messages[len(messages) // 2], messages[3], messages[0]):
         result = m.rpc("get_message_offset", chat_id=conv["chat_id"], message_id=target["message_id"])
         # get_messages' order: newest first by date, then message id
@@ -480,7 +499,8 @@ def case_count_messages(ctx):
     for chat_id in ids:
         within = [msg for msg in m.messages_of(chat_id) if first <= msg["date"] <= last]
         page = m.rpc("get_messages", chat_id=chat_id, offset=0, limit=10_000, date_from=first, date_to=last)
-        assert counts[str(chat_id)] == page["total"] == len(within)
+        assert page["total"] == len(within)
+        assert counts[str(chat_id)] == page["message_total"] == sum(not msg["is_reaction"] for msg in within)
         assert {msg["message_id"] for msg in page["messages"]} == {msg["message_id"] for msg in within}
     assert 0 < counts[str(m.biggest_conversation["chat_id"])] < len(messages)
     assert set(m.rpc("count_messages", chat_ids=ids, date_to="2000-01-01T00:00:00Z")["counts"].values()) == {0}
@@ -512,6 +532,10 @@ def case_search_messages(ctx):
     # A date range that leaves the message out
     before = m.rpc("search_messages", query=target["text"], date_to="2000-01-01T00:00:00Z")["results"]
     assert target["message_id"] not in {r["message_id"] for r in before}
+    # By the app's rules (search_text.py): words in any order, without their accents or hyphens
+    first, last = target["text"].split()[0], target["text"].split()[-1]
+    swapped = f"{last[:1]}-{last[1:]} {first}" if last[:2].isalpha() else f"{last} {first}"
+    assert target["message_id"] in {r["message_id"] for r in m.rpc("search_messages", query=swapped)["results"]}, swapped
     # The limit, and nothing found
     assert len(m.rpc("search_messages", query="the", limit=3)["results"]) == 3
     assert m.rpc("search_messages", query="zq-no-message-says-this-7f3a")["results"] == []
@@ -544,6 +568,7 @@ def case_list_photos(ctx):
     assert len(page["photos"]) == 100
     assert (page["total"], page["in_backup"], page["not_in_backup"]) == (len(expected), len(expected), 0)
     assert page["source"] == "photos_sqlite"
+    assert page["kinds"] == dict(Counter(p["kind"] for p in m.photos))
     for photo in page["photos"]:
         assert {"uuid", "filename", "file_hash", "kind", "date_created", "width", "height", "album_ids"} <= set(photo)
         assert photo["file_hash"] and photo["kind"] in ("photo", "video", "live_photo")
@@ -611,6 +636,20 @@ def case_list_photo_people(ctx):
         anyone = engine.rpc("list_photos", offset=0, limit=100, person_ids=ids)
         assert together["in_backup"] == len(together["photos"]) < anyone["in_backup"] == len(anyone["photos"])
         assert engine.rpc("list_photos", offset=0, limit=100, person_ids=["999999"])["total"] == 0
+        # An album, its favorites and someone stay on together
+        def listed(**which):
+            page = engine.rpc("list_photos", offset=0, limit=100, **which)
+            assert (page["total"], page["in_backup"], sum(page["kinds"].values())) == (len(page["photos"]),) * 3
+            return {p["uuid"] for p in page["photos"]}
+
+        favorites = listed(favorites=True)
+        assert favorites == {p["uuid"] for p in engine.expected["photos"] if p["favorite"] and not p["trashed"]}
+        for album in (a["id"] for a in engine.rpc("list_albums")["albums"] if a["kind"] == "user"):
+            there = listed(album_id=album)
+            for who in ids:
+                theirs = listed(person_ids=[who])
+                assert listed(album_id=album, person_ids=[who]) == there & theirs
+                assert listed(album_id=album, person_ids=[who], favorites=True) == there & theirs & favorites
         # Dates and people together (OE-193): the people's photos taken in that time, paged and counted.
         for match, listing in (("any", anyone), ("all", together)):
             def taken(p):
@@ -751,6 +790,10 @@ def case_check_missing(ctx):
     # Riley's chat: a photo, a document, a voice message, and a photo the backup hasn't got.
     for engine in (ctx.whatsapp, ctx.whatsapp_enc):
         assert engine.rpc("check_missing")["whatsapp"] == {"missing": 1, "total": 4}
+        # A save says the same number after it as the app does before
+        saved = engine.rpc("export_whatsapp_chats", chat_ids=[c["chat_id"] for c in engine.rpc("list_whatsapp_chats")["conversations"]],
+                           conversation_names={}, format="html", mode="separate", output_dir=str(ctx.folder(f"missing-{engine is ctx.whatsapp}")))
+        assert saved["missing_files"] == 1, saved
 
 
 @contract("get_voicemail_audio")
@@ -806,6 +849,9 @@ def case_list_notes(ctx):
     # Notes in Recently Deleted are listed too, and say so
     deleted = sorted(n["title"] for n in m.expected["notes"] if n.get("deleted"))
     assert deleted and sorted(n["title"] for n in notes if n["is_deleted"]) == deleted
+    # The iPhone's folder by name, but not the standard one's or Recently Deleted's
+    folders = {n["title"]: None if n["folder"] in ("Notes", "Recently Deleted") else n["folder"] for n in m.expected["notes"]}
+    assert any(folders.values()) and {n["title"]: n["folder"] for n in notes} == folders
     for n in notes:
         assert n["body"] and local_day(n["created"]) and local_day(n["modified"])
 
@@ -823,7 +869,9 @@ def case_export_conversation(ctx):
                        display_name=conv["display_name"])
         path = Path(result["file"])
         assert same_path(path.parent, out) and path.suffix == suffix and first_word in path.name
-        assert result["message_count"] == conv["message_count"]
+        # Everything is written, reactions too, and the result tells them apart
+        reactions = conv["row_count"] - conv["message_count"]
+        assert (result["message_count"], result["reaction_count"]) == (conv["message_count"], reactions) and reactions
         if fmt == "html":
             assert result["failed_files"] == 0
         assert path.stat().st_size > 0
@@ -832,7 +880,7 @@ def case_export_conversation(ctx):
         elif fmt == "csv":
             rows = read_csv(path)
             assert rows[0] == ["Date", "Sender", "Sender Phone/Email", "Text", "Is From Me", "Has Attachments"]
-            assert len(rows) - 1 == conv["message_count"]
+            assert len(rows) - 1 == conv["row_count"]
             assert sample["text"] in {row[3] for row in rows[1:]}
             # Each message's number or email beside its sender (OE-305); a ' keeps a +number text
             assert any(msg["sender_handle"] for msg in messages if not msg["is_from_me"])
@@ -853,13 +901,20 @@ def case_export_conversation(ctx):
     for fmt in ("txt", "html"):
         result = m.rpc("export_conversation", chat_id=conv["chat_id"], format=fmt,
                        output_dir=str(ctx.folder(f"conversation-query-{fmt}")), query=SEARCH_WORD)
-        assert result["message_count"] == len(matches) > 0
+        assert result["message_count"] + result["reaction_count"] == len(matches) > 0
+    # Only the messages the app's own search found, which are asked for by their ids
+    for fmt in ("txt", "csv", "html", "pdf_source"):
+        found = [msg["message_id"] for msg in messages if "the" in (msg["text"] or "").split() and not msg["is_reaction"]]
+        result = m.rpc("export_conversation", chat_id=conv["chat_id"], format=fmt, query="the", message_ids=found,
+                       output_dir=str(ctx.folder(f"conversation-found-{fmt}")), display_name=conv["display_name"])
+        assert (result["message_count"], result["reaction_count"]) == (len(found), 0) and found
+        assert f"{conv['display_name']}, messages matching the, " in Path(result["file"]).name
     assert_error_dict(m.rpc("export_conversation", chat_id=conv["chat_id"], format="docx",
                             output_dir=str(ctx.folder("conversation-docx"))), "Unsupported format")
 
 
 # search_messages results have no has_attachments; the CSV export reads it.
-# The app's current Save buttons don't pass a query, but the RPC takes one.
+# The app finds the matches itself and passes message_ids too, but the RPC takes a query alone.
 @pytest.mark.parametrize("method", ["export_conversation", "export_conversations"])
 def test_search_results_export_as_csv(ctx, method):
     m = ctx.maren
@@ -875,7 +930,7 @@ def test_search_results_export_as_csv(ctx, method):
         result = m.rpc(method, format="csv", output_dir=str(out), query=SEARCH_WORD, **params)
     except SidecarError as e:
         pytest.fail(f"{method} (csv, with a query) failed: {e.message}")
-    assert result["message_count"] == len(matches) > 0
+    assert result["message_count"] + result["reaction_count"] == len(matches) > 0
     path = Path(result.get("file") or result["files"][0])
     assert len(read_csv(path)) - 1 == len(matches)
 
@@ -889,15 +944,22 @@ def case_export_conversations(ctx):
     out = ctx.folder("separate")
     result = m.rpc("export_conversations", chat_ids=[c["chat_id"] for c in two], conversation_names=names,
                    format="csv", output_dir=str(out), mode="separate")
-    assert result["message_count"] == total and len(result["files"]) == 2
-    assert sorted(len(read_csv(Path(f))) - 1 for f in result["files"]) == sorted(c["message_count"] for c in two)
+    reactions = sum(c["row_count"] for c in two) - total
+    assert (result["message_count"], result["reaction_count"]) == (total, reactions) and len(result["files"]) == 2
+    assert sorted(len(read_csv(Path(f))) - 1 for f in result["files"]) == sorted(c["row_count"] for c in two)
     assert len(files_under(out)) == 2
     out = ctx.folder("merged")
     result = m.rpc("export_conversations", chat_ids=[c["chat_id"] for c in two], conversation_names=names,
                    format="txt", output_dir=str(out), mode="merged")
-    assert result["message_count"] == total and len(result["files"]) == 1
+    assert (result["message_count"], result["reaction_count"]) == (total, reactions) and len(result["files"]) == 1
     text = Path(result["files"][0]).read_text(encoding="utf-8-sig")
     assert all(name in text for name in names.values())
+    # Only the messages a search found, over all of them
+    found = [msg["message_id"] for c in two for msg in m.messages_of(c["chat_id"]) if not msg["is_reaction"]][::3]
+    result = m.rpc("export_conversations", chat_ids=[c["chat_id"] for c in two], conversation_names=names,
+                   format="csv", output_dir=str(ctx.folder("merged-found")), mode="merged", query="a b", message_ids=found)
+    assert result["message_count"] == len(read_csv(Path(result["files"][0]))) - 1 == len(found)
+    assert Path(result["files"][0]).name == "all_conversations, messages matching a b.csv"
     # One selection, then another, as one file into the same folder: both saves are kept
     for fmt in ("txt", "csv", "html"):
         out = ctx.folder(f"merged-twice-{fmt}")
@@ -945,17 +1007,20 @@ def case_export_photos(ctx):
         assert meta["uuid"] == photo["uuid"] and "file_hash" not in meta
     shutil.rmtree(out)
 
-    # Only the photos picked on the Photos screen (OE-193, OE-195), from either kind of backup;
-    # saving them again into that folder finds them there and copies nothing.
+    # Only the photos picked on the Photos screen (OE-193, OE-195), from either kind of backup, in
+    # one folder named for them; saving them again there finds that folder and copies nothing.
     for engine, name in ((m, "photos-picked"), (ctx.maren_enc, "photos-picked-encrypted")):
         picked = engine.photos[::25][:4]
         out = ctx.out(name)
-        options = {"uuids": [p["uuid"] for p in picked], "folder_structure": "by_date"}
+        options = {"uuids": [p["uuid"] for p in picked], "folder_structure": "flat", "folder": "Selected photos, 2025"}
         result = engine.rpc("export_photos", output_dir=str(out), options=options)
         assert (result["exported"], result["errors"], result["already_there"]) == (len(picked), 0, 0)
+        assert same_path(result["folder"], out / "Selected photos, 2025") and result["folder_is_new"] is True
         assert sorted(p.name for p in files_under(out)) == sorted(p["filename"] for p in picked)
+        assert {p.parent for p in files_under(out)} == {out / "Selected photos, 2025"}
         again = engine.rpc("export_photos", output_dir=str(out), options=options)
         assert (again["exported"], again["errors"], again["already_there"]) == (len(picked), 0, len(picked))
+        assert same_path(again["folder"], result["folder"]) and again["folder_is_new"] is False
         assert len(files_under(out)) == len(picked)
         shutil.rmtree(out)
 
@@ -979,6 +1044,9 @@ def case_export_voicemails(ctx):
     assert result["not_converted"] == 0
     assert all(p.parent.name == "Original AMR" and p.read_bytes().startswith(AMR_MAGIC) for p in originals)
     assert {row[-1] for row in rows[1:]} == {p.relative_to(out).as_posix() for p in mp3s}
+    # Save everything calls the folder something else; a name is never a path
+    named = m.rpc("export_voicemails", output_dir=str(ctx.out("voicemail-named")), folder_name="../Voicemail")
+    assert same_path(Path(named["path"]).parent, ctx.out("voicemail-named")) and Path(named["path"]).name == "Voicemail"
 
 
 @contract("export_bundle")
@@ -995,6 +1063,7 @@ def case_export_bundle(ctx):
     assert sorted(result["files"]) == sorted(p.relative_to(path).as_posix() for p in files_under(path))
     expected = m.expected
     assert result["counts"]["messages"] == len(expected["messages"])
+    assert result["reactions"] == len(expected["messages"]) - messages_and_rows(expected)[0] > 0
     assert result["counts"]["voicemail"] == len(expected["voicemails"])
     assert result["counts"]["contacts"] == len(expected["contacts"])
     assert result["counts"]["photos"] == len(m.photos)
@@ -1099,6 +1168,7 @@ def case_export_notes(ctx):
         result = m.rpc("export_notes", format=fmt, mode="merged", output_dir=str(folder))
         path = Path(result["file"])
         assert result["status"] == "ok" and result["count"] == len(notes) and result["exported"] == [result["file"]]
+        assert result["recently_deleted"] == sum(1 for n in notes if n["is_deleted"]) > 0
         assert same_path(path.parent, folder) and path.name == f"Notes{ext}" and files_under(folder) == [path]
         text = path.read_text(encoding="utf-8")
         assert all((html.escape(n["title"]) if ext == ".html" else n["title"]) in text for n in notes)
@@ -1111,13 +1181,6 @@ def case_export_notes(ctx):
                       "Unsupported format")
     assert_error_dict(m.rpc("export_notes", format="txt", mode="zip", output_dir=str(ctx.out("n-zip"))), "Unsupported mode")
     assert not ctx.out("n-docx").exists() and not ctx.out("n-zip").exists()
-
-
-@contract("has_browser_history")
-def case_has_browser_history(ctx):
-    assert ctx.maren_enc.rpc("has_browser_history") == {"safari": True, "firefox": False, "has_any": True}
-    # iOS backs Safari history up only when the backup is encrypted
-    assert ctx.maren.rpc("has_browser_history")["has_any"] is False
 
 
 @contract("list_browser_history")
@@ -1244,6 +1307,9 @@ def case_get_whatsapp_messages(ctx):
     assert [r["sender"] for r in reply["reactions"]] == [wb.RILEY_NAME]
     assert messages[wb.MSG_MISSED_CALL]["call"]["outcome"] == "missed"
     assert messages[wb.MSG_MISSED_CALL]["event_text"] == "Missed voice call"
+    # One of the owner's that nobody answered is called what the call history's are
+    assert messages[wb.MSG_VOICE_CALL]["call"]["outcome"] == "no_answer"
+    assert messages[wb.MSG_VOICE_CALL]["event_text"] == "Outgoing voice call, not answered"
     location = messages[wb.MSG_LOCATION]["location"]
     assert (location["latitude"], location["longitude"], location["place_name"]) == (45.52, -122.68, wb.PLACE_NAME)
     assert location["attachment_id"] == wb.ATT_LOCATION and location["thumbnail_path"]
@@ -1332,6 +1398,10 @@ def case_search_whatsapp_messages(ctx):
     assert ids(query=wb.LAST_TEXT, date_to="2000-01-01T00:00:00Z") == []
     assert len(ids(query="o", limit=2)) == 2
     assert ids(query="zq-no-message-says-this-7f3a") == []
+    # By the app's rules (search_text.py): words in any order, without their accents or hyphens
+    assert ids(query="riley hello") == [wb.MSG_HELLO]
+    assert ids(query="cáption hé-re") == [wb.MSG_IMAGE]
+    assert ids(query='"riley hello"') == ids(query="ep-ly") == []  # not from the middle of "Reply"
     # Messages' search doesn't see WhatsApp, nor WhatsApp's Messages
     assert wa.rpc("search_messages", query=wb.HELLO_TEXT)["results"] == []
     sms_text = next(m["text"] for m in wa.messages_of(wa.biggest_conversation["chat_id"]) if len(m["text"] or "") > 20)
@@ -1480,6 +1550,105 @@ def case_save_chat_media(ctx):
         assert sorted(p.read_bytes() for p in written) == sent
 
 
+@contract("count_chat_pictures")
+def case_count_chat_pictures(ctx):
+    # Before a save, as many as it then saves (case_save_chat_pictures): all of them, and between dates
+    m = ctx.maren_enc
+    ids = [c["chat_id"] for c in m.conversations]
+    sent = [(chat, item["date"]) for chat in ids for item in m.rpc("list_chat_media", source="messages", chat_id=chat)["items"]]
+    assert m.rpc("count_chat_pictures", chat_ids=ids) == {
+        "pictures": len(sent), "not_in_backup": 0, "videos": 0, "chats": len({chat for chat, _ in sent})}
+    dates = sorted(date for _, date in sent)
+    first, last = dates[len(dates) // 4], dates[len(dates) // 2]
+    between = [chat for chat, date in sent if first <= date <= last]
+    assert m.rpc("count_chat_pictures", chat_ids=ids, date_from=first, date_to=last) == {
+        "pictures": len(between), "not_in_backup": 0, "videos": 0, "chats": len(set(between))}
+    # And of only some of the messages
+    some = {i["message_id"] for i in m.rpc("list_chat_media", source="messages", chat_id=sent[0][0])["items"]}
+    assert m.rpc("count_chat_pictures", chat_ids=ids, message_ids=sorted(some))["chats"] == 1
+    # WhatsApp: its photo, not its voice message or document; the one the backup hasn't got is counted apart
+    assert ctx.whatsapp.rpc("count_chat_pictures", whatsapp_chat_ids=[wb.CHAT_RILEY, wb.CHAT_GROUP]) == {
+        "pictures": 1, "not_in_backup": 1, "videos": 0, "chats": 1}
+
+
+@contract("save_chat_pictures")
+def case_save_chat_pictures(ctx):
+    # Every conversation's photos in one folder, from the plain backup and the encrypted one
+    for engine, name in ((ctx.maren, "pictures"), (ctx.maren_enc, "pictures-enc")):
+        ids = [c["chat_id"] for c in engine.conversations]
+        names = {str(c["chat_id"]): c["display_name"] for c in engine.conversations}
+        sent = [(c, item) for c in engine.conversations
+                for item in engine.rpc("list_chat_media", source="messages", chat_id=c["chat_id"])["items"]]
+        out, seen = ctx.folder(name), len(engine.notifications)
+        result = engine.rpc("save_chat_pictures", chat_ids=ids, conversation_names=names,
+                            output_dir=str(out))
+        assert (result["exported"], result["already_there"], result["not_in_backup"], result["errors"]) == (len(sent), 0, 0, 0)
+        assert result["chats"] == len({c["chat_id"] for c, _ in sent}) > 1
+        folder = out / "Messages photos and videos"
+        written = files_under(out)
+        assert same_path(result["folder"], folder) and {p.parent for p in written} == {folder}
+        # Each by its conversation, the local time it was sent and, for one of mine or a group's, who sent it
+        want = Counter()
+        for conv, item in sent:
+            when = datetime.fromisoformat(item["date"]).astimezone().strftime("%Y-%m-%d %H.%M")
+            who = " from me" if item["is_from_me"] else f" from {item['sender']}" if conv["is_group"] else ""
+            want[f"{conv['display_name']} {when}{who}"] += 1
+        assert Counter(re.sub(r" \(\d+\)$", "", p.stem) for p in written) == want
+        assert any(" from " in n and not n.endswith(" from me") for n in want)
+        assert sorted(p.stat().st_size for p in written) == sorted(i["attachment"]["total_bytes"] for _, i in sent)
+        assert all(p.read_bytes()[:3] == JPEG_MAGIC for p in written)
+        # The chats looked through, then the files saved
+        progress = [n["params"] for n in engine.notifications[seen:] if n["method"] == "export.progress"]
+        assert (progress[0]["kind"], progress[0]["total"]) == ("chat_lookup", len(ids))
+        assert (progress[-1]["kind"], progress[-1]["done"], progress[-1]["total"]) == ("chat_pictures", len(sent), len(sent))
+        # Again, into the same folder: nothing twice
+        again = engine.rpc("save_chat_pictures", chat_ids=ids, conversation_names=names,
+                           output_dir=str(out))
+        assert (again["exported"], again["already_there"]) == (len(sent), len(sent)) and files_under(out) == written
+
+    # Only the dates given, both ends included
+    dates = sorted(item["date"] for _, item in sent)
+    first, last = dates[len(dates) // 4], dates[len(dates) // 2]
+    out = ctx.folder("pictures-dates")
+    result = ctx.maren_enc.rpc("save_chat_pictures", chat_ids=ids, conversation_names=names,
+                               output_dir=str(out), date_from=first, date_to=last)
+    assert result["exported"] == len(files_under(out)) == sum(first <= d <= last for d in dates) < len(dates)
+
+    # WhatsApp: its photo, not its voice message or document; the one the backup hasn't got is counted
+    for engine, name in ((ctx.whatsapp, "pictures-whatsapp"), (ctx.whatsapp_enc, "pictures-whatsapp-enc")):
+        out = ctx.folder(name)
+        result = engine.rpc("save_chat_pictures", whatsapp_chat_ids=[wb.CHAT_RILEY, wb.CHAT_GROUP],
+                            output_dir=str(out))
+        assert (result["exported"], result["not_in_backup"], result["errors"], result["chats"]) == (1, 1, 0, 1)
+        [picture] = files_under(out)
+        assert picture.parent.name == "WhatsApp photos and videos"
+        assert picture.name.startswith(f"{wb.RILEY_NAME} 20") and picture.suffix == ".jpg"
+
+    # One person's, from both apps in one folder with their name (People): someone Maren texts and writes to on WhatsApp
+    m = ctx.maren_enc
+    texts = {c["chat_identifier"]: c for c in m.conversations}
+    pictures = lambda source, chat: [  # noqa: E731
+        i for i in m.rpc("list_chat_media", source=source, chat_id=chat["chat_id"])["items"]
+        if i["attachment"]["mime_type"].startswith("image/") and i["message_type"] != "sticker"]
+    both = [(texts[c["handle"]], c) for c in m.whatsapp_chats if not c["is_group"] and c["handle"] in texts]
+    assert both, "nobody is on both"
+    sms, wa = max(both, key=lambda pair: len(pictures("whatsapp", pair[1])))
+    from_sms, from_wa = pictures("messages", sms), pictures("whatsapp", wa)
+    here = [i for i in from_wa if i["attachment"]["available"]]
+    person = {"display_name": "Someone", "chat_ids": [sms["chat_id"]], "conversation_names": {str(sms["chat_id"]): "Someone"},
+              "whatsapp_chat_ids": [wa["chat_id"]], "whatsapp_names": {str(wa["chat_id"]): "Someone"}}
+    out = ctx.folder("pictures-person")
+    result = m.rpc("save_chat_pictures", output_dir=str(out), **person)
+    assert (result["exported"], result["not_in_backup"]) == (len(from_sms) + len(here), len(from_wa) - len(here)) and here
+    assert {p.parent.name for p in files_under(out)} == {"Someone photos and videos"}
+    assert all(p.name.startswith("Someone 20") for p in files_under(out))
+    # Only the messages a search left
+    out = ctx.folder("pictures-person-some")
+    result = m.rpc("save_chat_pictures", output_dir=str(out), **person, message_ids=[],
+                   whatsapp_message_ids=[here[0]["message_id"]])
+    assert result["exported"] == len(files_under(out)) == 1
+
+
 @contract("export_whatsapp_chat")
 def case_export_whatsapp_chat(ctx):
     wa = ctx.whatsapp
@@ -1528,6 +1697,11 @@ def case_export_whatsapp_chat(ctx):
     result = wa.rpc("export_whatsapp_chat", chat_id=wb.CHAT_RILEY, format="txt",
                     output_dir=str(ctx.folder("whatsapp-query")), query="o")
     assert result["message_count"] == len(matches) > 0
+    found = [r["message_id"] for r in matches][::2]
+    result = wa.rpc("export_whatsapp_chat", chat_id=wb.CHAT_RILEY, format="csv", display_name=wb.RILEY_NAME,
+                    output_dir=str(ctx.folder("whatsapp-found")), query="o", message_ids=found)
+    assert result["message_count"] == len(read_csv(Path(result["file"]))) - 1 == len(found)
+    assert "messages matching o" in Path(result["file"]).name
     # Media from an encrypted backup (decrypted on the way)
     enc = ctx.whatsapp_enc
     out = ctx.folder("whatsapp-encrypted-html")
@@ -1558,6 +1732,11 @@ def case_export_whatsapp_chats(ctx):
     assert result["message_count"] == total and len(result["files"]) == 1
     text = Path(result["files"][0]).read_text(encoding="utf-8-sig")
     assert f"(from {wb.GROUP_NAME}) Casey: Hi all" in text and f"(in {wb.RILEY_NAME})" in text
+    found = [r["message_id"] for c in chat_ids for r in wa.rpc("search_whatsapp_messages", query="o", chat_id=c)["results"]]
+    result = wa.rpc("export_whatsapp_chats", chat_ids=chat_ids, conversation_names=names, format="txt",
+                    output_dir=str(ctx.folder("whatsapp-merged-found")), mode="merged", query="o", message_ids=found)
+    assert result["message_count"] == len(found) > 0
+    assert Path(result["files"][0]).name == "all_whatsapp_chats, messages matching o.txt"
     out = ctx.folder("whatsapp-merged-pdf")
     seen = len(wa.notifications)
     result = wa.rpc("export_whatsapp_chats", chat_ids=chat_ids, conversation_names=names, format="pdf_source",
@@ -1600,6 +1779,7 @@ def case_export_person(ctx):
         "not_in_backup": sum(data is None for _, data in sms_media) + sum(not a["available"] for a in wa_media)
         + sum(audio is None for audio in plan.voicemail_audio.values()),
         "failed": 0,
+        "recordings": sum(audio is not None for audio in plan.voicemail_audio.values()),
     }
     files_total = len(sms_media) + len(wa_media) + len(voicemails)
 
@@ -1695,21 +1875,115 @@ def case_plan_pdf_parts(ctx):
     plan = m.rpc("plan_pdf_parts", source="messages", chat_ids=[conv["chat_id"]])
     assert [g["chat_ids"] for g in plan["groups"]] == [[conv["chat_id"]]]
     group = plan["groups"][0]
-    assert (group["split"], group["messages"], group["images"]) == (False, conv["message_count"], images)
+    assert (group["split"], group["messages"], group["images"]) == (False, conv["row_count"], images)
     assert set(group["estimate"]) == {"pages", "megabytes"}
     assert group["parts"] == [{"from": None, "to": None, "label": None, "undated": True,
-                               "messages": conv["message_count"], "images": images}]
+                               "messages": conv["row_count"], "images": images}]
+    found = [msg["message_id"] for msg in messages if not msg["is_reaction"]][:5]
+    plan = m.rpc("plan_pdf_parts", source="messages", chat_ids=[conv["chat_id"]], query="x", message_ids=found)
+    assert plan["groups"][0]["messages"] == 5
     two = sorted(m.conversations, key=lambda c: c["message_count"])[:2]
     ids = [c["chat_id"] for c in two]
     assert [g["chat_ids"] for g in m.rpc("plan_pdf_parts", source="messages", chat_ids=ids)["groups"]] == [[i] for i in ids]
     merged = m.rpc("plan_pdf_parts", source="messages", chat_ids=ids, mode="merged")["groups"]
-    assert [g["chat_ids"] for g in merged] == [ids] and merged[0]["messages"] == sum(c["message_count"] for c in two)
+    assert [g["chat_ids"] for g in merged] == [ids] and merged[0]["messages"] == sum(c["row_count"] for c in two)
     wa = ctx.whatsapp
     seen = len(wa.notifications)
     plan = wa.rpc("plan_pdf_parts", source="whatsapp", chat_ids=[wb.CHAT_RILEY])
     assert {(n["params"]["kind"], n["params"]["phase"]) for n in wa.notifications[seen:]} == {("whatsapp", "reading")}
     assert plan["groups"][0]["messages"] == wa.plan.scenario.counts[wb.CHAT_RILEY]
     assert_error_dict(m.rpc("plan_pdf_parts", source="notes", chat_ids=[conv["chat_id"]]), "Unknown source")
+
+
+def saved_counts(engine, out: Path) -> dict:
+    """What each save Save everything calls says it wrote, by kind: the calls src/lib/saveEverything.ts makes."""
+    def save(method, **params):
+        result = engine.rpc(method, output_dir=str(out / method), **params)
+        return None if result.get("error") or result.get("message") else result
+
+    def chats(listed, method):
+        found = engine.rpc(listed).get("conversations") or []
+        result = found and save(method, chat_ids=[c["chat_id"] for c in found], format="html", mode="separate",
+                                conversation_names={str(c["chat_id"]): c["display_name"] for c in found})
+        return result and (result["message_count"], len(result["files"]))
+
+    def count(method, key="count", **params):
+        result = save(method, **params)
+        return result and result.get(key) or None
+
+    photos = {"album_id": "__library__", "folder_structure": "by_date", "format": "original"}
+    return {
+        "messages": chats("list_conversations", "export_conversations"),
+        "whatsapp": chats("list_whatsapp_chats", "export_whatsapp_chats"),
+        "photos": count("export_photos", "exported", options=photos),
+        "contacts": len(engine.rpc("list_contacts")["contacts"]) or None,
+        "calls": count("export_calls", format="html"),
+        "voicemail": count("export_voicemails", "exported"),
+        "voice_memos": count("export_voice_memos", format="recordings"),
+        "calendar": count("export_calendar", format="ics"),
+        "notes": count("export_notes", format="html", mode="merged"),
+        "files": count("export_files"),
+        "browser_history": count("export_browser_history", format="html"),
+        "podcasts": count("export_podcasts", format="csv"),
+    }
+
+
+@contract("plan_everything")
+def case_plan_everything(ctx):
+    # Save everything's window says what the saves then write: for every backup here, kind by kind.
+    engines = [ctx.maren, ctx.maren_enc, ctx.testpersona, ctx.testpersona_enc, ctx.einstein, ctx.whatsapp, ctx.podcasts,
+               ctx.voice_memos, ctx.calendar, ctx.runtime.files(False)]
+    seen = set()
+    for n, engine in enumerate(engines):
+        plan = engine.rpc("plan_everything")
+        kinds = {k["kind"]: k for k in plan["kinds"]}
+        assert not [k for k in kinds.values() if "problem" in k], kinds
+        planned = {name: (k["count"], k["chats"]) if "chats" in k else k["count"] or None for name, k in kinds.items()}
+        assert {k: v for k, v in planned.items() if v} == {k: v for k, v in saved_counts(engine, ctx.folder(f"plan-{n}")).items() if v}
+        seen |= {k for k, v in planned.items() if v}
+    assert seen == set(everything_plan.KINDS)
+
+    # A count bigger than the main page's says by how many: nobody should wonder which one is right
+    for engine in engines:
+        o = engine.rpc("get_backup_stats")["overview"]
+        for name, k in {k["kind"]: k for k in engine.rpc("plan_everything")["kinds"]}.items():
+            shown = {"messages": "total_messages", "whatsapp": "total_whatsapp_messages", "photos": "photos_in_backup", "contacts": "total_contacts",
+                     "calls": "total_calls", "voicemail": "total_voicemails", "voice_memos": "total_voice_memos", "calendar": "total_calendar_events",
+                     "notes": "total_notes", "files": "total_files", "podcasts": "total_podcasts",
+                     "browser_history": "total_web_visits"}.get(name)
+            if name == "voice_memos":  # the main page has the ones without audio too
+                without_audio = [m for m in engine.rpc("list_voice_memos")["voice_memos"] if not m["audio_available"] and not m["is_deleted"]]
+                assert k["count"] - k["also"] + len(without_audio) == o[shown], (name, k, o)
+                assert k["also"] == o["total_deleted_voice_memos_with_audio"]
+            elif shown:
+                assert k["count"] - k.get("also", 0) == o[shown], (name, k, o)
+            if name == "voicemail":  # Save to computer's number comes from here (with deleted ones: test_voicemail_lists.py)
+                lists = engine.rpc("check_voicemail")["lists"]
+                assert (sum(lists.values()), lists["deleted"]) == (k["count"], k["also"])
+
+    # What only an encrypted backup has, by the same iPhone's two: nothing in the encrypted one is left out
+    assert ctx.maren.rpc("plan_everything")["left_out"] == ["calls", "browser_history"]
+    assert ctx.maren_enc.rpc("plan_everything")["left_out"] == []
+    for engine in (ctx.maren, ctx.maren_enc):
+        calls = engine.rpc("list_calls", limit=999999)["calls"]
+        overview = engine.rpc("get_backup_stats")["overview"]
+        assert overview["call_history_left_out"] == all(str(c["call_id"]).startswith("vm_") for c in calls) == (engine is ctx.maren)
+
+    # The sizes are about what the saves wrote, from the backup's own list of files
+    m = ctx.maren
+    plan = m.rpc("plan_everything")
+    assert (plan["iphone"], plan["encrypted"]) == ("Maren's iPhone", False) and plan["backed_up"] and plan["ios"]
+    kinds = {k["kind"]: k for k in plan["kinds"]}
+    out = ctx.tmp / "plan-0"
+
+    def room(folder):
+        return sum(p.stat().st_size for p in files_under(out / folder))
+    assert kinds["photos"]["bytes"] == room("export_photos")
+    assert room("export_conversations") <= kinds["messages"]["bytes"] <= 2 * room("export_conversations")
+    assert 0.5 * room("export_voicemails") <= kinds["voicemail"]["bytes"] <= 2 * room("export_voicemails")
+    assert 0.5 * room("export_voice_memos") <= kinds["voice_memos"]["bytes"] <= 2 * room("export_voice_memos")
+    encrypted = {k["kind"]: k for k in ctx.maren_enc.rpc("plan_everything")["kinds"]}
+    assert encrypted["photos"]["bytes"] == kinds["photos"]["bytes"]
 
 
 # One part of a split PDF save: only that part's months, in this computer's time zone
@@ -1723,12 +1997,12 @@ def test_pdf_save_part_keeps_only_its_months(ctx):
     part = {"from": month, "to": month, "label": "x", "undated": False}
     result = m.rpc("export_conversation", chat_id=conv["chat_id"], format="txt", part=part,
                    output_dir=str(ctx.folder("pdf-part")), display_name=conv["display_name"])
-    assert result["message_count"] == count < conv["message_count"]
+    assert result["message_count"] + result["reaction_count"] == count < conv["row_count"]
     out = ctx.folder("pdf-part-merged")
     result = m.rpc("export_conversations", chat_ids=[conv["chat_id"]], format="pdf_source", mode="merged",
                    conversation_names={str(conv["chat_id"]): conv["display_name"]}, output_dir=str(out),
                    part={**part, "label": "2019–2021"})
-    assert result["message_count"] == count
+    assert result["message_count"] + result["reaction_count"] == count
     assert [Path(f).name for f in result["files"]] == ["all_conversations 2019-2021.html"]
 
 
@@ -2094,6 +2368,9 @@ def case_export_calendar(ctx):
     assert b"ORGANIZER" not in home and b"ATTENDEE" not in home
     again = cal.rpc("export_calendar", output_dir=str(out), format="ics")
     assert Path(again["path"]).name == f"{cb.DEVICE_NAME} Calendar (2)"
+    # Save everything calls its folder something else
+    named = cal.rpc("export_calendar", output_dir=str(ctx.folder("calendar-named")), format="ics", folder_name="Calendar")
+    assert same_path(named["path"], ctx.tmp / "calendar-named" / "Calendar")
     # One calendar: one file
     out = ctx.folder("calendar-one")
     result = cal.rpc("export_calendar", output_dir=str(out), format="ics", calendar_id=cb.CAL_WORK)
@@ -2154,7 +2431,7 @@ def case_recover_messages(ctx):
         assert dates == sorted(dates)
 
     # The normal views no longer show them
-    counts = {c["chat_id"]: c["message_count"] for c in rec.conversations}
+    counts = {c["chat_id"]: c["row_count"] for c in rec.conversations}
     assert counts[plan.deleted_chat_id] == plan.original_counts[plan.deleted_chat_id] - 3
     assert counts[plan.orphan_chat_id] == plan.original_counts[plan.orphan_chat_id] - 2
     visible = {msg["message_id"] for msg in rec.messages_of(plan.deleted_chat_id)}
@@ -2253,25 +2530,37 @@ def case_get_backup_stats(ctx):
         o = stats["overview"]
         assert o["encrypted"] is engine.encrypted
         assert (o["ios_version"], o["product_type"]) == (exp["ios"], exp["product_type"])
-        assert o["total_messages"] == len(exp["messages"])
+        serial = plistlib.loads((engine.backup_dir / "Info.plist").read_bytes())["Serial Number"]
+        assert serial and o["serial_number"] == serial
+        assert o["total_messages"] == messages_and_rows(exp)[0] == sum(c["message_count"] for c in engine.conversations)
         assert o["total_conversations"] == len(exp["conversations"])
         assert o["total_photos"] + o["total_videos"] == o["photos_in_backup"] == len(exp["photos"])
         assert o["photos_missing_from_folder"] == 0
         assert o["total_contacts"] == len(exp["contacts"])
-        assert o["total_notes"] == len(exp["notes"])
+        # Not those in Recently Deleted, as the Timeline and Year count them
+        deleted = sum(1 for n in exp["notes"] if n.get("deleted"))
+        assert deleted and (o["total_notes"], o["total_deleted_notes"]) == (len(exp["notes"]) - deleted, deleted)
+        assert stats["notes"]["total"] == o["total_notes"]
         assert o["total_voicemails"] == len(exp["voicemails"])
+        assert o["total_web_visits"] == len(exp["browser_history"])
         messages = stats["messages"]
-        assert messages["sent"] == sum(1 for msg in exp["messages"] if msg["is_from_me"])
-        assert messages["sent"] + messages["received"] == len(exp["messages"])
+        assert messages["sent"] == sum(1 for msg in exp["messages"] if msg["is_from_me"] and not msg["is_reaction"])
+        assert messages["sent"] + messages["received"] == o["total_messages"]
+        assert messages["top_conversations"][0]["message_count"] == engine.biggest_conversation["message_count"]
         assert messages["group_conversations"] + messages["one_on_one_conversations"] == len(exp["conversations"])
-    assert ctx.maren_enc.rpc("get_backup_stats")["overview"]["total_calls"] == len(ctx.maren_enc.expected["calls"])
+    stats, calls = ctx.maren_enc.rpc("get_backup_stats"), ctx.maren_enc.expected["calls"]
+    assert stats["overview"]["total_calls"] == len(calls)
+    assert {k: stats["calls"][k] for k in ("outgoing", "answered", "missed", "not_answered")} == {
+        "outgoing": sum(1 for c in calls if c["outgoing"]), "answered": sum(1 for c in calls if c["answered"]),
+        "missed": sum(1 for c in calls if not c["outgoing"] and not c["answered"]),
+        "not_answered": sum(1 for c in calls if c["outgoing"] and not c["answered"])}
     # Maren's WhatsApp, as her answer key has it (none from a library whose backupgen predates it)
     for engine in (ctx.maren, ctx.maren_enc):
         o, wa = engine.rpc("get_backup_stats")["overview"], engine.expected.get("whatsapp")
         want = (sum(c["message_count"] for c in wa["chats"]), len(wa["chats"]), "ok") if wa else (0, 0, "not_in_backup")
         assert (o["total_whatsapp_messages"], o["total_whatsapp_chats"], o["whatsapp_status"]) == want
     # WhatsApp: its own totals, apart from Messages'
-    einstein_messages = len(ctx.einstein.expected["messages"])
+    einstein_messages = messages_and_rows(ctx.einstein.expected)[0]
     for engine in (ctx.whatsapp, ctx.whatsapp_enc):
         s = engine.plan.scenario
         stats = engine.rpc("get_backup_stats")
@@ -2332,6 +2621,18 @@ def case_get_backup_stats(ctx):
              len({s.events[i]["calendar_id"] for i in s.own_events}), "ok")
 
 
+@contract("get_backup_days")
+def case_get_backup_days(ctx):
+    m = ctx.maren
+    found = m.rpc("get_backup_days")
+    assert found["complete"] is True and found["years"] == sorted(set(found["years"]))
+    # Every day anything can be picked out by is between the two, in a year that's listed
+    days = [local_day(item["date"]) for kind in ("messages", "photos", "voicemails") for item in m.expected[kind] if item.get("date")]
+    assert found["first"] <= min(days) and max(days) <= found["last"]
+    assert {int(day[:4]) for day in days} <= set(found["years"])
+    assert (found["years"][0], found["years"][-1]) == (int(found["first"][:4]), int(found["last"][:4]))
+
+
 @contract("get_year_counts")
 def case_get_year_counts(ctx):
     m = ctx.maren
@@ -2352,7 +2653,7 @@ def case_get_year_counts(ctx):
     assert totals["message"] == len(texts)
     assert totals["photo"] == len(m.expected["photos"])
     assert totals["voicemail"] == len(m.expected["voicemails"])
-    assert totals["note"] > 0
+    assert totals["note"] == m.rpc("get_backup_stats")["overview"]["total_notes"] > 0
     year = years[-1]
     everyone = m.rpc("get_year_counts", year=year)["days"]
     only = m.rpc("get_year_counts", year=year, types=["photo"])["days"]
@@ -2362,6 +2663,18 @@ def case_get_year_counts(ctx):
     assert all(n <= everyone[day][t] for day, c in person.items() for t, n in c.items())
     err = m.error("get_year_counts", {"udid": m.udid, "year": year, "types": ["bogus"]})
     assert "Unknown data types" in err.message
+    # WhatsApp too: every dated message of every chat the WhatsApp screen lists, which the Timeline shows
+    wa = ctx.whatsapp
+    chats = {c["chat_id"]: c for c in wa.rpc("list_whatsapp_chats")["conversations"]}
+    dated = {i: Counter(local_day(msg["date"]) for msg in wa.rpc("get_whatsapp_messages", chat_id=i, limit=1000)["messages"] if msg["date"])
+             for i in chats}
+
+    def on_year(**params):
+        years = wa.rpc("get_year_counts", year=2000, types=["whatsapp"], **params)["years"]
+        return Counter({day: c["whatsapp"] for y in years for day, c in wa.rpc("get_year_counts", year=y, types=["whatsapp"], **params)["days"].items()})
+
+    assert on_year() == sum(dated.values(), Counter()) != Counter()
+    assert on_year(identifiers=[chats[wb.CHAT_RILEY]["handle"]]) == dated[wb.CHAT_RILEY]
 
 
 @contract("get_messages_on_day")
@@ -2627,11 +2940,6 @@ def empty_list_notes(e, out):
     assert e.rpc("list_notes")["notes"] == []
 
 
-@empty_state("has_browser_history")
-def empty_has_browser_history(e, out):
-    assert e.rpc("has_browser_history") == {"safari": False, "firefox": False, "has_any": False}
-
-
 @empty_state("list_browser_history")
 def empty_list_browser_history(e, out):
     result = e.rpc("list_browser_history", browser="all", offset=0, limit=0)
@@ -2712,6 +3020,18 @@ def empty_list_chat_media(e, out):
 def empty_save_chat_media(e, out):
     result = e.rpc("save_chat_media", source="whatsapp", chat_id=1, output_dir=str(out), chat_name="Anyone")
     assert result == {"exported": 0, "already_there": 0, "not_in_backup": 0, "errors": 0, "folder": None}
+    assert not out.exists()
+
+
+@empty_state("count_chat_pictures")
+def empty_count_chat_pictures(e, out):
+    assert e.rpc("count_chat_pictures", whatsapp_chat_ids=[1]) == {"pictures": 0, "not_in_backup": 0, "videos": 0, "chats": 0}
+
+
+@empty_state("save_chat_pictures")
+def empty_save_chat_pictures(e, out):
+    result = e.rpc("save_chat_pictures", whatsapp_chat_ids=[1], output_dir=str(out))
+    assert result == {"exported": 0, "already_there": 0, "not_in_backup": 0, "errors": 0, "videos": 0, "chats": 0, "folder": None}
     assert not out.exists()
 
 
@@ -2853,12 +3173,12 @@ def empty_get_backup_stats(e, out):
     stats = e.rpc("get_backup_stats")
     assert stats["errors"] == []
     o = stats["overview"]
-    assert o["total_messages"] == len(e.expected["messages"]) and o["total_contacts"] == len(e.expected["contacts"])
-    for key in ("total_photos", "total_videos", "photos_in_backup", "total_calls", "total_notes", "total_voicemails",
+    assert o["total_messages"] == messages_and_rows(e.expected)[0] and o["total_contacts"] == len(e.expected["contacts"])
+    for key in ("total_photos", "total_videos", "photos_in_backup", "total_calls", "total_notes", "total_deleted_notes", "total_voicemails",
                 "total_whatsapp_messages", "total_whatsapp_chats", "total_podcasts", "total_podcasts_followed",
                 "total_podcast_episodes_listened", "total_voice_memos", "total_voice_memo_seconds",
-                "total_deleted_voice_memos", "total_voice_memos_with_audio", "total_calendar_events", "total_subscribed_events", "total_calendars",
-                "total_calendars_with_events"):
+                "total_deleted_voice_memos", "total_voice_memos_with_audio", "total_deleted_voice_memos_with_audio", "total_calendar_events", "total_subscribed_events", "total_calendars",
+                "total_calendars_with_events", "total_web_visits"):
         assert o[key] == 0, key
     assert o["whatsapp_status"] == "not_in_backup"
     assert o["podcasts_status"] == "not_in_backup"

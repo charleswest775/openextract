@@ -201,6 +201,13 @@ def _nothing_in(_backups, out, _response):
     assert sorted(str(p.relative_to(out)) for p in out.rglob("*")) == [], "what this save made is taken back"
 
 
+def _a_pdf(out) -> dict:
+    """What the app asks for a PDF: its page on this computer, the files it can't show in the chosen folder."""
+    staging = out.parent / "staging"
+    staging.mkdir()
+    return dict(format="pdf_source", output_dir=str(staging), media_dir=str(out), media_unfinished=".1a2b3c4d.partial")
+
+
 CASES = [
     # Messages: one conversation in each format, several, and merged
     Case("export_conversation", "html", lambda b, out: dict(
@@ -226,6 +233,12 @@ CASES = [
     Case("export_whatsapp_chat", "html", lambda b, out: dict(
         chat_id=wb.CHAT_RILEY, format="html", output_dir=str(out), display_name=wb.RILEY_NAME),
         whole=1, expect=_no_room(), check=_nothing_in),
+    # (Maren's Messages have only photos, which a PDF shows: test_pdf_files_beside.py has those)
+    Case("export_whatsapp_chat", "files-beside-a-pdf", lambda b, out: dict(
+        chat_id=wb.CHAT_RILEY, **_a_pdf(out)), whole=1, expect=_no_room(), check=_nothing_in),
+    Case("export_whatsapp_chats", "files-beside-one-pdf", lambda b, out: dict(
+        chat_ids=[wb.CHAT_RILEY, wb.CHAT_GROUP], mode="merged", **_a_pdf(out)),
+        whole=1, expect=_no_room(), check=_nothing_in),
     Case("export_whatsapp_chat", "txt", lambda b, out: dict(
         chat_id=wb.CHAT_RILEY, format="txt", output_dir=str(out)), whole=0, expect=_no_room()),
     Case("export_whatsapp_chats", "csv", lambda b, out: dict(
@@ -241,12 +254,21 @@ CASES = [
     Case("save_chat_media", "whatsapp", lambda b, out: dict(
         source="whatsapp", chat_id=wb.CHAT_RILEY, output_dir=str(out), chat_name=wb.RILEY_NAME),
         whole=1, expect=_no_room("The file saved before that is complete.")),
+    # Only the photos and videos of several chats
+    Case("save_chat_pictures", "messages", lambda b, out: dict(
+        chat_ids=b.maren.chats_by_files[:3], output_dir=str(out)),
+        whole=2, expect=_no_room("The 2 files saved before that are complete.")),
+    Case("save_chat_pictures", "whatsapp", lambda b, out: dict(
+        whatsapp_chat_ids=[wb.CHAT_RILEY], output_dir=str(out)), whole=0, expect=_no_room()),
     # Photos (OE-329)
     Case("export_photos", "flat", lambda b, out: dict(output_dir=str(out), options=_photo_options()),
          whole=3, expect=_no_room("The 3 photos saved before that are complete.")),
     Case("export_photos", "by-date", lambda b, out: dict(
         output_dir=str(out), options=_photo_options(folder_structure="by_date")),
         whole=30, expect=_no_room("The 30 photos saved before that are complete.")),
+    Case("export_photos", "one-folder", lambda b, out: dict(
+        output_dir=str(out), options=_photo_options(album_id="__favorites__", folder="Favorites")),
+        whole=3, expect=_no_room("The 3 photos saved before that are complete.")),
     Case("export_photos", "with-details", lambda b, out: dict(
         output_dir=str(out), options=_photo_options(include_metadata_sidecar=True)),
         # Photo, its details, photo, then no room for the second one's details: both photos are whole
@@ -287,6 +309,9 @@ CASES = [
     Case("export_person", "csv", lambda b, out: dict(
         chat_ids=b.maren.chats_by_files[1:2], format="csv", output_dir=str(out), display_name="Karin"),
         whole=0, expect=_no_room(), check=_nothing_in),
+    Case("export_person", "files-beside-a-pdf", lambda b, out: dict(
+        chat_ids=b.maren.chats_by_files[1:2], display_name="Karin", **_a_pdf(out)),
+        whole=2, expect=_no_room(), check=_nothing_in),
     # The data bundle: whole or not there at all
     Case("export_bundle", "with-files", lambda b, out: dict(output_dir=str(out)),
          whole=4, expect=_no_room(), check=_nothing_in),
@@ -322,19 +347,19 @@ SOURCE = {
 
 
 def _source(case: Case) -> str:
-    if case.method == "save_chat_media" and case.name == "whatsapp":
+    if case.method in ("save_chat_media", "save_chat_pictures") and case.name == "whatsapp":
         return "whatsapp"
     return SOURCE.get(case.method, "maren")
 
 
 def _the_window_says_it_stopped(method: str, response: dict) -> bool:
     """Whether the window takes this answer for a save that didn't finish and shows its message
-    in place of any counts (src/lib/saveData.ts: checkEngineResult, and saveChatMedia and
-    savePerson, which stop at any error)."""
+    in place of any counts (src/lib/saveData.ts: checkEngineResult, and saveChatMedia, savePictures
+    and savePerson, which stop at any error)."""
     if "error" in response:  # the engine's JSON-RPC error: sidecarCall throws it
         return True
     r = response["result"] or {}
-    if method in ("save_chat_media", "export_person"):
+    if method in ("save_chat_media", "save_chat_pictures", "export_person"):
         return bool(r.get("error"))
     return (r.get("success") is False or r.get("status") == "error"
             or bool(r.get("error") and (len(r) == 1 or r.get("empty_reason"))))

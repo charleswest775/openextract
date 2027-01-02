@@ -21,6 +21,7 @@ each would quietly return the wrong rows rather than fail.
 """
 
 import base64
+import copy
 import csv
 import hashlib
 import heapq
@@ -33,15 +34,18 @@ from typing import Optional
 
 import attachment_files
 import pdf_parts
+import search_text
 from app_copies import AppCopies, temp_prefix
 from export_progress import ChatSaveProgress
 from messages import (
     EXPORT_FOOTER_HTML,
     MessageExtractor,
+    PdfFolder,
     _ATTACHMENT_CSS,
     _BROWSER_IMAGE_EXTENSIONS,
     _HtmlAttachmentWriter,
     _IMAGE_EXTENSIONS,
+    _ONLY_CSS,
     _PrintAttachmentWriter,
     _VIDEO_EXTENSIONS,
     _att_key,
@@ -298,16 +302,33 @@ class WhatsAppExtractor:
 
     def get_messages(self, backup, chat_id, contacts: dict, offset=0, limit=100,
                      date_from: Optional[str] = None, date_to: Optional[str] = None) -> dict:
-        return self._inner.get_messages(backup, chat_id, contacts, offset, limit,
-                                        date_from=date_from, date_to=date_to)
+        return _own_calls(self._inner.get_messages(backup, chat_id, contacts, offset, limit,
+                                                   date_from=date_from, date_to=date_to))
 
     def get_message_offset(self, backup, chat_id, message_id) -> dict:
         return self._inner.get_message_offset(backup, chat_id, message_id)
 
     def search_messages(self, backup, query, contacts: dict, chat_id=None,
                         date_from: Optional[str] = None, date_to: Optional[str] = None, limit=500) -> dict:
-        return self._inner.search_messages(backup, query, contacts, chat_id,
+        """The messages whose text, caption or document name has what ``query`` asks for, by the app's rules (search_text.py)."""
+        finds = search_text.finder(query if isinstance(query, str) else "")
+
+        def open_to_search(b):
+            conn, schema, info = self._inner._open(b)
+            if conn is not None:
+                # The library asks for each text LIKE ? ESCAPE ?, and this is how SQLite lets an app say what LIKE finds
+                conn.create_function("like", 3, lambda pattern, text, escape: finds(text))
+            return conn, schema, info
+
+        def search(library):
+            return library.search_messages(backup, query, contacts, chat_id,
                                            date_from=date_from, date_to=date_to, limit=limit)
+
+        by_the_rules = copy.copy(self._inner)
+        by_the_rules._open = open_to_search
+        result = search(by_the_rules)
+        # A damaged text (not UTF-8) can't be handed to Python, and fails the search. The library reads past it
+        return search(self._inner) if result.get("error") else result
 
     # ── One media file ───────────────────────────────────────────────────────
 
@@ -413,29 +434,48 @@ class WhatsAppExtractor:
     def export_conversation(self, backup, chat_id, contacts: dict, fmt: str, output_dir: str,
                             date_from: Optional[str] = None, date_to: Optional[str] = None,
                             query: Optional[str] = None, display_name: Optional[str] = None,
-                            part: Optional[dict] = None, progress: Optional[ChatSaveProgress] = None) -> dict:
+                            part: Optional[dict] = None, progress: Optional[ChatSaveProgress] = None,
+                            message_ids: Optional[list] = None, beside: Optional[PdfFolder] = None) -> dict:
         """Save one chat: ``{file, message_count}``, or ``{error}`` (with ``empty_reason`` when WhatsApp isn't readable).
-        ``part`` is one file of a PDF save split by year (pdf_parts.py)."""
+        ``part`` is one file of a PDF save split by year (pdf_parts.py). ``message_ids`` (only the messages
+        the app's search for ``query`` found) and ``beside`` are as in MessageExtractor.export_conversation."""
         return self._export.export_conversation(backup, chat_id, contacts, fmt, output_dir,
                                                 date_from=date_from, date_to=date_to, query=query,
-                                                display_name=display_name, part=part, progress=progress)
+                                                display_name=display_name, part=part, progress=progress,
+                                                message_ids=message_ids, beside=beside)
 
     def export_conversations(self, backup, chat_ids: list, conversation_names: dict, contacts: dict,
                              fmt: str, output_dir: str, mode: str = "separate",
                              date_from: Optional[str] = None, date_to: Optional[str] = None,
                              query: Optional[str] = None, part: Optional[dict] = None,
-                             progress: Optional[ChatSaveProgress] = None) -> dict:
-        """Save several chats, one file each ("separate") or all in one ("merged"): ``{files, message_count}``."""
+                             progress: Optional[ChatSaveProgress] = None, message_ids: Optional[list] = None,
+                             beside: Optional[PdfFolder] = None) -> dict:
+        """Save several chats, one file each ("separate") or all in one ("merged"): ``{files, message_count}``.
+        ``beside`` is as in MessageExtractor.export_conversations."""
         return self._export.export_conversations(backup, chat_ids, conversation_names, contacts, fmt, output_dir,
                                                  mode=mode, date_from=date_from, date_to=date_to, query=query,
-                                                 part=part, progress=progress)
+                                                 part=part, progress=progress, message_ids=message_ids,
+                                                 beside=beside)
 
     def plan_pdf_parts(self, backup, chat_ids: list, contacts: dict, merged: bool = False,
                        date_from: Optional[str] = None, date_to: Optional[str] = None,
-                       query: Optional[str] = None, progress: Optional[ChatSaveProgress] = None) -> dict:
+                       query: Optional[str] = None, progress: Optional[ChatSaveProgress] = None,
+                       message_ids: Optional[list] = None) -> dict:
         """How a PDF save of these chats should be split: see MessageExtractor.plan_pdf_parts."""
         return self._export.plan_pdf_parts(backup, chat_ids, contacts, merged=merged,
-                                           date_from=date_from, date_to=date_to, query=query, progress=progress)
+                                           date_from=date_from, date_to=date_to, query=query, progress=progress,
+                                           message_ids=message_ids)
+
+
+def _own_calls(result: dict) -> dict:
+    """``result`` with a call the owner made that nobody answered called what Calls and the other saves call it
+    (calls.py call_kind). The library says "Unanswered voice call", or "Missed" when that's WhatsApp's own record of it."""
+    for message in result.get("messages") or []:
+        call = message.get("call")
+        if call and call.get("direction") == "outgoing" and call.get("outcome") in ("missed", "no_answer"):
+            call["outcome"] = "no_answer"
+            message["event_text"] = f"Outgoing {'video' if call.get('is_video') else 'voice'} call, not answered"
+    return result
 
 
 def _app_in_backup(backup) -> bool:
@@ -665,10 +705,10 @@ class _WhatsAppExport(MessageExtractor):
         return [(filename, self._media_domain(backup, filename) if backup is not None else SHARED_DOMAIN)]
 
     def _collect_messages_for_chat(self, backup, chat_id, contacts, date_from=None, date_to=None, query=None,
-                                   part=None, progress=None, window=True):
+                                   part=None, progress=None, window=True, message_ids=None):
         """Every message in a chat, in arrival order. Raises _StoreProblem when the store can't be read.
-        ``part`` keeps one file's months of a PDF save split by year (pdf_parts.py); ``window`` as
-        in MessageExtractor._collect_messages_for_chat."""
+        ``part`` keeps one file's months of a PDF save split by year (pdf_parts.py); ``window`` and
+        ``message_ids`` as in MessageExtractor._collect_messages_for_chat."""
         if part and window and not date_from and not date_to:
             date_from, date_to = pdf_parts.query_window(part, self.local_tz)
         progress = progress or ChatSaveProgress()
@@ -688,7 +728,10 @@ class _WhatsAppExport(MessageExtractor):
             offset = next_offset
         # Each page is the next-older batch, in order within itself.
         messages = [m for page in reversed(pages) for m in page]
-        if query:
+        if message_ids is not None:
+            keep = set(message_ids)
+            messages = [m for m in messages if m["message_id"] in keep]
+        elif query:
             result = self.search_messages(backup, query, contacts, chat_id,
                                           date_from=date_from, date_to=date_to, limit=100000)
             problem = _problem(result)
@@ -720,10 +763,11 @@ class _WhatsAppExport(MessageExtractor):
         return n
 
     def plan_pdf_parts(self, backup, chat_ids, contacts, merged=False, date_from=None, date_to=None, query=None,
-                       progress=None):
+                       progress=None, message_ids=None):
         try:
             return super().plan_pdf_parts(backup, chat_ids, contacts, merged=merged,
-                                          date_from=date_from, date_to=date_to, query=query, progress=progress)
+                                          date_from=date_from, date_to=date_to, query=query, progress=progress,
+                                          message_ids=message_ids)
         except _StoreProblem as e:
             return e.result
 
@@ -732,30 +776,32 @@ class _WhatsAppExport(MessageExtractor):
     _FORMATS = ("txt", "csv", "html", "pdf_source")
 
     def export_conversation(self, backup, chat_id, contacts, fmt, output_dir,
-                            date_from=None, date_to=None, query=None, display_name=None, part=None, progress=None):
+                            date_from=None, date_to=None, query=None, display_name=None, part=None, progress=None,
+                            message_ids=None, beside=None):
         if fmt not in self._FORMATS:
             return {"error": f"Unsupported format: {fmt}"}
         display_name = _without_lone_surrogates(display_name)
         try:
             messages = self._collect_messages_for_chat(backup, chat_id, contacts, date_from, date_to, query,
-                                                       part=part, progress=progress)
+                                                       part=part, progress=progress, message_ids=message_ids)
             if self._part_came_up_short(part, len(messages), "WhatsApp"):
                 messages = self._collect_messages_for_chat(backup, chat_id, contacts, date_from, date_to, query,
-                                                           part=part, progress=progress, window=False)
+                                                           part=part, progress=progress, window=False,
+                                                           message_ids=message_ids)
         except _StoreProblem as e:
             return e.result
         make_folder(output_dir, NO_ROOM_FOR_PDF if fmt == "pdf_source" else NO_ROOM)
-        base = (self._get_filename_for_message_export(display_name, self._first_and_last_dated(messages))
-                or f"whatsapp_chat_{chat_id}")
+        base = (self._get_filename_for_message_export(display_name, self._first_and_last_dated(messages), query)
+                or f"whatsapp_chat_{chat_id}{self._matching_in_name(query)}")
         if fmt == "txt":
             return self._write_txt(messages, output_dir, base)
         if fmt == "csv":
             return self._write_csv(messages, output_dir, base)
         if fmt == "html":
             return self._write_html(messages, output_dir, base, display_name,
-                                    _WhatsAppHtmlMedia(self, backup), progress=progress)
+                                    _WhatsAppHtmlMedia(self, backup), progress=progress, query=query)
         return self._write_html(messages, output_dir, base, display_name,
-                                _WhatsAppPrintMedia(self, backup, output_dir), progress=progress)
+                                _WhatsAppPrintMedia(self, backup, output_dir, beside), progress=progress, query=query)
 
     def _first_and_last_dated(self, messages) -> list:
         """The earliest- and latest-dated messages, for the days in a file name.
@@ -772,7 +818,8 @@ class _WhatsAppExport(MessageExtractor):
     # ── several chats ────────────────────────────────────────────────────────
 
     def export_conversations(self, backup, chat_ids, conversation_names, contacts, fmt, output_dir,
-                             mode="separate", date_from=None, date_to=None, query=None, part=None, progress=None):
+                             mode="separate", date_from=None, date_to=None, query=None, part=None, progress=None,
+                             message_ids=None, beside=None):
         if fmt not in self._FORMATS:
             return {"error": f"Unsupported format: {fmt}"}
         progress = progress or ChatSaveProgress()
@@ -780,14 +827,15 @@ class _WhatsAppExport(MessageExtractor):
         if mode == "merged":
             return self._export_merged(backup, chat_ids, names, contacts, fmt, output_dir,
                                        date_from=date_from, date_to=date_to, query=query, part=part,
-                                       progress=progress)
-        files, total, failed_files, not_in_backup = [], 0, 0, 0
+                                       progress=progress, message_ids=message_ids, beside=beside)
+        files, total, failed_files, missing_files, not_in_backup = [], 0, 0, 0, 0
         for index, chat_id in enumerate(chat_ids):
             progress.start_chat(index)
             try:
                 result = self.export_conversation(backup, chat_id, contacts, fmt, output_dir,
                                                   date_from=date_from, date_to=date_to, query=query,
-                                                  display_name=names.get(chat_id), part=part, progress=progress)
+                                                  display_name=names.get(chat_id), part=part, progress=progress,
+                                                  message_ids=message_ids)
             except SaveStopped as e:
                 if fmt == "pdf_source":  # a PDF's pages are only staged: none of them is saved yet
                     raise
@@ -799,20 +847,24 @@ class _WhatsAppExport(MessageExtractor):
             files.append(result["file"])
             total += result["message_count"]
             failed_files += result.get("failed_files", 0)
+            missing_files += result.get("missing_files", 0)
             not_in_backup += result.get("files_not_in_backup", 0)
         return {"files": files, "message_count": total,
                 **({"failed_files": failed_files} if fmt in ("html", "pdf_source") else {}),
+                **({"missing_files": missing_files} if fmt == "html" else {}),
                 **({"files_not_in_backup": not_in_backup} if fmt == "pdf_source" else {})}
 
     def _export_merged(self, backup, chat_ids, conversation_names, contacts, fmt, output_dir,
-                       date_from=None, date_to=None, query=None, part=None, progress=None):
+                       date_from=None, date_to=None, query=None, part=None, progress=None, message_ids=None,
+                       beside=None):
         progress = progress or ChatSaveProgress()
         def collect(window):
             chats = []
             for index, chat_id in enumerate(chat_ids):
                 progress.start_chat(index)
                 msgs = self._collect_messages_for_chat(backup, chat_id, contacts, date_from, date_to, query,
-                                                       part=part, progress=progress, window=window)
+                                                       part=part, progress=progress, window=window,
+                                                       message_ids=message_ids)
                 name = conversation_names.get(chat_id) or f"WhatsApp chat {chat_id}"
                 chats.append([{**m, "_conversation": name} for m in msgs])
             return chats
@@ -830,17 +882,18 @@ class _WhatsAppExport(MessageExtractor):
         make_folder(output_dir, NO_ROOM_FOR_PDF if fmt == "pdf_source" else NO_ROOM)
         # One part of a PDF save split by year: "all_whatsapp_chats 2019-2021"
         label = pdf_parts.file_label(part)
-        base = f"all_whatsapp_chats {label}" if label else "all_whatsapp_chats"
+        base = "all_whatsapp_chats" + self._matching_in_name(query) + (f" {label}" if label else "")
         if fmt == "txt":
             result = self._write_txt(messages, output_dir, base, merged=True)
         elif fmt == "csv":
             result = self._write_csv(messages, output_dir, base, merged=True)
         elif fmt == "html":
             result = self._write_html(messages, output_dir, base, "",
-                                      _WhatsAppHtmlMedia(self, backup), merged=True, progress=progress)
+                                      _WhatsAppHtmlMedia(self, backup), merged=True, progress=progress, query=query)
         else:
             result = self._write_html(messages, output_dir, base, "",
-                                      _WhatsAppPrintMedia(self, backup, output_dir), merged=True, progress=progress)
+                                      _WhatsAppPrintMedia(self, backup, output_dir, beside), merged=True, progress=progress,
+                                      query=query)
         return {"files": [result.pop("file")], **result}
 
     # ── text of one message ──────────────────────────────────────────────────
@@ -971,9 +1024,10 @@ class _WhatsAppExport(MessageExtractor):
             parts.append(f'<div class="reactions">{esc(reactions)}</div>')
         return "".join(p for p in parts if p)
 
-    def _write_html(self, messages, output_dir, base, display_name, media, merged=False, progress=None):
+    def _write_html(self, messages, output_dir, base, display_name, media, merged=False, progress=None,
+                    query=None):
         progress = progress or ChatSaveProgress()
-        filepath = os.path.join(output_dir, self._unused_name(output_dir, base, ".html"))
+        filepath = os.path.join(output_dir, self._unused_name(output_dir, base, ".html", getattr(media, "beside", None)))
         media.begin(filepath)
         esc = self._html_escape
         safe_name = html.escape(display_name) if display_name else ""
@@ -986,10 +1040,11 @@ class _WhatsAppExport(MessageExtractor):
             f.write(f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>{title}</title>
 <style>
-{_WHATSAPP_CSS}{_ATTACHMENT_CSS}{_WHATSAPP_PRINT_CSS}</style></head><body>
+{_WHATSAPP_CSS}{_ONLY_CSS}{_ATTACHMENT_CSS}{_WHATSAPP_PRINT_CSS}</style></head><body>
 """)
             if heading:
                 f.write(f'<h1 class="conv-title">{heading}</h1>\n')
+            f.write(self._matching_line(query))
             for msg, day, when in progress.saving(self._days_and_times(messages)):
                 if day:
                     f.write(f'<div class="day">{esc(day)}</div>\n')
@@ -1089,6 +1144,9 @@ class _WhatsAppHtmlMedia(_HtmlAttachmentWriter):
         esc = MessageExtractor._html_escape
         available = att.get("available", True)
         name = self._copy(att) if available else None
+        # Counted as the main page does (missing_data.py): nobody can get view-once media back
+        if not available and msg.get("message_type") not in ("sticker", "view_once"):
+            self.files_missing += 1
         if name is None:
             # Not in the backup, or listed in it but it couldn't be read or copied.
             label = esc(_media_label(msg, att, missing=not available, unreadable=available,
@@ -1148,8 +1206,12 @@ class _WhatsAppPrintMedia(_PrintAttachmentWriter):
     """Writes WhatsApp photos (and stills for videos and maps) as JPEG next to the PDF's HTML.
 
     Everything else gets a label, "not in this backup" when the backup lacks
-    it. Files are named "wa<id>.jpg", "wa<id>-thumb.jpg" and "wamap<id>.jpg".
+    it, and a copy beside the PDF as in Messages. Files are named "wa<id>.jpg", "wa<id>-thumb.jpg" and "wamap<id>.jpg".
     """
+
+    @staticmethod
+    def _copier(extractor, backup) -> _HtmlAttachmentWriter:
+        return _WhatsAppHtmlMedia(extractor, backup)
 
     def _jpeg(self, key: str, rel: str) -> Optional[str]:
         """``attachments/<key>.jpg`` from a media file, written once; None if it can't be."""
@@ -1178,31 +1240,29 @@ class _WhatsAppPrintMedia(_PrintAttachmentWriter):
         esc = MessageExtractor._html_escape
         key = f"wa{_id_part(att.get('attachment_id'))}"
         available = att.get("available", True)
-        unreadable = False
         mime = (att.get("mime_type") or "").lower()
         is_video = mime.startswith("video/") or (att.get("filename") or "").lower().endswith(_VIDEO_EXTENSIONS)
-        if self._is_image(att) and available:
-            rel = self._jpeg(key, att.get("filename") or "")
-            if rel:
-                css = ' class="sticker"' if msg.get("message_type") == "sticker" else ""
-                return f'<img{css} src="{esc(rel)}" alt="{esc(_visible(att.get("transfer_name") or "") or "Photo")}">'
-            # In the backup, but it couldn't be read or converted. A document
-            # that happens to be a picture (a camera's RAW file) keeps the
-            # label every other document gets.
-            unreadable = msg.get("message_type") != "document"
-            if unreadable:
-                self._failed_photos.add(key)
-        elif self._is_image(att):
-            self._missing_photos.add(key)
+        image = self._is_image(att)
+        picture = self._jpeg(key, att.get("filename") or "") if image and available else None
+        name = self._copy_beside(att, msg.get("date")) if self._every or (available and not picture) else None
+        if picture:
+            css = ' class="sticker"' if msg.get("message_type") == "sticker" else ""
+            return f'<img{css} src="{esc(picture)}" alt="{esc(_visible(att.get("transfer_name") or "") or "Photo")}">'
+        problem = None
+        if available and not name and (self._files or (image and msg.get("message_type") != "document")):
+            # In the backup, but it couldn't be read, converted or copied. With nowhere to copy it, a document
+            # that happens to be a picture (a camera's RAW file) keeps the label every other document gets.
+            problem = self._problem(att, key) or CANT_READ
+            self._failed_files.add(key)
+        elif not available and (image or (self._files and msg.get("message_type") != "view_once")):
+            self._missing_files.add(key)
         still = None
-        if (self._is_image(att) or is_video) and _thumb_src(att):
+        if (image or is_video) and _thumb_src(att):
             still = self._jpeg(f"{key}-thumb", _thumb_src(att))
-        text = _media_label(msg, att, missing=not available, unreadable=unreadable,
-                            problem=self._problems.get(key) if unreadable else None)
-        label = f'<div class="attachment-label">{esc(text)}</div>'
-        if still:
-            return f'<img src="{esc(still)}" alt="">{label}'
-        return label
+        label = f'<div class="attachment-label">{esc(_media_label(msg, att, missing=not available, problem=problem))}</div>'
+        if name:
+            label += self._saved_as(name)
+        return f'<img src="{esc(still)}" alt="">{label}' if still else label
 
     def render_map(self, location: dict) -> str:
         rel = (location or {}).get("thumbnail_path")

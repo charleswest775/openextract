@@ -2,19 +2,35 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useUpdates, releaseNotesUrl } from '../../hooks/useUpdates';
 import { DownloadIcon } from './Icons';
 import NoticeCard from './NoticeCard';
+import { onExport } from '../../lib/payItForward';
+import { onUpdateQuestionWaits } from '../../lib/updateQuestion';
 
 /**
- * Bottom-corner card for auto-updates, shown on every screen:
- *  - to ask whether OpenExtract may check for updates automatically, until the user answers
- *    (Check automatically) or turns it off in Settings; "Not now" asks again a week later
- *  - when an update is available, downloading, or ready to install
- * Background check failures (e.g. offline) stay quiet here; Settings shows them.
+ * Bottom-corner card for auto-updates:
+ *  - when an update is available, downloading, or ready to install, on every screen
+ *  - to ask whether OpenExtract may check for updates automatically, right after a save that
+ *    worked (lib/updateQuestion.ts), until the user answers (Check automatically) or turns it on
+ *    or off in Settings; "Not now" asks again after a save a week or more later
+ * Background check failures (e.g. offline) stay quiet here; Settings shows them. `inBackup`: a
+ * backup is open, so this isn't the first screen.
  */
-export default function UpdateNotice() {
-  const { state, setAutoCheck, askLater, download, install } = useUpdates();
+export default function UpdateNotice({ inBackup }: { inBackup: boolean }) {
+  const { state, reload, setAutoCheck, askLater, download, install } = useUpdates();
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
   const prevState = useRef<string | undefined>(undefined);
   const [downloadFailed, setDownloadFailed] = useState<string | null>(null);
+  // A save has just worked in this backup, and no other card has had its turn since
+  const [turn, setTurn] = useState(false);
+
+  useEffect(() => {
+    if (!inBackup) return;
+    const offSave = onExport(() => {
+      setTurn(true);
+      reload(); // the week after "Not now" can have ended since OpenExtract started
+    });
+    const offWaits = onUpdateQuestionWaits(() => setTurn(false));
+    return () => { offSave(); offWaits(); setTurn(false); };
+  }, [inBackup, reload]);
 
   const status = state?.status;
   useEffect(() => {
@@ -29,26 +45,6 @@ export default function UpdateNotice() {
   if (!state || !state.supported || !status) return null;
 
   const openNotes = () => window.openextract.openExternal(releaseNotesUrl(state.releasesUrl, status.version));
-
-  // "Not now" leaves the question unanswered and asks again in a week; only Settings saves a no.
-  if (state.autoCheck === null && !state.askLater) {
-    return (
-      <Card title="Keep OpenExtract up to date?">
-        <p className="text-xs text-text-secondary leading-relaxed mb-3">
-          OpenExtract can check GitHub for new versions when it starts. It only asks what the latest
-          version is. Your backups and data are never sent. You can change this in Settings.
-        </p>
-        <div className="flex justify-end gap-2">
-          <button className="hearth-ghost-btn" onClick={() => askLater()}>
-            Not now
-          </button>
-          <button className="hearth-primary-btn" onClick={() => setAutoCheck(true)}>
-            Check automatically
-          </button>
-        </div>
-      </Card>
-    );
-  }
 
   if (downloadFailed) {
     return (
@@ -101,6 +97,28 @@ export default function UpdateNotice() {
           <button className="hearth-primary-btn" onClick={() => install()}>Restart now</button>
         </div>
       </Card>
+    );
+  }
+
+  // "Not now" leaves the question unanswered and asks again in a week; only Settings saves a no.
+  if (inBackup && turn && state.autoCheck === null && !state.askLater) {
+    return (
+      <div className="update-question">
+        <Card title="Keep OpenExtract up to date?">
+          <p className="text-xs text-text-secondary leading-relaxed mb-3">
+            OpenExtract can check GitHub for new versions when it starts. It only asks what the latest
+            version is. Your backups and data are never sent. You can change this in Settings.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button className="hearth-ghost-btn" onClick={() => askLater()}>
+              Not now
+            </button>
+            <button className="hearth-primary-btn" onClick={() => setAutoCheck(true)}>
+              Check automatically
+            </button>
+          </div>
+        </Card>
+      </div>
     );
   }
 

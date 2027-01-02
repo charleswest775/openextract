@@ -63,6 +63,9 @@ def _timeline_days(ctx) -> dict:
             continue
         if n.get("created") or n.get("modified"):
             out["note"][_local_day(n.get("created") or n.get("modified"))] += 1
+    for m in ctx.whatsapp_messages:
+        if m["date"]:
+            out["whatsapp"][_local_day(m["date"])] += 1
     for v in ctx.browser_result.get("visits", []):
         if v.get("visit_date"):
             out["browser"][_local_day(v["visit_date"])] += 1
@@ -72,7 +75,7 @@ def _timeline_days(ctx) -> dict:
 def test_every_day_matches_the_timeline(ctx):
     _synthetic(ctx)
     got, want = _all_days(ctx), _timeline_days(ctx)
-    for entry_type in ("message", "call", "photo", "voicemail", "note", "browser"):
+    for entry_type in ("message", "whatsapp", "call", "photo", "voicemail", "note", "browser"):
         assert got[entry_type] == want[entry_type], entry_type
 
 

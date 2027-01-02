@@ -1,5 +1,5 @@
 // Tests for the chat screens' From and to dates (src/lib/chatDates.ts, OE-403): what the engine is
-// asked for, on this computer's clock, and what the screen and the Save dialog say. The engine
+// asked for, on this computer's clock, and what the screen and the Save window say. The engine
 // keeps messages from date_from to date_to, both included, and dates them in UTC.
 // Run with: node --test scripts/chat-dates.test.mjs (also re-runs itself in other time zones)
 import { test } from 'node:test';
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { loadTs } from './test-helpers/load-ts.mjs';
 import { enUS, onlyIn, rerunInTimeZones, ZONES } from './test-helpers/time-zones.mjs';
 
-const { chatDates, inDates, saveWords, ANY_DATE } = loadTs('src/lib/chatDates.ts');
+const { chatDates, inDates, saveWords, thatMatch, ANY_DATE } = loadTs('src/lib/chatDates.ts');
 
 const pad = n => String(n).padStart(2, '0');
 const dayOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -62,7 +62,7 @@ test('a span holds every day in it, and either end can be left open', () => {
 });
 
 test('no dates ask the engine for nothing, and keep every message', () => {
-  assert.deepEqual(ANY_DATE, { filter: {}, later: null, words: '', key: '..' });
+  assert.deepEqual(ANY_DATE, { filter: {}, later: null, words: '', span: '', key: '..' });
   assert.equal(inDates(null, {}), true);
   assert.equal(inDates('2025-03-01T08:00:00+00:00', {}), true);
   const { filter } = chatDates('2025-01-01', '');
@@ -83,17 +83,58 @@ test('the key changes only when the dates do', () => {
   assert.notEqual(chatDates('2026-01-01', '').key, chatDates('', '2026-01-01').key);
 });
 
-test('what the screen and the Save dialog say', { skip: enUS ? false : 'English strings, checked in en-US' }, () => {
+test('what the screen and the Save window say', { skip: enUS ? false : 'English strings, checked in en-US' }, () => {
   const span = chatDates('2026-01-01', '2026-03-31');
   assert.equal(span.words, 'from Jan 1, 2026 to Mar 31, 2026');
   assert.equal(chatDates('2026-01-01', '2026-01-01').words, 'on Jan 1, 2026');
   assert.equal(chatDates('2026-01-01', '').words, 'from Jan 1, 2026 on');
   assert.equal(chatDates('', '2026-03-31').words, 'up to Mar 31, 2026');
-  assert.equal(saveWords(1204, span), '1,204 messages from Jan 1, 2026 to Mar 31, 2026, as shown.');
-  assert.equal(saveWords(1, span), '1 message from Jan 1, 2026 to Mar 31, 2026, as shown.');
-  assert.equal(saveWords(null, span), 'Only the messages from Jan 1, 2026 to Mar 31, 2026, as shown.', 'not counted yet');
-  assert.equal(saveWords(1204, ANY_DATE), 'All 1,204 messages.');
-  assert.equal(saveWords(1, ANY_DATE), '1 message.');
+  // After a number, the year once when it's the same
+  assert.equal(span.span, 'Jan 1 to Mar 31, 2026');
+  assert.equal(chatDates('2025-11-03', '2026-01-02').span, 'Nov 3, 2025 to Jan 2, 2026');
+  assert.equal(chatDates('2026-03-31', '2026-01-01').span, span.span, 'in order, whichever way round they were picked');
+  assert.equal(chatDates('2026-01-01', '2026-01-01').span, 'Jan 1, 2026');
+  assert.equal(chatDates('2026-01-01', '').span, 'from Jan 1, 2026 on');
+  assert.equal(chatDates('', '2026-03-31').span, 'up to Mar 31, 2026');
+
+  const says = (count, dates, rest = {}) => saveWords({ count, ...rest }, dates);
+  assert.equal(says(1204, span), '1,204 messages, Jan 1 to Mar 31, 2026');
+  assert.equal(says(1, chatDates('2026-01-01', '')), '1 message, from Jan 1, 2026 on');
+  assert.equal(says(12, span, { inChats: 'in 2 conversations' }), '12 messages in 2 conversations, Jan 1 to Mar 31, 2026');
+  assert.equal(says(0, span), 'No messages from these dates, so nothing to save');
+  assert.equal(says(null, span), 'Only the messages from Jan 1, 2026 to Mar 31, 2026', 'not counted yet');
+  assert.equal(says(1204, ANY_DATE), 'All 1,204 messages');
+  assert.equal(says(1, ANY_DATE), '1 message');
+  assert.equal(says(null, ANY_DATE), 'All the messages');
+
+  const pictures = (count, dates, rest = {}) => saveWords({ count, ...rest }, dates, true);
+  assert.equal(pictures(47, ANY_DATE), 'All 47 photos and videos');
+  assert.equal(pictures(40, ANY_DATE, { videos: 0, inChats: 'in 8 conversations' }), 'All 40 photos in 8 conversations');
+  assert.equal(pictures(3, ANY_DATE, { videos: 3 }), 'All 3 videos');
+  assert.equal(pictures(40, ANY_DATE, { videos: 1, notInBackup: 1 }), 'All 40 photos and videos', 'a video was sent, though the backup has not got it');
+  assert.equal(pictures(1, span), '1 photo or video, Jan 1 to Mar 31, 2026');
+  assert.equal(pictures(0, span), 'No photos or videos from these dates, so nothing to save');
+  assert.equal(pictures(0, ANY_DATE), 'No photos or videos, so nothing to save');
+  assert.equal(pictures(0, span, { notInBackup: 3 }), 'None of these 3 photos and videos are in this backup');
+  assert.equal(pictures(0, span, { notInBackup: 1 }), "This photo or video isn't in this backup");
+  assert.equal(pictures(null, span), 'Only the photos and videos from Jan 1, 2026 to Mar 31, 2026');
+});
+
+test('what the Save window says of only the messages a search found', { skip: enUS ? false : 'English strings, checked in en-US' }, () => {
+  const span = chatDates('2026-01-01', '2026-03-31');
+  const says = (count, dates, rest = {}, pictures = false) => saveWords({ count, of: 1324, ...rest }, dates, pictures);
+  assert.equal(says(10, ANY_DATE), '10 of 1,324 messages', 'never "All": the rest is left out');
+  assert.equal(says(1, ANY_DATE), '1 of 1,324 messages');
+  assert.equal(says(4, span, { inChats: 'in 2 conversations' }), '4 of 1,324 messages in 2 conversations, Jan 1 to Mar 31, 2026');
+  // There are messages from these dates, only none that match
+  assert.equal(says(0, span), 'No matches from these dates, so nothing to save');
+  assert.equal(says(3, ANY_DATE, {}, true), '3 photos and videos');
+  assert.equal(says(0, ANY_DATE, {}, true), 'No photos or videos in them, so nothing to save', 'the title says which messages');
+  assert.equal(says(null, ANY_DATE, {}, true), 'Only the photos and videos in them');
+  assert.equal(says(0, span, { notInBackup: 2 }, true), 'None of these 2 photos and videos are in this backup');
+
+  assert.equal(thatMatch(' http '), 'that match “http”');
+  assert.equal(thatMatch(`${'🥾'.repeat(41)}`), `that match “${'🥾'.repeat(40)}…”`, 'a long search is cut, never through a character');
 });
 
 test('the exact times asked for, in LA across the change to summer time', { skip: onlyIn('America/Los_Angeles') }, () => {

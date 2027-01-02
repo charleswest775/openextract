@@ -104,8 +104,49 @@ export function writeNewFile(target: string, data: string | Buffer): string {
 }
 
 /**
+ * Make a new folder called `name` in `parent`, or "name (2)" and so on when that's taken, and
+ * return its path. Claimed as it's made, as a new file's name is.
+ */
+export function makeNewFolder(parent: string, name: unknown): string {
+  const base = safeBaseName(name);
+  for (let n = 1; ; n++) {
+    const folder = path.join(parent, n === 1 ? base : `${base} (${n})`);
+    try {
+      fs.mkdirSync(folder);
+      return folder;
+    } catch (err: any) {
+      if (err?.code === 'EEXIST' || isThere(folder)) continue;
+      throw writeError(err);
+    }
+  }
+}
+
+// How long a folder's files may be held by another program (a virus scan, OneDrive) before its
+// rename is given up on, as the engine waits for a backup's (python/backup_beside.py). Read each time.
+export const RENAME = { waitMs: 20_000, retryMs: 500 };
+
+/**
+ * Give the folder `from` its name, `to`, now that what it holds is whole, and return it. Never over
+ * something else: that fails, as the PDF beside it already says the name.
+ */
+export async function nameNewFolder(from: string, to: string): Promise<string> {
+  const deadline = Date.now() + RENAME.waitMs;
+  for (;;) {
+    try {
+      // On a Mac and Linux a rename takes the place of an empty folder
+      if (isThere(to)) throw new Error(UNFINISHED);
+      fs.renameSync(from, to);
+      return to;
+    } catch (err: any) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(err?.code) || Date.now() >= deadline) throw writeError(err);
+      await new Promise(resolve => setTimeout(resolve, RENAME.retryMs));
+    }
+  }
+}
+
+/**
  * Write `data` to `target`, replacing what's there: only for a file chosen in the Save
- * dialog, which asked first. It's written beside it and renamed once whole, so a full
+ * dialog, which asked first, or one this save wrote (everything.ts). It's written beside it and renamed once whole, so a full
  * drive leaves the file that was there as it was, and nothing cut short.
  */
 export function replaceFile(target: string, data: string | Buffer): void {

@@ -383,14 +383,14 @@ class CalendarExtractor:
     # ── Saving ───────────────────────────────────────────────────────────────
 
     def export_calendar(self, backup, output_dir: str, fmt: str = "ics", calendar_id=None, contacts=None,
-                        now=None, event_ids=None) -> dict:
+                        now=None, event_ids=None, folder_name=None) -> dict:
         """Save the calendars as .ics files or a CSV into ``output_dir``.
 
-        ``event_ids`` narrows it to those events: what the screen shows (its
-        Upcoming or Past, a search), laid out as the save of their calendars.
+        ``event_ids`` narrows it to those events: what the screen shows (the
+        person's own, a search), laid out as the save of their calendars.
 
-        Every calendar: ics writes a folder ("<iPhone> Calendar") with one
-        file per calendar that has events; csv one "Calendar.csv". With
+        Every calendar: ics writes a folder ("<iPhone> Calendar", or
+        ``folder_name``, for Save everything) with one file per calendar that has events; csv one "Calendar.csv". With
         ``calendar_id``, that calendar alone: "<title>.ics" or
         "<title>.csv". Returns ``{"status": "success", "count", "calendars",
         "path", "files"}``: count is the events written. Nothing to save is
@@ -429,7 +429,7 @@ class CalendarExtractor:
                 return self._write_csv(calendars, events, output_dir, one)
             if one is not None:
                 return self._write_one_ics(one, events, output_dir, now)
-            return self._write_ics_folder(backup, calendars, events, output_dir, now)
+            return self._write_ics_folder(backup, calendars, events, output_dir, now, folder_name)
         except SaveStopped as e:  # no room, the folder gone or not allowed: in plain words
             return {"error": str(e)}
         except OSError as e:  # anything else about the folder chosen
@@ -455,7 +455,7 @@ class CalendarExtractor:
         self._write_text(path, text)
         return {"status": "success", "count": count, "calendars": 1, "path": path, "files": [path]}
 
-    def _write_ics_folder(self, backup, calendars, events, output_dir, now) -> dict:
+    def _write_ics_folder(self, backup, calendars, events, output_dir, now, folder_name=None) -> dict:
         by_calendar: dict = {}
         for event in events:
             by_calendar.setdefault(event.get("calendar_id"), []).append(event)
@@ -471,7 +471,7 @@ class CalendarExtractor:
         if not texts:
             return {"error": NOTHING_TO_SAVE, "empty_reason": "no_records"}
         device = _device_name(backup)
-        folder_stem = title_stem(f"{device} {DEFAULT_NAME}" if device else DEFAULT_NAME, DEFAULT_NAME)
+        folder_stem = title_stem(folder_name or (f"{device} {DEFAULT_NAME}" if device else DEFAULT_NAME), DEFAULT_NAME)
         folder = os.path.join(output_dir, _unused_name(output_dir, folder_stem, ""))
         make_folder(folder)
         files, total = [], 0

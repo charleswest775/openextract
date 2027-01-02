@@ -27,6 +27,7 @@ const EXPECTED_CHANNELS = [
   'add-session', 'app:get-version', 'app:relaunch', 'clipboard:writeText', 'dialog:saveFile',
   'dialog:saveFolder', 'dialog:selectFolder', 'export:pdf', 'export:pdf-html', 'feedback:export-check-opt-out',
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
+  'everything:folder', 'everything:page',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
   'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
   'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:offer-share', 'support:paid', 'support:share-opt-out', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
@@ -316,6 +317,7 @@ describe('startup', () => {
     assert.equal(opts.getWindow(), m.window);
     opts.store.set('updatesAutoCheck', true);
     assert.equal(m.readState().updatesAutoCheck, true);
+    assert.equal(opts.askUnpackaged, false, 'only for the end-to-end tests');
   });
 
   test('the updater\'s beforeInstall stops the engine, so the installer can replace it', async () => {
@@ -604,6 +606,29 @@ describe('small handlers', () => {
     // A folder with that name is in the way too
     fs.mkdirSync(path.join(dir, 'timeline-export (3).html'));
     assert.equal(await m.invoke('fs:writeNewFile', dir, 'timeline-export', 'html', 'third'), path.join(dir, 'timeline-export (4).html'));
+  });
+
+  test("Save everything's folder is always a new one, and only the page in it is ever replaced", async () => {
+    const m = await loadMain();
+    const dir = freshDir('main-everything');
+    // As the window names it; Windows takes no colon, slash or question mark
+    const first = await m.invoke('everything:folder', dir, 'Maren: "work"? a/b, saved Dec 31, 2026');
+    assert.equal(first, path.join(dir, 'Maren work a b, saved Dec 31, 2026'));
+    assert.equal(await m.invoke('everything:folder', dir, 'Maren: "work"? a/b, saved Dec 31, 2026'), `${first} (2)`);
+    fs.writeFileSync(path.join(dir, 'taken'), 'a file');
+    assert.equal(await m.invoke('everything:folder', dir, 'taken'), path.join(dir, 'taken (2)'));
+    await m.invoke('everything:page', first, 'saving');
+    const page = await m.invoke('everything:page', first, 'finished');
+    assert.equal(page, path.join(first, 'Start here.html'));
+    assert.equal(fs.readFileSync(page, 'utf-8'), 'finished');
+    assert.deepEqual(fs.readdirSync(first), ['Start here.html']);
+    // Not in a folder it didn't make, nor once the one it made has gone (a drive unplugged)
+    await assert.rejects(m.invoke('everything:page', dir, 'x'), /wasn't made by this save/);
+    fs.rmSync(first, { recursive: true });
+    await assert.rejects(m.invoke('everything:page', first, 'x'), /Check that the drive is still connected/);
+    assert.equal(fs.existsSync(first), false);
+    await assert.rejects(m.invoke('everything:folder', '', 'x'), /Choose a folder/);
+    await assert.rejects(m.invoke('everything:folder', path.join(dir, 'gone'), 'x'), /Check that the drive is still connected/);
   });
 
   test('fs:writeNewFile writes only a plainly named file, directly in a folder that exists', async () => {
@@ -1355,10 +1380,22 @@ describe('backups keep the computer awake', () => {
 
   test('nothing else takes a wake lock', async () => {
     const m = await loadMain();
-    for (const method of ['backup.list_devices', 'export_photos', 'list_messages']) {
+    for (const method of ['backup.list_devices', 'list_photos', 'list_messages']) {
       await m.invoke('sidecar:call', method, {});
     }
     assert.deepEqual(m.env.callsTo('powerSaveBlocker.start'), []);
+  });
+
+  test('a save holds one while it runs: a whole phone to a slow drive takes hours', async () => {
+    const m = await asPlatform('darwin', () => loadMain());
+    let finish;
+    m.sidecar.call = () => new Promise(resolve => { finish = resolve; });
+    const saving = m.invoke('sidecar:call', 'export_photos', { udid: 'u', output_dir: '/x' });
+    await waitFor(() => finish, { what: 'the save to reach the engine' });
+    assert.deepEqual([...m.env.blockers.values()], ['prevent-app-suspension']);
+    finish({ exported: 1 });
+    assert.equal((await saving).success, true);
+    assert.equal(m.env.blockers.size, 0);
   });
 
   test('a backup that fails after the computer slept says so, and the log keeps what the engine said', async () => {

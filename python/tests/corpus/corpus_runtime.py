@@ -105,20 +105,20 @@ class ItemContext:
 
     @cached_property
     def message_pages(self) -> dict[int, dict]:
-        """chat_id → {"messages": [...], "total": n} with every page fetched."""
+        """chat_id → {"messages": [...], "total": rows, "message_total": messages} with every page fetched."""
         out = {}
         for conversation in self.conversations:
             chat_id = conversation["chat_id"]
-            messages, offset, total = [], 0, 0
+            messages, offset, total, message_total = [], 0, 0, 0
             while True:
                 page = self.rpc("get_messages", chat_id=chat_id, offset=offset, limit=PAGE)
                 messages.extend({**m, "chat_id": chat_id} for m in page.get("messages", []))
-                total = page.get("total", 0)
+                total, message_total = page.get("total", 0), page.get("message_total", 0)
                 next_offset = page.get("next_offset", offset + PAGE)
                 if next_offset >= total or next_offset <= offset:
                     break
                 offset = next_offset
-            out[chat_id] = {"messages": messages, "total": total}
+            out[chat_id] = {"messages": messages, "total": total, "message_total": message_total}
         return out
 
     @cached_property

@@ -7,6 +7,7 @@ import {
 } from '../../lib/feedback';
 import { SUPPORT_PAY_URL, onOpenThanks, showAsk } from '../../lib/payItForward';
 import { activityText, summaryText } from '../../lib/activity';
+import Dialog from './Dialog';
 import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
 import ShareButtons from './ShareButtons';
 import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
@@ -615,9 +616,7 @@ function Shell({ onClose, thanks = false, title, children }: {
 }) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
+      <Dialog
         aria-labelledby="feedback-title"
         className="bg-base rounded-2xl shadow-xl w-[580px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6"
         onClick={e => e.stopPropagation()}
@@ -632,7 +631,7 @@ function Shell({ onClose, thanks = false, title, children }: {
           <button onClick={onClose} className="text-text-tertiary hover:text-text-primary text-xl leading-none" aria-label="Close">×</button>
         </div>
         {children}
-      </div>
+      </Dialog>
     </div>
   );
 }

@@ -46,7 +46,7 @@ export default function WorkspaceView({ data, found, onOpenSession, onSessionsCh
 
           {found}
 
-          <PrivacyFooter variant="compact" />
+          <PrivacyFooter />
         </div>
       </div>
     </div>

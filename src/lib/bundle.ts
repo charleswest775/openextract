@@ -2,6 +2,8 @@
 // read (docs/BUNDLE.md). The engine writes it (export_bundle in python/bundle.py);
 // this is what the Save to computer screen offers and says about it.
 
+import { notesListed } from './notes';
+
 /** The kinds of data a bundle can hold, as the engine names them. */
 export type BundleKind = 'messages' | 'calls' | 'voicemail' | 'contacts' | 'photos' | 'people';
 
@@ -18,6 +20,7 @@ export interface BundleCounts {
   hidden_photos_in_backup?: number;
   total_whatsapp_messages?: number;
   total_notes?: number;
+  total_deleted_notes?: number;
 }
 
 export const BUNDLE_KINDS: { id: BundleKind; label: string; count?: (c: BundleCounts) => number }[] = [
@@ -55,7 +58,7 @@ export function defaultBundleChoice(counts: BundleCounts | null): BundleChoice {
 /** What a bundle can't hold yet (docs/BUNDLE.md) that people most often expect in it. */
 const NOT_IN_BUNDLES: { label: string; count: (c: BundleCounts) => number }[] = [
   { label: 'WhatsApp', count: c => c.total_whatsapp_messages ?? 0 },
-  { label: 'notes', count: c => c.total_notes ?? 0 },
+  { label: 'notes', count: notesListed },
 ];
 
 /**
@@ -93,6 +96,8 @@ export interface BundleResult {
   schema_version: string;
   files: string[];
   counts: Partial<Record<BundleKind, number>>;
+  /** How many of the messages counted are reactions, which no screen counts as messages. */
+  reactions?: number;
   errors: Partial<Record<BundleKind, string>>;
   failed_files: number;
 }
@@ -110,9 +115,13 @@ const NOUNS: Record<BundleKind, [string, string]> = {
 export function bundleSummary(result: BundleResult): string {
   const parts: string[] = [];
   for (const { id, label } of BUNDLE_KINDS) {
-    const n = result.counts?.[id];
-    if (result.errors?.[id]) parts.push(`${label.replace(/ \(.*\)$/, '')} couldn't be read`);
-    else if (n != null && n > 0) parts.push(`${n.toLocaleString()} ${n === 1 ? NOUNS[id][0] : NOUNS[id][1]}`);
+    const reactions = id === 'messages' ? result.reactions ?? 0 : 0;
+    const n = result.counts?.[id] != null ? result.counts[id]! - reactions : null;
+    // An error beside a count: some of it could be read
+    if (n != null && n > 0) parts.push(`${n.toLocaleString()} ${n === 1 ? NOUNS[id][0] : NOUNS[id][1]}`
+      + (reactions ? ` and ${reactions.toLocaleString()} ${reactions === 1 ? 'reaction' : 'reactions'}` : '')
+      + (result.errors?.[id] ? ", and some couldn't be read" : ''));
+    else if (result.errors?.[id]) parts.push(`${label.replace(/ \(.*\)$/, '')} couldn't be read`);
   }
   if (result.failed_files > 0) {
     parts.push(`${result.failed_files.toLocaleString()} ${result.failed_files === 1 ? "file couldn't" : "files couldn't"} be copied`);

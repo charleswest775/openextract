@@ -1,6 +1,6 @@
 import {
-  useEffect, useRef, useState,
-  type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode, type RefObject,
+  createContext, useContext, useEffect, useRef, useState,
+  type ReactElement, type ReactNode, type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, ImageOff, MessageSquare, Mic, Music, Paperclip, Play, X } from 'lucide-react';
@@ -8,11 +8,17 @@ import { clearWithBackup } from '../../lib/backupCaches';
 import { sidecarCall } from '../../lib/ipc';
 import { appleSoundKind, decodeAppleAudio, isAmrFile } from '../../lib/appleAudio';
 import { localMediaUrl } from '../../lib/openFile';
+import { soundName, type Sent } from '../../lib/soundName';
 import {
   attachmentKind, documentName, durationText, fileTypeLabel, fitBox, formatBytes, handOver, kindLabel, missingLabel,
   missingText, nothingKnown, splitExtension, type AttachmentKind, type MediaSource,
 } from '../../lib/whatsapp';
 import { useInView } from '../../hooks/useNearScreen';
+import { useOnTop } from '../shared/Dialog';
+import { ExportIcon } from '../shared/Icons';
+import { useSaveAction } from '../../hooks/useSaveAction';
+import { isCovered } from '../../lib/focus';
+import { saveChatMedia } from '../../lib/saveData';
 import type { AttachmentResult } from '../../types/whatsapp';
 import type { AttachmentProps, MapPreviewProps } from './ChatBubble';
 
@@ -369,36 +375,29 @@ export function useOpener(udid: string, attachmentId: number, source: MediaSourc
   return { status, open };
 }
 
-/**
- * A dialog over the chat takes focus when it opens (to `first`) and gives it
- * back to what had it (the thumbnail) when it closes, as a dialog should for
- * keyboard and screen reader users.
- */
-export function useDialogFocus(first: RefObject<HTMLElement>) {
-  useEffect(() => {
-    const back = document.activeElement as HTMLElement | null;
-    first.current?.focus();
-    return () => {
-      if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus();
-    };
-  }, []);
-}
+/** The chat that the files drawn inside were sent in: an opened picture or video is saved from it. */
+export const ChatOfFiles = createContext<{ chat_id: number; name: string } | null>(null);
 
-/** Tab and Shift+Tab go round the dialog's buttons instead of into the chat behind it. */
-export function keepTabInside(
-  e: Pick<ReactKeyboardEvent, 'key' | 'shiftKey' | 'preventDefault'>,
-  dialog: Pick<HTMLElement, 'querySelectorAll' | 'contains'> | null,
-  active: Element | null,
-) {
-  if (e.key !== 'Tab' || !dialog) return;
-  const stops = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled])')];
-  if (stops.length === 0) return;
-  const first = stops[0], last = stops[stops.length - 1];
-  const inside = !!active && dialog.contains(active);
-  if (!inside || (e.shiftKey ? active === first : active === last)) {
-    e.preventDefault();
-    (e.shiftKey ? last : first).focus();
-  }
+/**
+ * Saving the picture or video that's open, as the Media view's Save does. `status` says how it went, as the
+ * notice is behind the viewer. No `save` where its chat isn't known.
+ */
+function useSaver(udid: string, attachmentId: number, source: MediaSource) {
+  const chat = useContext(ChatOfFiles);
+  const { busy, run } = useSaveAction(source);
+  const [status, setStatus] = useState<string | null>(null);
+  const save = chat ? () => run(async () => {
+    setStatus(null);
+    try {
+      const saved = await saveChatMedia(udid, source, chat, { attachmentIds: [attachmentId] });
+      setStatus(saved?.title ?? null);
+      return saved;
+    } catch (e) {
+      setStatus(`Couldn't save it: ${message(e)}`);
+      throw e;
+    }
+  }) : undefined;
+  return { save, busy, status };
 }
 
 // ── Not in the backup ──────────────────────────────────────────────────────
@@ -442,6 +441,7 @@ function Missing({ kind, attachment, onColour, tile = false, grid = false }: {
 // ── The viewer: a photo full size, or a video playing ──────────────────────
 
 type Opener = ReturnType<typeof useOpener>;
+type Saver = ReturnType<typeof useSaver>;
 
 /**
  * Stepping through a chat's photos and videos in the viewer (the Media view):
@@ -496,15 +496,16 @@ export const onMac = () => typeof window !== 'undefined' && window.openextract?.
  * Escape closes the viewer, and only the viewer: it's heard first (capture) and
  * goes no further, so a message view it was opened from stays open, as Back from
  * a photo does on a phone. Focus goes to Close while it's open and back afterwards.
- * Stepping through a chat's files, the left and right arrow keys go back and on.
+ * Stepping through a chat's files, the left and right arrow keys go back and on. With
+ * the payment step over it (Save), the keys are that one's.
  */
-function useViewerKeys(onClose: () => void, closeRef: RefObject<HTMLButtonElement>, steps?: ViewerSteps) {
-  useDialogFocus(closeRef);
+function useViewerKeys(onClose: () => void, dialogRef: RefObject<HTMLDivElement>, closeRef: RefObject<HTMLButtonElement>, steps?: ViewerSteps) {
+  useOnTop(dialogRef, closeRef);
   useWindowButtonsHidden();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const step = e.key === 'ArrowLeft' ? steps?.onPrev : e.key === 'ArrowRight' ? steps?.onNext : undefined;
-      if (e.key !== 'Escape' && !step) return;
+      if ((e.key !== 'Escape' && !step) || isCovered(dialogRef.current)) return;
       // Arrow keys belong to a playing video's own controls while they have focus
       if (step && (e.target as HTMLElement | null)?.tagName === 'VIDEO') return;
       e.preventDefault();
@@ -521,15 +522,18 @@ const stepButton = 'w-11 h-11 rounded-full bg-white text-text-primary flex items
 /**
  * The viewer's frame: Close in the top corner (the left on a Mac, where the
  * window's own buttons are, hidden while it's open; the right elsewhere), what's
- * shown, then "Open in another app". A plain function rather than a component,
- * so the dialog is the viewer's own element.
+ * shown, then Save, and "Open in another app" for what can't be shown here. A plain
+ * function rather than a component, so the dialog is the viewer's own element.
  */
-function viewerFrame({ dialogRef, closeRef, label, onClose, opener, steps, children }: {
+function viewerFrame({ dialogRef, closeRef, label, onClose, opener, saver, notShown, steps, children }: {
   dialogRef: RefObject<HTMLDivElement>;
   closeRef: RefObject<HTMLButtonElement>;
   label: string;
   onClose: () => void;
   opener: Opener;
+  saver: Saver;
+  /** It can't be shown here: another app may. */
+  notShown: boolean;
   steps?: ViewerSteps;
   children: ReactNode;
 }) {
@@ -539,11 +543,11 @@ function viewerFrame({ dialogRef, closeRef, label, onClose, opener, steps, child
       role="dialog"
       aria-modal="true"
       aria-label={label}
+      tabIndex={-1}
       // Above every other overlay (a message view it was opened from sits at 9999). no-drag: over
       // the Mac's title bar, a click is the viewer's (its Close is there), not a drag of the window.
       className="no-drag fixed inset-0 z-[10000] bg-black/80 flex flex-col items-center justify-center px-6 pb-6 pt-16 gap-3"
       onClick={onClose}
-      onKeyDown={e => keepTabInside(e, dialogRef.current, document.activeElement)}
     >
       <button
         ref={closeRef}
@@ -582,12 +586,23 @@ function viewerFrame({ dialogRef, closeRef, label, onClose, opener, steps, child
             Show in chat
           </button>
         )}
-        <button type="button" onClick={opener.open} className="hearth-ghost-btn !bg-white !text-text-primary">
-          <ExternalLink size={16} />
-          Open in another app
-        </button>
+        {(notShown || !saver.save) && (
+          <button type="button" onClick={opener.open} className="hearth-ghost-btn !bg-white !text-text-primary">
+            <ExternalLink size={16} />
+            Open in another app
+          </button>
+        )}
+        {saver.save && (
+          // Not disabled while it saves: it would lose the focus, and not have it back after the payment step
+          <button type="button" onClick={() => { if (!saver.busy) saver.save!(); }} aria-disabled={saver.busy} className="hearth-ghost-btn !bg-white !text-text-primary aria-disabled:opacity-60">
+            <ExportIcon size={16} />
+            Save
+          </button>
+        )}
       </div>
-      {opener.status && <div role="status" className="text-white/80 text-xs" onClick={e => e.stopPropagation()}>{opener.status}</div>}
+      {(opener.status || saver.status) && (
+        <div role="status" className="text-white/90 text-sm text-center" onClick={e => e.stopPropagation()}>{opener.status || saver.status}</div>
+      )}
     </div>
   );
 }
@@ -610,9 +625,10 @@ export function Viewer({ source = 'whatsapp', udid, attachment, label, onClose, 
     return t && 'url' in t ? t.url : null;
   });
   const opener = useOpener(udid, attachment.attachment_id, source);
+  const saver = useSaver(udid, attachment.attachment_id, source);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useViewerKeys(onClose, closeRef, steps);
+  useViewerKeys(onClose, dialogRef, closeRef, steps);
 
   useEffect(() => {
     let live = true;
@@ -627,7 +643,7 @@ export function Viewer({ source = 'whatsapp', udid, attachment, label, onClose, 
 
   const shown = loaded && 'url' in loaded ? loaded.url : !loaded ? placeholder : null;
   return viewerFrame({
-    dialogRef, closeRef, label, onClose, opener, steps,
+    dialogRef, closeRef, label, onClose, opener, saver, steps, notShown: !!loaded && !('url' in loaded),
     children: (
       <>
         {shown && <img src={shown} alt={label} className="max-w-full max-h-full object-contain rounded-lg" />}
@@ -660,9 +676,10 @@ export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop
 }) {
   const [playing, setPlaying] = useState<Playing | null>(null);
   const opener = useOpener(udid, attachment.attachment_id, source);
+  const saver = useSaver(udid, attachment.attachment_id, source);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useViewerKeys(onClose, closeRef, steps);
+  useViewerKeys(onClose, dialogRef, closeRef, steps);
 
   useEffect(() => {
     let live = true;
@@ -678,7 +695,7 @@ export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop
 
   const what = label.toLowerCase();
   return viewerFrame({
-    dialogRef, closeRef, label, onClose, opener, steps,
+    dialogRef, closeRef, label, onClose, opener, saver, steps, notShown: !!playing && !('src' in playing),
     children: (
       <>
         {!playing && <div className="text-white/80 text-sm">Getting the {what} ready…</div>}
@@ -704,9 +721,10 @@ export function VideoViewer({ source = 'whatsapp', udid, attachment, label, loop
 
 // ── Photos and stickers ────────────────────────────────────────────────────
 
-function Picture({ source, udid, attachment, kind, onColour, tile, grid = false, onOpen }: {
+function Picture({ source, udid, attachment, kind, onColour, tile, grid = false, name, onOpen }: {
   source: MediaSource; udid: string; attachment: AttachmentProps['attachment']; kind: 'image' | 'sticker'; onColour: boolean; tile: boolean;
   grid?: boolean;
+  name?: string;
   /** Opens the photo in a viewer of the caller's own (the Media view's, which steps through them). */
   onOpen?: () => void;
 }) {
@@ -760,8 +778,8 @@ function Picture({ source, udid, attachment, kind, onColour, tile, grid = false,
         ref={ref}
         type="button"
         onClick={() => (tooLarge ? opener.open() : onOpen ? onOpen() : setViewing(true))}
-        title={sticker ? label : `Show the ${label === 'Photo' ? 'photo' : label} full size`}
-        aria-label={sticker ? label : `${label}, show full size`}
+        title={name ?? (sticker ? label : `Show the ${label === 'Photo' ? 'photo' : label} full size`)}
+        aria-label={name ?? (sticker ? label : `${label}, show full size`)}
         className={`block ${tile ? '' : 'mt-1'} rounded-lg overflow-hidden ${loaded && 'url' in loaded ? '' : onColour ? 'bg-white/15' : 'bg-black/5'}`}
         style={box}
       >
@@ -795,9 +813,10 @@ function fitShape(shape: { width: number; height: number } | undefined) {
 
 // ── Videos and GIFs ────────────────────────────────────────────────────────
 
-function VideoTile({ source, udid, attachment, kind, onColour, tile, grid = false, onOpen }: {
+function VideoTile({ source, udid, attachment, kind, onColour, tile, grid = false, name, onOpen }: {
   source: MediaSource; udid: string; attachment: AttachmentProps['attachment']; kind: 'video' | 'gif'; onColour: boolean; tile: boolean;
   grid?: boolean;
+  name?: string;
   /** Plays it in a viewer of the caller's own (the Media view's). */
   onOpen?: () => void;
 }) {
@@ -847,8 +866,8 @@ function VideoTile({ source, udid, attachment, kind, onColour, tile, grid = fals
         ref={ref}
         type="button"
         onClick={() => (onOpen ? onOpen() : setViewing(true))}
-        title={`Play the ${label.toLowerCase()}`}
-        aria-label={`Play ${label.toLowerCase()}${length ? `, ${length}` : ''}`}
+        title={name ?? `Play the ${label.toLowerCase()}`}
+        aria-label={`${name ?? `Play ${label.toLowerCase()}`}${length ? `, ${length}` : ''}`}
         className={`relative block ${tile ? '' : 'mt-1'} rounded-lg overflow-hidden ${poster ? 'bg-black' : onColour ? 'bg-white/15' : 'bg-black/5'}`}
         style={grid ? GRID_BOX : tile ? TILE_BOX : { width: 200, height: 150 }}
       >
@@ -887,10 +906,10 @@ async function decodeAmr(amrFile: Uint8Array): Promise<Float32Array> {
   return new BenzAMRRecorder().decodeAMRAsync(amrFile);
 }
 
-export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, tile = false }: {
-  source?: MediaSource; udid: string; attachment: AttachmentProps['attachment']; kind: 'voice' | 'audio'; isMine: boolean; tile?: boolean;
+export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, tile = false, sent }: {
+  source?: MediaSource; udid: string; attachment: AttachmentProps['attachment']; kind: 'voice' | 'audio'; isMine: boolean; tile?: boolean; sent?: Sent;
 }) {
-  const [src, setSrc] = useState<string | null>(null);
+  const [sound, setSound] = useState<{ src: string; type: string } | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'cant-play'>('idle');
   const [problem, setProblem] = useState<string | null>(null);
   const opener = useOpener(udid, attachment.attachment_id, source);
@@ -900,7 +919,9 @@ export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, til
   const length = attachment.duration ? durationText(attachment.duration) : '';
 
   // A blob URL holds the sound in memory until it's let go
-  useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
+  useEffect(() => () => { if (sound) URL.revokeObjectURL(sound.src); }, [sound]);
+
+  const hold = (bytes: Uint8Array, type: string) => setSound({ src: URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type })), type });
 
   async function play() {
     setState('loading');
@@ -928,9 +949,9 @@ export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, til
           return;
         }
         if (!alive.current) return;
-        setSrc(URL.createObjectURL(new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' })));
+        hold(wav, 'audio/wav');
       } else {
-        setSrc(URL.createObjectURL(new Blob([bytes], { type: r.mime_type || 'audio/ogg' })));
+        hold(bytes, r.mime_type || 'audio/ogg');
       }
       setState('idle');
     } catch (e) {
@@ -940,12 +961,14 @@ export function Sound({ source = 'whatsapp', udid, attachment, kind, isMine, til
     }
   }
 
-  if (src && state !== 'cant-play') {
+  if (sound && state !== 'cant-play') {
     return (
       <audio
         controls
         autoPlay
-        src={src}
+        src={sound.src}
+        // The player's own Download calls the file this
+        title={soundName(attachment, kind, sound.type, sent)}
         aria-label={kind === 'voice' ? 'Voice message' : 'Audio'}
         className={`${tile ? '' : 'mt-1'} w-64 max-w-full`}
         onError={() => setState('cant-play')}
@@ -1063,9 +1086,11 @@ export function Document({ source = 'whatsapp', udid, attachment, isMine, tile =
  * One attachment, from Messages or WhatsApp, as a chat bubble shows it
  * ('bubble') or as a small square on a Timeline or People card ('tile').
  */
-export default function MediaAttachment({ udid, attachment, isMine, messageType, source, size = 'bubble', onOpen }: AttachmentProps & {
+export default function MediaAttachment({ udid, attachment, isMine, messageType, sent, source, size = 'bubble', name, onOpen }: AttachmentProps & {
   source: MediaSource;
   size?: MediaSize;
+  /** What a photo's or video's button is called, in place of its file's name and what it does (the Media view's: who sent it, and when). */
+  name?: string;
   /** A photo or video opens in the caller's viewer instead of its own (the Media view's, which steps). */
   onOpen?: () => void;
 }) {
@@ -1080,15 +1105,15 @@ export default function MediaAttachment({ udid, attachment, isMine, messageType,
     switch (kind) {
       case 'image':
       case 'sticker':
-        body = <Picture source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} grid={grid} onOpen={onOpen} />;
+        body = <Picture source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} grid={grid} name={name} onOpen={onOpen} />;
         break;
       case 'video':
       case 'gif':
-        body = <VideoTile source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} grid={grid} onOpen={onOpen} />;
+        body = <VideoTile source={source} udid={udid} attachment={attachment} kind={kind} onColour={onColour} tile={tile} grid={grid} name={name} onOpen={onOpen} />;
         break;
       case 'voice':
       case 'audio':
-        body = <Sound source={source} udid={udid} attachment={attachment} kind={kind} isMine={isMine} tile={tile} />;
+        body = <Sound source={source} udid={udid} attachment={attachment} kind={kind} isMine={isMine} tile={tile} sent={sent} />;
         break;
       default:
         body = <Document source={source} udid={udid} attachment={attachment} isMine={isMine} tile={tile} />;

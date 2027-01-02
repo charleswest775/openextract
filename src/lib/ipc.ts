@@ -3,7 +3,7 @@
  * In dev mode without Electron, falls back to mock data.
  */
 import { askPriceFirst } from './payItForward';
-import { savePlaceChosen } from './saving';
+import { askedDuringSave, savePlaceAsked, savePlaceChosen } from './saving';
 import type { BackupPlace } from './backupSetup';
 
 const isElectron = typeof window !== 'undefined' && window.openextract;
@@ -41,7 +41,8 @@ export async function sidecarCall<T = any>(method: string, params: any = {}): Pr
     throw new Error('Not running in Electron. Start with: npm run dev');
   }
 
-  const result = await window.openextract.call(method, params);
+  const answered = askedDuringSave(method, params);
+  const result = await window.openextract.call(method, params).finally(answered);
   if (!result.success) {
     throw new Error(result.error || 'Unknown error');
   }
@@ -75,12 +76,15 @@ export interface PdfSplit {
 export interface PdfExportResult {
   files: string[];
   message_count: number;
+  /** Messages: the reactions in it too, which aren't messages. */
+  reaction_count?: number;
   /** Conversations split into several PDFs; empty when each fit in one file. */
   splits: PdfSplit[];
   count?: number;
-  media_folder?: string;
-  /** export_person: how many files were copied, weren't in the backup, or couldn't be copied. */
-  media?: { copied: number; not_in_backup: number; failed: number };
+  /** export_person: how many files were copied (`recordings` of them voicemails'), weren't in the backup, or couldn't be copied. */
+  media?: { copied: number; not_in_backup: number; failed: number; recordings?: number };
+  /** export_person: how many of each kind it saved: { message: 3876, call: 14 }. */
+  counts?: Record<string, number>;
   /** export_person: the parts that couldn't be read, by kind. */
   errors?: Record<string, string>;
   /** A "Save all": the conversations or chats that weren't saved, by name ("Mom (2023)" when only some of its PDFs weren't). */
@@ -153,6 +157,7 @@ export async function syncedFolder(folder: string): Promise<string | null> {
  */
 export async function exportFolder(): Promise<string | null> {
   if (!(await askPriceFirst())) return null;
+  savePlaceAsked();
   const folder = await saveFolder();
   if (folder) savePlaceChosen();
   return folder;

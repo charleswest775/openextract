@@ -88,7 +88,6 @@ Order to merge:
 - The follow-up's own PR CI clones library master, so its new WhatsApp checks all skip there. Before merging the library, run prerelease-check.yml (Run workflow) on the follow-up branch, or on main once it's merged, with `ios_backup_core_ref` set to the library branch: it runs the generated corpus and the end-to-end suites, search included, on Linux, macOS and Windows.
 
 ### Still to do
-- Year view counts. It needs a library `day_counts` and person matching by `+digits`.
 - Calls before WhatsApp 2.24, from WhatsApp's own CallHistory.sqlite, with dedupe against the phone's call log.
 - README screenshots of WhatsApp from Maren's backup. Once backupgen's WhatsApp writer is in ios-backup-core (see Order to merge), Maren has six chats plus status updates, her answer key has a "whatsapp" section, and the corpus answer-key tests and the screens, exports, search and empty e2e suites check against it.
 - People: merge one person across different names for the same number beyond what the address book links.

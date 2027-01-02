@@ -44,6 +44,17 @@ export function daysWords(from: string, to: string, say: (day: string) => string
   return last ? `up to ${say(last)}` : '';
 }
 
+/** "Jan 1 to Mar 31, 2026", "Nov 3, 2025 to Jan 2, 2026", "Jan 1, 2026", "from Jan 1, 2026 on", "up to Mar 31, 2026", or "". */
+export function daysSpan(from: string, to: string): string {
+  const [first, last] = daysInOrder(from, to);
+  if (!first || !last) return daysWords(first, last);
+  if (first === last) return formatDate(first);
+  // The year once, when it's the same one
+  const start = first.slice(0, 4) === last.slice(0, 4)
+    ? parseDate(first).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : formatDate(first);
+  return `${start} to ${formatDate(last)}`;
+}
+
 export function formatDate(isoString: string | null | undefined): string {
   if (!isoString) return '';
   try {

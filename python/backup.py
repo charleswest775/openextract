@@ -15,6 +15,7 @@ What stays in openextract:
     ``get_manifest_db`` public method that ``photos.py`` calls.
 """
 
+import contextlib
 import os
 import sys
 import json
@@ -156,6 +157,8 @@ class OpenBackup(LocalBackupAccessor):
         # exist on the base — attempting to assign here would raise
         # ``AttributeError: property '...' of '...' object has no setter``.
         # Read access works transparently through the descriptors.
+        # Decrypted copies made for a screen in the middle of a save (for_a_screen)
+        self._window_copies: set = set()
 
     def get_manifest_db(self) -> Optional[str]:
         """Public alias for the inherited private ``_get_manifest_db``.
@@ -225,13 +228,28 @@ class OpenBackup(LocalBackupAccessor):
         """The decrypted temp copies kept now: a save leaves these for whoever already has them."""
         return {path for path in self._file_cache.values() if self._is_temp_copy(path)}
 
+    @contextlib.contextmanager
+    def for_a_screen(self):
+        """Around answering a screen in the middle of a save: a copy decrypted in here is the screen's.
+
+        The save deletes its own copies as it goes, and would take the photo or video
+        someone has just opened with them.
+        """
+        before, transient = self.temp_copies(), getattr(self, "_transient", 0)
+        self._transient = 0  # not transient_copies(), which the save is in
+        try:
+            yield
+        finally:
+            self._transient = transient
+            self._window_copies |= self.temp_copies() - before
+
     def drop_temp_copy(self, path: str) -> None:
         """Delete ``path`` if it's a decrypted temp copy, and forget it: get_file decrypts it again if asked.
 
         A save from an encrypted backup drops each photo's copy once it's saved,
         so it needs room on this computer for one photo, not for all it saves.
         """
-        if not self._is_temp_copy(path):
+        if not self._is_temp_copy(path) or path in self._window_copies:
             return
         drop_copy = getattr(super(), "drop_copy", None)  # also takes it off the library's budget
         if callable(drop_copy) and drop_copy(path):
@@ -625,7 +643,6 @@ class BackupManager:
 
         backup_dir = backup_info["backup_dir"]
         encrypted = backup_info["encrypted"]
-        legacy = backup_info.get("manifest_format") == "mbdb"
 
         # A backup that stopped partway opens with whatever arrived (the app says it didn't
         # finish), unless there's nothing to open.
@@ -666,17 +683,17 @@ class BackupManager:
             decrypted_backup=decrypted_backup,
         )
         backup.opened_as = opened_as
-        if legacy and not encrypted:
-            # Turn Manifest.mbdb into a database now, so a damaged one fails here
-            # with a clear message instead of every screen coming up empty.
-            # (Opening an encrypted one above has already read it.)
+        if not encrypted:
+            # Read the backup's list of files now (an iOS 9 one is turned into a database),
+            # so a damaged one fails here with a clear message instead of every screen coming
+            # up empty. (Opening an encrypted one above has already read it.)
             t_mb = time.perf_counter()
             try:
                 backup.check_manifest()
             except ValueError:
                 backup.close()
                 raise
-            _tlog(f"open_backup read Manifest.mbdb: {time.perf_counter()-t_mb:.3f}s")
+            _tlog(f"open_backup read the list of files: {time.perf_counter()-t_mb:.3f}s")
 
         # Opening a backup again replaces the earlier one; release its files.
         self.close_backup(backup_info["udid"])
@@ -778,6 +795,9 @@ class BackupManager:
         cache[key] = {"mtime": mtime, "size_bytes": total_size, "size_gb": size_gb}
         _save_size_cache(cache)
         return {"size_bytes": total_size, "size_gb": size_gb}
+
+    def open_backups(self) -> list:
+        return list(self._open_backups.values())
 
     def open_backup_if_any(self, udid) -> Optional[OpenBackup]:
         """The backup open as ``udid``, or None (never raises: for things done around a request)."""

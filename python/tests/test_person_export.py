@@ -6,7 +6,7 @@ people and text): Messages pages newest first, WhatsApp chats in arrival
 order, calls with integer and text ids ("ft_3", "vm_74"), voicemails with
 their recordings. What must hold:
 
-  * every format (html, pdf_source with and without media_dir, csv, txt)
+  * every format (html, pdf_source with and without a folder beside it, csv, txt)
     holds every item, merged by date, with reaction rows left out;
   * each source has its own file writer, so ids that collide (a Messages
     attachment and a WhatsApp one both numbered 5) never share a file;
@@ -39,7 +39,7 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import person_export  # noqa: E402
-from messages import MessageExtractor  # noqa: E402
+from messages import MessageExtractor, PdfFolder  # noqa: E402
 from person_export import CSV_HEADER, NOTHING_TO_SAVE, PersonExporter  # noqa: E402
 from save_files import NO_ROOM_FOR_PDF, NO_ROOM_TO_DECRYPT, SaveStopped  # noqa: E402
 from voicemail_audio import mp3_of  # noqa: E402
@@ -313,7 +313,7 @@ class TestEveryFormat(PersonExportCase):
         result = self.ok("html")
         self.assertEqual(result["counts"], {"message": 3, "whatsapp": 3, "call": 3, "voicemail": 1})
         self.assertEqual(result["message_count"], 10)
-        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0})
+        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0, "recordings": 1})
         self.assertEqual(result["errors"], {})
         page = self.read(result["file"])
         self.assert_in_order(page, self.markers)
@@ -452,7 +452,7 @@ class TestEveryFormat(PersonExportCase):
         chosen = os.path.join(self.root, "chosen")
         os.makedirs(staging)
         os.makedirs(chosen)
-        result = self.ok("pdf_source", output_dir=staging, media_dir=chosen)
+        result = self.ok("pdf_source", output_dir=staging, beside=PdfFolder(chosen))
         self.assertEqual(result["file"], os.path.join(staging, "Riley Sample, Mar 1 2024.html"))
         folder = os.path.join(chosen, "Riley Sample, Mar 1 2024_attachments")
         self.assertEqual(result["media_folder"], folder)
@@ -460,7 +460,7 @@ class TestEveryFormat(PersonExportCase):
             "5-IMG_0005.jpg", "6-clip.mov", "wa5-IMG_0005.jpg", "wa6-voice.opus", "Voicemails"]))
         with open(os.path.join(folder, "5-IMG_0005.jpg"), "rb") as f:
             self.assertEqual(f.read(), self.sms_photo)  # the original, not the PDF's copy
-        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0})
+        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0, "recordings": 1})
         page = self.read(result["file"])
         note = "in the “Riley Sample, Mar 1 2024_attachments” folder"
         self.assertIn(f"[Video: clip.mov]</div><div class=\"attachment-link\">Saved as 6-clip.mov {note}", page)
@@ -471,6 +471,17 @@ class TestEveryFormat(PersonExportCase):
         self.assertNotIn("href=\"Riley", page)
         self.assertIn("next to this PDF", page)
         self.assertEqual(os.listdir(chosen), ["Riley Sample, Mar 1 2024_attachments"])  # Electron writes the PDF
+
+    def test_the_folder_beside_a_pdf_is_called_unfinished_until_the_pdf_is_there(self):
+        staging, chosen = (os.path.join(self.root, name) for name in ("staging", "chosen"))
+        os.makedirs(staging)
+        os.makedirs(chosen)
+        result = self.ok("pdf_source", output_dir=staging, beside=PdfFolder(chosen, ".1a2b3c4d.partial"))
+        name = "Riley Sample, Mar 1 2024_attachments"
+        self.assertEqual(os.listdir(chosen), [f"{name}.1a2b3c4d.partial"])  # the recordings in it too
+        self.assertEqual(result["media_folder"], os.path.join(chosen, name))
+        self.assertEqual(result["media"]["copied"], 5)
+        self.assertNotIn("partial", self.read(result["file"]))
 
     def test_unsupported_format(self):
         for fmt in ("docx", "pdf", "md", None):
@@ -487,9 +498,9 @@ class TestEveryFormat(PersonExportCase):
         self.assertEqual((done[0], done[-1]), (0, total))
         self.assertEqual(done.count(total), 1)
 
-    def test_media_dir_is_ignored_for_other_formats(self):
+    def test_the_folder_beside_a_pdf_is_ignored_for_other_formats(self):
         chosen = os.path.join(self.root, "chosen")
-        result = self.ok("html", media_dir=chosen)
+        result = self.ok("html", beside=PdfFolder(chosen))
         self.assertEqual(os.path.dirname(result["media_folder"]), self.out)
         self.assertFalse(os.path.exists(chosen))
 
@@ -530,7 +541,7 @@ class TestReading(PersonExportCase):
         data = self.vm_file(account_id)
         result = self.ok("html", voicemail_ids=[account_id, 3, "4"])
         self.assertEqual(result["counts"]["voicemail"], 3)
-        self.assertEqual(result["media"], {"copied": 1, "not_in_backup": 2, "failed": 0})
+        self.assertEqual(result["media"], {"copied": 1, "not_in_backup": 2, "failed": 0, "recordings": 1})
         name = "Voicemails/Original AMR/2024-03-01 12.00 Riley Sample.amr"
         with open(os.path.join(result["media_folder"], name), "rb") as f:
             self.assertEqual(f.read(), data)
@@ -548,9 +559,9 @@ class TestReading(PersonExportCase):
                           ("pdf_source", f"Recording saved as {kept} in the"),
                           ("csv", "Recording, as the iPhone's AMR file"), ("txt", "Recording, as the iPhone's AMR file")):
             with self.subTest(fmt):
-                result = self.ok(fmt, **({"media_dir": os.path.join(self.root, "pdf")} if fmt == "pdf_source" else {}))
+                result = self.ok(fmt, **({"beside": PdfFolder(os.path.join(self.root, "pdf"))} if fmt == "pdf_source" else {}))
                 self.assertEqual(result["not_converted"], 1)
-                self.assertEqual(result["media"], {"copied": 2, "not_in_backup": 0, "failed": 0})
+                self.assertEqual(result["media"], {"copied": 2, "not_in_backup": 0, "failed": 0, "recordings": 2})
                 with open(os.path.join(result["media_folder"], kept), "rb") as f:
                     self.assertEqual(f.read(), damaged)
                 page = self.read(result["file"], encoding="utf-8-sig")
@@ -784,7 +795,7 @@ class TestFiles(PersonExportCase):
         os.makedirs(os.path.join(chosen, "Riley Sample, Mar 1 2024 (2)_attachments"))
         staging = os.path.join(self.root, "staging")
         os.makedirs(staging)
-        result = self.ok("pdf_source", output_dir=staging, media_dir=chosen)
+        result = self.ok("pdf_source", output_dir=staging, beside=PdfFolder(chosen))
         self.assertEqual(os.path.basename(result["file"]), "Riley Sample, Mar 1 2024 (3).html")
         self.assertEqual(result["media_folder"], os.path.join(chosen, "Riley Sample, Mar 1 2024 (3)_attachments"))
         self.assertTrue(os.path.isfile(os.path.join(result["media_folder"], "1-a.jpg")))

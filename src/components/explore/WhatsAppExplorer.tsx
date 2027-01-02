@@ -72,6 +72,7 @@ export const WHATSAPP_SOURCE: ChatSource = {
   headerDetails: c => [chatTypeLabel(c.chat_type)].filter(Boolean),
   saveOneLabel: 'Save chat',
   saveOneTitle: name => `Save your WhatsApp chat with ${name}`,
+  messages: 'WhatsApp messages',
   saveOne: saveWhatsAppChat,
   saveMany: saveWhatsAppChats,
   emptyScreen: (emptyReason, error) => <WhatsAppEmpty emptyReason={emptyReason} error={error} />,
