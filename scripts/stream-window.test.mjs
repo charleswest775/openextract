@@ -114,7 +114,8 @@ test('100,000 events are laid out in no time', () => {
     return performance.now() - t0;
   };
   const ms = Math.min(once(), once(), once()); // the quickest: a computer busy with other tests is slow at anything
-  assert.ok(ms < 1500, `${Math.round(ms)} ms`); // about 30 on a laptop
+  // About 200 on a laptop and 1,600 on GitHub's Windows. Gone through once for each event, it would be minutes
+  assert.ok(ms < 6000, `${Math.round(ms)} ms`);
 });
 
 test('cards with files, a transcript or a preview are a shape of their own', () => {
