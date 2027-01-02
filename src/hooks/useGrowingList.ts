@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 export interface GrowingListOptions {
   /** How many to show at first. */
@@ -7,6 +7,10 @@ export interface GrowingListOptions {
   step?: number;
   /** How far ahead of the visible end (in pixels) to add more, so scrolling never meets a gap. */
   ahead?: number;
+  /** At least this many are shown, however few that leaves to grow: an item further down has to be scrolled to. */
+  atLeast?: number;
+  /** The scrolling element, when something else has a ref to it already; else it gets the one returned. */
+  pane?: RefObject<HTMLDivElement>;
 }
 
 /**
@@ -19,16 +23,23 @@ export interface GrowingListOptions {
  * again from the top; more items arriving (the backup still being read) never
  * does, so the list grows under you without jumping.
  */
-export function useGrowingList(count: number, resetKey: unknown, { first = 150, step = 150, ahead = 1500 }: GrowingListOptions = {}) {
-  const [shown, setShown] = useState(first);
-  const scrollRef = useRef<HTMLDivElement>(null);
+export function useGrowingList(count: number, resetKey: unknown, { first = 150, step = 150, ahead = 1500, atLeast = 0, pane }: GrowingListOptions = {}) {
+  const [stored, setGrown] = useState({ resetKey, to: first });
+  let grown = stored;
+  // Something else to show: the first part only, before any of it is drawn at the length the last list had
+  if (!Object.is(grown.resetKey, resetKey)) {
+    grown = { resetKey, to: first };
+    setGrown(grown);
+  }
+  const shown = Math.max(grown.to, atLeast);
+  const own = useRef<HTMLDivElement>(null);
+  const scrollRef = pane ?? own;
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  // Something else to show: back to the top, and to the first part only
+  // And back to the top
   useLayoutEffect(() => {
-    setShown(first);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [resetKey]);
 
   const more = shown < count;
 
@@ -40,11 +51,11 @@ export function useGrowingList(count: number, resetKey: unknown, { first = 150, 
     const end = sentinelRef.current;
     if (!more || !root || !end || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(seen => {
-      if (seen.some(e => e.isIntersecting)) setShown(n => n + step);
+      if (seen.some(e => e.isIntersecting)) setGrown({ resetKey, to: shown + step });
     }, { root, rootMargin: `0px 0px ${ahead}px 0px` });
     io.observe(end);
     return () => io.disconnect();
-  }, [shown, more, step, ahead]);
+  }, [shown, more, step, ahead, resetKey]);
 
   return { shown: Math.min(shown, count), more, scrollRef, sentinelRef };
 }

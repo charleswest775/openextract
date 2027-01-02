@@ -1,6 +1,9 @@
 import type { BackupInfo } from '../../hooks/useBackup';
 import { formatDate } from '../../lib/dates';
 import { whenLine } from '../../lib/foundBackups';
+import { useNicknames } from '../../hooks/useNicknames';
+import { nameBesideNickname } from '../../lib/nicknames';
+import Dialog from './Dialog';
 import { LockIcon } from './Icons';
 import UnfinishedLabel from './UnfinishedLabel';
 
@@ -12,11 +15,10 @@ interface Props {
 }
 
 export default function BackupChooserDialog({ folder, backups, onChoose, onCancel }: Props) {
+  const nickname = useNicknames();
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div
-        role="dialog"
-        aria-modal="true"
+      <Dialog
         aria-labelledby="backup-chooser-title"
         className="bg-base rounded-xl shadow-xl w-[420px] max-h-[80vh] flex flex-col p-6"
       >
@@ -35,11 +37,11 @@ export default function BackupChooserDialog({ folder, backups, onChoose, onCance
             >
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm text-text-primary truncate">{b.device_name || b.udid}</span>
+                  <span className="text-sm text-text-primary truncate">{nickname(b.udid) ?? (b.device_name || b.udid)}</span>
                   {b.unfinished && <UnfinishedLabel />}
                 </div>
                 <div className="text-xs text-text-tertiary truncate">
-                  {[b.product_version && `iOS ${b.product_version}`, b.unfinished ? whenLine(b, formatDate) : formatDate(b.last_backup)]
+                  {[nameBesideNickname(nickname(b.udid), b.device_name), b.product_version && `iOS ${b.product_version}`, b.unfinished ? whenLine(b, formatDate) : formatDate(b.last_backup)]
                     .filter(Boolean)
                     .join(' · ')}
                 </div>
@@ -56,7 +58,7 @@ export default function BackupChooserDialog({ folder, backups, onChoose, onCance
         >
           Cancel
         </button>
-      </div>
+      </Dialog>
     </div>
   );
 }

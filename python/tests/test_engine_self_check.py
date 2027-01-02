@@ -107,6 +107,20 @@ def test_a_time_zone_resolves_here():
     assert self_check.zone_problem() is None
 
 
+def test_a_voicemail_converts_here():
+    assert self_check.mp3_problem() is None
+
+
+def test_fails_when_a_voicemail_cant_be_converted(made_up, capsys, monkeypatch):
+    # An engine built without the converter: every voicemail would be saved as AMR only.
+    site, source = made_up
+    _package(site, "oe_selfcheck_mp3", "VALUE = 1\n")
+    (source / "feature.py").write_text("def use():\n    from oe_selfcheck_mp3 import VALUE\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "openextract_ffmpeg_audio", None)
+    assert self_check.run(source) == 1
+    assert "can't be made into an MP3" in capsys.readouterr().err
+
+
 def test_fails_when_time_zones_dont_resolve(made_up, capsys, monkeypatch):
     # A Windows engine built without the tzdata package's files: every zone name fails.
     import zoneinfo
@@ -148,6 +162,15 @@ def test_pip_hint_only_where_pip_can_help(monkeypatch):
     assert "pip install pymobiledevice3" in str(device_backup._device_code_import_error(missing))
     monkeypatch.setattr(sys, "frozen", True, raising=False)  # the built app
     assert str(device_backup._device_code_import_error(missing)) == device_backup._DEVICE_CODE_DID_NOT_LOAD
+
+
+def test_a_missing_file_says_to_install_over_this_one(monkeypatch):
+    # OE-398: 0.27.6, already the latest, without pywin32's win32security.
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    missing = ModuleNotFoundError("No module named 'win32security'", name="win32security")
+    said = str(device_backup._device_code_import_error(missing))
+    assert "install it over this one, even if you already have the latest version" in said
+    assert "Install the latest version" not in said
 
 
 def test_start_backup_says_the_part_didnt_load(monkeypatch, tmp_path):

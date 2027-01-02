@@ -226,6 +226,15 @@ export function formatPhone(s: string): string {
   return s;
 }
 
+/**
+ * Puts names in order, from A. Who goes by a number or an email address has no name, and comes after the last of them,
+ * as in the iPhone's Contacts: digits sort before letters, so a list could begin with a screen full of numbers.
+ */
+export function byName(a: string, b: string): number {
+  const unnamed = (s: string) => !/\p{L}/u.test(s) || /^\S+@\S+$/.test(s);
+  return Number(unnamed(a)) - Number(unnamed(b)) || a.localeCompare(b);
+}
+
 /** A record's name for display: the contact name, or the formatted number when there's none. */
 export function displayName(name: string | null | undefined, number: string): string {
   if (!name || normPhone(name) === normPhone(number) && /^[+\d\s().-]+$/.test(name)) return formatPhone(number);

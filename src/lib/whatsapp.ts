@@ -58,15 +58,21 @@ export function durationText(seconds: number | null | undefined): string {
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
 }
 
-/** A call that didn't connect: shown in the error colour. */
-export function isMissedCall(call: Pick<WhatsAppCall, 'outcome'>): boolean {
+/** A call that didn't connect, either way. */
+function notConnected(call: Pick<WhatsAppCall, 'outcome'>): boolean {
   return ['missed', 'declined', 'failed', 'no_answer'].includes(call.outcome);
+}
+
+/** One that came in and didn't connect: shown with the missed-call sign, in the error colour. Yours isn't "missed" (calls.ts). */
+export function isMissedCall(call: Pick<WhatsAppCall, 'outcome' | 'direction'>): boolean {
+  return notConnected(call) && call.direction !== 'outgoing';
 }
 
 /** "Missed video call", "Outgoing voice call", or "WhatsApp call" when the record doesn't say. */
 export function callTitle(call: WhatsAppCall): string {
   const medium = call.is_video ? 'video' : 'voice';
   if (call.is_video == null && call.outcome === 'unknown') return 'WhatsApp call';
+  if (call.direction === 'outgoing' && (call.outcome === 'no_answer' || call.outcome === 'missed')) return `Outgoing ${medium} call, not answered`;
   switch (call.outcome) {
     case 'missed': return `Missed ${medium} call`;
     case 'declined': return `Declined ${medium} call`;
@@ -80,7 +86,7 @@ export function callTitle(call: WhatsAppCall): string {
 
 /** How long a connected call lasted, or '' when it didn't connect or nobody knows. */
 export function callLength(call: WhatsAppCall): string {
-  return !isMissedCall(call) && call.duration ? durationText(call.duration) : '';
+  return !notConnected(call) && call.duration ? durationText(call.duration) : '';
 }
 
 function capital(s: string): string {
@@ -407,9 +413,9 @@ function byReadingOrder(a: ReadingPlace, b: ReadingPlace): number {
 }
 
 /**
- * What to ask the engine's search_whatsapp_messages for: it finds one piece
- * of text as written, so send the longest word (or phrase in quotes) and check
- * the rest here. '' when there's nothing to look for.
+ * What to ask the engine's search_whatsapp_messages for: it looks in each
+ * message's text alone, so send the longest word (or phrase in quotes) and
+ * check the rest here. '' when there's nothing to look for.
  */
 export function engineSearchText(query: string): string {
   let best = '';

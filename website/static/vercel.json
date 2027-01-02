@@ -1,6 +1,11 @@
 {
   "cleanUrls": true,
   "trailingSlash": false,
+  "functions": {
+    "api/ask/v1/messages.js": {
+      "maxDuration": 300
+    }
+  },
   "headers": [
     {
       "source": "/img/(.*)",

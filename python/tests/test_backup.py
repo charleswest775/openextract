@@ -6,9 +6,16 @@ These tests use unittest.mock to isolate the code under test from pymobiledevice
 module can be imported even when pymobiledevice3 is not installed.
 """
 
+import contextlib
+import os
+import re
+import shutil
 import sys
+import tempfile
+import time
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
@@ -117,6 +124,16 @@ def _make_usbmux_device(serial="abc-123", connection_type="USB"):
 # Test: backup.list_devices
 # ---------------------------------------------------------------------------
 
+def _device_backup_time(**instead):
+    """The time module as device_backup sees it, with some functions replaced (sleep=..., monotonic=...).
+
+    Not patch("device_backup.time.sleep"): that's the one time module every thread shares. Python's own
+    wait for a command to end then ran on the mock too, spinning and counted, so a backup whose `mount`
+    (backup_room_log) was slow to end failed test_backup_lock_error_retried_once on a busy machine.
+    """
+    return patch("device_backup.time", types.SimpleNamespace(**{**vars(time), **instead}))
+
+
 class TestListDevices(unittest.TestCase):
 
     def setUp(self):
@@ -190,7 +207,6 @@ class TestListDevices(unittest.TestCase):
     def _search_with_a_silent_iphone(self, silent_step):
         """GOOD answers; SILENT never answers its handshake, or its question after it (OE-37)."""
         import asyncio
-        import time
 
         good_dev = _make_usbmux_device("GOOD", "USB")
         silent_dev = _make_usbmux_device("SILENT", "USB")
@@ -238,7 +254,6 @@ class TestListDevices(unittest.TestCase):
 
     def test_usb_step_that_runs_out_of_time_lists_the_rest_as_not_answering(self):
         # As if a step wait_for can't stop (one that blocks) held the USB search past its limit.
-        import time
 
         dev = _make_usbmux_device("STUCK", "USB")
 
@@ -331,8 +346,10 @@ class TestListDevices(unittest.TestCase):
                 new_callable=AsyncMock,
                 side_effect=_stub.exceptions.ConnectionFailedToUsbmuxdError(),
             ),
-            # On Windows the engine would otherwise look for Apple Devices on this machine.
+            # The engine would otherwise look for Apple Devices (Windows) or usbmuxd (Linux) on
+            # this machine.
             patch("device_backup._start_apple_devices", return_value="missing"),
+            patch("device_backup._usbmuxd_installed", return_value=False),
         ):
             with self.assertRaises(RuntimeError) as ctx:
                 self.manager.list_devices()
@@ -344,7 +361,8 @@ class TestListDevices(unittest.TestCase):
             ("darwin", "Restart your Mac"),
             ("linux", "sudo apt install usbmuxd"),
         ]:
-            with patch.object(sys, "platform", platform):
+            with (patch.object(sys, "platform", platform),
+                  patch("device_backup._usbmuxd_installed", return_value=False)):
                 message = str(_device_service_error())
             self.assertTrue(message.startswith("DEVICE_SERVICE_REQUIRED: "), platform)
             self.assertIn(fix, message, platform)
@@ -419,7 +437,7 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
         with (
             patch("device_backup._run_hidden", run),
             patch("device_backup._windows_usbmuxd_listening", side_effect=list(listening)),
-            patch("device_backup.time.sleep"),
+            _device_backup_time(sleep=MagicMock()),
         ):
             return device_backup._start_apple_devices(wait_s=0), run
 
@@ -436,42 +454,129 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
         self.assertIn("Get-AppxPackage AppleInc.AppleDevices", args[-1])
         self.assertIn("AppleMobileDeviceLauncher.exe", args[-1])
 
-    # install_device_support: winget, then start.
+    # install_device_support: winget, then start, several times before it's an error.
 
-    def _install(self, start_statuses, winget="C:\\winget.exe", winget_result=None):
-        run = MagicMock(return_value=winget_result or MagicMock(returncode=0, stdout="", stderr=""))
+    def _install(self, start_statuses, winget="C:\\winget.exe", winget_results=None):
+        """start_statuses: what each look at Apple Devices finds, the last one from then on."""
+        ok = MagicMock(returncode=0, stdout="", stderr="")
+        results = list(winget_results or [ok])
+        statuses = list(start_statuses)
+        run = MagicMock(side_effect=lambda *a, **k: results.pop(0) if len(results) > 1 else results[0])
+        sleep = MagicMock()
         with (
             patch.object(sys, "platform", "win32"),
-            patch("device_backup._start_apple_devices", side_effect=list(start_statuses)),
-            patch("device_backup._find_winget", return_value=winget),
+            patch("device_backup._start_apple_devices",
+                  side_effect=lambda: statuses.pop(0) if len(statuses) > 1 else statuses[0]),
+            patch("device_backup._winget", return_value=winget),
             patch("device_backup._run_hidden", run),
+            _device_backup_time(sleep=sleep),
         ):
-            return self.manager.install_device_support(), run
+            try:
+                return self.manager.install_device_support(), run, sleep
+            except RuntimeError as e:
+                return e, run, sleep
+
+    @staticmethod
+    def _winget_failed(code):
+        return MagicMock(returncode=code - (1 << 32), stdout="", stderr="")  # as Windows returns it
 
     def test_install_uses_winget_from_the_microsoft_store_then_starts_it(self):
-        result, run = self._install(["missing", "running"])
+        result, run, sleep = self._install(["missing", "running"])
         self.assertEqual(result, {"installed": True})
         args = run.call_args.args[0]
         self.assertEqual(args[:4], ["C:\\winget.exe", "install", "--id", "9NP83LWLPZ9K"])
         for flag in ("--source", "msstore", "--silent", "--accept-package-agreements", "--disable-interactivity"):
             self.assertIn(flag, args)
+        sleep.assert_not_called()  # nothing to wait for when the first try works
 
     def test_install_skips_winget_when_already_installed(self):
-        result, run = self._install(["running"])
+        result, run, _ = self._install(["running"])
         self.assertEqual(result, {"installed": True})
         run.assert_not_called()
 
-    def test_install_without_winget_points_to_the_store(self):
-        with self.assertRaises(RuntimeError) as ctx:
-            self._install(["missing"], winget=None)
-        self.assertIn("Microsoft Store", str(ctx.exception))
+    def test_a_first_try_that_fails_is_tried_again_without_a_word(self):
+        """The first click used to say it couldn't be installed, and a second one worked."""
+        result, run, sleep = self._install(
+            ["missing", "missing", "missing", "running"],
+            winget_results=[self._winget_failed(0x8A15000F), MagicMock(returncode=0, stdout="", stderr="")])
+        self.assertEqual(result, {"installed": True})
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(sleep.call_count, 1)
 
-    def test_install_failure_names_the_winget_error(self):
-        failed = MagicMock(returncode=-1978335212, stdout="", stderr="")  # 0x8A150014, as Windows returns it
-        with self.assertRaises(RuntimeError) as ctx:
-            self._install(["missing", "missing"], winget_result=failed)
-        self.assertIn("0x8a150014", str(ctx.exception))
-        self.assertIn("Microsoft Store", str(ctx.exception))
+    def test_an_install_the_store_finishes_by_itself_isnt_run_twice(self):
+        # winget gave up, but the package is there at the next look.
+        result, run, _ = self._install(["missing", "missing", "running"], winget_results=[self._winget_failed(0x8A150102)])
+        self.assertEqual(result, {"installed": True})
+        self.assertEqual(run.call_count, 1)
+
+    def test_apples_service_slow_to_start_is_started_again(self):
+        """It used to say "restart your PC" after one 20-second wait."""
+        result, run, _ = self._install(["missing", "failed", "running"])
+        self.assertEqual(result, {"installed": True})
+        self.assertEqual(run.call_count, 1)  # installed: only the start is tried again
+
+        result, run, _ = self._install(["failed"])
+        self.assertIn("restart your PC", str(result))
+        run.assert_not_called()
+
+    def test_winget_that_hangs_is_tried_again(self):
+        hung = device_backup.subprocess.TimeoutExpired("winget", 600)
+        run = MagicMock(side_effect=[hung, MagicMock(returncode=0, stdout="", stderr="")])
+        with patch("device_backup._winget", return_value="winget"), patch("device_backup._run_hidden", run):
+            self.assertEqual(device_backup._winget_install(600), ("winget didn't finish", True))
+            self.assertEqual(device_backup._winget_install(600), ("winget error 0x00000000", True))
+
+    def test_install_without_winget_points_to_the_store(self):
+        result, run, sleep = self._install(["missing"], winget=None)
+        self.assertIn("Microsoft Store", str(result))
+        self.assertIn("winget", str(result))
+        run.assert_not_called()
+        # Windows may still be setting winget up, so it's looked for again before giving up.
+        self.assertEqual(sleep.call_count, len(device_backup._INSTALL_PAUSES_S) - 1)
+
+    def test_winget_is_set_up_when_windows_hasnt_yet(self):
+        found = [None, "C:\\winget.exe"]
+        with (patch("device_backup._find_winget", side_effect=lambda: found.pop(0)),
+              patch("device_backup._run_hidden", return_value=MagicMock(returncode=0, stderr="")) as run):
+            self.assertEqual(device_backup._winget(), "C:\\winget.exe")
+        self.assertIn("RegisterByFamilyName", run.call_args.args[0][-1])
+        with (patch("device_backup._find_winget", return_value="winget"), patch("device_backup._run_hidden") as run):
+            self.assertEqual(device_backup._winget(), "winget")
+        run.assert_not_called()
+
+    def test_install_failure_names_the_winget_error_after_every_try(self):
+        result, run, _ = self._install(["missing"], winget_results=[self._winget_failed(0x8A150014)])
+        self.assertIn("0x8a150014", str(result))
+        self.assertIn("Microsoft Store", str(result))
+        self.assertEqual(run.call_count, len(device_backup._INSTALL_PAUSES_S))
+
+    def test_a_failure_another_try_cant_change_is_said_at_once(self):
+        result, run, sleep = self._install(["missing"], winget_results=[self._winget_failed(0x8A15003A)])  # Group Policy
+        self.assertIn("0x8a15003a", str(result))
+        self.assertEqual(run.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_every_try_fits_in_the_time_the_app_waits(self):
+        main_ts = (Path(__file__).resolve().parents[2] / "electron" / "main.ts").read_text(encoding="utf-8")
+        limit = int(re.search(r"'backup\.install_device_support' \? ([\d_]+)", main_ts)[1].replace("_", "")) / 1000
+        self.assertLess(device_backup._INSTALL_BUDGET_S + device_backup._START_ALLOWANCE_S, limit)
+        # The clock runs out during a slow download: no more tries after it, and winget's own limit shrinks.
+        clock = [0.0]
+        timeouts = []
+
+        def winget(timeout):
+            timeouts.append(timeout)
+            clock[0] += timeout
+            return "winget didn't finish", True
+
+        with (patch.object(sys, "platform", "win32"), patch("device_backup._start_apple_devices", return_value="missing"),
+              patch("device_backup._winget_install", side_effect=winget),
+              _device_backup_time(monotonic=lambda: clock[0],
+                                  sleep=lambda s: clock.__setitem__(0, clock[0] + s)),
+              self.assertRaises(RuntimeError)):
+            self.manager.install_device_support()
+        self.assertEqual(timeouts[0], 600)
+        self.assertLess(clock[0], limit)
 
     def test_install_is_windows_only(self):
         with patch.object(sys, "platform", "darwin"), self.assertRaises(RuntimeError):
@@ -481,6 +586,97 @@ class TestAppleDevicesOnWindows(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Test: backup.start
 # ---------------------------------------------------------------------------
+
+class TestUsbmuxdOnLinux(unittest.TestCase):
+    """
+    Linux runs usbmuxd only while an iPhone is plugged in, so not reaching it isn't "not installed"
+    (OE-386: "Install it" the moment an iPhone dropped off after 57.7 GB).
+    """
+
+    def setUp(self):
+        self.manager = DeviceBackupManager()
+
+    def _linux(self, usbmux_results, installed=True, on_usb=False):
+        """A Linux computer where usbmuxd answers with `usbmux_results`, one a look."""
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.object(sys, "platform", "linux"))
+        stack.enter_context(patch("device_backup._usbmuxd_installed", return_value=installed))
+        stack.enter_context(patch("device_backup._iphone_on_usb", **(
+            {"side_effect": on_usb} if isinstance(on_usb, list) else {"return_value": on_usb})))
+        stack.enter_context(patch.object(device_backup, "_USBMUXD_START_WAIT_S", 0.6))
+        stack.enter_context(patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock,
+                                  side_effect=usbmux_results))
+        stack.enter_context(patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock,
+                                  return_value=_make_lockdown_mock("DEV-1")))
+        return stack
+
+    def test_no_iphone_plugged_in_is_no_iphone_not_a_setup_step(self):
+        with self._linux(_no_usbmuxd()):
+            self.assertEqual(self.manager.list_devices(), {"devices": []})
+            self.assertEqual(self.manager.connected_devices(), {"service": True, "connected": []})
+
+    def test_not_installed_is_still_the_setup_step(self):
+        for on_usb in (False, True, None):
+            with self._linux(_no_usbmuxd(), installed=False, on_usb=on_usb):
+                with self.assertRaises(RuntimeError) as ctx:
+                    self.manager.list_devices()
+                self.assertFalse(self.manager.connected_devices()["service"])
+            self.assertTrue(str(ctx.exception).startswith("DEVICE_SERVICE_REQUIRED: "))
+            self.assertIn("sudo apt install usbmuxd", str(ctx.exception))
+
+    def test_just_plugged_in_waits_for_usbmuxd_to_start(self):
+        with self._linux([_no_usbmuxd(), _no_usbmuxd(), [_make_usbmux_device("DEV-1")]], on_usb=True):
+            devices = self.manager.list_devices()["devices"]
+        self.assertEqual([d["udid"] for d in devices], ["DEV-1"])
+
+    def test_unplugged_while_waiting_is_no_iphone(self):
+        with self._linux(_no_usbmuxd(), on_usb=[True, False]):
+            self.assertEqual(self.manager.list_devices(), {"devices": []})
+
+    def test_plugged_in_but_not_running_doesnt_say_to_install_it(self):
+        with self._linux(_no_usbmuxd(), on_usb=True):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.manager.list_devices()
+            self.assertFalse(self.manager.connected_devices()["service"])
+        self.assertTrue(str(ctx.exception).startswith("DEVICE_SERVICE_REQUIRED: "))
+        self.assertIn("isn't running", str(ctx.exception))
+        self.assertNotIn("install", str(ctx.exception).lower())
+
+    def test_unplugged_during_a_backup_is_disconnected(self):
+        """usbmuxd stops with the last iPhone: that's an answer, not "can't tell"."""
+        with self._linux(_no_usbmuxd()):
+            self.assertFalse(device_backup._device_connected("DEV-1"))
+        with self._linux(_no_usbmuxd(), on_usb=True):
+            self.assertTrue(device_backup._device_connected("DEV-1"))
+        with self._linux(_no_usbmuxd(), on_usb=None):
+            self.assertTrue(device_backup._device_connected("DEV-1"))
+
+    def test_other_systems_never_count_as_idle(self):
+        for platform in ("darwin", "win32"):
+            with self._linux(_no_usbmuxd()), patch.object(sys, "platform", platform):
+                self.assertFalse(device_backup._usbmuxd_idle())
+                self.assertFalse(self.manager.connected_devices()["service"])
+
+    def test_iphones_are_told_from_other_usb_devices(self):
+        def usb(*devices):
+            folder = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+            os.mkdir(os.path.join(folder, "1-0_1.0"))  # a hub's port: no vendor or product
+            for i, (vendor, product) in enumerate(devices):
+                os.mkdir(os.path.join(folder, f"1-{i}"))
+                for name, value in (("idVendor", vendor), ("idProduct", product)):
+                    with open(os.path.join(folder, f"1-{i}", name), "w") as f:
+                        f.write(value + "\n")
+            return patch.object(device_backup, "_USB_DEVICES", folder)
+
+        keyboard, iphone = ("05ac", "024f"), ("05ac", "12a8")
+        with usb(keyboard, ("1d6b", "0002")):
+            self.assertIs(device_backup._iphone_on_usb(), False)
+        with usb(keyboard, iphone):
+            self.assertIs(device_backup._iphone_on_usb(), True)
+        with patch.object(device_backup, "_USB_DEVICES", "/nowhere/at/all"):
+            self.assertIsNone(device_backup._iphone_on_usb())
+
 
 class TestPairDevice(unittest.TestCase):
     """backup.pair_device: one Trust prompt per iPhone, however often the app asks."""
@@ -546,7 +742,6 @@ class TestPairDevice(unittest.TestCase):
 
     def test_step_that_blocks_is_left_behind(self):
         """A step asyncio can't interrupt (it blocks rather than awaits) ends at the whole call's limit."""
-        import time
 
         async def blocks(*args, **kwargs):
             time.sleep(1.5)
@@ -807,11 +1002,12 @@ class TestStartBackup(unittest.TestCase):
     def _run_backup_with(self, mb2, lockdown=None, still_connected=True):
         lockdown = lockdown or _make_lockdown_mock()
         connected = [_make_usbmux_device("abc-123")] if still_connected else []
+        sleep = MagicMock(name="sleep")
         with (
             patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock, return_value=lockdown),
             patch("pymobiledevice3.services.mobilebackup2.Mobilebackup2Service", return_value=mb2),
             patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock, return_value=connected),
-            patch("device_backup.time.sleep") as sleep,
+            _device_backup_time(sleep=sleep),
         ):
             result = self.manager.start_backup(
                 udid="abc-123",
@@ -832,7 +1028,7 @@ class TestStartBackup(unittest.TestCase):
         result, sleep = self._run_backup_with(mb2)
         self.assertTrue(result["success"])
         self.assertEqual(mb2.backup.await_count, 2)
-        sleep.assert_called_once()
+        sleep.assert_called_once_with(device_backup._BACKUP_LOCK_RETRY_DELAY_S)
 
     def test_backup_lock_error_retried_with_newer_wording(self):
         """pymobiledevice3 later than 11.26 says "The device reported an error" (seen on Windows)."""
@@ -935,7 +1131,6 @@ class TestStartBackup(unittest.TestCase):
     def _end_with_connection_closed(self, output_dir, manifest_age_s=None):
         """The device closes the channel; output_dir/abc-123 may hold a Manifest.db that old."""
         import os
-        import time
         device_dir = os.path.join(output_dir, "abc-123")
         os.makedirs(device_dir)
         if manifest_age_s is not None and manifest_age_s >= 0:
@@ -1146,6 +1341,7 @@ class TestStartBackup(unittest.TestCase):
         with (
             patch("pymobiledevice3.lockdown.create_using_usbmux", new_callable=AsyncMock, side_effect=no_service),
             patch("pymobiledevice3.usbmux.list_devices", new_callable=AsyncMock, side_effect=no_service),
+            patch("device_backup._usbmuxd_idle", return_value=False),
         ):
             with self.assertRaises(RuntimeError) as ctx:
                 self.manager.start_backup(
@@ -1198,12 +1394,13 @@ class TestStartBackup(unittest.TestCase):
             "host reported 60300000000 (32100000001 more needed) (MBErrorDomain/105). The device counts "
             "every hardlink and clone at full size."
         )
-        with patch("device_backup.shutil.disk_usage") as disk_usage:
+        # The drive is measured for the log too: the message still uses the device's figures.
+        measured = MagicMock(total=500_000_000_000, free=1_000_000_000)
+        with patch("device_backup.shutil.disk_usage", return_value=measured):
             with self.assertRaises(RuntimeError) as ctx:
                 self._run_backup_with(mb2)
         msg = str(ctx.exception)
         self.assertIn("needs more than 92 GB free, but the drive you chose has 60 GB free", msg)
-        disk_usage.assert_not_called()
 
     def test_not_enough_disk_space_when_drive_is_gone(self):
         """If the drive can't be measured any more, still say it's a space problem."""
@@ -1233,6 +1430,124 @@ class TestStartBackup(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertTrue(msg.startswith("Your iPhone is too full to make a backup"), msg)
         self.assertNotIn("drive", msg)
+
+    # OE-344: a 1 TB iPad holding 854 GB asked for more than 4 TB free, because it counts every
+    # clone of a file at full size; the drive had 1.3 TB free.
+    _IPAD_REFUSAL = (
+        "Device refused the backup: it needs more than 4037433585961 bytes free at D:\\backups, host "
+        "reported 1306832125952 (2730601460010 more needed) (MBErrorDomain/105). The device counts "
+        "every hardlink and clone at full size."
+    )
+
+    def _ipad_lockdown(self, will_encrypt=False, used=854_000_000_000):
+        lockdown = _make_lockdown_mock()
+
+        async def get_value(domain=None, key=None):
+            if domain == "com.apple.disk_usage":
+                return {"TotalDataCapacity": 1_000_000_000_000, "TotalDataAvailable": 1_000_000_000_000 - used}
+            if domain == "com.apple.mobile.backup" and key == "WillEncrypt":
+                return will_encrypt
+            raise _stub.exceptions.MissingValueError("MissingValue")
+
+        lockdown.get_value = AsyncMock(side_effect=get_value)
+        return lockdown
+
+    def test_device_asking_for_far_more_than_it_holds_is_tried_again(self):
+        """The drive has room for what the iPad holds: try once more, telling it there's room (OE-344)."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = [_stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL), None]
+        free = MagicMock(free=1_306_832_125_952)
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=free),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup._store_repeats_once") as store_once,
+            patch("device_backup._answer_free_space") as answer,
+        ):
+            result, _sleep = self._run_backup_with(mb2, self._ipad_lockdown())
+        self.assertTrue(result["success"])
+        self.assertEqual(mb2.backup.await_count, 2)
+        answer.assert_called_once_with(mb2, 4037433585961 + (1 << 30))
+        self.assertEqual(store_once.call_count, 2)  # repeated files are stored once on both tries
+
+    def test_drive_too_small_for_what_the_device_holds_is_not_tried_again(self):
+        """The drive can't hold even what the iPad really holds: say so, as before."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+        free = MagicMock(free=900_000_000_000)  # less than 854 GB x 1.1 + 5 GB
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=free),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup._answer_free_space") as answer,
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                self._run_backup_with(mb2, self._ipad_lockdown())
+        self.assertIn("needs more than 4037 GB free", str(ctx.exception))
+        self.assertEqual(mb2.backup.await_count, 1)
+        answer.assert_not_called()
+
+    def test_encrypted_or_linkless_backups_are_not_tried_again(self):
+        """Without storing repeats once, the copies would really fill the drive."""
+        for will_encrypt, links in ((True, True), (False, False)):
+            mb2 = self._make_mb2_mock()
+            mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+            free = MagicMock(free=1_306_832_125_952)
+            with (
+                patch("device_backup.shutil.disk_usage", return_value=free),
+                patch("device_backup.backup_dedupe.links_work", return_value=links),
+                patch("device_backup._answer_free_space") as answer,
+            ):
+                with self.assertRaises(RuntimeError):
+                    self._run_backup_with(mb2, self._ipad_lockdown(will_encrypt=will_encrypt))
+            self.assertEqual(mb2.backup.await_count, 1, (will_encrypt, links))
+            answer.assert_not_called()
+
+    def _logged_refusal(self, will_encrypt, free_bytes):
+        """Runs a refused iPad backup; returns what it logged."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+        lines = []
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=MagicMock(total=2_000_000_000_000, free=free_bytes)),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup.backup_room_log.file_system", return_value="NTFS"),
+            patch("device_backup._answer_free_space"),
+            patch("device_backup._dev_log", side_effect=lines.append),
+        ):
+            with self.assertRaises(RuntimeError):
+                self._run_backup_with(mb2, self._ipad_lockdown(will_encrypt=will_encrypt))
+        return "\n".join(lines)
+
+    def test_a_refusal_logs_the_device_and_drive_figures(self):
+        """The report shows the iPad's own storage numbers and the drive's (OE-344)."""
+        log = self._logged_refusal(will_encrypt=True, free_bytes=1_306_832_125_952)
+        self.assertIn("TotalDataAvailable=146000000000 TotalDataCapacity=1000000000000", log)
+        self.assertIn("used 854.0 GB of 1000.0 GB for data", log)
+        self.assertIn("the backup drive: total=2000000000000 free=1306832125952", log)
+        self.assertIn("file system=NTFS hard links=yes", log)
+        self.assertIn("this backup: encrypted=yes repeats stored once=no", log)
+        self.assertIn("no second try: repeated files can't be stored once here", log)
+        self.assertIn("room used: 0 bytes received; drive free before=1306832125952", log)
+
+    def test_a_refusal_logs_why_the_drive_was_too_small(self):
+        log = self._logged_refusal(will_encrypt=False, free_bytes=900_000_000_000)
+        self.assertIn("this backup: encrypted=no repeats stored once=yes", log)
+        self.assertIn("no second try: the drive has 900000000000 bytes free, under the 944400000000 "
+                      "needed for what the device holds (854000000000 bytes used)", log)
+
+    def test_device_refusing_again_after_the_second_try_says_so(self):
+        """One more try only: a second refusal is the usual message."""
+        mb2 = self._make_mb2_mock()
+        mb2.backup.side_effect = _stub.exceptions.NotEnoughDiskSpaceError(self._IPAD_REFUSAL)
+        free = MagicMock(free=1_306_832_125_952)
+        with (
+            patch("device_backup.shutil.disk_usage", return_value=free),
+            patch("device_backup.backup_dedupe.links_work", return_value=True),
+            patch("device_backup._answer_free_space"),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                self._run_backup_with(mb2, self._ipad_lockdown())
+        self.assertIn("Not enough free space", str(ctx.exception))
+        self.assertEqual(mb2.backup.await_count, 2)
 
     def test_device_errors_get_a_step_instead_of_please_report_it(self):
         """Errors 104 and 205 tell the user what to do, in either pymobiledevice3 wording (OE-6, OE-8)."""
@@ -1384,6 +1699,32 @@ class TestSidecarRouting(unittest.TestCase):
     def test_backup_list_devices_registered(self):
         server = self._make_server()
         self.assertIn("backup.list_devices", server.methods)
+
+    def test_backup_connected_devices_delegates_and_stays_out_of_the_log(self):
+        server = self._make_server()
+        server.device_backup_manager = MagicMock()
+        server.device_backup_manager.connected_devices.return_value = {"service": True, "connected": []}
+        with patch("main._tlog") as log:
+            result = server.handle_request({"id": 5, "method": "backup.connected_devices", "params": {}})
+        self.assertEqual(result["result"], {"service": True, "connected": []})
+        log.assert_not_called()  # asked every second while the screen is open
+
+    def test_no_call_can_end_the_engine(self):
+        # CancelledError isn't an Exception: from a broken connection to an iPhone, it ended the
+        # engine, and every call after it failed with "Python sidecar is not running".
+        import asyncio
+        server = self._make_server()
+        server.device_backup_manager = MagicMock()
+        server.device_backup_manager.list_devices.side_effect = asyncio.CancelledError()
+        with patch("sys.stderr"):
+            result = server.handle_request({"id": 6, "method": "backup.list_devices", "params": {}})
+        self.assertEqual(result["id"], 6)
+        self.assertIn("Please try again", result["error"]["message"])  # it has no words of its own
+        # Ctrl+C and exit still do
+        for stop in (KeyboardInterrupt, SystemExit):
+            server.device_backup_manager.list_devices.side_effect = stop()
+            with self.assertRaises(stop):
+                server.handle_request({"id": 7, "method": "backup.list_devices", "params": {}})
 
     def test_backup_install_device_support_delegates(self):
         server = self._make_server()

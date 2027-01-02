@@ -79,16 +79,16 @@ class TestFilesNotInBackup(unittest.TestCase):
 
     def test_txt(self):
         lines = self._read(self._save("txt")["file"]).splitlines()
-        self.assertEqual(lines, [
-            f"[Jan 1, 2026, 9:00 AM] Alice: {LABEL}",
-            f"[Jan 1, 2026, 9:00 AM] Alice: {LABEL} {LABEL}",
+        self.assertEqual(lines, [  # newest first
             f"[Jan 1, 2026, 9:00 AM] Alice: Look {LABEL}",
+            f"[Jan 1, 2026, 9:00 AM] Alice: {LABEL} {LABEL}",
+            f"[Jan 1, 2026, 9:00 AM] Alice: {LABEL}",
         ])
 
     def test_csv(self):
         with open(self._save("csv")["file"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))[1:]
-        self.assertEqual([row[3] for row in rows], [LABEL, f"{LABEL} {LABEL}", f"Look {LABEL}"])
+        self.assertEqual([row[3] for row in rows], [f"Look {LABEL}", f"{LABEL} {LABEL}", LABEL])
 
     def test_html_says_so_and_copies_nothing(self):
         result = self._save("html")

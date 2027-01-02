@@ -1,0 +1,41 @@
+name: Retry jobs that never got a machine
+
+# When a run fails only because GitHub had no machine for a job (macOS, nearly always), runs that job
+# again, up to four times. A job that really failed is left alone. See scripts/retry-dropped-jobs.mjs.
+#
+# Not for Release: it publishes, so whoever started it decides whether to go on
+# (`gh run rerun <id> --failed`, see RELEASING.md).
+#
+# workflow_run always uses the workflow and the script on main, never a pull request's, and only the
+# run's number is taken from the event. That matters because this token can re-run workflows, and a
+# fork's pull request sets this off too.
+
+on:
+  workflow_run:
+    workflows: [CI, Installers, Pre-release check]
+    types: [completed]
+
+concurrency:
+  group: retry-${{ github.event.workflow_run.id }}
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    # Four more tries of up to 45 minutes each (ci.yml's e2e), with the wait for a machine
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Run dropped jobs again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/retry-dropped-jobs.mjs "$RUN_ID"

@@ -30,6 +30,8 @@
 const WHATSAPP = String.raw`\bwhats ?app?`;
 const WHATSAPP_MEDIA = String.raw`(?:photos?|pictures?|pics|images?|videos?|media|attachments?|documents?|docs|pdfs?|files?|audio|voice|stickers?|gifs?)`;
 const SPACE = String.raw`[^\S\n]+`;
+// For whatsapp-files-not-in-backup: what people say of a file that isn't there.
+const NOT_THERE = String.raw`(?:\bmissing\b|\bnot (?:all )?(?:there|showing|shown|appearing|in (?:the|this|my) backup)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in (?:the|this|my) backup)|\bnone of (?:them|these|it) (?:is|are) (?:there|in (?:the|this|my) backup))`;
 // For pictures-only-in-icloud and messages-start-later.
 const MEDIA = String.raw`(?:photos?|pictures?|pics|images?|videos?|attachments?)`;
 // A line the person wrote without WhatsApp in it: not one of the diagnostics' timed lines
@@ -79,6 +81,18 @@ const KNOWN_FIXES = [
     text: 'Quit OpenExtract and open it again. If it still can\'t open backups, download the latest version from openextract.app and install it over this one. On Windows, security software (Windows Security, Smart App Control or an antivirus) can stop part of OpenExtract from running: check it for a recent alert about OpenExtract.',
   },
   {
+    id: 'engine-files-missing',
+    title: 'Part of OpenExtract is missing from the computer',
+    area: 'app',
+    seen: ['Part of OpenExtract is missing from this computer'],
+    // PyInstaller's launcher couldn't load Python's library, in the engine log: the file wasn't there,
+    // on a Windows PC with 0.1 GB free (OE-378). Versions after 0.27.6 say it (electron/sidecar.ts
+    // PART_MISSING). Not when Windows refused a file that is there: then engine-did-not-start applies.
+    match: /Failed to load Python (?:DLL|shared library)(?![\s\S]{0,400}?Application Control policy)|Part of OpenExtract is missing from this computer/,
+    hides: ['engine-did-not-start'],
+    text: "One of OpenExtract's own files isn't on the computer, so it can't open or make backups. Up to 0.27.6 it says only \"Python sidecar is not running\". It can happen when the drive fills up while OpenExtract is being installed or updated, or when security software removes a file. Free up a few GB on the drive OpenExtract is on first, because installing again on a full drive can fail the same way. Then download the latest version from openextract.app and install it over this one. If it happens again, check your security software (on Windows: Windows Security > Virus & threat protection > Protection history) for a recent alert about OpenExtract.",
+  },
+  {
     id: 'saving-timed-out',
     title: 'Saving stopped after 5 minutes in 0.10.2 and earlier',
     area: 'app',
@@ -93,6 +107,22 @@ const KNOWN_FIXES = [
     match: /Sidecar call timed out: export_/,
     when: /App: OpenExtract 0\.(?:\d|10)\.\d+\b/,
     text: 'OpenExtract 0.10.2 and earlier stop waiting for a save after 5 minutes. That isn\'t long enough for a big photo library, especially from an encrypted backup. Install the latest version from openextract.app, which waits much longer and shows how far a save has got. If you can\'t update yet, the files usually go on saving anyway: open the folder you chose and wait until new files stop appearing, then quit and reopen OpenExtract before you browse again. A save that times out in 0.11.0 or later has a different cause: quit and reopen OpenExtract, save less at a time (one chat, say), and if it happens again tell us with Report this problem.',
+  },
+  {
+    id: 'pdf-save-stopped-on-one-conversation',
+    title: 'A PDF save of conversations stopped after an hour without progress',
+    area: 'app',
+    seen: ['Sidecar call timed out: export_conversation', 'Saving this PDF went an hour without getting any further'],
+    // electron/pdfExport.ts gives up on a conversation or chat that goes an hour without progress
+    // while it's written for a PDF, and up to 0.27.3 a "Save all" ended there (OE-351: 366 PDFs in
+    // five hours, then this, after every message had been read, so most likely on a photo). The
+    // engine stays busy with it, so other calls say "still busy" until the app is reopened. Later
+    // versions give each photo a minute, go on past a conversation that still stops, and say so in
+    // plain words ("went an hour without getting any further"), matched here too. Only for PDFs: a
+    // web page of them that times out isn't this; 0.10.2 and earlier have saving-timed-out.
+    match: /\bpdf:export_(?:conversation|whatsapp_chat)s?: [^\n]*(?:Sidecar call timed out|went an hour without getting any further)/,
+    when: /App: OpenExtract (?!0\.(?:\d|10)\.\d+\b)\d/,
+    text: "Saving conversations or chats as a PDF stops at one that goes an hour without getting any further, for example because a photo in it won't open. The PDFs saved before that are complete, in the folder you chose. OpenExtract stays busy with that conversation until you quit it, so quit and reopen OpenExtract, then save the ones that weren't saved, a few at a time. If the same one stops again, try saving it as a web page, or tell us with Report this problem.",
   },
   {
     id: 'windows-folder-window-stops-responding',
@@ -134,7 +164,7 @@ const KNOWN_FIXES = [
     // OE-68: OpenExtract 0.15.1 and earlier let you type a new password for an iPhone that already
     // had one, and the backup still used the old one.
     match: /(?:incorrect|wrong) pass(?:word|phrase)|pass(?:word|phrase) (?:is |was )?(?:incorrect|wrong)|\b(?:forg[eo]t(?:ten)?|lost|(?:(?:can|don|couldn)['’]?t|cannot|do not) remember) (?:the |my |our |this )?(?:backup |encryption |encrypted backup )?pass(?:word|phrase)\b/i,
-    text: "An encrypted backup uses the password set the first time this iPhone made an encrypted backup, in Finder, iTunes or OpenExtract. A password typed for a later backup doesn't replace it: the iPhone keeps the first one. It isn't your iPhone passcode or your Apple Account password. If you can't remember it, it can't be recovered, but you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. Then make a new encrypted backup with a new password.",
+    text: "An encrypted backup uses the password set the first time this iPhone made an encrypted backup, in Finder, iTunes or OpenExtract. A password typed for a later backup doesn't replace it: the iPhone keeps the first one. It isn't your iPhone passcode or your Apple Account password. If you can't remember it, it can't be recovered, but you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords, Apple Pay cards and wallpaper. Then make a new encrypted backup with a new password.",
   },
   {
     id: 'mac-full-disk-access',
@@ -151,11 +181,13 @@ const KNOWN_FIXES = [
     id: 'iphone-full',
     title: 'Your iPhone needs free space to make a backup',
     area: 'backup',
-    seen: ['Your iPhone is too full to make a backup'],
+    seen: ['Your iPhone is too full to make a backup', 'Your iPhone ran out of free space while it was making the backup'],
     // The iPhone's own refusal (MBErrorDomain/105), in the engine log; up to 0.10.1 the app
     // blamed the backup drive for it (OE-10). Later versions say "Your iPhone is too full …".
-    match: /Failed to create snapshot|iPhone is too full to make a backup/,
-    text: 'Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings > General > iPhone Storage, delete or offload what you don\'t need, then try the backup again.',
+    // It can also run out partway, even near the end (OE-377): its own SqliteErrorDomain/13 and
+    // NSPOSIXErrorDomain/28, which up to 0.27.6 the app showed as they came.
+    match: /Failed to create snapshot|iPhone is too full to make a backup|iPhone ran out of free space while|SqliteErrorDomain(?:\/| error )13\b|NSPOSIXErrorDomain(?:\/| error )28\b/,
+    text: 'Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one, and it can run out partway, even near the end. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings > General > iPhone Storage, delete or offload what you don\'t need, then try the backup again.',
   },
   {
     id: 'backup-drive-full',
@@ -214,7 +246,7 @@ const KNOWN_FIXES = [
     // MBErrorDomain/207 from an iPhone with a work or school profile (MDM) that allows only
     // encrypted backups (OE-242); python/device_backup.py _MANAGED_NEEDS_PASSWORD after 0.24.0.
     match: /No backup password set when required by device management|iPhone is managed by a work or school/,
-    text: 'Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you\'ll remember (you\'ll need it to open the backup), then start the backup again.',
+    text: 'Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, choose Encrypt backup and set a password you\'ll remember (you\'ll need it to open the backup), then start the backup again.',
   },
   {
     id: 'iphone-already-has-backup-password',
@@ -226,7 +258,7 @@ const KNOWN_FIXES = [
     // ask why encryption became compulsory (OE-253). "Required" alone isn't enough: a work or school
     // iPhone's rule (MBErrorDomain/207) says "required by device management" with no "encrypt".
     match: /already has a backup password|\bencrypt\w*[^\n]{0,60}?\b(?:mandatory|compulsory|required|forced|(?:no longer|not) (?:an )?option(?:al)?|can['’]?t (?:be )?(?:turn(?:ed)? off|switch(?:ed)? off|untick(?:ed)?|uncheck(?:ed)?|disabled?))|\b(?:forc(?:es|ed|ing)|demands?|insists? on|makes? me|have to|has to)\b[^\n]{0,30}?\bencrypt|\bcan['’]?t (?:turn off|switch off|untick|uncheck|disable|deselect) (?:the )?encrypt/i,
-    text: "Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. A work or school iPhone can also require a backup password.",
+    text: "Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords, Apple Pay cards and wallpaper. A work or school iPhone can also require a backup password.",
   },
   {
     id: 'unfinished-backup-folder',
@@ -235,9 +267,11 @@ const KNOWN_FIXES = [
     seen: ['unfinished backup of this iPhone from an earlier try', 'Error reading backup manifest properties (MBErrorDomain/205)'],
     // MBErrorDomain/205 after an earlier try left an empty Manifest.plist (OE-6);
     // python/device_backup.py _UNFINISHED_BACKUP after 0.10.1. On a Mac with an exFAT/FAT drive,
-    // 0.26.0 and earlier also say this at the very end of a finished backup ("._28", OE-301/303).
+    // 0.26.0 and earlier also say this at the very end of a finished backup ("._28", OE-301/303),
+    // fixed in 0.27.0 (#422). No `fixedIn`: the earlier-try case above isn't a bug of ours, so the
+    // entry is still right on 0.27.0 and later; only its last sentences are about older versions.
     match: /Error reading backup manifest properties|unfinished backup of this iPhone from an earlier try/,
-    text: 'An earlier backup into this folder stopped partway, and the iPhone can\'t continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, if the folder was empty, or this keeps happening on an external drive, the drive is probably formatted for Windows (exFAT or FAT): back up to a folder on your Mac\'s own drive, or to a drive formatted as APFS or Mac OS Extended, until a fix is out.',
+    text: 'An earlier backup into this folder stopped partway, and the iPhone can\'t continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, OpenExtract 0.26.0 and earlier could also say this at the very end of a backup that had finished, when the folder was on a drive formatted for Windows (exFAT or FAT). OpenExtract 0.27.0 fixes it: install the latest version from openextract.app, then back up again.',
   },
   {
     id: 'backup-folder-access-denied',
@@ -322,7 +356,7 @@ const KNOWN_FIXES = [
     when: /on Windows/,
     // Opening Apple Devices doesn't start the part OpenExtract needs; opening it once sets it to
     // start when you sign in, so a restart is what makes it run (tested on Windows 11).
-    text: "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, tap Trust if it asks, and click Refresh in OpenExtract. You don't need it to open backups you already have.",
+    text: "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, and tap Trust if it asks. OpenExtract 0.27.5 and earlier find it once you click Refresh. You don't need it to open backups you already have.",
   },
   {
     id: 'no-backups-found',
@@ -331,6 +365,21 @@ const KNOWN_FIXES = [
     seen: ['No iPhone backups found in'],
     match: /No iPhone backups found/i,
     text: 'Choose the backup\'s own folder (the one with Manifest.db in it) or the folder it\'s in. If the backup came as a .zip file, extract it first. If a backup you were making with OpenExtract didn\'t finish, there\'s nothing to open yet: make the backup again first. On a Mac it\'s Library/Application Support/MobileSync/Backup in your user folder. On Windows it\'s usually Apple/MobileSync/Backup in your user folder, or AppData/Roaming/Apple Computer/MobileSync/Backup.',
+  },
+  {
+    id: 'backup-drive-dropped-out',
+    title: 'A backup on a drive that dropped out while it was open',
+    area: 'open',
+    seen: ['disk I/O error', 'Your computer had trouble reading this backup from its drive'],
+    // SQLite's "disk I/O error" reading an open backup (OE-337: Windows, 0.27.0, a backup on another
+    // drive that dropped out for a moment). 0.27.0 kept the dead sms.db connection, so every chat and
+    // every save of one failed until the backup was opened again (openextract#438 opens it again by
+    // itself, and says python/backup.py DRIVE_READ_ERROR when the drive still can't be read), fixed
+    // in 0.27.1. No `fixedIn`: 0.27.1 and later still say DRIVE_READ_ERROR when the drive can't be
+    // read, and this advice is right for that. Not for a backup being made: that drive's errors are
+    // backup-drive-stopped's.
+    match: /(?<!backup\.start(?: \(×\d+\))?: )disk I\/O error|had trouble reading this backup from its drive/,
+    text: "The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. OpenExtract 0.27.1 and later read the backup again by themselves once the drive is back. Older versions keep saying \"disk I/O error\" until you go back to Your backups and open the backup again, so install the latest version from openextract.app. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy.",
   },
   {
     id: 'files-missing-from-backup-folder',
@@ -385,6 +434,30 @@ const KNOWN_FIXES = [
     // (ios-backup-core extractors/whatsapp.py), so there's no text to recover.
     match: /\bdelet[^\n]*\bwhats ?app?|\bwhats ?app?[^\n]*\bdelet/i,
     text: "Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as \"This message was deleted\", and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one.",
+  },
+  {
+    id: 'whatsapp-files-not-in-backup',
+    title: "WhatsApp photos, videos or documents aren't in the backup",
+    area: 'data',
+    seen: ['Photo not in this backup', 'Document not in this backup', 'Voice message not in this backup', "of these aren't in this backup"],
+    // A backup has a WhatsApp file only if it was on the iPhone: WhatsApp shows a preview of one it
+    // hasn't downloaded. The app labels each one "… not in this backup" (python/whatsapp.py,
+    // src/lib/whatsapp.ts) and the Media view says how to get it (src/lib/chatMedia.ts). WhatsApp
+    // can't always download an old file, and never one deleted in its Manage storage ("You won't be
+    // able to redownload it from the chat it was in", faq.whatsapp.com/5503646096388294). Before
+    // 0.25.0 the app also missed files WhatsApp keeps in its other folders (fixed then). WhatsApp and
+    // one of its media words on one line, with the file missing or not showing; the chats themselves
+    // missing are whatsapp-chats-not-in-backup.
+    match: new RegExp([
+      // "WhatsApp photos are missing", "videos in the WhatsApp group aren't in the backup",
+      // "documents are missing in WhatsApp".
+      String.raw`${WHATSAPP}[^\n]*?\b${WHATSAPP_MEDIA}\b[^\n]*?${NOT_THERE}`,
+      String.raw`\b${WHATSAPP_MEDIA}\b[^\n]*?${WHATSAPP}[^\n]*?${NOT_THERE}`,
+      String.raw`\b${WHATSAPP_MEDIA}\b[^\n]*?${NOT_THERE}[^\n]{0,40}?${WHATSAPP}`,
+      // "can't find my old WhatsApp documents", "unable to open the videos from WhatsApp".
+      String.raw`\b(?:can['’]?t|cannot|could ?n['’]?t|unable to|not able to) (?:find|see|get|open|download|access)\b[^\n]{0,40}?(?:${WHATSAPP}[^\n]{0,30}?\b${WHATSAPP_MEDIA}\b|\b${WHATSAPP_MEDIA}\b[^\n]{0,30}?${WHATSAPP})`,
+    ].join('|'), 'i'),
+    text: "A backup has a WhatsApp photo, video, voice message or document only if it was on the iPhone when the backup was made. WhatsApp shows a preview of a file it hasn't downloaded, so that file isn't in the backup and OpenExtract says \"not in this backup\" in its place. To get one into a backup, open the chat in WhatsApp on the iPhone and tap the file to download it, then back up the iPhone again. WhatsApp can't always download an older file, and never one that was deleted in WhatsApp to free up space: then ask whoever sent it to send it again. If you use OpenExtract 0.24.0 or earlier, install the latest version first: later versions find WhatsApp files that earlier ones missed.",
   },
   {
     id: 'pictures-only-in-icloud',
@@ -472,8 +545,8 @@ const KNOWN_FIXES = [
     // line's own store (OE-79, OE-85, OE-135). The newest ones missing is most often an older
     // backup opened (OE-291), which the Voicemail screen now dates. Some iPhones list voicemails that no backup holds
     // (OE-79); where they're kept isn't known, so the text doesn't say. Not "voice memos".
-    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few)\b|\bdon['’]?t match\b|\bdifferent\b|\bnot (?:these|the same)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some)(?: of)?(?: my)?(?: \w+)?)[^\n]{0,20}?\bvoice ?mails?\b|\b(?:most recent|recent|newest|latest|newer|new) voice ?mails?\b[^\n]*?\b(?:missing|not|no|aren['’]?t|isn['’]?t|don['’]?t|can['’]?t)\b)`, 'im'),
-    text: "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself.",
+    match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bvoice ?mails?\b[^\n]*?(?:\bmissing\b|\bnot (?:all|there|showing|shown|listed|on (?:my|the) (?:iphone|phone))\b|\bonly (?:\d+|one|two|three|some|a few|(?:about |around )?half|part)\b|\bdon['’]?t match\b|\bdifferent\b|\bnot (?:these|the same)\b|\b(?:isn|aren|doesn|don|weren|wasn)['’]?t (?:there|show|appear|in)|\bmore (?:on|in) (?:my|the) (?:iphone|phone)\b)|\b(?:missing|not all|only (?:\d+|one|some|(?:about |around )?half)(?: of)?(?: my)?(?: \w+)?|half of)[^\n]{0,20}?\bvoice ?mails?\b|\b(?:most recent|recent|newest|latest|newer|new) voice ?mails?\b[^\n]*?\b(?:missing|not|no|aren['’]?t|isn['’]?t|don['’]?t|can['’]?t)\b)`, 'im'),
+    text: "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files, and choose On My iPhone rather than iCloud Drive. Back up the iPhone again, and OpenExtract 0.27.5 or later shows it in the new backup's Files section. You can also send it to yourself from Share.",
   },
   {
     id: 'other-chat-apps',
@@ -492,6 +565,21 @@ const KNOWN_FIXES = [
     // OpenExtract never writes to a backup or an iPhone (OE-84 hoped to put a few things back).
     match: /\b(?:put|move|copy|transfer|send|import|load|bring|get) (?:\w+ ){0,4}?back (?:on|onto|to|into) (?:my |the |a |an |another )?(?:new )?(?:iphone|phone|device)\b|\brestor\w* (?:only |just |selected |some |part of |individual )[^\n]{0,30}?\b(?:to|on|onto) (?:my |the |a )?(?:new )?(?:iphone|phone)\b|\bselective(?:ly)? restor/i,
     text: "OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup.",
+  },
+  {
+    id: 'contacts-vcf-first-card-only',
+    title: 'Only one contact came out of my saved contacts',
+    area: 'data',
+    seen: ['Contact cards', 'Save contacts'],
+    // A contacts save is one Contacts.vcf with every card in it, or every card the top search box
+    // leaves showing (src/components/explore/ContactExplorer.tsx, contactsToVcard in
+    // src/lib/saveData.ts). Some programs that open a .vcf with many cards add only the first, so
+    // "only one contact" came out though the file has them all. Only on a line about a vCard, or
+    // about contacts being saved, exported or imported, and only when what "only" counts is a contact,
+    // card or vCard (or "one", or a verb like "came through"). Lines about Messages, chats or one
+    // card showing in the Address book are other problems ("saved messages only from one contact").
+    match: new RegExp(String.raw`^(?=[^\n]*(?:\bv ?cards?\b|\bvcf\b|\bcontact cards?\b|\b(?:contacts?|address(?:es)?)\b[^\n]*\b(?:sav|export|import|outlook)|\b(?:sav|export|import|outlook)\w*\b[^\n]*\b(?:contacts?|address(?:es)?)\b))(?=[^\n]*\b(?:v ?cards?|vcf)\b|(?![^\n]*\b(?:messages?|chats?|conversations?|texts?|whatsapp)\b))[^\n]*(?<!\b(?:for|from|with|to|by) )\bonly\b(?: (?:has|had|got|gets|imported|imports|exported|exports|saved|saves|added|adds|came|contains|contained|includes|included|kept|keeps|opened|opens|took|takes))? (?:one|1|a single|the first)(?: of(?: my| the| all)?(?: [\d,]+)?)?(?: (?:contacts?|cards?|v ?cards?|address(?:es)?|entr(?:y|ies)|names?|persons?|people|one)\b| (?:was|were|came|got|is|went|made|showed|appeared|imported|exported|saved|added|in)\b|[.,!?]|$)`, 'im'),
+    text: "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card.",
   },
 ];
 

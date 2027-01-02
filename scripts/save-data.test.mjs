@@ -16,7 +16,7 @@ function loadWith(t, handlers = {}) {
   return { lib: loadTs('src/lib/saveData.ts'), calls: bridge.calls };
 }
 const lib = loadTs('src/lib/saveData.ts');
-const { checkEngineResult, csvEscape, plural, contactsToCsv, contactsToVcard } = lib;
+const { checkEngineResult, csvEscape, plural, contactsToCsv, contactsToVcard, formatAddress } = lib;
 const BOM = '\uFEFF';
 
 /** RFC 4180 reader: quoted fields, doubled quotes, line breaks inside quotes. */
@@ -50,12 +50,18 @@ function parseVcards(text) {
       const colon = line.indexOf(':');
       const name = line.slice(0, colon);
       const raw = line.slice(colon + 1);
-      const value = name === 'N' ? raw.split(/(?<!\\);/).map(unescape) : unescape(raw);
+      const value = name === 'N' || name.startsWith('ADR') ? raw.split(/(?<!\\);/).map(unescape) : unescape(raw);
       (cards.at(-1)[name] ??= []).push(value);
     }
   }
   return cards;
 }
+
+/** An address as list_contacts gives it: every part, "" where the card has none. */
+const address = (over = {}) => ({
+  label: '', street: '', sub_locality: '', city: '', sub_administrative_area: '', state: '', postal_code: '', country: '',
+  country_code: '', ...over,
+});
 
 const contact = (over = {}) => ({
   first_name: '', last_name: '', display_name: '', organization: '', phones: [], emails: [], note: '', ...over,
@@ -67,6 +73,11 @@ const TRICKY = contact({
   phones: ['+1 (503) 555-0123', '+44 20 7946 0958'],
   emails: ['zoe@example.com', 'zo@work.example'],
   note: 'Gate code: 4521\nAllergic to "peanuts", shellfish\r\nC:\\Users\\zoe <script>alert(1)</script> 🎂',
+  birthday: '1984-07-09',
+  addresses: [
+    address({ label: 'Home', street: '12 Sample Lane\nApt 3', city: 'Springfield', state: 'IL', postal_code: '62701', country: 'United States', country_code: 'us' }),
+    address({ label: 'Work', street: '400 Example Ave; Suite "B"', city: 'Portland', state: 'OR', postal_code: '97201' }),
+  ],
 });
 
 test('checkEngineResult passes results through and throws the failures the engine reports', () => {
@@ -115,17 +126,22 @@ test('contacts CSV reads back field for field', () => {
   // A byte-order mark first, so Excel reads it as UTF-8
   assert.ok(csv.startsWith(BOM));
   const rows = parseCsv(csv.slice(1));
-  assert.deepEqual(rows[0], ['First Name', 'Last Name', 'Display Name', 'Organization', 'Phone Numbers', 'Email Addresses', 'Notes']);
+  assert.deepEqual(rows[0], [
+    'First Name', 'Last Name', 'Display Name', 'Organization', 'Phone Numbers', 'Email Addresses', 'Addresses', 'Birthday', 'Notes',
+  ]);
   assert.equal(rows.length, 5);
-  for (const r of rows) assert.equal(r.length, 7);
+  for (const r of rows) assert.equal(r.length, 9);
   assert.deepEqual(rows[1], [
     'Zoë', 'O\'Brien, Jr.', 'Zoë "Zo" O\'Brien, Jr.', 'Smith & Sons; Ltd.',
     '+1 (503) 555-0123; +44 20 7946 0958', 'zoe@example.com; zo@work.example',
+    'Home: 12 Sample Lane, Apt 3, Springfield, IL 62701, United States; Work: 400 Example Ave; Suite "B", Portland, OR 97201',
+    '1984-07-09',
     'Gate code: 4521 Allergic to "peanuts", shellfish C:\\Users\\zoe <script>alert(1)</script> 🎂',
   ]);
   assert.deepEqual(rows[2].slice(0, 5), ['محمد', 'العلي', 'محمد العلي', '', '+971 50 123 4567']);
-  assert.deepEqual(rows[4], ['No', 'Lists', '', '', '', '', '']);
-  assert.equal(contactsToCsv([]), `${BOM}"First Name","Last Name","Display Name","Organization","Phone Numbers","Email Addresses","Notes"`);
+  assert.deepEqual(rows[4], ['No', 'Lists', '', '', '', '', '', '', '']);
+  assert.equal(contactsToCsv([]),
+    `${BOM}"First Name","Last Name","Display Name","Organization","Phone Numbers","Email Addresses","Addresses","Birthday","Notes"`);
 });
 
 test('vCard: one card per contact, CRLF lines, text escaped per vCard 3.0', () => {
@@ -138,6 +154,9 @@ test('vCard: one card per contact, CRLF lines, text escaped per vCard 3.0', () =
   assert.ok(lines.includes('ORG:Smith & Sons\\; Ltd.'));
   assert.ok(lines.includes('TEL;TYPE=VOICE:+1 (503) 555-0123'));
   assert.ok(lines.includes('EMAIL;TYPE=INTERNET:zo@work.example'));
+  assert.ok(lines.includes('BDAY:1984-07-09'));
+  assert.ok(lines.includes('ADR;TYPE=HOME:;;12 Sample Lane\\nApt 3;Springfield;IL;62701;United States'));
+  assert.ok(lines.includes('ADR;TYPE=WORK:;;400 Example Ave\\; Suite "B";Portland;OR;97201;'));
 
   const [card] = parseVcards(vcf);
   assert.deepEqual(card.N[0], ['O\'Brien, Jr.', 'Zoë', '', '', '']);
@@ -146,6 +165,17 @@ test('vCard: one card per contact, CRLF lines, text escaped per vCard 3.0', () =
   assert.deepEqual(card['TEL;TYPE=VOICE'], TRICKY.phones);
   assert.deepEqual(card['EMAIL;TYPE=INTERNET'], TRICKY.emails);
   assert.deepEqual(card.NOTE, ['Gate code: 4521\nAllergic to "peanuts", shellfish\nC:\\Users\\zoe <script>alert(1)</script> 🎂']);
+  assert.deepEqual(card.BDAY, ['1984-07-09']);
+  assert.deepEqual(card['ADR;TYPE=HOME'], [['', '', '12 Sample Lane\nApt 3', 'Springfield', 'IL', '62701', 'United States']]);
+  assert.deepEqual(card['ADR;TYPE=WORK'], [['', '', '400 Example Ave; Suite "B"', 'Portland', 'OR', '97201', '']]);
+});
+
+test('a card without a name is saved under what the engine calls it, its number (python/contacts.py), with no name of its own', () => {
+  const nameless = [contact({ display_name: '+1 510 555 0180', phones: ['+1 510 555 0180'] })];
+  const [card] = parseVcards(contactsToVcard(nameless));
+  assert.deepEqual([card.FN, card.N, card['TEL;TYPE=VOICE']], [['+1 510 555 0180'], [['', '', '', '', '']], ['+1 510 555 0180']]);
+  const [, row] = parseCsv(contactsToCsv(nameless).slice(1));
+  assert.deepEqual(row.slice(0, 3), ['', '', '+1 510 555 0180']);
 });
 
 test('vCard name falls back to first and last, then the organization', () => {
@@ -162,6 +192,73 @@ test('vCard name falls back to first and last, then the organization', () => {
   assert.equal(cards[0].NOTE, undefined);
   assert.deepEqual(cards[2].ORG, ['Alderbrook Vet']);
   assert.equal(contactsToVcard([]), '\r\n');
+});
+
+test('vCard and CSV: a birthday without a year, and birthdays that are not dates', () => {
+  const contacts = [
+    contact({ first_name: 'Bo', birthday: '--12-25' }),
+    contact({ first_name: 'Cy', birthday: null }),
+    contact({ first_name: 'Di', birthday: 'soon' }),
+    contact({ first_name: 'Ed', birthday: '1984-07-09\r\nX-INJECTED:1' }),
+    contact({ first_name: 'Flo', birthday: '2000-02-29' }),
+  ];
+  const cards = parseVcards(contactsToVcard(contacts));
+  assert.deepEqual(cards.map(c => c.BDAY?.[0]), ['--12-25', undefined, undefined, undefined, '2000-02-29']);
+  assert.ok(cards.every(c => !c['X-INJECTED']));
+  const rows = parseCsv(contactsToCsv(contacts).slice(1));
+  assert.deepEqual(rows.slice(1).map(r => r[7]), ['--12-25', '', '', '', '2000-02-29']);
+});
+
+test('vCard: addresses keep their labels, parts and cards', () => {
+  const cards = parseVcards(contactsToVcard([
+    contact({ first_name: 'Ada', addresses: [
+      address({ label: 'home', street: '1 First Street', city: 'Springfield' }),
+      address({ label: 'Cabin', city: 'Lakeview', country: 'Canada' }),
+      address({ label: '', street: '9 Ninth Street' }),
+      address({ label: 'Other', postal_code: '10115', country: 'Germany' }),
+      address({ label: 'constructor', city: 'Protoville' }),
+    ] }),
+    contact({ first_name: 'Bo', addresses: [
+      address({ label: 'Work', street: '4 Example Road', sub_locality: 'Northside', city: 'Exampleton',
+        sub_administrative_area: 'Sample County', postal_code: 'AB1 2CD', country: 'United Kingdom' }),
+    ] }),
+    contact({ first_name: 'Cy' }),
+  ]));
+  assert.deepEqual(cards[0]['ADR;TYPE=HOME'], [['', '', '1 First Street', 'Springfield', '', '', '']]);
+  // A label vCard has no TYPE for is written without one, so it still comes in as an address
+  assert.deepEqual(cards[0].ADR, [
+    ['', '', '', 'Lakeview', '', '', 'Canada'],
+    ['', '', '9 Ninth Street', '', '', '', ''],
+    ['', '', '', '', '', '10115', 'Germany'],
+    ['', '', '', 'Protoville', '', '', ''],
+  ]);
+  assert.deepEqual(cards[1]['ADR;TYPE=WORK'], [['', '', '4 Example Road\nNorthside', 'Exampleton', 'Sample County', 'AB1 2CD', 'United Kingdom']]);
+  assert.equal(cards[2].ADR, undefined);
+  assert.equal(Object.keys(cards[2]).some(k => k.startsWith('ADR')), false);
+});
+
+test('vCard and CSV: an address with nothing in it is left out', () => {
+  const contacts = [contact({ first_name: 'Ada', addresses: [address({ label: 'Home' }), address({ label: 'Work', street: ' \n ', city: '  ' })] })];
+  const [card] = parseVcards(contactsToVcard(contacts));
+  assert.equal(Object.keys(card).some(k => k.startsWith('ADR')), false);
+  assert.equal(parseCsv(contactsToCsv(contacts).slice(1))[1][6], '');
+});
+
+test('vCard and CSV from an engine that gives no birthdays or addresses', () => {
+  const old = { first_name: 'Ada', last_name: 'Example', display_name: 'Ada Example', organization: '', phones: ['555-0100'], emails: [], note: '' };
+  const vcf = contactsToVcard([old]);
+  assert.ok(!vcf.includes('BDAY') && !vcf.includes('ADR'));
+  assert.deepEqual(parseCsv(contactsToCsv([old]).slice(1))[1], ['Ada', 'Example', 'Ada Example', '', '555-0100', '', '', '', '']);
+});
+
+test('formatAddress puts an address on one line', () => {
+  assert.equal(formatAddress(address({ street: '12 Sample Lane\nApt 3', city: 'Springfield', state: 'IL', postal_code: '62701', country: 'United States' })),
+    '12 Sample Lane, Apt 3, Springfield, IL 62701, United States');
+  assert.equal(formatAddress(address({ street: '4 Example Road', sub_locality: 'Northside', city: 'Exampleton',
+    sub_administrative_area: 'Sample County', postal_code: 'AB1 2CD' })), '4 Example Road, Northside, Exampleton, Sample County, AB1 2CD');
+  assert.equal(formatAddress(address({ city: 'Lakeview' })), 'Lakeview');
+  assert.equal(formatAddress(address({ street: '\r\n  \n' })), '');
+  assert.equal(formatAddress({}), '');
 });
 
 test('plural', () => {
@@ -222,9 +319,128 @@ test('saveConversation exports into the chosen folder and says what it saved', a
   }]);
 });
 
+// sms.db keeps reactions as rows of their own: a file holds them, but they aren't messages, and no
+// screen counts them as any (OE-281)
+test('a save says how many messages and how many reactions are in the file', async t => {
+  let data;
+  const { lib: save } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    call: async () => ({ success: true, data }),
+    exportPdf: async () => ({ success: true, data }),
+  });
+  data = { file: '/tmp/out/Mom.csv', message_count: 1417, reaction_count: 23 };
+  assert.equal((await save.saveConversation('u', MOM, 'csv')).detail, '1,417 messages and 23 reactions');
+  data = { file: '/tmp/out/Mom.csv', message_count: 2, reaction_count: 1 };
+  assert.equal((await save.saveConversation('u', MOM, 'csv')).detail, '2 messages and 1 reaction');
+  data = { file: '/tmp/out/Mom.csv', message_count: 2, reaction_count: 0 };
+  assert.equal((await save.saveConversation('u', MOM, 'csv')).detail, '2 messages');
+  data = { files: ['/tmp/out/2024.pdf', '/tmp/out/2025.pdf'], message_count: 1417, reaction_count: 23, splits: [] };
+  assert.equal((await save.saveConversation('u', MOM, 'pdf')).detail, '1,417 messages and 23 reactions in 2 PDFs');
+  data = { files: ['/tmp/out/all.txt'], message_count: 1417, reaction_count: 23 };
+  assert.equal((await save.saveConversations('u', [MOM], 'txt', 'merged')).title, 'Saved 1,417 messages and 23 reactions');
+});
+
+test('photos and videos only: one chat or several, Messages or WhatsApp, with the dates shown (OE-326)', async t => {
+  let folder = '/tmp/out';
+  let data = { exported: 9, already_there: 0, not_in_backup: 2, errors: 0, chats: 1, folder: '/tmp/out/Messages photos and videos' };
+  const { lib: save, calls } = loadWith(t, { saveFolder: async () => folder, call: async () => ({ success: true, data }) });
+  const dates = { date_from: '2026-01-01T08:00:00.000+00:00', date_to: '2026-04-01T06:59:59.999999+00:00' };
+  const sent = () => calls.filter(c => c[0] === 'call').at(-1).slice(1);
+  const unnamed = { chat_id: 43, display_name: '', chat_identifier: '+15035550124' };
+  const riley = { chat_id: 42, display_name: 'Riley Park', handle: '+15035550190' };
+
+  assert.deepEqual(await save.saveConversation('u', MOM, 'pictures', dates),
+    { title: 'Saved 9 photos and videos', detail: 'From Mom · 2 not in this backup', path: '/tmp/out/Messages photos and videos' });
+  assert.deepEqual(sent(), ['save_chat_pictures', {
+    udid: 'u', chat_ids: [42], conversation_names: { 42: 'Mom' }, output_dir: '/tmp/out', ...dates,
+  }]);
+  data = { ...data, chats: 2 };
+  assert.equal((await save.saveConversations('u', [MOM, unnamed], 'pictures', 'merged')).detail, 'From 2 conversations · 2 not in this backup');
+  assert.deepEqual(sent(), ['save_chat_pictures', {
+    udid: 'u', chat_ids: [42, 43], conversation_names: { 42: 'Mom', 43: '+15035550124' }, output_dir: '/tmp/out',
+  }], 'no dates are asked for when none are set');
+  assert.equal((await save.saveWhatsAppChat('u', riley, 'pictures')).detail, 'From Riley Park · 2 not in this backup');
+  // Its ids are WhatsApp's own: the same number in Messages is somebody else's conversation
+  assert.deepEqual([sent()[1].chat_ids, sent()[1].whatsapp_chat_ids, sent()[1].whatsapp_names], [undefined, [42], { 42: 'Riley Park' }]);
+  assert.equal((await save.saveWhatsAppChats('u', [riley, { ...riley, chat_id: 5 }], 'pictures', 'separate', dates)).detail, 'From 2 chats · 2 not in this backup');
+  assert.deepEqual([sent()[1].whatsapp_chat_ids, sent()[1].date_to], [[42, 5], dates.date_to]);
+  // Only some of them had any
+  data = { ...data, chats: 1 };
+  assert.equal((await save.saveConversations('u', [MOM, unnamed], 'pictures', 'separate')).detail, 'From the one conversation that has any · 2 not in this backup');
+  data = { ...data, chats: 8, not_in_backup: 0 };
+  assert.equal((await save.saveWhatsAppChats('u', Array(97).fill(riley), 'pictures', 'separate')).detail, 'From the 8 chats that have any');
+  // Nothing there: no folder to show
+  data = { exported: 0, already_there: 0, not_in_backup: 0, errors: 0, chats: 0, folder: null };
+  assert.equal((await save.saveConversation('u', MOM, 'pictures')).path, undefined);
+  folder = null;
+  const asked = calls.length;
+  assert.equal(await save.saveConversation('u', MOM, 'pictures'), null);
+  assert.equal(calls.length, asked + 1, 'cancelled: only the folder was asked for');
+});
+
+test('one person\'s photos and videos: from both apps in one save, in a folder with their name', async t => {
+  let folder = '/tmp/out';
+  const data = { exported: 9, already_there: 0, not_in_backup: 2, errors: 0, chats: 3, folder: '/tmp/out/Theo photos and videos' };
+  const { lib: save, calls } = loadWith(t, { saveFolder: async () => folder, call: async () => ({ success: true, data }) });
+  // Two conversations in Messages (his number, his email) and a WhatsApp chat, where he goes by another name; a call has none
+  const entries = [msgEntry(1, 17, 'Theo'), msgEntry(2, 18, 'Theo'), waEntry(1, 17, 'T-Dog 🐕'), simple('call', 5)];
+  assert.deepEqual(await save.savePersonPictures('u', 'Theo', entries),
+    { title: 'Saved 9 photos and videos', detail: 'From Theo · 2 not in this backup', path: '/tmp/out/Theo photos and videos' });
+  const whole = {
+    udid: 'u', display_name: 'Theo', chat_ids: [17, 18], conversation_names: { 17: 'Theo', 18: 'Theo' },
+    whatsapp_chat_ids: [17], whatsapp_names: { 17: 'Theo' }, output_dir: '/tmp/out',
+  };
+  assert.deepEqual(calls.at(-1).slice(1), ['save_chat_pictures', whole], 'the whole chats: no ids to pick out');
+  const dates = { date_from: '2026-01-01T08:00:00.000+00:00' };
+  await save.savePersonPictures('u', 'Theo', entries, dates, { onlyThese: true });
+  assert.deepEqual(calls.at(-1)[2], { ...whole, message_ids: [1, 2], whatsapp_message_ids: [1], ...dates }, 'a search: only the messages it left');
+  folder = null;
+  assert.equal(await save.savePersonPictures('u', 'Theo', entries), null);
+});
+
+// A search on the chat screens (matchesToSave in MessageExplorer): only the messages it found, by their
+// ids, and a notice that doesn't pass them for the whole conversation
+test('a save of what a search found asks for just those messages, and says so', async t => {
+  let data;
+  const answer = async () => ({ success: true, data });
+  const { lib: save, calls } = loadWith(t, { saveFolder: async () => '/tmp/out', call: answer, exportPdf: answer });
+  const only = { date_from: '2026-01-01T08:00:00.000+00:00', query: 'http', message_ids: [5, 9] };
+  const riley = { chat_id: 3, display_name: 'Riley Park' };
+  const sent = () => calls.at(-1).at(-1);
+  const says = ({ title, detail }) => [title, detail];
+
+  data = { file: '/tmp/out/one.csv', message_count: 2, reaction_count: 0 };
+  assert.deepEqual(says(await save.saveConversation('u', MOM, 'csv', only)), ['Saved 2 messages with Mom', 'Only those that match “http”']);
+  assert.deepEqual([sent().message_ids, sent().query, sent().date_from], [[5, 9], 'http', only.date_from]);
+  assert.deepEqual(says(await save.saveConversation('u', MOM, 'csv')), ['Saved your conversation with Mom', '2 messages']);
+  assert.ok(!('message_ids' in sent()) && !('query' in sent()), 'a save of it all asks for no messages in particular');
+  assert.deepEqual(says(await save.saveWhatsAppChat('u', riley, 'html', only)), ['Saved 2 WhatsApp messages with Riley Park', 'Only those that match “http”']);
+  assert.deepEqual(sent().message_ids, [5, 9]);
+  data = { files: ['/tmp/out/2024.pdf', '/tmp/out/2025.pdf'], message_count: 9000, splits: [], files_not_in_backup: 1 };
+  assert.deepEqual(says(await save.saveConversation('u', MOM, 'pdf', only)),
+    ['Saved 9,000 messages with Mom', "Only those that match “http”, in 2 PDFs. 1 photo or file isn't in this backup, so the PDF has a label where it would be"]);
+
+  data = { files: ['/tmp/out/a.csv', '/tmp/out/b.csv'], message_count: 16 };
+  assert.deepEqual(says(await save.saveConversations('u', [MOM, { ...MOM, chat_id: 43 }], 'csv', 'separate', only)),
+    ['Saved 16 messages', 'Only those that match “http”, from 2 conversations in 2 files']);
+  assert.deepEqual(sent().message_ids, [5, 9]);
+  data = { files: ['/tmp/out/a.csv'], message_count: 16 };
+  assert.deepEqual(says(await save.saveWhatsAppChats('u', [riley, { ...riley, chat_id: 4 }], 'csv', 'merged', only)),
+    ['Saved 16 WhatsApp messages', 'Only those that match “http”, from 2 chats in 1 file']);
+
+  // Their pictures: each app by its own ids
+  data = { exported: 3, already_there: 0, not_in_backup: 0, errors: 0, chats: 1, folder: '/tmp/out/Messages photos and videos' };
+  assert.deepEqual(says(await save.saveConversation('u', MOM, 'pictures', only)), ['Saved 3 photos and videos', 'From messages that match “http”, with Mom']);
+  assert.deepEqual(sent(), { udid: 'u', chat_ids: [42], conversation_names: { 42: 'Mom' }, message_ids: [5, 9], output_dir: '/tmp/out', date_from: only.date_from });
+  data = { ...data, chats: 2 };
+  assert.deepEqual(says(await save.saveWhatsAppChats('u', [riley, { ...riley, chat_id: 4 }], 'pictures', 'separate', only)),
+    ['Saved 3 photos and videos', 'From messages that match “http”, in 2 chats']);
+  assert.deepEqual([sent().whatsapp_message_ids, sent().message_ids], [[5, 9], undefined]);
+});
+
 // The chat screens' date filter (MessageExplorer): a save writes what the screen shows, so it
-// sends the same start date the screen pages with; no date sends no date_from at all.
-test('every chat save sends the date filter as date_from, and nothing without one', async t => {
+// sends the same dates the screen pages with; no dates send neither date_from nor date_to.
+test('every chat save sends the date filter, both ends, and nothing without one', async t => {
   const { lib: save, calls } = loadWith(t, {
     saveFolder: async () => '/tmp/out',
     call: async method => ({
@@ -232,21 +448,41 @@ test('every chat save sends the date filter as date_from, and nothing without on
       data: method.endsWith('s') ? { files: ['/tmp/out/all.csv'], message_count: 3 } : { file: '/tmp/out/one.csv', message_count: 3 },
     }),
   });
-  const since = '2026-11-01T00:00:00-07:00';
+  const dates = { date_from: '2026-01-01T08:00:00.000+00:00', date_to: '2026-04-01T06:59:59.999999+00:00' };
   const riley = { chat_id: 3, display_name: 'Riley Park' };
   const saves = [
-    ['export_conversation', () => save.saveConversation('u', MOM, 'csv', since), () => save.saveConversation('u', MOM, 'csv')],
-    ['export_conversations', () => save.saveConversations('u', [MOM], 'csv', 'separate', since), () => save.saveConversations('u', [MOM], 'csv', 'separate')],
-    ['export_whatsapp_chat', () => save.saveWhatsAppChat('u', riley, 'csv', since), () => save.saveWhatsAppChat('u', riley, 'csv', null)],
-    ['export_whatsapp_chats', () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged', since), () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged')],
+    ['export_conversation', () => save.saveConversation('u', MOM, 'csv', dates), () => save.saveConversation('u', MOM, 'csv')],
+    ['export_conversations', () => save.saveConversations('u', [MOM], 'csv', 'separate', dates), () => save.saveConversations('u', [MOM], 'csv', 'separate')],
+    ['export_whatsapp_chat', () => save.saveWhatsAppChat('u', riley, 'csv', dates), () => save.saveWhatsAppChat('u', riley, 'csv')],
+    ['export_whatsapp_chats', () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged', dates), () => save.saveWhatsAppChats('u', [riley], 'csv', 'merged')],
   ];
   for (const [method, dated, undated] of saves) {
     await dated();
     const sent = calls.filter(c => c[1] === method).at(-1)[2];
-    assert.equal(sent.date_from, since, method);
+    assert.deepEqual({ date_from: sent.date_from, date_to: sent.date_to }, dates, method);
     await undated();
-    assert.ok(!('date_from' in calls.filter(c => c[1] === method).at(-1)[2]), `${method} without a date`);
+    const plain = calls.filter(c => c[1] === method).at(-1)[2];
+    assert.ok(!('date_from' in plain) && !('date_to' in plain), `${method} without a date`);
   }
+});
+
+// Contact cards are one file with every card in it, and some programs that open it show only the first
+// (OE-348, OE-394): the notice says they're all there and where to import them, with nothing to fear.
+test('saving contacts: cards say all of them are in the one file, a spreadsheet needs no word', async t => {
+  let picked = '/tmp/out/Contacts.vcf';
+  const { lib: save, calls } = loadWith(t, { saveFile: async () => picked, writeFile: async () => {} });
+  const card = (id, name) => ({ id, first_name: name, last_name: '', display_name: name, organization: '', phones: [], emails: [], note: '' });
+  const two = [card(1, 'Ann'), card(2, 'Ben')];
+
+  const cards = await save.saveContacts(two, 'vcf');
+  assert.deepEqual([cards.title, cards.path], ['Saved 2 contacts', '/tmp/out/Contacts.vcf']);
+  assert.equal(cards.note, 'All 2 are in this one file. Import it at contacts.google.com or icloud.com/contacts, or open it on a Mac.');
+  assert.equal(calls.find(c => c[0] === 'writeFile')[2].match(/BEGIN:VCARD/g).length, 2);
+
+  assert.equal('note' in await save.saveContacts([two[0]], 'vcf'), false);
+  assert.deepEqual(await save.saveContacts(two, 'csv'), { title: 'Saved 2 contacts', path: '/tmp/out/Contacts.vcf' });
+  picked = null;
+  assert.equal(await save.saveContacts(two, 'vcf'), null);
 });
 
 // Files the engine couldn't copy for a web page (python/save_files.py): the notice says so, and stays up.
@@ -275,6 +511,35 @@ test('every web-page save of conversations and chats says when files could not b
     assert.equal((await run()).note, "1 file couldn't be copied from the backup and is marked where it appears. It may still be in the backup, so keep the backup.");
     failed = 3;
     assert.equal((await run()).note, "3 files couldn't be copied from the backup and are marked where they appear. They may still be in the backup, so keep the backup.");
+  }
+});
+
+// A file that can't be shown in a PDF or copied beside it has a label in its place (OE-393)
+test('every PDF save of conversations and chats says how many photos and files are only labels, and why', async t => {
+  let data = {};
+  const { lib: save } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    exportPdf: async () => ({ success: true, data: { files: ['/tmp/out/one.pdf'], message_count: 2, splits: [], ...data } }),
+  });
+  const riley = { chat_id: 42, display_name: 'Riley Chen', handle: '+15035550101' };
+  const saves = [
+    [() => save.saveConversation('u', MOM, 'pdf'), '2 messages'],
+    [() => save.saveConversations('u', [MOM], 'pdf', 'merged'), '1 conversation in 1 file'],
+    [() => save.saveWhatsAppChat('u', riley, 'pdf'), '2 messages'],
+    [() => save.saveWhatsAppChats('u', [riley], 'pdf', 'separate'), '1 chat in 1 file'],
+  ];
+  for (const [run, detail] of saves) {
+    data = { failed_files: 0, files_not_in_backup: 0 };
+    const clean = await run();
+    assert.deepEqual([clean.detail, 'note' in clean], [detail, false]);
+    data = { failed_files: 0, files_not_in_backup: 1 };
+    assert.equal((await run()).detail, `${detail}. 1 photo or file isn't in this backup, so the PDF has a label where it would be`);
+    data = { failed_files: 3, files_not_in_backup: 140 };
+    const both = await run();
+    assert.equal(both.detail, `${detail}. 140 photos and files aren't in this backup, so the PDF has a label where each would be`);
+    assert.equal(both.note, "3 photos and files couldn't be read from the backup, so the PDF has a label where each would be. They may still be in the backup, so keep the backup.");
+    data = { failed_files: 1, splits: [{ ...SPLIT, name: null }] };
+    assert.match((await run()).note, /^1 photo or file couldn't be read .* keep the backup\. .*split by year/);
   }
 });
 
@@ -371,6 +636,49 @@ test('saveConversations as PDF: the note names the conversations that were split
   const result = await save.saveConversations('u', [MOM, { chat_id: 7, display_name: 'Dad', chat_identifier: 'dad' }], 'pdf', 'separate');
   assert.equal(result.detail, '2 conversations in 4 files');
   assert.match(result.note, /^Your conversation with Mom would be one PDF of about 710 MB/);
+});
+
+test('notSavedNote: which conversations a PDF "Save all" couldn\'t save, and what to do', () => {
+  const note = lib.notSavedNote;
+  assert.equal(note(undefined, undefined, 'conversation'), undefined);
+  assert.equal(note([], undefined, 'chat'), undefined);
+  assert.equal(note(['Mom'], undefined, 'conversation'),
+    "1 conversation wasn't saved: Mom. Try it again on its own, or save it as a web page instead.");
+  assert.equal(note(['Mom (2023)', 'Dad'], undefined, 'chat'),
+    "2 chats weren't saved: Mom (2023) and Dad. Try them again on their own, or save them as web pages instead.");
+  // Many: the first three, then how many more; the reason it stopped, as the save said it
+  const many = Array.from({ length: 120 }, (_, i) => `Person ${i + 1}`);
+  assert.equal(note(many, 'Part of OpenExtract stopped working. Quit and reopen OpenExtract, then save the conversations that weren\'t saved.', 'conversation'),
+    "120 conversations weren't saved: Person 1, Person 2, Person 3 and 117 more. "
+    + "Part of OpenExtract stopped working. Quit and reopen OpenExtract, then save the conversations that weren't saved.");
+  assert.match(note(many.slice(0, 5), undefined, 'conversation'), /: Person 1, Person 2, Person 3, Person 4 and Person 5\./);
+});
+
+test('saveConversations as PDF that couldn\'t save them all says how many, which, and why', async t => {
+  const why = "One conversation went an hour without getting any further, so OpenExtract stopped waiting for it, but it's still busy with that one. "
+    + "Quit and reopen OpenExtract, then save the conversations that weren't saved.";
+  const { lib: save } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    exportPdf: async () => ({ success: true, data: {
+      files: ['/tmp/out/Mom.pdf', '/tmp/out/a.pdf', '/tmp/out/b.pdf'], message_count: 70000, splits: [SPLIT],
+      not_saved: ['Dad', 'Sam'], not_saved_why: why,
+    } }),
+  });
+  const dad = { chat_id: 7, display_name: 'Dad', chat_identifier: 'dad' };
+  const sam = { chat_id: 8, display_name: 'Sam', chat_identifier: 'sam' };
+  const result = await save.saveConversations('u', [MOM, dad, sam], 'pdf', 'separate');
+  assert.equal(result.title, 'Saved 70,000 messages');
+  assert.equal(result.detail, '1 of 3 conversations in 3 files');
+  assert.equal(result.note, `2 conversations weren't saved: Dad and Sam. ${why} ${lib.pdfSplitNote([SPLIT], 'conversation')}`);
+
+  // WhatsApp too; and everything saved says nothing of it
+  const { lib: wa } = loadWith(t, {
+    saveFolder: async () => '/tmp/out',
+    exportPdf: async () => ({ success: true, data: { files: ['/tmp/out/Riley.pdf'], message_count: 9, not_saved: ['Sam'] } }),
+  });
+  const chats = await wa.saveWhatsAppChats('u', [{ chat_id: 1, display_name: 'Riley' }, { chat_id: 2, display_name: 'Sam' }], 'pdf', 'separate');
+  assert.equal(chats.detail, '1 of 2 chats in 1 file');
+  assert.equal(chats.note, "1 chat wasn't saved: Sam. Try it again on its own, or save it as a web page instead.");
 });
 
 test('saveWhatsAppChat as PDF split by year', async t => {
@@ -809,10 +1117,11 @@ test('savePerson: the engine saves the file and a folder of photos and files, an
     } }),
     exportPdf: async () => assert.fail('only a PDF is printed'),
   });
+  // "3,083 events" told nobody whether the calls were in it
   const result = await save.savePerson('u', PERSON, 'html', 'Saved everything with Theo');
   assert.deepEqual(result, {
     title: 'Saved everything with Theo',
-    detail: `${(3083).toLocaleString()} events and 214 photos and files`,
+    detail: `${(3001).toLocaleString()} messages, 73 calls and 9 voicemails, with 214 photos and files`,
     path: '/Users/jane/Desktop/Theo, Jul 5 2024 - Nov 17 2026.html',
   });
   assert.deepEqual(calls[1], ['call', 'export_person', { udid: 'u', output_dir: '/Users/jane/Desktop', ...PERSON, format: 'html' }]);
@@ -822,7 +1131,7 @@ test('savePerson as PDF: printed by Chromium, with the originals copied beside t
   const { lib: save, calls } = loadWith(t, {
     saveFolder: async () => '/Users/jane/Desktop',
     exportPdf: async () => ({ success: true, data: {
-      files: ['/Users/jane/Desktop/Theo.pdf'], message_count: 10, media_folder: '/Users/jane/Desktop/Theo_attachments',
+      files: ['/Users/jane/Desktop/Theo.pdf'], message_count: 10, counts: { message: 9, whatsapp: 0, call: 0, voicemail: 0, note: 1 },
       media: { copied: 3, not_in_backup: 1, failed: 0 }, errors: { whatsapp: "WhatsApp's chats couldn't be read" },
     } }),
     call: async () => assert.fail('PDF goes through exportPdf'),
@@ -830,11 +1139,11 @@ test('savePerson as PDF: printed by Chromium, with the originals copied beside t
   const result = await save.savePerson('u', PERSON, 'pdf', 'Saved everything with Theo');
   assert.deepEqual(result, {
     title: 'Saved everything with Theo',
-    detail: "10 events and 3 photos and files. 1 file wasn't in the backup. WhatsApp's chats couldn't be read",
+    detail: "9 messages and 1 shared note, with 3 photos and files. 1 file wasn't in the backup. WhatsApp's chats couldn't be read",
     path: '/Users/jane/Desktop/Theo.pdf',
   });
-  // The page is printed from a temporary folder; media_dir is where the originals go
-  assert.deepEqual(calls[1], ['exportPdf', 'export_person', { udid: 'u', output_dir: '/Users/jane/Desktop', ...PERSON, media_dir: '/Users/jane/Desktop' }]);
+  // Where the originals go is the main process's to say (electron/pdfExport.ts)
+  assert.deepEqual(calls[1], ['exportPdf', 'export_person', { udid: 'u', output_dir: '/Users/jane/Desktop', ...PERSON }]);
 });
 
 test('savePerson as PDF: a PDF that can\'t be made says why (its copied files are taken away by the main process)', async t => {
@@ -844,6 +1153,35 @@ test('savePerson as PDF: a PDF that can\'t be made says why (its copied files ar
     exportPdf: async () => ({ success: false, error: tooMany }),
   });
   await assert.rejects(save.savePerson('u', PERSON, 'pdf', 'Saved everything with Theo'), { message: tooMany });
+});
+
+test('savePerson: a title made from what was saved says it once, by the engine\'s own counts', async t => {
+  const saving = data => loadWith(t, { saveFolder: async () => '/tmp/out', call: async () => ({ success: true, data }) }).lib;
+  const only = await saving({ file: '/tmp/out/T.csv', message_count: 12, counts: { message: 12, call: 0 }, media: { copied: 5 }, errors: {} })
+    .savePerson('u', PERSON, 'csv', saved => `Saved ${saved} with Theo`);
+  assert.deepEqual([only.title, only.detail], ['Saved 12 messages with Theo', 'With 5 photos and files']);
+  // A voicemail's recording is neither a photo nor a file to whoever saved it: "11 photos and files" for 11 voicemails
+  const voicemails = await saving({ file: '/tmp/out/T.csv', message_count: 11, counts: { voicemail: 11 }, media: { copied: 11, recordings: 11 }, errors: {} })
+    .savePerson('u', PERSON, 'csv', saved => `Saved ${saved} with Theo`);
+  assert.deepEqual([voicemails.title, voicemails.detail], ['Saved 11 voicemails with Theo', 'With 11 recordings']);
+  const both = await saving({ file: '/tmp/out/T.csv', message_count: 31, counts: { message: 30, voicemail: 1 }, media: { copied: 6, recordings: 1 }, errors: {} })
+    .savePerson('u', PERSON, 'csv', 'Saved everything with Theo');
+  assert.equal(both.detail, '30 messages and 1 voicemail, with 1 recording and 5 photos and files');
+  const plain = await saving({ file: '/tmp/out/T.csv', message_count: 1, counts: { call: 1 }, media: { copied: 0 }, errors: {} })
+    .savePerson('u', PERSON, 'csv', saved => `Saved ${saved} with Theo`);
+  assert.deepEqual([plain.title, plain.detail], ['Saved 1 call with Theo', undefined]);
+});
+
+test('whatsIn: each kind by its own name, one or many, never "events"', () => {
+  const { whatsIn, kindsIn, countKinds, PERSON_WORDS } = lib;
+  assert.equal(whatsIn({ message: 12 }), '12 messages');
+  assert.equal(whatsIn({ call: 14, message: 3876, note: 1 }), `${(3876).toLocaleString()} messages, 14 calls and 1 note`);
+  assert.equal(whatsIn({ whatsapp: 1, message: 0, voicemail: 2 }), '1 WhatsApp message and 2 voicemails');
+  assert.equal(whatsIn({ note: 2 }, PERSON_WORDS), '2 shared notes');
+  assert.equal(whatsIn({ photo: 1, browser: 3 }), '1 photo or video and 3 page visits');
+  assert.equal(whatsIn({}), '');
+  assert.deepEqual(kindsIn({ note: 1, message: 2, call: 0 }), ['message', 'note']);
+  assert.deepEqual(countKinds([msgEntry(1, 17, 'Theo'), msgEntry(2, 17, 'Theo'), simple('call', 1)]), { message: 2, call: 1 });
 });
 
 test('savePerson: nothing saved is an error, and cancelling the folder saves nothing', async t => {
@@ -976,10 +1314,10 @@ test('saveChatMedia: the files shown, from the date on, into "<chat> media"; Sav
     call: async () => ({ success: true, data: answer }),
   });
   const chat = { chat_id: 7, name: 'Karin' };
-  let result = await save.saveChatMedia('u', 'whatsapp', chat, { attachmentIds: [4, 9], since: '2026-03-01T00:00:00+01:00' });
+  let result = await save.saveChatMedia('u', 'whatsapp', chat, { attachmentIds: [4, 9], dates: { date_from: '2026-03-01T00:00:00+01:00', date_to: '2026-03-31T23:59:59.999999+02:00' } });
   assert.deepEqual(calls[1], ['call', 'save_chat_media', {
     udid: 'u', source: 'whatsapp', chat_id: 7, output_dir: '/Users/jane/Desktop', chat_name: 'Karin',
-    attachment_ids: [4, 9], date_from: '2026-03-01T00:00:00+01:00',
+    attachment_ids: [4, 9], date_from: '2026-03-01T00:00:00+01:00', date_to: '2026-03-31T23:59:59.999999+02:00',
   }]);
   assert.deepEqual(result, {
     title: 'Saved 10 files from Karin',
@@ -1009,4 +1347,88 @@ test('saveChatMedia: cancelled does nothing; a save that stopped is reported', a
   assert.deepEqual(calls.map(c => c[0]), ['saveFolder']);
   folder = '/tmp/out';
   await assert.rejects(save.saveChatMedia('u', 'messages', { chat_id: 1, name: 'Karin' }), { message: /enough space/ });
+});
+
+// ── A full drive (OE-329): every save shows one plain message, never a count ──
+
+test('every save that stops on a full drive shows the engine\'s words, in place of any count (OE-329)', async t => {
+  const stopped = "There isn't enough space to save here. Free up some space or choose another folder. "
+    + 'The 30 files saved before that are complete.';
+  // What the engine answers when a save stops, each kind as it answers it
+  // (python/tests/test_saves_on_a_full_drive.py checks the engine answers so)
+  const answers = {
+    thrown: { success: false, error: stopped }, // a JSON-RPC error, as sidecar:call passes it on
+    bare: { success: true, data: { error: stopped } },
+    notes: { success: true, data: { status: 'error', message: stopped } },
+    records: { success: true, data: { success: false, error: stopped } },
+    chatMedia: { success: true, data: { error: stopped, folder: '/tmp/out/Karin media' } },
+    person: { success: true, data: { error: stopped, errors: {} } },
+  };
+  const WHATSAPP = { chat_id: 2, display_name: 'Weekend Plans' };
+  const saves = [
+    ['saveConversation', s => s.saveConversation('u', MOM, 'txt'), 'thrown'],
+    ['saveConversation as PDF', s => s.saveConversation('u', MOM, 'pdf'), 'thrown'],
+    ['saveConversations', s => s.saveConversations('u', [MOM, { ...MOM, chat_id: 43 }], 'csv'), 'thrown'],
+    ['saveWhatsAppChat', s => s.saveWhatsAppChat('u', RILEY, 'html'), 'thrown'],
+    ['saveWhatsAppChats', s => s.saveWhatsAppChats('u', [RILEY, WHATSAPP], 'txt'), 'thrown'],
+    ['saveNote', s => s.saveNote('u', { note_id: 1, title: 'x' }, 'txt'), 'notes'],
+    ['saveNotes', s => s.saveNotes('u', 'html'), 'notes'],
+    ['saveCalls', s => s.saveCalls('u', 'csv'), 'records'],
+    ['saveBrowserHistory', s => s.saveBrowserHistory('u', 'txt'), 'records'],
+    ['saveRecoveredMessages', s => s.saveRecoveredMessages('u', 'csv'), 'thrown'],
+    ['savePerson', s => s.savePerson('u', PERSON, 'html', 'Saved everything with Theo'), 'person'],
+    ['saveConversations, photos and videos only', s => s.saveConversations('u', [MOM], 'pictures', 'separate'), 'chatMedia'],
+    ['saveChatMedia', s => s.saveChatMedia('u', 'messages', { chat_id: 1, name: 'Karin' }), 'chatMedia'],
+    ['savePodcasts', s => s.savePodcasts('u', 'csv'), 'bare'],
+    ['saveVoiceMemos', s => s.saveVoiceMemos('u', 'recordings'), 'bare'],
+    ['saveCalendar', s => s.saveCalendar('u', 'ics'), 'bare'],
+    // Photos, Voicemail and the data bundle are saved from their screens through checkEngineResult
+    ['export_photos', () => Promise.resolve().then(() => checkEngineResult(answers.bare.data)), 'bare'],
+  ];
+  for (const [name, save, kind] of saves) {
+    const { lib: s } = loadWith(t, {
+      saveFolder: async () => '/tmp/out',
+      call: async () => answers[kind],
+      exportPdf: async () => answers.thrown,
+    });
+    await assert.rejects(save(s), { message: stopped }, name);
+  }
+
+  // Files the main process writes: the Timeline's, and Contacts' (preload.ts passes on its words)
+  const { lib: s } = loadWith(t, {
+    saveFile: async () => '/tmp/out/Contacts.csv',
+    writeFile: async () => { throw new Error(stopped); },
+    writeNewFile: async () => { throw new Error(stopped); },
+    exportHtmlPdf: async () => answers.thrown,
+  });
+  await assert.rejects(s.saveTextFile({ title: 't', defaultName: 'Contacts.csv', filter: { name: 'CSV', extensions: ['csv'] }, content: 'x' }), { message: stopped });
+  for (const format of ['csv', 'pdf']) {
+    await assert.rejects(s.writeTimeline([ENTRY], format, '/tmp/out', 'Timeline'), { message: stopped }, format);
+  }
+});
+
+test('given a folder, a save goes there without asking, and hands back what the engine said (Save everything)', async t => {
+  const said = { success: true, status: 'success', count: 3, files: ['/tmp/x/a.html'], file: '/tmp/x/a.html', message_count: 5, missing_files: 2 };
+  const { lib: s, calls } = loadWith(t, { call: async () => ({ success: true, data: said }) });
+  const saves = [
+    ['export_conversations', into => s.saveConversations('u', [MOM], 'html', 'separate', {}, into)],
+    ['export_whatsapp_chats', into => s.saveWhatsAppChats('u', [RILEY], 'html', 'separate', {}, into)],
+    ['export_notes', into => s.saveNotes('u', 'html', { into })],
+    ['export_calls', into => s.saveCalls('u', 'csv', undefined, into)],
+    ['export_browser_history', into => s.saveBrowserHistory('u', 'html', undefined, into)],
+    ['export_podcasts', into => s.savePodcasts('u', 'opml', undefined, into)],
+    ['export_voice_memos', into => s.saveVoiceMemos('u', 'recordings', { into })],
+    ['export_files', into => s.saveFiles('u', { into })],
+    ['export_calendar', into => s.saveCalendar('u', 'ics', { into })],
+  ];
+  for (const [method, save] of saves) {
+    let heard;
+    // No saveFolder on this bridge: asking for a folder would fail the test
+    await save({ folder: '/tmp/everything', name: 'Named', heard: r => { heard = r; } });
+    const [, called, params] = calls.at(-1);
+    assert.equal(called, method);
+    assert.equal(params.output_dir, '/tmp/everything', method);
+    assert.equal(params.folder_name, method === 'export_calendar' ? 'Named' : undefined, method);
+    assert.equal(heard.missing_files, 2, method);
+  }
 });

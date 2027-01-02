@@ -7,8 +7,9 @@ const fs = require('fs');
 //
 // Privacy rules, because the website promises no network activity by default:
 //  - Nothing touches the network until the user says yes. `autoCheck` starts as
-//    null ("never asked"); the renderer asks until the user answers. "Not now" keeps it
-//    null and asks again a week later; true or false is only stored from a clear choice.
+//    null ("never asked"); the renderer asks right after a save that worked, until the
+//    user answers. "Not now" keeps it null, and the first save a week or more later asks
+//    again; true or false is only stored from a clear choice.
 //  - A check only fetches latest*.yml from the GitHub release. No backup data,
 //    no identifiers.
 //  - Downloads only start when the user clicks Update.
@@ -40,6 +41,12 @@ interface Options {
   getWindow: () => any;
   /** Runs before quitAndInstall, e.g. to stop the engine so its files can be replaced. */
   beforeInstall: () => Promise<void>;
+  /**
+   * The end-to-end tests run an unpackaged build, which can't update itself and so never asks.
+   * This has it ask as an installed one does. electron-updater does nothing when unpackaged, so
+   * there's still no network.
+   */
+  askUnpackaged?: boolean;
 }
 
 const STARTUP_CHECK_DELAY_MS = 10_000;
@@ -74,7 +81,7 @@ function friendlyError(err: any): string {
   return "The update didn't work. You can download the latest version from openextract.app instead.";
 }
 
-export function initUpdater({ store, getWindow, beforeInstall }: Options) {
+export function initUpdater({ store, getWindow, beforeInstall, askUnpackaged = false }: Options) {
   const { autoUpdater } = require('electron-updater');
 
   // isUpdaterActive() is false in development and for Linux builds not running as an
@@ -82,7 +89,7 @@ export function initUpdater({ store, getWindow, beforeInstall }: Options) {
   // A Flatpak is updated by Flathub (and has no network access to check GitHub), but it
   // repackages the .deb, so electron-updater would otherwise pick its .deb updater.
   const flatpak = Boolean(process.env.FLATPAK_ID);
-  const supported: boolean = app.isPackaged && !flatpak && autoUpdater.isUpdaterActive();
+  const supported: boolean = askUnpackaged || (app.isPackaged && !flatpak && autoUpdater.isUpdaterActive());
 
   // electron-updater otherwise saves a random per-install ID (userData/.updaterId) and sends it
   // to GitHub as x-user-staging-id on every check. It only matters for staged rollouts, which we
@@ -102,6 +109,11 @@ export function initUpdater({ store, getWindow, beforeInstall }: Options) {
     status = next;
     const win = getWindow();
     if (win && !win.isDestroyed()) win.webContents.send('updates:status', status);
+  };
+  // The question was answered, on its card or in Settings: both read get-state again.
+  const changed = () => {
+    const win = getWindow();
+    if (win && !win.isDestroyed()) win.webContents.send('updates:changed');
   };
 
   autoUpdater.on('checking-for-update', () => publish({ ...status, state: 'checking', error: undefined }));
@@ -139,11 +151,13 @@ export function initUpdater({ store, getWindow, beforeInstall }: Options) {
 
   ipcMain.handle('updates:set-auto-check', (_event: any, enabled: boolean) => {
     store.set('updatesAutoCheck', !!enabled);
+    changed();
     if (enabled) check();
   });
 
   ipcMain.handle('updates:ask-later', () => {
     store.set('updatesAskAfter', Date.now() + ASK_AGAIN_AFTER_MS);
+    changed();
   });
 
   ipcMain.handle('updates:check', () => check());

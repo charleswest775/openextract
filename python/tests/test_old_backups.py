@@ -191,7 +191,7 @@ def test_dashboard_and_timeline(server, opened):
 def test_what_old_backups_lack_is_empty_not_an_error(server, opened, tmp_path):
     udid = opened["udid"]
     assert _call(server, "list_voicemails", udid=udid)["empty_reason"] == "not_in_backup"
-    assert _call(server, "has_browser_history", udid=udid)["has_any"] is False
+    assert _call(server, "list_browser_history", udid=udid)["visits"] == []
     recovered = _call(server, "recover_messages", udid=udid)
     assert recovered["conversations"] == [] and "error" not in recovered
     # Voice Memos and Calendar: backupgen.legacy writes neither, so both are calmly not there

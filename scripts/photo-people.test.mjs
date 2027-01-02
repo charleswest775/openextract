@@ -7,7 +7,7 @@ import { loadTs } from './test-helpers/load-ts.mjs';
 
 const {
   personLabel, personDescription, peopleShown, showMorePeople, peopleShowing, peopleSavedTitle, togglePerson,
-  SAVE_PEOPLE, PEOPLE_SHOWN_FROM, PEOPLE_SHOWN_AT_LEAST,
+  PEOPLE_SHOWN_FROM, PEOPLE_SHOWN_AT_LEAST,
 } = loadTs('src/lib/photoPeople.ts');
 
 const person = (id, in_backup, name = null) => ({
@@ -56,11 +56,11 @@ test('the words before the chips follow how many are picked and the switch', () 
 });
 
 test('saving people: the button and the saved message', () => {
-  assert.equal(SAVE_PEOPLE, 'Save their photos');
   assert.equal(peopleSavedTitle([person('1', 2, 'Riley Sample')], 'any'), 'Saved photos of Riley Sample');
   assert.equal(peopleSavedTitle([person('1', 2)], 'any'), 'Saved photos of an unnamed person');
   assert.equal(peopleSavedTitle([person('1', 2), person('2', 2)], 'any'), 'Saved photos of 2 people');
   assert.equal(peopleSavedTitle([person('1', 2), person('2', 2)], 'all'), 'Saved photos of 2 people together');
+  assert.equal(peopleSavedTitle([person('1', 2, 'Riley Sample')], 'any', 'Favorites in Trip'), 'Saved photos of Riley Sample in Favorites in Trip');
 });
 
 test('picking and unpicking someone keeps the order they were picked in', () => {

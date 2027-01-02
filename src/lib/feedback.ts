@@ -27,6 +27,15 @@ export function newReportToken(): string {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * Whether a reply could reach this address: the site's own check (EMAIL_PATTERN in
+ * website/static/api/_lib/feedback.js), so the form catches a typo before sending.
+ */
+export function usableEmail(email: string): boolean {
+  const address = email.trim();
+  return address.length <= 254 && /^[^\s@<>()`"]+@[^\s@<>()`"]+\.[^\s@<>()`"]+$/.test(address);
+}
+
 export type FeedbackKind = 'broken' | 'missing' | 'idea' | 'other' | 'thanks';
 
 export const FEEDBACK_KINDS: { id: FeedbackKind; label: string; hint: string }[] = [
@@ -41,7 +50,7 @@ export const FEEDBACK_KINDS: { id: FeedbackKind; label: string; hint: string }[]
 export type FeedbackArea =
   | 'general' | 'open_backup' | 'create_backup' | 'search' | 'dashboard' | 'people' | 'timeline' | 'year'
   | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls' | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos'
-  | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
+  | 'calendar' | 'files' | 'browser_history' | 'record_recovery' | 'export';
 
 export const FEEDBACK_AREAS: { id: FeedbackArea; label: string }[] = [
   { id: 'general', label: 'The app in general' },
@@ -62,6 +71,7 @@ export const FEEDBACK_AREAS: { id: FeedbackArea; label: string }[] = [
   { id: 'podcasts', label: 'Podcasts' },
   { id: 'voice_memos', label: 'Voice Memos' },
   { id: 'calendar', label: 'Calendar' },
+  { id: 'files', label: 'Files' },
   { id: 'browser_history', label: 'Web history' },
   { id: 'record_recovery', label: 'Recovering deleted messages' },
   { id: 'export', label: 'Exporting' },
@@ -110,6 +120,33 @@ function fence(text: string): string {
  */
 export type DetailPart = 'computer' | 'backup' | 'shown' | 'trouble' | 'slow' | 'worked' | 'log';
 
+type VoicemailFacts = NonNullable<NonNullable<FeedbackDiagnostics['backup']>['voicemail']>;
+const VOICEMAIL_LISTS = [['voicemail', 'Voicemail'], ['spam', 'Spam'], ['deleted', 'Deleted']] as const;
+
+/**
+ * How the backup keeps voicemail, counts only (check_voicemail): "318 Voicemail, 14 Spam,
+ * 205 Deleted · 12 with no recording in the backup (Deleted 12) · 525 recordings · 2 voicemail.db".
+ * Whether a backup left voicemails out or kept them without their recordings (OE-342/343).
+ */
+function voicemailLine(vm: VoicemailFacts): string {
+  const lists = VOICEMAIL_LISTS.map(([id, name]) => `${vm.lists[id]} ${name}`).join(', ');
+  const without = VOICEMAIL_LISTS.filter(([id]) => vm.noRecording[id]);
+  const noRecording = without.reduce((sum, [id]) => sum + vm.noRecording[id], 0);
+  const other = Object.entries(vm.otherFiles).map(([ext, count]) => `${count} ${ext}`).join(', ');
+  return [
+    lists,
+    noRecording
+      ? `${noRecording} with no recording in the backup (${without.map(([id, name]) => `${name} ${vm.noRecording[id]}`).join(', ')})`
+      : 'every one has its recording',
+    `${vm.recordings} ${vm.recordings === 1 ? 'recording' : 'recordings'}`,
+    `${vm.stores} voicemail.db${vm.unlistedStores ? ` (${vm.unlistedStores} not read)` : ''}`,
+    vm.recordingOnly
+      ? `${vm.recordingOnly} of the Deleted are only a recording (${vm.recordingOnlyNamed} with who and when)` : undefined,
+    vm.deletedTable ? `${vm.deletedTable} in its deleted table` : undefined,
+    other ? `other files: ${other}` : undefined,
+  ].filter(Boolean).join(' · ');
+}
+
 /** The details as the text Charles gets, without the parts in `omit`. The form shows it under "See exactly what will be sent". */
 export function formatDiagnostics(d: FeedbackDiagnostics, omit: ReadonlySet<DetailPart> = new Set()): string {
   const lines: string[] = [];
@@ -141,6 +178,7 @@ export function formatDiagnostics(d: FeedbackDiagnostics, omit: ReadonlySet<Deta
         typeof env?.freeGBBackupDrive === 'number' ? `${env.freeGBBackupDrive} GB free there` : undefined,
       ].filter(Boolean);
       if (where.length) lines.push(`Backup folder: ${where.join(' · ')}`);
+      if (b.voicemail) lines.push(`Voicemail: ${voicemailLine(b.voicemail)}`);
     } else {
       lines.push('Backup: none open');
     }

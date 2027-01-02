@@ -31,13 +31,16 @@ import html
 import io
 import os
 import re
+import sqlite3
 import sys
+import threading
 import uuid
 import unicodedata
 from datetime import datetime
-from typing import Optional
+from typing import NamedTuple, Optional
 from urllib.parse import quote
 
+from ios_backup_core.db import is_io_error, is_listed, reopens_after_io_error
 from ios_backup_core.extractors.messages import MessageExtractor as _CoreMessageExtractor
 from ios_backup_core.text import parse_attributed_body  # noqa: F401  (re-export)
 from ios_backup_core.timestamps import (
@@ -55,16 +58,21 @@ from local_dates import (
     local_datetime,
     readable_date,
 )
+import message_counts
+import search_text
 import pdf_parts
 from export_progress import ChatSaveProgress
+from save_order import newest_first, with_days_newest_first
 from save_files import (
     CANT_READ,
     NO_ROOM,
     NO_ROOM_FOR_PDF,
+    TOO_SLOW,
     FileNotSaved,
     SaveStopped,
     copy_whole,
     log_failure,
+    make_folder,
     new_page,
     remove,
     write_error,
@@ -107,6 +115,7 @@ _ATTACHMENT_CSS = """.msg img { display: block; max-width: 100%; max-height: 420
 .msg .text { margin-top: 6px; }
 .attachment-label { font-style: italic; opacity: 0.85; }
 .attachment-link { font-size: 12px; opacity: 0.85; }
+.attachment-label, .attachment-link { overflow-wrap: anywhere; }
 @media print {
   body { background: #fff; max-width: none; }
   .msg { float: none; width: fit-content; break-inside: avoid; }
@@ -115,6 +124,11 @@ _ATTACHMENT_CSS = """.msg img { display: block; max-width: 100%; max-height: 420
   .received { margin-right: auto; }
   .day, .meta, .sender { break-after: avoid; }
 }
+"""
+
+# The line under the title of a page with only the messages a search found.
+_ONLY_CSS = """.only { font-size: 13px; color: #555; }
+.conv-title + .only { text-align: center; margin: -12px 0 20px; }
 """
 
 # What can't go in an export's file name: characters Windows refuses (macOS
@@ -129,6 +143,8 @@ _WINDOWS_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL",
 # Longest conversation name kept in a file name, so the whole path stays well
 # inside Windows' 260-character limit.
 _FILE_NAME_MAX_NAME = 60
+# And of what was searched for, in the name of a file with only what it found.
+_FILE_NAME_MAX_QUERY = 40
 
 # What exports write for a message with no text and no attachment file. The
 # engine says what happened in event_text for a group change, an unsent
@@ -177,6 +193,9 @@ ATTACHMENTS_SUFFIX = "_attachments"
 ATTACHMENT_NOT_FOUND = "Attachment not found"  # no attachment has that id
 SMS_DB_NOT_FOUND = "sms.db not found"
 
+# What list_conversations says of an sms.db that's in the backup and can't be read
+MESSAGES_UNREADABLE = "Messages are in this backup but could not be read. The backup may be incomplete or damaged."
+
 # How sms.db names an attachment's file: "~/Library/SMS/Attachments/ab/12/<GUID>/IMG_1234.jpeg",
 # and in some backups by its full path on the iPhone. The backup lists it
 # without either start, in MediaDomain (older ones sometimes in HomeDomain).
@@ -189,12 +208,27 @@ _IN_CHUNK = 500
 
 _heif_registered = False
 
+# Longest one picture may take to open and turn into a JPEG. A photo takes well under a
+# second. One the converter gets stuck on (a damaged file, a kind it can't handle, a drive
+# that stops answering) held a whole save, with no progress for the app to see, until the
+# app gave up on it an hour later (OE-351). Now it gets a label in its place
+# ("[Image couldn't be opened in time: IMG_1.HEIC]") and the save goes on.
+_CONVERT_TIMEOUT_S = 60.0
+# Pictures still opening past their time, each in a thread that can't be stopped. Once this
+# many are, no more are tried until one finishes: whatever jammed them would most likely jam
+# the next ones too, and each keeps memory (and maybe a processor) busy until the engine quits.
+_MAX_STUCK = 3
+_stuck: list = []
+# Pictures that took too long once, so a save doesn't wait for them again
+_too_slow: set = set()
+
 
 def _save_as_jpeg(src_path: str, dest_path: str, max_px: int) -> bool:
     """Write an image (HEIC included) as an upright JPEG no bigger than
     ``max_px`` on its longest side. Returns False, leaving nothing behind,
-    if the image can't be read. Raises if the JPEG can't be written, as
-    save_files.write_whole does."""
+    if the image can't be read. Raises FileNotSaved(TOO_SLOW), leaving
+    nothing behind, if reading it takes too long (_in_time). Raises if the
+    JPEG can't be written, as save_files.write_whole does."""
     global _heif_registered
     try:
         from PIL import Image, ImageOps
@@ -207,22 +241,56 @@ def _save_as_jpeg(src_path: str, dest_path: str, max_px: int) -> bool:
         except Exception:
             pass
         _heif_registered = True
-    try:
-        with Image.open(src_path) as opened:
-            img = ImageOps.exif_transpose(opened)
-            img.thumbnail((max_px, max_px))
-            if img.mode not in ("RGB", "L"):
-                rgba = img.convert("RGBA")
-                flat = Image.new("RGB", rgba.size, (255, 255, 255))
-                flat.paste(rgba, mask=rgba.getchannel("A"))
-                img = flat
-            # In memory first: Pillow raises OSError both for a damaged picture and for a full disk
-            jpeg = io.BytesIO()
-            img.save(jpeg, "JPEG", quality=85)
-    except Exception:
+
+    def convert() -> Optional[bytes]:
+        try:
+            with Image.open(src_path) as opened:
+                img = ImageOps.exif_transpose(opened)
+                img.thumbnail((max_px, max_px))
+                if img.mode not in ("RGB", "L"):
+                    rgba = img.convert("RGBA")
+                    flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                    flat.paste(rgba, mask=rgba.getchannel("A"))
+                    img = flat
+                # In memory first: Pillow raises OSError both for a damaged picture and for a full disk
+                jpeg = io.BytesIO()
+                img.save(jpeg, "JPEG", quality=85)
+                return jpeg.getvalue()
+        except Exception:
+            return None
+
+    jpeg = _in_time(convert, src_path)
+    if jpeg is None:
         return False
-    write_whole(dest_path, jpeg.getvalue())
+    write_whole(dest_path, jpeg)
     return True
+
+
+def _in_time(convert, key: str):
+    """``convert()``'s answer, waited for _CONVERT_TIMEOUT_S at most.
+
+    It runs in a thread of its own, the only way to stop waiting for a
+    converter stuck in Pillow's or libheif's code, or on a drive that doesn't
+    answer. Past its time, it raises FileNotSaved(TOO_SLOW); the thread goes
+    on by itself and its answer is dropped. It raises the same at once, without
+    trying, for a picture (``key``) that took too long before, and while
+    _MAX_STUCK others are still going.
+    """
+    _stuck[:] = [t for t in _stuck if t.is_alive()]
+    if key in _too_slow or len(_stuck) >= _MAX_STUCK:
+        raise FileNotSaved(TOO_SLOW)
+    answer: list = []
+    worker = threading.Thread(target=lambda: answer.append(convert()), name="open-picture", daemon=True)
+    worker.start()
+    worker.join(_CONVERT_TIMEOUT_S)
+    if worker.is_alive():
+        _stuck.append(worker)
+        _too_slow.add(key)
+        # Without the path: it has names in it, and this log goes into reports
+        print(f"[save] a picture took over {_CONVERT_TIMEOUT_S:g} s to open, so the save went on without waiting"
+              f" ({len(_stuck)} still opening)", file=sys.stderr, flush=True)
+        raise FileNotSaved(TOO_SLOW)
+    return answer[0] if answer else None
 
 
 def _relative_attachment_path(sms_filename) -> str:
@@ -362,11 +430,29 @@ def _visible(text: str) -> str:
     """
     return "".join(ch for ch in (text or "") if unicodedata.category(ch) not in ("Cf", "Zl", "Zp"))
 
+def _counts_as_message(written) -> bool:
+    """Whether a (message, day, time) being written is a message, and not a reaction."""
+    return not written[0].get("is_reaction")
+
+
+class PdfFolder(NamedTuple):
+    """Where the files a PDF can't show go: "Mom_attachments" in ``folder``, the folder "Mom.pdf" goes in.
+
+    The PDF is printed after the engine is done (electron/pdfExport.ts), so until it's
+    there the folder's name has ``unfinished`` on its end: a save that's cut short
+    never leaves some of a chat's recordings in a folder that looks like all of them.
+    """
+
+    folder: str
+    unfinished: str = ""
+
+
 class MessageExtractor:
     """Adapter wrapping the ios-backup-core MessageExtractor.
 
-    Forwards list_conversations, get_messages, and search_messages directly
-    to the inner extractor. Keeps openextract's get_attachment and export
+    Forwards list_conversations and get_messages directly to the inner
+    extractor; search_messages asks it for the texts and goes by the app's
+    own rules (search_text.py). Keeps openextract's get_attachment and export
     methods (txt/csv/html, separate/merged) inline because the library does
     not provide them.
     """
@@ -384,6 +470,7 @@ class MessageExtractor:
         # when the copies an earlier engine left behind are removed.
         self._copies = AppCopies("messages")
         self._thumbnails = ThumbnailCache()
+        self._counts: dict = {}  # sms.db's path -> its MessageCounts
 
     def close_databases(self) -> None:
         """
@@ -393,26 +480,64 @@ class MessageExtractor:
         that path. The next call opens what it needs again.
         """
         self._inner.close()
+        self._counts.clear()
+
+    # The name reopens_after_io_error calls.
+    close = close_databases
 
     # ── Delegated raw-extraction methods ─────────────────────────────────────
 
     def list_conversations(self, backup, contacts: dict) -> dict:
+        """The library's list, with ``message_count`` the messages alone (message_counts.py).
+
+        ``row_count`` is the library's own count, every row a conversation pages through: what
+        reading all of it, or how far along that is, goes by.
+        """
         # No sms.db (a backup that stopped early, or one of a device that never
         # had Messages) means no conversations: a calm empty, like Voicemail's,
         # not a read error with a Report button. The library says "sms.db not
         # found" as an error, so ask it where sms.db is rather than read that.
+        # One that's listed and can't be read is an error, in plain words.
+        unreadable = {"conversations": [], "error": MESSAGES_UNREADABLE}
         if not self._inner._get_sms_db(backup):
-            return {"conversations": [], "empty_reason": "not_in_backup"}
-        return self._inner.list_conversations(backup, contacts)
+            return unreadable if is_listed(backup, self._inner.SMS_DB_PATH) else {"conversations": [], "empty_reason": "not_in_backup"}
+        try:
+            result = self._inner.list_conversations(backup, contacts)
+            for conv in result.get("conversations") or []:
+                conv["row_count"] = conv["message_count"]
+                conv["message_count"] = self._messages_in(backup, conv["chat_id"])
+            return result
+        except sqlite3.Error as e:
+            if is_io_error(e):
+                raise  # the drive's trouble, which can pass: main.py has words for it
+            print(f"[messages] could not read sms.db: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            return unreadable
+
+    @reopens_after_io_error  # it counts on the library's connection
+    def _messages_in(self, backup, chat_id: int, date_from: Optional[str] = None,
+                     date_to: Optional[str] = None) -> int:
+        """How many messages a conversation has, in the dates given (message_counts.py)."""
+        db_path = self._inner._get_sms_db(backup)
+        conn = self._inner._get_conn(db_path, backup)
+        if db_path not in self._counts:
+            self._counts[db_path] = message_counts.MessageCounts(conn)
+        return self._counts[db_path].in_chat(conn, chat_id, date_from, date_to)
 
     def get_messages(self, backup, chat_id: int, contacts: dict,
                      offset: int = 0, limit: int = 100,
                      date_from: Optional[str] = None,
                      date_to: Optional[str] = None) -> dict:
+        """The library's page, with ``message_total``: how many messages there are to show.
+
+        ``total`` counts every row, reactions too, as the offsets do: page by it, and show
+        ``message_total``.
+        """
         result = self._inner.get_messages(
             backup, chat_id, contacts, offset, limit,
             date_from=date_from, date_to=date_to,
         )
+        if "total" in result:
+            result["message_total"] = self._messages_in(backup, chat_id, date_from, date_to)
         self._describe_attachments(backup, result.get("messages") or [])
         return result
 
@@ -421,10 +546,13 @@ class MessageExtractor:
                         date_from: Optional[str] = None,
                         date_to: Optional[str] = None,
                         limit: int = 500) -> dict:
-        return self._inner.search_messages(
-            backup, query, contacts, chat_id,
-            date_from=date_from, date_to=date_to, limit=limit,
+        """The messages whose text has what ``query`` asks for, oldest first, by the app's rules (search_text.py)."""
+        # The library's own search only finds a text as written. "" is in all of them, and a LIMIT of -1 is none.
+        every = self._inner.search_messages(
+            backup, "", contacts, chat_id, date_from=date_from, date_to=date_to, limit=-1,
         )
+        finds = search_text.finder(query)
+        return {**every, "query": query, "results": [m for m in every["results"] if finds(m["text"])][:limit]}
 
     # ── openextract-only: where one message sits in its conversation ─────────
 
@@ -490,6 +618,7 @@ class MessageExtractor:
 
     # ── openextract-only: one attachment's file ──────────────────────────────
 
+    @reopens_after_io_error  # it reads sms.db on the library's connection (_attachment_row)
     def get_attachment(self, backup, attachment_id, thumbnail: bool = False, as_file: bool = False,
                        on_progress=None) -> dict:
         """One attachment for the app, the way WhatsApp's media comes (whatsapp.py).
@@ -646,7 +775,8 @@ class MessageExtractor:
 
     @staticmethod
     def _sort_messages_chronologically(messages: list) -> list:
-        """Oldest-first order for exports.
+        """Oldest-first order, which file names and PDF parts go by (the writers turn it
+        round: save_order.py).
 
         ``get_messages`` returns pages of the *newest* remaining rows (each page
         is chronological within itself). Concatenating those pages without a
@@ -664,34 +794,42 @@ class MessageExtractor:
                             query: Optional[str] = None,
                             display_name: Optional[str] = None,
                             part: Optional[dict] = None,
-                            progress: Optional[ChatSaveProgress] = None) -> dict:
+                            progress: Optional[ChatSaveProgress] = None,
+                            message_ids: Optional[list] = None,
+                            beside: Optional[PdfFolder] = None) -> dict:
         """Export a conversation to the specified format, with optional date/search
         filters. ``part`` is one file of a PDF save split by year (pdf_parts.py).
-        ``progress`` hears how far it has got (export_progress.py)."""
+        ``beside`` (``pdf_source``): where the files a PDF can't show go (PdfFolder);
+        the result's ``media_folder`` is their folder, when there are any.
+        ``progress`` hears how far it has got (export_progress.py).
+        ``message_ids``: the messages the app's search found, which it shows (it also knows
+        accents, several words and phone numbers); then only they are saved, and ``query`` is
+        what was searched for, which the file says."""
         progress = progress or ChatSaveProgress()
         display_name = _without_lone_surrogates(display_name)
         all_messages = self._collect_messages_for_chat(
-            backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress
+            backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress,
+            message_ids=message_ids,
         )
         if self._part_came_up_short(part, len(all_messages), "messages"):
             all_messages = self._collect_messages_for_chat(
                 backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress,
-                window=False,
+                window=False, message_ids=message_ids,
             )
 
         if fmt == "txt":
-            return self._export_txt(all_messages, chat_id, output_dir, display_name)
+            return self._export_txt(all_messages, chat_id, output_dir, display_name, query)
         elif fmt == "csv":
-            return self._export_csv(all_messages, chat_id, output_dir, display_name)
+            return self._export_csv(all_messages, chat_id, output_dir, display_name, query)
         elif fmt == "html":
             return self._export_html(
                 all_messages, chat_id, output_dir, display_name,
-                attachments=_HtmlAttachmentWriter(self, backup), progress=progress,
+                attachments=_HtmlAttachmentWriter(self, backup), progress=progress, query=query,
             )
         elif fmt == "pdf_source":
             return self._export_html(
                 all_messages, chat_id, output_dir, display_name,
-                attachments=_PrintAttachmentWriter(self, backup, output_dir), progress=progress,
+                attachments=_PrintAttachmentWriter(self, backup, output_dir, beside), progress=progress, query=query,
             )
         else:
             return {"error": f"Unsupported format: {fmt}"}
@@ -770,24 +908,19 @@ class MessageExtractor:
         return csv_date(iso, self.local_tz)
 
     def _with_day_and_time(self, messages):
-        """Yield (msg, day, time) for an HTML export: day is "Jul 5, 2024" on
-        the first message of each local day and "" on the rest, time is
+        """[(msg, day, time)] for an HTML export, newest first: day is "Jul 5, 2024"
+        on the first one written of each local day and "" on the rest, time is
         "9:10 AM". A message without a readable date gets its raw date."""
-        last_day = None
-        for msg in messages:
-            dt = self._local_datetime(msg.get("date"))
-            if dt is None:
-                yield msg, "", msg.get("date") or ""
-                continue
-            day = self._format_day(dt)
-            yield msg, ("" if day == last_day else day), self._format_time(dt)
-            last_day = day
+        return with_days_newest_first(messages, lambda m: self._local_datetime(m.get("date")),
+                                      lambda m: m.get("date") or "")
 
-    def _get_filename_for_message_export(self, display_name, messages) -> str:
+    def _get_filename_for_message_export(self, display_name, messages, query=None) -> str:
         """File name, without extension, saying who a conversation is with and
         which days it covers, in local time: "Karin Lindqvist, Jul 5 2024 -
         Jun 21 2026", "Karin Lindqvist, Jul 5 2024" for one day, or just
         "Karin Lindqvist" for no messages (a date filter that matched nothing).
+        With only the messages a search found, it says so, or it would pass for the
+        whole conversation: "Karin Lindqvist, messages matching lilac, Apr 2 2025".
         ``messages`` must be sorted oldest-first.
 
         Safe on Windows and macOS. Returns "" when the name has nothing usable,
@@ -803,6 +936,7 @@ class MessageExtractor:
             return ""
         if name.split(".")[0].rstrip().upper() in _WINDOWS_DEVICE_NAMES:
             name = f"_{name}"
+        name += self._matching_in_name(query)
 
         def first_date(msgs):
             dates = (self._local_datetime(m.get("date")) for m in msgs)
@@ -815,15 +949,31 @@ class MessageExtractor:
         return f"{name}, {days[0]}" if days[0] == days[1] else f"{name}, {days[0]} - {days[1]}"
 
     @staticmethod
-    def _unused_name(output_dir, base, ext) -> str:
+    def _matching_in_name(query) -> str:
+        """", messages matching lilac", for the name of a file with only the messages a search found; else ""."""
+        words = _visible(_without_lone_surrogates(query) or "")
+        words = " ".join(re.sub(_FILE_NAME_UNSAFE, " ", words).split())[:_FILE_NAME_MAX_QUERY].strip(" .,")
+        return f", messages matching {words}" if words else ", only some messages" if query else ""
+
+    def _matching_line(self, query) -> str:
+        """The line under a page's title saying the same: 'Only messages that match “lilac”'."""
+        return f'<p class="only">Only messages that match “{self._html_escape(_without_lone_surrogates(query))}”</p>\n' if query else ""
+
+    @staticmethod
+    def _unused_name(output_dir, base, ext, beside: Optional[PdfFolder] = None) -> str:
         """"Mom.txt", or "Mom (2).txt" if that exists, so saving again never
         overwrites a file. The PDF export does the same (electron/newFile.ts).
 
         A web page needs "Mom_attachments" unused too: that folder is another save's
-        (its page moved, another backup's, or People's), and files in it would be replaced."""
+        (its page moved, another backup's, or People's), and files in it would be replaced.
+        So does a PDF, in the folder it goes in (``beside``), and there "Mom.pdf" as well:
+        the two then match, and the PDF can name its folder."""
         def taken(stem: str) -> bool:
             names = [stem + ext] + ([stem + ATTACHMENTS_SUFFIX] if ext == ".html" else [])
-            return any(os.path.lexists(os.path.join(output_dir, name)) for name in names)
+            paths = [os.path.join(output_dir, name) for name in names]
+            if beside:
+                paths += [os.path.join(beside.folder, stem + end) for end in (".pdf", ATTACHMENTS_SUFFIX)]
+            return any(os.path.lexists(path) for path in paths)
 
         stem, n = base, 2
         while taken(stem):
@@ -831,38 +981,38 @@ class MessageExtractor:
             n += 1
         return f"{stem}{ext}"
 
-    def _export_txt(self, messages, chat_id, output_dir, display_name = ""):
-        base = self._get_filename_for_message_export(display_name, messages)
-        filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".txt")
+    def _export_txt(self, messages, chat_id, output_dir, display_name = "", query=None):
+        base = self._get_filename_for_message_export(display_name, messages, query)
+        filename = self._unused_name(output_dir, base or f"conversation_{chat_id}{self._matching_in_name(query)}", ".txt")
         filepath = os.path.join(output_dir, filename)
-        with open(filepath, "x", encoding="utf-8-sig") as f:
-            for msg in messages:
+        with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
+            for msg in newest_first(messages):
                 date = self._readable_date(msg["date"])
                 sender = msg["sender"]
                 text = self._message_text(msg) or "[No content]"
                 f.write(f"[{date}] {sender}: {text}\n")
-        return {"file": filepath, "message_count": len(messages)}
+        return {"file": filepath, **message_counts.in_save(messages)}
 
-    def _export_csv(self, messages, chat_id, output_dir, display_name = ""):
-        base = self._get_filename_for_message_export(display_name, messages)
-        filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".csv")
+    def _export_csv(self, messages, chat_id, output_dir, display_name = "", query=None):
+        base = self._get_filename_for_message_export(display_name, messages, query)
+        filename = self._unused_name(output_dir, base or f"conversation_{chat_id}{self._matching_in_name(query)}", ".csv")
         filepath = os.path.join(output_dir, filename)
-        with open(filepath, "x", newline="", encoding="utf-8-sig") as f:
+        with new_page(filepath, newline="", encoding="utf-8-sig") as f:  # named once whole
             write = _csv_row_writer(f)
             write(["Date", "Sender", "Sender Phone/Email", "Text", "Is From Me", "Has Attachments"])
-            for msg in messages:
+            for msg in newest_first(messages):
                 write([
                     self._csv_date(msg["date"]), msg["sender"], _sender_address(msg), self._message_text(msg),
                     msg["is_from_me"], msg["has_attachments"]
                 ])
-        return {"file": filepath, "message_count": len(messages)}
+        return {"file": filepath, **message_counts.in_save(messages)}
 
     def _message_html(self, msg, attachments=None) -> str:
         """Inner HTML of one message bubble.
 
         ``attachments`` draws each attachment: ``_HtmlAttachmentWriter`` (the
         HTML export) shows photos, videos and audio and links every file;
-        ``_PrintAttachmentWriter`` (the PDF export) draws images and labels
+        ``_PrintAttachmentWriter`` (the PDF export) draws images and names
         the rest. Without one every attachment gets a label. A message with
         no text and no attachment file gets a label saying what it is.
         """
@@ -883,10 +1033,11 @@ class MessageExtractor:
         return f'<div class="attachment-label">{self._html_escape(self._event_label(msg))}</div>'
 
     def _export_html(self, messages, chat_id, output_dir, display_name = "",
-                     attachments=None, progress: Optional[ChatSaveProgress] = None):
+                     attachments=None, progress: Optional[ChatSaveProgress] = None, query=None):
         progress = progress or ChatSaveProgress()
-        base = self._get_filename_for_message_export(display_name, messages)
-        filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".html")
+        base = self._get_filename_for_message_export(display_name, messages, query)
+        filename = self._unused_name(output_dir, base or f"conversation_{chat_id}{self._matching_in_name(query)}", ".html",
+                                     getattr(attachments, "beside", None))
         filepath = os.path.join(output_dir, filename)
         if attachments is not None:
             attachments.begin(filepath)
@@ -904,11 +1055,12 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
 .day {{ font-size: 12px; font-weight: 600; color: #555; clear: both; text-align: center; margin: 0 0 4px; padding-top: 24px; }}
 .sender {{ font-size: 11px; color: #666; margin-bottom: 2px; }}
 .conv-title {{ font-size: 18px; color: #333; margin-bottom: 20px; text-align: center; }}
-{_ATTACHMENT_CSS}</style></head><body>
+{_ONLY_CSS}{_ATTACHMENT_CSS}</style></head><body>
 """)
             if safe_name:
                 f.write(f'<h1 class="conv-title">{safe_name}</h1>\n')
-            for msg, day, time in self._with_day_and_time(progress.saving(messages)):
+            f.write(self._matching_line(query))
+            for msg, day, time in progress.saving(self._with_day_and_time(messages), _counts_as_message):
                 css_class = "sent" if msg["is_from_me"] else "received"
                 text = self._message_html(msg, attachments)
                 if day:
@@ -919,7 +1071,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                 f.write(f'<div class="msg {css_class}">{text}</div>\n')
             f.write(EXPORT_FOOTER_HTML)
             f.write("</body></html>")
-        return {"file": filepath, "message_count": len(messages),
+        return {"file": filepath, **message_counts.in_save(messages),
                 **(attachments.outcome() if attachments is not None else {})}
 
     # ── Multi-conversation export ────────────────────────────────────────────
@@ -931,48 +1083,64 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                              date_to: Optional[str] = None,
                              query: Optional[str] = None,
                              part: Optional[dict] = None,
-                             progress: Optional[ChatSaveProgress] = None) -> dict:
+                             progress: Optional[ChatSaveProgress] = None,
+                             message_ids: Optional[list] = None,
+                             beside: Optional[PdfFolder] = None) -> dict:
         """Export multiple conversations.
 
         mode="separate" — one file per conversation.
-        mode="merged"   — all messages in a single file, sorted by timestamp,
+        mode="merged"   — all messages in a single file, newest first,
                           with explicit sender/recipient context on each line.
         ``part`` is one file of a PDF save split by year (pdf_parts.py).
+        ``message_ids`` and ``query`` are export_conversation's, over all of them. So is ``beside``,
+        in "merged" mode: a PDF of each conversation is asked for one at a time (electron/pdfExport.ts).
         """
         progress = progress or ChatSaveProgress()
         conversation_names = {k: _without_lone_surrogates(v) for k, v in conversation_names.items()}
         if mode == "merged":
             return self._export_merged(
                 backup, chat_ids, conversation_names, contacts, fmt, output_dir,
-                date_from=date_from, date_to=date_to, query=query, part=part, progress=progress
+                date_from=date_from, date_to=date_to, query=query, part=part, progress=progress,
+                message_ids=message_ids, beside=beside,
             )
 
+        make_folder(output_dir, NO_ROOM_FOR_PDF if fmt == "pdf_source" else NO_ROOM)
         files = []
         total_count = 0
+        reactions = 0
         failed_files = 0
+        missing_files = 0
+        not_in_backup = 0
         for index, chat_id in enumerate(chat_ids):
             progress.start_chat(index)
             try:
                 result = self.export_conversation(
                     backup, chat_id, contacts, fmt, output_dir,
                     date_from=date_from, date_to=date_to, query=query,
-                    display_name=conversation_names.get(chat_id), part=part, progress=progress
+                    display_name=conversation_names.get(chat_id), part=part, progress=progress,
+                    message_ids=message_ids,
                 )
             except SaveStopped as e:
-                if fmt != "html":  # a PDF's pages are only staged: none of them is saved yet
+                if fmt == "pdf_source":  # a PDF's pages are only staged: none of them is saved yet
                     raise
                 raise e.after(len(files), "conversation", failed_files) from None
             if "error" not in result:
                 files.append(result["file"])
                 total_count += result["message_count"]
+                reactions += result["reaction_count"]
                 failed_files += result.get("failed_files", 0)
-        return {"files": files, "message_count": total_count,
-                **({"failed_files": failed_files} if fmt == "html" else {})}
+                missing_files += result.get("missing_files", 0)
+                not_in_backup += result.get("files_not_in_backup", 0)
+        return {"files": files, "message_count": total_count, "reaction_count": reactions,
+                **({"failed_files": failed_files} if fmt in ("html", "pdf_source") else {}),
+                **({"missing_files": missing_files} if fmt == "html" else {}),
+                **({"files_not_in_backup": not_in_backup} if fmt == "pdf_source" else {})}
 
     def _collect_messages_for_chat(self, backup, chat_id, contacts,
                                    date_from=None, date_to=None, query=None, part=None, progress=None,
-                                   window=True):
+                                   window=True, message_ids=None):
         """Collect all messages for a single chat (with optional filters).
+        ``message_ids`` keeps just those the app's search found; ``query`` alone searches here.
         ``part`` keeps one file's months of a PDF save split by year; with
         ``window`` the engine is asked for just those months' dates (quicker),
         otherwise the whole chat is read and the part's months kept here."""
@@ -980,18 +1148,22 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
         if part and window and not date_from and not date_to:
             date_from, date_to = pdf_parts.query_window(part, self.local_tz)
         all_messages = []
-        offset = 0
+        offset = messages_read = 0
         while True:
             batch = self.get_messages(
                 backup, chat_id, contacts, offset, 500,
                 date_from=date_from, date_to=date_to
             )
             all_messages.extend(batch["messages"])
-            progress.read(len(all_messages), batch["total"])
+            messages_read += message_counts.in_save(batch["messages"])["message_count"]
+            progress.read(messages_read, batch.get("message_total", batch["total"]))
             if offset + 500 >= batch["total"]:
                 break
             offset += 500
-        if query:
+        if message_ids is not None:
+            keep = set(message_ids)
+            all_messages = [m for m in all_messages if m["message_id"] in keep]
+        elif query:
             # search_messages picks the matches, but its results lack the attachment
             # details every format reads (has_attachments, attachments, message_type),
             # so export each match's full message. A match get_messages hides (a
@@ -1034,7 +1206,8 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
     def plan_pdf_parts(self, backup, chat_ids: list, contacts: dict, merged: bool = False,
                        date_from: Optional[str] = None, date_to: Optional[str] = None,
                        query: Optional[str] = None,
-                       progress: Optional[ChatSaveProgress] = None) -> dict:
+                       progress: Optional[ChatSaveProgress] = None,
+                       message_ids: Optional[list] = None) -> dict:
         """How a PDF save of these conversations should be split (pdf_parts.py):
         ``{groups: [{chat_ids, split, messages, images, parts}]}``, one group per
         file the save would otherwise write (each chat, or all of them merged)."""
@@ -1047,13 +1220,14 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                 progress.start_chat(chats_read)
                 chats_read += 1
                 msgs = self._collect_messages_for_chat(backup, chat_id, contacts, date_from, date_to, query,
-                                                       progress=progress)
+                                                       progress=progress, message_ids=message_ids)
                 pdf_parts.count_by_month(msgs, self._local_datetime, self._print_images, counts)
             groups.append({"chat_ids": ids, **pdf_parts.plan(counts)})
         return {"groups": groups}
 
     def _export_merged(self, backup, chat_ids, conversation_names, contacts,
-                       fmt, output_dir, date_from=None, date_to=None, query=None, part=None, progress=None):
+                       fmt, output_dir, date_from=None, date_to=None, query=None, part=None, progress=None,
+                       message_ids=None, beside=None):
         """Merge messages from multiple conversations into one file, sorted by timestamp."""
         progress = progress or ChatSaveProgress()
         def collect(window):
@@ -1062,7 +1236,7 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
                 progress.start_chat(index)
                 msgs = self._collect_messages_for_chat(
                     backup, chat_id, contacts, date_from, date_to, query, part=part, progress=progress,
-                    window=window,
+                    window=window, message_ids=message_ids,
                 )
                 conv_name = conversation_names.get(chat_id, f"Chat {chat_id}")
                 for msg in msgs:
@@ -1078,54 +1252,57 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
         progress.one_file()
 
         if fmt == "txt":
-            return self._export_merged_txt(all_messages, output_dir)
+            return self._export_merged_txt(all_messages, output_dir, query)
         elif fmt == "csv":
-            return self._export_merged_csv(all_messages, output_dir)
+            return self._export_merged_csv(all_messages, output_dir, query)
         elif fmt == "html":
             return self._export_merged_html(
                 all_messages, output_dir, attachments=_HtmlAttachmentWriter(self, backup), progress=progress,
+                query=query,
             )
         elif fmt == "pdf_source":
             return self._export_merged_html(
                 all_messages, output_dir,
-                attachments=_PrintAttachmentWriter(self, backup, output_dir),
-                part_label=pdf_parts.file_label(part), progress=progress,
+                attachments=_PrintAttachmentWriter(self, backup, output_dir, beside),
+                part_label=pdf_parts.file_label(part), progress=progress, query=query,
             )
         else:
             return {"error": f"Unsupported format: {fmt}"}
 
-    def _export_merged_txt(self, messages, output_dir):
-        filepath = os.path.join(output_dir, self._unused_name(output_dir, "all_conversations", ".txt"))
-        with open(filepath, "x", encoding="utf-8-sig") as f:
-            for msg in messages:
+    def _export_merged_txt(self, messages, output_dir, query=None):
+        name = "all_conversations" + self._matching_in_name(query)
+        filepath = os.path.join(output_dir, self._unused_name(output_dir, name, ".txt"))
+        with new_page(filepath, encoding="utf-8-sig") as f:  # named once whole
+            for msg in newest_first(messages):
                 date = self._readable_date(msg["date"])
                 sender = msg["sender"]
                 conv = msg["_conversation"]
                 direction = "to" if msg["is_from_me"] else "from"
                 text = self._message_text(msg) or "[No content]"
                 f.write(f"[{date}] ({direction} {conv}) {sender}: {text}\n")
-        return {"files": [filepath], "message_count": len(messages)}
+        return {"files": [filepath], **message_counts.in_save(messages)}
 
-    def _export_merged_csv(self, messages, output_dir):
-        filepath = os.path.join(output_dir, self._unused_name(output_dir, "all_conversations", ".csv"))
-        with open(filepath, "x", newline="", encoding="utf-8-sig") as f:
+    def _export_merged_csv(self, messages, output_dir, query=None):
+        name = "all_conversations" + self._matching_in_name(query)
+        filepath = os.path.join(output_dir, self._unused_name(output_dir, name, ".csv"))
+        with new_page(filepath, newline="", encoding="utf-8-sig") as f:  # named once whole
             write = _csv_row_writer(f)
             write(["Date", "Conversation", "Direction", "Sender", "Sender Phone/Email", "Text",
                    "Is From Me", "Has Attachments"])
-            for msg in messages:
+            for msg in newest_first(messages):
                 direction = "Sent" if msg["is_from_me"] else "Received"
                 write([
                     self._csv_date(msg["date"]), msg["_conversation"], direction,
                     msg["sender"], _sender_address(msg), self._message_text(msg),
                     msg["is_from_me"], msg["has_attachments"]
                 ])
-        return {"files": [filepath], "message_count": len(messages)}
+        return {"files": [filepath], **message_counts.in_save(messages)}
 
-    def _export_merged_html(self, messages, output_dir, attachments=None, part_label="", progress=None):
+    def _export_merged_html(self, messages, output_dir, attachments=None, part_label="", progress=None, query=None):
         progress = progress or ChatSaveProgress()
         # One part of a PDF save split by year: "all_conversations 2019-2021"
-        name = f"all_conversations {part_label}" if part_label else "all_conversations"
-        filepath = os.path.join(output_dir, self._unused_name(output_dir, name, ".html"))
+        name = "all_conversations" + self._matching_in_name(query) + (f" {part_label}" if part_label else "")
+        filepath = os.path.join(output_dir, self._unused_name(output_dir, name, ".html", getattr(attachments, "beside", None)))
         if attachments is not None:
             attachments.begin(filepath)
         with new_page(filepath, attachments) as f:
@@ -1140,10 +1317,11 @@ body { font-family: -apple-system, sans-serif; max-width: 700px; margin: 0 auto;
 .day { font-size: 12px; font-weight: 600; color: #555; clear: both; text-align: center; margin: 0 0 4px; padding-top: 24px; }
 .sender { font-size: 11px; color: #666; margin-bottom: 2px; }
 .conv-label { font-size: 10px; color: #999; font-style: italic; }
-""" + _ATTACHMENT_CSS + """</style></head><body>
+""" + _ONLY_CSS + _ATTACHMENT_CSS + """</style></head><body>
 <h2>Merged Conversations</h2>
 """)
-            for msg, day, time in self._with_day_and_time(progress.saving(messages)):
+            f.write(self._matching_line(query))
+            for msg, day, time in progress.saving(self._with_day_and_time(messages), _counts_as_message):
                 css_class = "sent" if msg["is_from_me"] else "received"
                 text = self._message_html(msg, attachments)
                 conv = self._html_escape(msg["_conversation"])
@@ -1156,26 +1334,30 @@ body { font-family: -apple-system, sans-serif; max-width: 700px; margin: 0 auto;
                 f.write(f'<div class="msg {css_class}">{text}</div>\n')
             f.write(EXPORT_FOOTER_HTML)
             f.write("</body></html>")
-        return {"files": [filepath], "message_count": len(messages),
+        return {"files": [filepath], **message_counts.in_save(messages),
                 **(attachments.outcome() if attachments is not None else {})}
 
 
 class _PrintAttachmentWriter:
-    """Writes a message's images next to a print-ready HTML file.
+    """Writes a message's images next to a print-ready HTML file, and what a page can't show beside the PDF.
 
     Used only for the PDF export: the HTML and its ``attachments/`` folder go
     into a temporary folder that Electron renders to PDF and then deletes, so
     the file names here never reach the user. Images are converted to JPEG
     (HEIC included), turned upright and scaled down to ``PDF_IMAGE_MAX_PX``.
-    Videos, audio and other files, and images missing from the backup or that
-    can't be read, get a short text label instead, so one bad attachment never
-    fails the export. No room to write them stops it (save_files.py).
+
+    Videos, audio and other files, and a picture that can't be drawn, get a
+    short text label. With ``beside`` the file itself is copied into a folder
+    beside the PDF, made only when there is one, and the label says its name
+    there. Without it, or when the file is missing from the backup or can't be
+    read, the label is all there is, so one bad attachment never fails the
+    export. No room to write stops it (save_files.py).
     """
 
     SUBDIR = "attachments"
     no_room = NO_ROOM_FOR_PDF
 
-    def __init__(self, extractor: "MessageExtractor", backup, output_dir: str):
+    def __init__(self, extractor: "MessageExtractor", backup, output_dir: str, beside: Optional[PdfFolder] = None):
         self._extractor = extractor
         self._backup = backup
         self._dir = os.path.join(output_dir, self.SUBDIR)
@@ -1183,16 +1365,40 @@ class _PrintAttachmentWriter:
         self._problems: dict = {}
         self.images_written = 0
         self.images_missing = 0
+        # What has only a label in its place: in the backup but not readable, or not in it
+        self._failed_files: set = set()
+        self._missing_files: set = set()
+        self.beside = beside
+        self._files = self._copier(extractor, backup) if beside else None
+        self._every = False
+
+    @staticmethod
+    def _copier(extractor, backup) -> "_HtmlAttachmentWriter":
+        """What copies files beside the PDF: the web page's writer, so they have the same names there."""
+        return _HtmlAttachmentWriter(extractor, backup)
+
+    def keep_every(self, files: "_HtmlAttachmentWriter") -> None:
+        """Copy with ``files``, whose folder is its owner's to begin and take back, and the photos drawn here too."""
+        self._files, self._every = files, True
 
     def begin(self, html_path: str) -> None:
-        """Nothing to set up: images go into ``attachments/`` beside the page."""
+        """Images go into ``attachments/`` beside the page, which needs no setting up; the other files beside the PDF."""
+        if self._files:
+            self._files.begin(os.path.join(self.beside.folder, os.path.basename(html_path)), self.beside.unfinished)
 
     def take_back(self) -> None:
-        """Nothing to take back: Electron deletes the temporary folder."""
+        """Remove what was copied beside the PDF; Electron deletes the temporary folder."""
+        if self._files:
+            self._files.take_back()
 
     def outcome(self) -> dict:
-        """Nothing to add to the save's result."""
-        return {}
+        """What the save's result says about its files: how many have only a label in the PDF, each counted
+        once (OE-393 read those labels as errors, and nothing after the save explained them), and the folder
+        beside it, by the name it gets once the PDF is there."""
+        counts = {"failed_files": len(self._failed_files), "files_not_in_backup": len(self._missing_files)}
+        if self._files and self._files.files_written:
+            counts["media_folder"] = os.path.join(self.beside.folder, self._files._rel)
+        return counts
 
     @staticmethod
     def _is_image(att: dict) -> bool:
@@ -1239,44 +1445,74 @@ class _PrintAttachmentWriter:
             log_failure("a PDF stopped", e)
             raise SaveStopped(write_error(e, self.no_room)) from None
 
-    def render(self, att: dict, when: Optional[str] = None) -> str:
-        """Return the HTML for one attachment inside a message bubble."""
-        if not self._is_image(att):
-            return self._label(att)
+    def _copy_beside(self, att: dict, when: Optional[str]) -> Optional[str]:
+        """Copy a file into the folder beside the PDF, once; its name there, or None."""
+        if self._files is None:
+            return None
+        try:
+            return self._files._copy(att, when=when)
+        except OSError as e:  # the chosen folder's problem, not this computer's as in _draw
+            raise SaveStopped.because(e, self._files.no_room) from None
 
-        # attachment_id is sms.db's ROWID, unique within the backup, so it
-        # names the file. Several conversations exported into one folder (or
-        # the same image forwarded twice) then share one copy.
+    def _saved_as(self, name: str) -> str:
+        esc = MessageExtractor._html_escape
+        return f'<div class="attachment-link">Saved as {esc(name)} in the “{esc(self._files._rel)}” folder</div>'
+
+    def _problem(self, att: dict, key) -> Optional[str]:
+        """Why a file couldn't be drawn or copied (save_files.py); ``key`` is what _problems has it by."""
+        return (self._files and self._files._problems.get(_att_key(att))) or self._problems.get(key)
+
+    def _picture(self, att: dict) -> Optional[str]:
+        """The JPEG of an image, as the page names it; None when it can't be drawn.
+
+        attachment_id is sms.db's ROWID, unique within the backup, so it
+        names the file. Several conversations exported into one folder (or
+        the same image forwarded twice) then share one copy.
+        """
         att_id = att.get("attachment_id")
         if isinstance(att_id, int) and att_id in self._written:
-            rel = self._written[att_id]
+            return self._written[att_id]
+        rel = None
+        name = f"{att_id}.jpg" if isinstance(att_id, int) else f"x{uuid.uuid4().hex}.jpg"
+        dest = os.path.join(self._dir, name)
+        if os.path.exists(dest):
+            rel = f"{self.SUBDIR}/{name}"
         else:
-            rel = None
-            name = f"{att_id}.jpg" if isinstance(att_id, int) else f"x{uuid.uuid4().hex}.jpg"
-            dest = os.path.join(self._dir, name)
-            if os.path.exists(dest):
-                rel = f"{self.SUBDIR}/{name}"
-            else:
-                try:
-                    src = self._extractor._file_to_save(self._backup, att.get("filename") or "",
-                                                        att.get("available") is True)
-                    if src:
-                        if not self._draw(src, dest):
-                            raise FileNotSaved(CANT_READ)
-                        rel = f"{self.SUBDIR}/{name}"
-                        self.images_written += 1
-                except FileNotSaved as e:
-                    self._problems[_att_key(att)] = e.problem
-                    log_failure(f"attachment {att_id} isn't in the PDF", e)
-            if rel is None:
-                self.images_missing += 1
-            if isinstance(att_id, int):
-                self._written[att_id] = rel
-
+            try:
+                src = self._extractor._file_to_save(self._backup, att.get("filename") or "",
+                                                    att.get("available") is True)
+                if src:
+                    if not self._draw(src, dest):
+                        raise FileNotSaved(CANT_READ)
+                    rel = f"{self.SUBDIR}/{name}"
+                    self.images_written += 1
+            except FileNotSaved as e:
+                self._problems[_att_key(att)] = e.problem
+                log_failure(f"attachment {att_id} isn't in the PDF", e)
         if rel is None:
-            return self._label(att, missing=True, problem=self._problems.get(_att_key(att)))
-        alt = MessageExtractor._html_escape(_visible(att.get("transfer_name") or "") or "Image")
-        return f'<img src="{rel}" alt="{alt}">'
+            self.images_missing += 1
+        if isinstance(att_id, int):
+            self._written[att_id] = rel
+        return rel
+
+    def render(self, att: dict, when: Optional[str] = None) -> str:
+        """Return the HTML for one attachment inside a message bubble."""
+        key = _att_key(att)
+        image = self._is_image(att)
+        picture = self._picture(att) if image else None
+        # An image neither drawn nor with a problem was looked for, and isn't in the backup
+        wanted = not picture and (not image or key in self._problems)
+        name = self._copy_beside(att, when) if wanted or self._every else None
+        if picture:
+            alt = MessageExtractor._html_escape(_visible(att.get("transfer_name") or "") or "Image")
+            return f'<img src="{picture}" alt="{alt}">'
+        if name:
+            return self._label(att) + self._saved_as(name)
+        if not image and self._files is None:
+            return self._label(att)
+        problem = self._problem(att, key)
+        (self._failed_files if problem else self._missing_files).add(key)
+        return self._label(att, missing=True, problem=problem)
 
 
 def _set_file_date(path: str, iso) -> None:
@@ -1326,11 +1562,11 @@ class _HtmlAttachmentWriter:
         self.files_missing = 0
         self.files_failed = 0
 
-    def begin(self, html_path: str) -> None:
-        """Use the folder beside ``html_path``. Called before any render()."""
+    def begin(self, html_path: str, unfinished: str = "") -> None:
+        """Use the folder beside ``html_path``; ``unfinished`` is PdfFolder's. Called before any render()."""
         base = os.path.splitext(os.path.basename(html_path))[0]
         self._rel = f"{base}{ATTACHMENTS_SUFFIX}"
-        self._dir = os.path.join(os.path.dirname(html_path), self._rel)
+        self._dir = os.path.join(os.path.dirname(html_path), self._rel + unfinished)
 
     @staticmethod
     def _file_name(att: dict) -> str:
@@ -1366,8 +1602,8 @@ class _HtmlAttachmentWriter:
         return MessageExtractor._html_escape(quote(f"{self._rel}/{name}"))
 
     def outcome(self) -> dict:
-        """What the save's result says about its files."""
-        return {"failed_files": self.files_failed}
+        """What the save's result says about its files: couldn't be copied, and not in the backup."""
+        return {"failed_files": self.files_failed, "missing_files": self.files_missing}
 
     def take_back(self) -> None:
         """Remove what this save made, and nothing that was there before it."""
@@ -1390,8 +1626,9 @@ class _HtmlAttachmentWriter:
                     return
             except OSError as e:
                 raise FileNotSaved(CANT_READ) from e
-        if not os.path.isdir(self._dir):
-            os.makedirs(self._dir, exist_ok=True)
+        # Made once: if it's gone since (its drive unplugged, the save given up on), what was in it is too
+        if not self._made_dir and not os.path.isdir(self._dir):
+            os.mkdir(self._dir)
             self._made_dir = True
         copy_whole(src, dest)
         _set_file_date(dest, when)

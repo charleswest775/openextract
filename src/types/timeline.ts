@@ -75,6 +75,8 @@ export interface TimelineEntry {
     isGroup: boolean;
     /** Arrival order in the chat (ZSORT), for stepping through matches in thread order. */
     sort: number | null;
+    /** Starred in WhatsApp: a search for "starred" finds it. Absent when it isn't. */
+    starred?: boolean;
     /** On a call row: how it went, so search can find "missed" calls and the Timeline can mark them. */
     call?: {
       outcome: WhatsAppCallOutcome;
@@ -113,7 +115,11 @@ export interface TimelineEntry {
     title: string;
     bodyPreview: string;
     body: string;
+    /** '' when the iPhone kept none: the entry's date is then `modified`. */
+    created: string;
     modified: string;
+    /** The iPhone's folder it's in; absent in the standard one. */
+    folder?: string;
     /**
      * The numbers and email addresses of the people it's shared with (not the
      * phone's owner), so it's in their stream. Absent when it isn't shared.

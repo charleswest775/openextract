@@ -1,7 +1,10 @@
 import type { BackupInfo } from '../../hooks/useBackup';
 import { formatDate } from '../../lib/dates';
 import { whenLine } from '../../lib/foundBackups';
+import { useNicknames } from '../../hooks/useNicknames';
+import { nameBesideNickname } from '../../lib/nicknames';
 import UnfinishedLabel from '../shared/UnfinishedLabel';
+import BackupFolderPath from './BackupFolderPath';
 import { ChevronRightIcon, LockIcon, PhoneIcon, SearchIcon } from '../shared/Icons';
 
 interface Props {
@@ -18,8 +21,9 @@ interface Props {
   looking?: boolean;
 }
 
-function subtitle(b: BackupInfo): string {
+function subtitle(b: BackupInfo, nickname?: string): string {
   return [
+    nameBesideNickname(nickname, b.device_name),
     b.product_version && b.product_version !== 'Unknown' && `iOS ${b.product_version}`,
     whenLine(b, formatDate),
     b.encrypted && 'Encrypted',
@@ -27,10 +31,11 @@ function subtitle(b: BackupInfo): string {
 }
 
 // Backups in the folders Finder, iTunes and Apple Devices use, so most people
-// never need the folder picker. The folder path is in the tooltip.
+// never need the folder picker. Each says its folder (OE-404).
 export default function FoundBackupList({
   title, backups, onOpen, blockedFolder, onAllowAccess, lookFailed, onLookAgain, looking,
 }: Props) {
+  const nickname = useNicknames();
   if (backups.length === 0 && !blockedFolder && !lookFailed) return null;
 
   return (
@@ -41,7 +46,6 @@ export default function FoundBackupList({
           <button
             key={b.backup_dir}
             onClick={() => onOpen(b)}
-            title={b.backup_dir}
             className="hearth-card px-5 py-4 flex items-center gap-4 hover:bg-[var(--bg-elevated)] transition-colors text-left w-full"
           >
             <div className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 bg-accent-wash">
@@ -50,11 +54,12 @@ export default function FoundBackupList({
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-base font-medium text-text-primary truncate">
-                  {b.device_name && b.device_name !== 'Unknown' ? b.device_name : 'iPhone backup'}
+                  {nickname(b.udid) ?? (b.device_name && b.device_name !== 'Unknown' ? b.device_name : 'iPhone backup')}
                 </span>
                 {b.unfinished && <UnfinishedLabel />}
               </div>
-              <div className="text-sm text-text-secondary leading-snug">{subtitle(b)}</div>
+              <div className="text-sm text-text-secondary leading-snug">{subtitle(b, nickname(b.udid))}</div>
+              <BackupFolderPath path={b.backup_dir} />
             </div>
             <span className="hearth-ghost-btn flex-shrink-0 pointer-events-none">
               Open

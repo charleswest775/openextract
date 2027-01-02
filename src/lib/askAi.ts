@@ -69,7 +69,7 @@ export const COMPANIES: Record<AiAppId, string> = { claude: 'Anthropic', chatgpt
 // The price and where keys come from (the add-on counts and checks keys; the store is
 // openextract.app/ai/buy). Each is one constant, so a price change is one place here and the
 // site's /ai and /ai/buy pages.
-export const PRICE_LINE = '3 questions free. After that, a key for each iPhone: $29 for good, or $9 for a week.';
+export const PRICE_LINE = '3 questions free. After that, a key for each iPhone: $29 once, for unlimited questions.';
 export const KEYS_LINE = 'When the free questions run out, the AI gives you a link to buy a key for the iPhone you asked about. '
   + 'OpenExtract itself stays free, with no limits.';
 export const EXAMPLE_QUESTION = 'When did Sam and I first talk about moving to Denver?';

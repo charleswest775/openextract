@@ -139,6 +139,12 @@ jobs:
       - name: Build Python sidecar
         run: npm run python:bundle
 
+      # As release.yml does: the Mac and Windows apps carry the pinned ask server (none while
+      # ask-server.json pins nothing), so the end-to-end run checks the app as it ships.
+      - name: Fetch Ask's program
+        if: runner.os != 'Linux'
+        run: node scripts/ask-server-pin.mjs fetch
+
       - name: Build Electron app
         run: npm run build
 
@@ -230,7 +236,7 @@ jobs:
           # Node on Windows needs C:\ paths, not Git Bash's /c/ ones.
           native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
           args=(scripts/e2e/run.mjs --app "$(native "$GITHUB_WORKSPACE/release/${{ matrix.app }}")" --backups e2e-backups.json --out e2e-out
-                --suites first-run,open,screens,search,exports,empty,ipc,network,hickman,smoke)
+                --suites first-run,open,screens,search,exports,empty,update-question,ipc,network,hickman,smoke)
           if [ "$RUNNER_OS" = Linux ]; then env -u PYTHONUTF8 xvfb-run -a -s '-screen 0 1600x1000x24' node "${args[@]}"; else env -u PYTHONUTF8 node "${args[@]}"; fi
 
       # The generated backups are fictional; the hickman suite keeps every Hickman screenshot and

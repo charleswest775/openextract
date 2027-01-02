@@ -9,8 +9,8 @@ declare global {
       /**
        * Save an engine export as PDF; same params as the method's own save minus format.
        * `count` is the engine's count of records (notes, calls, page visits) when it gives one;
-       * `media_folder` where export_person copied a person's photos and files, `media` how many
-       * files it copied or couldn't, `errors` the parts it couldn't read.
+       * `media` how many of a person's photos and files it copied or couldn't, `errors` the parts
+       * it couldn't read.
        */
       exportPdf: (
         method: 'export_conversation' | 'export_conversations' | 'export_whatsapp_chat' | 'export_whatsapp_chats'
@@ -20,17 +20,29 @@ declare global {
       /** Print a page the window built (the Timeline) to `<outputDir>/<baseName>.pdf`, never overwriting a file. */
       exportHtmlPdf: (html: string, outputDir: string, baseName: string) => Promise<{ success: boolean; data?: { file: string }; error?: string }>;
       selectFolder: () => Promise<string | null>;
-      saveFolder: () => Promise<string | null>;
+      saveFolder: (options?: { title?: string; startIn?: string }) => Promise<string | null>;
       /** "OneDrive", "iCloud Drive", "Dropbox", … when the folder is in one, else null (electron/syncedFolder.ts). */
       syncedFolder: (folder: string) => Promise<string | null>;
+      /** Where a backup goes and the room there; without a folder, the one Back up my iPhone starts on (electron/backupPlace.ts). */
+      backupPlace: (folder?: string) => Promise<import('./lib/backupSetup').BackupPlace>;
       saveFile: (options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) => Promise<string | null>;
       writeFile: (filePath: string, content: string) => Promise<void>;
       /** Never replaces a file: resolves to the path written, "<baseName> (2).<extension>" if the name was taken. */
       writeNewFile: (folder: string, baseName: string, extension: string, content: string) => Promise<string>;
+      /** Save everything's folder, the page in it to start from, and its line in the activity log (electron/everything.ts). */
+      everything: {
+        /** A new folder in `parent`, "<name> (2)" if the name was taken; resolves to its path. */
+        folder: (parent: string, name: string) => Promise<string>;
+        /** "Start here.html" in a folder made by `folder`, replacing the one there. */
+        page: (folder: string, html: string) => Promise<string>;
+        done: (counts: { ok: boolean; ms: number; selected: number; saved: number; failed: number }) => void;
+      };
       openExternal: (url: string) => void;
       openPath: (filePath: string) => Promise<string>;
       /** Reveal a file or folder in Finder / Explorer. */
       showInFolder: (filePath: string) => Promise<void>;
+      /** Show what a save wrote: a file picked out in its folder, or a folder opened (electron/showSaved.ts). */
+      showSaved: (path: string) => Promise<void>;
       /**
        * Move one of backup.list_older's backups to the Trash (Recycle Bin on Windows), after the
        * engine's checks and the main process's own question. Never deletes.
@@ -52,6 +64,12 @@ declare global {
        */
       mediaThumbnail: (filePath: string, size?: number) => Promise<string | null>;
       platform: 'darwin' | 'win32' | 'linux' | string;
+      /**
+       * Shows or hides the Mac's close, minimise and zoom buttons, which sit inside the window's
+       * content there. Hidden while a photo or video viewer is open, so the red one isn't taken
+       * for the viewer's Close. Does nothing on Windows and Linux, whose buttons are outside it.
+       */
+      showWindowButtons?: (visible: boolean) => void;
       textSize: {
         get: () => Promise<TextSize>;
         set: (size: TextSize) => Promise<void>;
@@ -60,22 +78,38 @@ declare global {
       /** Subscribe to JSON-RPC notifications from the Python sidecar (e.g. backup.progress). Returns a cleanup function. */
       onNotification: (callback: (notification: { method: string; params: Record<string, any> }) => void) => () => void;
       getVersion: () => Promise<string>;
+      /**
+       * The conversations of backup `udid` whose reading ran out of time with this version, by
+       * chat_id: the background read leaves them out (electron/slowReads.ts, OE-354).
+       */
+      slowReads: (udid: string) => Promise<{ message: number[]; whatsapp: number[] }>;
       updates: {
         getState: () => Promise<UpdatesState>;
         setAutoCheck: (enabled: boolean) => Promise<void>;
-        /** "Not now": leave the setting unanswered and ask again in a week. */
+        /** "Not now": leave the setting unanswered and ask again after a save a week or more from now. */
         askLater: () => Promise<void>;
         check: () => Promise<void>;
         download: () => Promise<void>;
         install: () => Promise<void>;
         /** Subscribe to update status changes. Returns a cleanup function. */
         onStatus: (callback: (status: UpdateStatus) => void) => () => void;
+        /** The "check automatically?" question was answered, on its card or in Settings: read getState
+         *  again. Returns a cleanup function. */
+        onChanged: (callback: () => void) => () => void;
       };
       /** App state persistence */
       getAppState: () => Promise<AppStateData>;
       setFirstLaunchCompleted: () => Promise<void>;
-      addSession: (session: RecentSession) => Promise<void>;
-      removeSession: (id: string) => Promise<void>;
+      /** `movedFrom`: the folder this same backup was in before, when it was found somewhere else. */
+      addSession: (session: RecentSession, movedFrom?: string) => Promise<void>;
+      /** Takes one backup off the list: that iPhone's in `backupDir`. */
+      removeSession: (id: string, backupDir?: string) => Promise<void>;
+      /** Nicknames for iPhones, by ID, kept on this computer; src/lib/nicknames.ts reads and sets them. */
+      nicknames: {
+        get: () => Promise<Record<string, string>>;
+        /** An empty name takes it off. Returns them all. */
+        set: (udid: string, name: string) => Promise<Record<string, string>>;
+      };
       getRecentSessions: () => Promise<RecentSession[]>;
       /** `area` (e.g. 'calls') labels the follow-up "did it come out right?" card. */
       incrementExportCount: (area?: string) => Promise<number>;
@@ -90,6 +124,14 @@ declare global {
         snooze: () => Promise<void>;
         /** "I've paid" / "Already paid? Stop asking": no more asks after exports, ever. */
         markPaid: () => Promise<void>;
+        /** Whether the share card may show now: at most once a month, and a yes counts as showing it.
+         *  `shown`: the share buttons just showed on the thank-you screen, so the month starts again. */
+        offerShare: (shown?: boolean) => Promise<boolean>;
+        /** After a save that brought no other card (the ask is over, and the export check came already
+         *  or is turned off): the share card may come, if offerShare agrees. Returns a cleanup function. */
+        onOfferShare: (callback: () => void) => () => void;
+        /** "Don't show this again" on the share card. */
+        optOutOfShareCard: () => Promise<void>;
         /** "Using it for paid work?": what the person answered. Kept on this computer. */
         answerBusiness: (answer: 'work' | 'personal') => Promise<void>;
       };
@@ -114,14 +156,15 @@ declare global {
         optOutOfExportCheck: () => Promise<void>;
         /**
          * Shown at most once per run after an export. `offerAsk` says whether
-         * "Looks right" leads to the "Pay it forward" card. Returns a cleanup function.
+         * "Looks right" leads to the "Pay it forward" card (if not, it only closes).
+         * Returns a cleanup function.
          */
         onExportCheck: (callback: (area?: string, offerAsk?: boolean) => void) => () => void;
       };
       /** The activity log: actions and counts only, kept on this computer (electron/activityLog.ts). */
       activity: {
-        /** The screen now showing. */
-        screen: (screen: ActivityScreen) => void;
+        /** The screen now showing, and the list tab opened on it (Voicemail's Deleted). */
+        screen: (screen: ActivityScreen, list?: ActivityList) => void;
         get: () => Promise<ActivityState>;
         /** Turning it off also clears it. */
         setEnabled: (on: boolean) => Promise<void>;
@@ -151,6 +194,8 @@ declare global {
         openFullDiskAccess: () => Promise<import('./lib/askAi').AskAiResult>;
         onProgress: (callback: (progress: import('./lib/askAi').InstallProgress) => void) => () => void;
       };
+      /** Ask about the open backup (builds that carry the ask server). */
+      ask?: import('./lib/ask').AskApi;
     };
   }
 }
@@ -169,6 +214,14 @@ export interface FeedbackDiagnostics {
   backup: {
     model?: string; iosVersion?: string; encrypted?: boolean; sizeGB?: number | null; unfinished?: boolean;
     missingFiles?: number;
+    /** How the backup keeps voicemail, counts only (electron/feedback.ts VoicemailFacts). */
+    voicemail?: {
+      lists: { voicemail: number; spam: number; deleted: number };
+      noRecording: { voicemail: number; spam: number; deleted: number };
+      recordings: number; stores: number; unlistedStores: number; deletedTable: number;
+      recordingOnly: number; recordingOnlyNamed: number;
+      otherFiles: Record<string, number>;
+    };
   } | null;
   loaded: string[];
   failed: string[];
@@ -185,7 +238,10 @@ export interface FeedbackDiagnostics {
 export type ActivityScreen =
   | 'backups' | 'create_backup'
   | 'home' | 'dashboard' | 'people' | 'timeline' | 'year' | 'messages' | 'whatsapp' | 'photos' | 'contacts' | 'calls'
-  | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'browser_history' | 'record_recovery' | 'export';
+  | 'notes' | 'voicemail' | 'podcasts' | 'voice_memos' | 'calendar' | 'files' | 'browser_history' | 'record_recovery' | 'export';
+
+/** Voicemail's list tabs (electron/activityLog.ts LISTS). */
+export type ActivityList = 'voicemail' | 'spam' | 'deleted';
 
 /** One entry of the activity log, as a sentence (electron/activityLog.ts ActivityItem). */
 export interface ActivityItem {
@@ -226,6 +282,8 @@ export interface FeedbackSendInput {
   quote?: boolean;
   /** Thank-yous only: what OpenExtract was used for, from the activity log, when the sender included it. */
   activity?: string;
+  /** False for answers with nothing to fix ("Was Ask useful?"): the app doesn't check on them afterwards. */
+  followUp?: boolean;
 }
 
 export interface KnownFix {
@@ -295,6 +353,10 @@ export interface PhotoAsset {
   favorite: boolean;
   hidden: boolean;
   has_adjustments: boolean;
+  /** Edited on the iPhone, and listed as it looks there (`file_hash`, `filename`): what it was made from, when the backup has it. */
+  original?: { file_hash: string; filename: string };
+  /** Edited on the iPhone, but listed as it was taken: the backup hasn't got the edit. */
+  edit_missing?: true;
   burst_uuid: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -312,10 +374,15 @@ export interface PhotoAlbum {
 
 export interface ExportOptions {
   include_videos: boolean;
-  include_live_photo_videos: boolean;
+  /** 'jpeg': HEIC photos made into JPEGs, everything else copied as it is. */
   format: 'original' | 'jpeg';
   jpeg_quality: number;          // 60–100
   folder_structure: 'flat' | 'by_date' | 'by_album';
+  /** The name of the folder of its own it goes in (src/lib/photoFolder.ts); none by year and month. */
+  folder?: string;
+  /** Goes on by year and month instead where an earlier save put the library that way. */
+  keep_months?: boolean;
+  /** Saves of the whole library: each edited photo's original too, as "IMG_0042 (original).HEIC" beside it (a JPEG too when the rest are). */
   export_originals_if_edited: boolean;
   include_metadata_sidecar: boolean;
 }

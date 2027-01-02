@@ -4,6 +4,8 @@
 // Run with: node --test scripts/year-grid.test.mjs (also re-runs itself in other time zones)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { loadTs } from './test-helpers/load-ts.mjs';
 import { rerunInTimeZones, enUS } from './test-helpers/time-zones.mjs';
 
@@ -114,6 +116,24 @@ test('formatDay in English', { skip: !enUS && 'needs an en-US locale' }, () => {
   assert.equal(formatDay('2024-12-31', true), 'Dec 31, 2024');
   assert.equal(formatDay('2025-01-01', true), 'Jan 1, 2025');
   assert.equal(formatDay('2024-02-29', true), 'Feb 29, 2024');
+});
+
+test('Year starts with every kind the Timeline has, WhatsApp too', () => {
+  // A clicked day opens the Timeline on Year's kinds: without WhatsApp among them it came up switched off,
+  // and a day with only WhatsApp said "nothing" and couldn't be clicked
+  const { DEFAULT_FILTERS } = loadTs('src/types/timeline.ts');
+  const day = key(2025, 3, 14);
+  const counts = { year: 2025, years: [2025], days: { [day]: { whatsapp: 2 } }, history_start: null, history_end: null, errors: {} };
+  const { default: YearView, DEFAULT_YEAR_SELECTION } = loadTs('src/components/year/YearView.tsx', {
+    stubs: { '../../hooks/useYearCounts': { useYearCounts: () => ({ counts, error: null, loading: false }), useYearPeople: () => null } },
+  });
+  assert.deepEqual([...DEFAULT_YEAR_SELECTION.types].sort(), [...DEFAULT_FILTERS.types].sort());
+  const draw = selection => renderToStaticMarkup(createElement(YearView, { udid: 'u1', selection: { ...DEFAULT_YEAR_SELECTION, year: 2025, ...selection }, onSelectionChange() {}, onOpenDay() {} }));
+  const square = html => html.match(new RegExp(`<button data-day="${day}"[^>]*>`))[0];
+  for (const html of [draw({}), draw({ contactIdentifier: '+15555550100', identifiers: ['+15555550100'] })]) {
+    assert.match(square(html), /2 WhatsApp messages" aria-disabled="false"/);
+    assert.match(html, /2025 · 2 events/);
+  }
 });
 
 test('shadeLevels splits busy days into quarters', () => {

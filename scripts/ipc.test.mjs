@@ -21,9 +21,9 @@ test('sidecarCall hands back the engine\'s data', async t => {
 });
 
 test('sidecarCall sends empty params when none are given', async t => {
-  const { ipc, calls } = loadWith(t, { call: async () => ({ success: true, data: { has_any: false } }) });
-  await ipc.sidecarCall('has_browser_history');
-  assert.deepEqual(calls[0], ['call', 'has_browser_history', {}]);
+  const { ipc, calls } = loadWith(t, { call: async () => ({ success: true, data: { backups: [] } }) });
+  await ipc.sidecarCall('list_backups');
+  assert.deepEqual(calls[0], ['call', 'list_backups', {}]);
 });
 
 test('an engine error becomes a thrown Error with its message', async t => {

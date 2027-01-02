@@ -24,6 +24,58 @@ export interface BackupFacts {
   unfinished?: boolean;
   /** How many files the backup lists aren't in its folder (OE-102), from check_backup_files. */
   missingFiles?: number;
+  /** How the backup keeps voicemail, from check_voicemail once Voicemail was opened (OE-342/343). */
+  voicemail?: VoicemailFacts;
+}
+
+/**
+ * Counts only, from the engine's check_voicemail (python/voicemail.py): how many voicemails
+ * each list has, how many of them have no recording in the backup, and what else the
+ * backup's voicemail folder holds. Enough to tell a backup that left voicemails out from
+ * one that kept them without their recordings.
+ */
+export interface VoicemailFacts {
+  lists: { voicemail: number; spam: number; deleted: number };
+  noRecording: { voicemail: number; spam: number; deleted: number };
+  /** Recordings (.amr) in the backup, listed or not. */
+  recordings: number;
+  /** voicemail.db files, and how many of them the list doesn't read. */
+  stores: number;
+  unlistedStores: number;
+  /** Rows of voicemail.db's own `deleted` table, which aren't listed. */
+  deletedTable: number;
+  /** Recordings with no row in voicemail.db, listed in Deleted (OE-389), and how many of them have a caller and date. */
+  recordingOnly: number;
+  recordingOnlyNamed: number;
+  /** Other files in the voicemail folder, by extension (".plist": 2). */
+  otherFiles: Record<string, number>;
+}
+
+// An extension as check_voicemail names one, or "other": never text from a backup
+const EXTENSION_KEY = /^(?:\.[a-z0-9]{1,10}|other)$/;
+
+/** check_voicemail's answer as numbers and extensions only, or undefined if it isn't one. */
+export function voicemailFacts(result: any): VoicemailFacts | undefined {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
+  if (!result || typeof result !== 'object' || !result.lists || typeof result.lists !== 'object') return undefined;
+  const byList = (o: any) => ({ voicemail: num(o?.voicemail), spam: num(o?.spam), deleted: num(o?.deleted) });
+  const otherFiles: Record<string, number> = {};
+  if (result.other_files && typeof result.other_files === 'object') {
+    for (const [ext, n] of Object.entries(result.other_files).slice(0, 8)) {
+      if (EXTENSION_KEY.test(ext) && num(n)) otherFiles[ext] = num(n);
+    }
+  }
+  return {
+    lists: byList(result.lists),
+    noRecording: byList(result.no_recording),
+    recordings: num(result.recordings),
+    stores: num(result.stores),
+    unlistedStores: num(result.unlisted_stores),
+    deletedTable: num(result.deleted_table),
+    recordingOnly: num(result.recording_only),
+    recordingOnlyNamed: num(result.recording_only_named),
+    otherFiles,
+  };
 }
 
 export interface RecentFailure {
@@ -81,6 +133,18 @@ const MAX_SLOW_CALLS = 6;
 const LOG_TAIL_BYTES = 256 * 1024;
 const MAX_LOG_ENTRIES = 4;
 const MAX_LINES_PER_ENTRY = 18;
+// Where the engine was when a call was still going at the app's time limit, written into
+// the log by faulthandler (python/stuck_stack.py; in-app report OE-354 said only that a
+// call never answered):
+//   Timeout (0:05:00)!
+//   Thread 0x000000016caab000 (most recent call first):
+//     File "…/ios_backup_core/text.py", line 120 in clean_message_text
+//     …
+// One block per thread. The last is the engine's main thread, which works on the calls;
+// any other is a backup's helper and is left out. Its innermost frames come first.
+const STACK_HEAD = /^Timeout \(\d+:\d\d:\d\d(?:\.\d+)?\)!$/;
+const STACK_THREAD = /^(?:Current thread|Thread) 0x[0-9a-f]+ /i;
+const MAX_STACK_FRAMES = 24;
 
 // The engine log is kept one file per time the app is opened: python_log.txt for this
 // time, python_log.previous.txt for the time before, and nothing older. Each starts with
@@ -238,18 +302,22 @@ export function extractLogExcerpt(logText: string): string {
   for (const line of logText.split(/\r?\n/)) {
     // The packaged engine's bootloader writes "[PYI-1234:ERROR] ..." to stderr, often
     // in the same chunk as the traceback before it, so it continues that [STDERR] entry.
-    if (line.startsWith('[') && !line.startsWith('[PYI-')) entries.push([line]);
+    if ((line.startsWith('[') && !line.startsWith('[PYI-')) || STACK_HEAD.test(line)) entries.push([line]);
     else if (entries.length && line.trim()) entries[entries.length - 1].push(line);
   }
 
   // `session` counts the "[START] …" lines so far: which time the app was opened. (Not the
   // line's text: two times in one second would read the same.)
-  const wanted: { lines: string[]; session: number }[] = [];
+  const wanted: { lines: string[]; session: number; stack?: boolean }[] = [];
   let session = 0;
   entries.forEach((entry, i) => {
     const head = entry[0];
     if (SESSION_MARK.test(head)) {
       session += 1;
+      return;
+    }
+    if (STACK_HEAD.test(head)) {
+      wanted.push({ lines: mainThreadStack(entry), session, stack: true });
       return;
     }
     if (head.startsWith('[RPC ERROR]') || head.startsWith('[ERROR STARTING]') || APP_ERROR.test(head)) {
@@ -272,13 +340,17 @@ export function extractLogExcerpt(logText: string): string {
     else wanted.push({ lines: entry, session });
   });
 
-  const kept = wanted.slice(-MAX_LOG_ENTRIES);
+  let kept = wanted.slice(-MAX_LOG_ENTRIES);
+  // The last stack is kept even with more errors after it than are sent: once the engine is
+  // stuck, what fails after it is only the result, and the stack is what says why.
+  const stack = wanted.filter(e => e.stack).pop();
+  if (stack && !kept.includes(stack)) kept = [stack, ...kept.slice(1)];
   // `session` is now the last time in the log: this time.
   const someFromBefore = kept.some(e => e.session !== session);
   let saidThisTime: boolean | null = null;
   return kept.map(({ lines, session: openedAt }) => {
     // Keep the header and the end of the traceback, where the actual error is.
-    const shown = lines.length <= MAX_LINES_PER_ENTRY
+    const shown = lines.length <= MAX_LINES_PER_ENTRY || STACK_HEAD.test(lines[0])
       ? lines
       : [lines[0], '  …', ...lines.slice(-(MAX_LINES_PER_ENTRY - 2))];
     const thisTime = openedAt === session;
@@ -286,6 +358,24 @@ export function extractLogExcerpt(logText: string): string {
     saidThisTime = thisTime;
     return [...above, ...shown].join('\n');
   }).join('\n\n');
+}
+
+/**
+ * A faulthandler stack (STACK_HEAD) cut to its "Timeout" line and the engine's main thread:
+ * the last thread in it. A very deep one keeps its innermost frames, where the engine was,
+ * and its outermost few, which say what call it was on.
+ */
+function mainThreadStack(entry: string[]): string[] {
+  let from = -1;
+  entry.forEach((line, i) => {
+    if (STACK_THREAD.test(line)) from = i;
+  });
+  if (from < 0) return entry.slice(0, MAX_STACK_FRAMES + 1);
+  const frames = entry.slice(from + 1);
+  const shown = frames.length <= MAX_STACK_FRAMES
+    ? frames
+    : [...frames.slice(0, MAX_STACK_FRAMES - 4), '  …', ...frames.slice(-4)];
+  return [entry[0], entry[from], ...shown];
 }
 
 /**
@@ -479,6 +569,10 @@ export class FeedbackRecorder {
     if (method === 'check_backup_files' && outcome.ok && this.backup
         && typeof outcome.result?.missing === 'number' && outcome.result.missing > 0) {
       this.backup.missingFiles = outcome.result.missing;
+    }
+    if (method === 'check_voicemail' && outcome.ok && this.backup) {
+      const facts = voicemailFacts(outcome.result);
+      if (facts) this.backup.voicemail = facts;
     }
     if (method === 'list_backups' && outcome.ok && Array.isArray(outcome.result?.backups)) {
       for (const b of outcome.result.backups) {

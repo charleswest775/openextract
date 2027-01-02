@@ -10,10 +10,14 @@ import { carriesAddon, check, launch, sleep } from '../harness.mjs';
 // preload.ts exposes something not listed here.
 export const BRIDGE = [
   'call', 'exportPdf', 'exportHtmlPdf', 'selectFolder', 'saveFolder', 'saveFile', 'writeFile', 'writeNewFile', 'openExternal', 'relaunch',
-  'openPath', 'showInFolder', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
-  'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus',
-  'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'incrementExportCount',
-  'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid',
+  'openPath', 'showInFolder', 'showSaved', 'textSize.get', 'textSize.set', 'onNotification', 'getVersion',
+  // Conversations whose reading ran out of time, left out of the background read (electron/slowReads.ts)
+  'slowReads',
+  'updates.getState', 'updates.setAutoCheck', 'updates.askLater', 'updates.check', 'updates.download', 'updates.install', 'updates.onStatus', 'updates.onChanged',
+  'getAppState', 'setFirstLaunchCompleted', 'addSession', 'removeSession', 'getRecentSessions', 'nicknames.get', 'nicknames.set', 'incrementExportCount',
+  'everything.folder', 'everything.page', 'everything.done',
+  'onSharePrompt', 'support.status', 'support.snooze', 'support.markPaid', 'support.offerShare',
+  'support.onOfferShare', 'support.optOutOfShareCard',
   'onBusinessCard', 'support.answerBusiness',
   'feedback.getDiagnostics', 'feedback.send', 'feedback.savedEmail', 'feedback.fixedReports',
   'feedback.markAnnounced', 'feedback.onFixed', 'feedback.optOutOfExportCheck',
@@ -22,6 +26,8 @@ export const BRIDGE = [
   'activity.screen', 'activity.get', 'activity.setEnabled', 'activity.clear',
   // Media in the window (MediaAttachment.tsx, electron/localMedia.ts)
   'mediaThumbnail',
+  // The Mac's window buttons, hidden while a photo viewer is open (MediaAttachment.tsx)
+  'showWindowButtons',
   // Older backups to the Trash (electron/olderBackups.ts)
   'trashOlderBackup',
   'trashBackup',
@@ -30,6 +36,10 @@ export const BRIDGE = [
   // Ask AI (electron/askAi.ts): on only in a package that carries the add-on
   'askAi.state', 'askAi.status', 'askAi.install', 'askAi.connectClaude', 'askAi.connectChatGpt',
   'askAi.setHidden', 'askAi.noteSeen', 'askAi.onProgress', 'askAi.openFullDiskAccess',
+  // Where a backup goes and the room there (BackupFlow.tsx, electron/backupPlace.ts)
+  'backupPlace',
+  // Ask about the open backup (AskPanel.tsx, electron/ask.ts): only in a build that carries the ask server
+  'ask.available', 'ask.panelOpen', 'ask.setPanelOpen', 'ask.intro', 'ask.start', 'ask.send', 'ask.standing', 'ask.addKey', 'ask.readNotice', 'ask.endSurvey', 'ask.cancel', 'ask.stop', 'ask.onEvent',
 ];
 
 export default {
@@ -61,6 +71,9 @@ export default {
 
       const v = await app.api('getVersion');
       check('getVersion', /^\d+\.\d+\.\d+/.test(v.value ?? ''), v);
+      // Nothing has run out of time in a fresh app, and the answer has both kinds.
+      const slow = await app.api('slowReads', 'no-such-backup');
+      check('slowReads: nothing for a backup that never ran out of time', JSON.stringify(slow.value) === JSON.stringify({ message: [], whatsapp: [] }), slow);
 
       // Engine calls.
       const ping = await app.api('call', 'ping', {});
@@ -87,10 +100,27 @@ export default {
       check('syncedFolder names OneDrive for a folder in it, and nothing for others',
         synced.value === 'OneDrive' && (await app.api('syncedFolder', scratch)).value === null, synced);
 
+      const suggested = await app.api('backupPlace');
+      const room = await app.api('backupPlace', path.join(scratch, 'not made yet', 'iPhone'));
+      check('backupPlace suggests a folder, and gives the room for one that isn\'t there yet',
+        path.basename(suggested.value?.folder ?? '') === 'iPhone Backups' && room.value?.folder.startsWith(scratch) && room.value.freeBytes > 0, { suggested, room });
+
       // Files.
       const file = path.join(scratch, 'ünïcode – 日本.txt');
       await app.api('writeFile', file, 'héllo\n🌲');
       check('writeFile writes UTF-8, unicode file names included', fs.existsSync(file) && fs.readFileSync(file, 'utf-8') === 'héllo\n🌲');
+      // Save everything's folder is always a new one, and only a page in a folder it made is ever replaced
+      const made = [await app.api('everything.folder', scratch, 'My: iPhone'), await app.api('everything.folder', scratch, 'My: iPhone')].map(r => r.value);
+      check('everything.folder makes a new folder each time, with a name safe on Windows',
+        made[0] === path.join(scratch, 'My iPhone') && made[1] === path.join(scratch, 'My iPhone (2)') && made.every(f => fs.statSync(f).isDirectory()), made);
+      await app.api('everything.page', made[0], 'one');
+      const start = (await app.api('everything.page', made[0], 'two')).value;
+      const notThere = await app.api('everything.page', scratch, 'three');
+      check('everything.page writes Start here.html there, and nowhere else', start === path.join(made[0], 'Start here.html')
+        && fs.readFileSync(start, 'utf-8') === 'two' && !!notThere.__error && !fs.existsSync(path.join(scratch, 'Start here.html')), { start, notThere });
+      await app.api('everything.done', { ok: true, ms: 1000, selected: 9, saved: 9, failed: 0, name: 'Maren' });
+      const log = (await app.api('activity.get')).value;
+      check('everything.done adds a line of counts to the activity log', log?.all?.some(e => e.text === 'Saved everything: 9 kinds of data'), log?.all?.slice(-3));
       const written = await app.api('writeNewFile', scratch, 'new file', 'txt', 'first');
       const numbered = await app.api('writeNewFile', scratch, 'new file', 'txt', 'second');
       check('writeNewFile numbers the second instead of replacing the first', written.value === path.join(scratch, 'new file.txt')
@@ -98,6 +128,10 @@ export default {
       await app.api('openPath', file);
       await app.api('showInFolder', file);
       const shellCalls = await opened();
+      await app.api('showSaved', scratch);
+      const afterFolder = await opened();
+      check('showSaved opens a saved folder itself, not the one above it',
+        afterFolder.some(c => c[0] === 'path' && c[1] === scratch) && !afterFolder.some(c => c[0] === 'folder' && c[1] === scratch), afterFolder);
       check('openPath and showInFolder reach the shell', shellCalls.some(c => c[0] === 'path') && shellCalls.some(c => c[0] === 'folder'), shellCalls);
 
       // Links: web and mail links open; anything else from backup content is refused.
@@ -129,6 +163,10 @@ export default {
       await app.api('removeSession', 'e2e-2');
       check('removeSession / getRecentSessions', (await app.api('getRecentSessions')).value.map(s => s.id).join() === 'e2e-1');
       await app.api('removeSession', 'e2e-1');
+      const named = (await app.api('nicknames.set', 'E2E-1', 'Front desk')).value;
+      check('nicknames.set / nicknames.get, by iPhone ID', named?.e2e1 === 'Front desk'
+        && (await app.api('nicknames.get')).value?.e2e1 === 'Front desk', named);
+      check('an empty nickname is taken off', Object.keys((await app.api('nicknames.set', 'e2e-1', '')).value ?? { x: 1 }).length === 0);
 
       // Exports counter, the "Pay it forward" ask (introduction first) and the export check (once per run).
       await app.eval(() => {
@@ -149,6 +187,7 @@ export default {
         && prompts.check[0]?.[1] === true && prompts.share[1]?.[0] === 'notes' && prompts.share[1]?.[1] === false, prompts);
       const before = (await app.api('support.status')).value;
       await app.api('support.snooze');
+      await app.eval(() => { window.__offered = 0; window.openextract.support.onOfferShare(() => window.__offered++); });
       await app.api('incrementExportCount', 'calls');
       await app.api('support.markPaid');
       const after = (await app.api('support.status')).value;
@@ -157,6 +196,14 @@ export default {
       check('support.snooze quiets the ask; support.markPaid is remembered', before?.paid === false && after?.paid === true && quiet === 2,
         { before, after, quiet });
       await app.api('feedback.optOutOfExportCheck');
+      // With the ask quieted, that last save had no other card to bring, so the window put up the
+      // share card itself, which uses up the month.
+      const offered = await app.eval(() => ({ times: window.__offered,
+        card: [...document.querySelectorAll('.notice-stack > *')].some(x => /Know someone who needs this/.test(x.textContent)) }));
+      check('support.onOfferShare: a save with no other card brings the share card', offered.times === 1 && offered.card, offered);
+      const again = (await app.api('support.offerShare')).value;
+      await app.api('support.optOutOfShareCard');
+      check('support.offerShare: not again within the month; optOutOfShareCard goes through', again === false && (await app.api('support.offerShare')).value === false, again);
 
       // "Using it for paid work?" needs saves from 6 different iPhones (scripts/main-ipc.test.mjs
       // covers that); here: the listener registers, and an answer goes through.
@@ -235,11 +282,14 @@ export default {
       // Updates: state only; a fresh profile never checks by itself.
       const u = (await app.api('updates.getState')).value;
       check('updates.getState: no automatic check on a fresh profile', u && u.autoCheck !== true, u);
+      await app.eval(() => { window.__changed = 0; window.openextract.updates.onChanged(() => window.__changed++); });
       await app.api('updates.askLater');
       const later = (await app.api('updates.getState')).value;
       check('updates.askLater puts the question off without saving a no', later.askLater === true && later.autoCheck === null, later);
       await app.api('updates.setAutoCheck', false);
       check('updates.setAutoCheck(false) is remembered', (await app.api('updates.getState')).value.autoCheck === false);
+      const changed = await app.waitFor(() => window.__changed >= 2 && window.__changed, null, 5_000);
+      check('updates.onChanged: each answer reaches the window', changed === 2, changed);
       const listeners = await app.eval(() => { window.openextract.updates.onStatus(() => {}); window.openextract.feedback.onFixed(() => {}); return true; });
       check('event subscriptions (onStatus, onFixed) attach', listeners);
 
@@ -293,6 +343,12 @@ export default {
         'local-media://media/' + elsewhere.split(path.sep).filter(Boolean).map(encodeURIComponent).join('/'));
       check('local-media:// serves nothing outside the engine\'s copy folders', served === 404, served);
 
+      // ── The Mac's window buttons, hidden while a photo viewer is open (nothing changes elsewhere) ──
+      const hidden = await app.api('showWindowButtons', false);
+      await sleep(100);
+      const shown = await app.api('showWindowButtons', true);
+      check('showWindowButtons hides and shows the window\'s buttons', !hidden.__error && !hidden.__missing && !shown.__error, { hidden, shown });
+
       // Asking for a folder the engine doesn't offer: refused before any dialog, and nothing moves.
       const trashed = await app.api('trashOlderBackup', path.basename(b.dir), b.dir);
       check("trashOlderBackup moves nothing the engine doesn't offer",
@@ -305,6 +361,39 @@ export default {
       const notMoved = await app.api('trashBackup', notBackup);
       check('trashBackup moves nothing the engine refuses',
         notMoved.value?.status === 'refused' && !(await opened()).some(c => c[0] === 'trash') && fs.existsSync(path.join(notBackup, 'notes.txt')), notMoved);
+
+      // Ask shows exactly when the build carries the ask server: a release does once ask-server.json
+      // pins one (scripts/ask-server-pin.mjs); the development build and Linux never do. Without it,
+      // Ask says so and starts nothing. With it, nothing is started here: a start would ask openextract.app.
+      const resources = await app.app.evaluate(() => process.resourcesPath);
+      const askCarried = fs.existsSync(path.join(resources, 'ask-server', process.platform === 'win32' ? 'openextract-ask.exe' : 'openextract-ask'));
+      const askAvailable = await app.api('ask.available');
+      const askStart = askCarried ? null : await app.api('ask.start', 'no-such-iphone', b.dir);
+      const askSend = await app.api('ask.send', 'no-such-conversation', 'Who do I talk to most?');
+      const askStanding = await app.api('ask.standing', 'no-such-conversation');
+      const askKey = await app.api('ask.addKey', 'no-such-conversation', 'OEAI1-not-a-key');
+      const askNotice = await app.api('ask.readNotice');
+      const askSurvey = await app.api('ask.endSurvey', 'dismissed');
+      const askCancel = await app.api('ask.cancel', 'no-such-conversation');
+      const askStop = await app.api('ask.stop', 'no-such-conversation');
+      const askEvents = await app.eval(() => typeof window.openextract.ask.onEvent(() => {}) === 'function');
+      // The panel opens by itself until it's closed, and what it offers until then is made on this computer
+      const askIntro = (await app.api('ask.intro', 'no-such-iphone', b.dir)).value;
+      const askOpens = (await app.api('ask.panelOpen')).value;
+      await app.api('ask.setPanelOpen', false);
+      const askClosed = (await app.api('ask.panelOpen')).value;
+      await app.api('ask.setPanelOpen', true);
+      check('ask: the panel opens by itself until it is closed, and offers questions without starting',
+        askOpens === true && askClosed === false && (await app.api('ask.panelOpen')).value === true
+          && askIntro?.suggestions?.filter(s => s.featured).length === 3 && askIntro.suggestions.some(s => /year in review/.test(s.text)),
+        { askOpens, askClosed, askIntro });
+      check(askCarried ? 'ask: the build carries the ask server, so Ask is available, and an unknown conversation has ended'
+        : "ask: without the ask server it's unavailable, starts nothing and ends nothing",
+        askAvailable.value === askCarried && (askCarried || /doesn't include Ask/.test(askStart.__error ?? ''))
+          && /has ended/.test(askSend.__error ?? '') && /has ended/.test(askStanding.__error ?? '')
+          && /has ended/.test(askKey.__error ?? '') && !askNotice.__error && !askSurvey.__error
+          && !askCancel.__error && !askStop.__error && askEvents === true,
+        { askCarried, askAvailable, askStart, askSend, askStanding, askKey, askNotice, askSurvey, askCancel, askStop, askEvents });
 
       // relaunch and updates.check/download/install restart or reach the network, so they are
       // only checked for existence above. The updater's logic is unit tested in scripts/updater.test.mjs.

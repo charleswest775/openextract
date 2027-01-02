@@ -3,8 +3,37 @@
  * In dev mode without Electron, falls back to mock data.
  */
 import { askPriceFirst } from './payItForward';
+import { askedDuringSave, savePlaceAsked, savePlaceChosen } from './saving';
+import type { BackupPlace } from './backupSetup';
 
 const isElectron = typeof window !== 'undefined' && window.openextract;
+
+/**
+ * The engine can't answer now: this call ran out of time, or the engine is still busy with
+ * one that did (electron/sidecar.ts). Another call would only wait behind it, or be refused.
+ */
+export function engineCantAnswer(error: unknown): boolean {
+  return ranOutOfTime(error) || /^OpenExtract is still busy with /.test(errorText(error));
+}
+
+/** This call ran out of time: the engine is still at it (electron/sidecar.ts, giveUp). */
+export function ranOutOfTime(error: unknown): boolean {
+  return /^Sidecar call timed out:/.test(errorText(error));
+}
+
+const errorText = (error: unknown) => String((error as any)?.message ?? error ?? '');
+
+/** Chat ids of a backup's conversations whose reading ran out of time before, by kind (electron/slowReads.ts). */
+export async function slowReadsFor(udid: string): Promise<{ message: number[]; whatsapp: number[] }> {
+  const none = { message: [] as number[], whatsapp: [] as number[] };
+  if (!isElectron || typeof window.openextract.slowReads !== 'function') return none;
+  try {
+    const slow = await window.openextract.slowReads(udid);
+    return { message: slow?.message ?? [], whatsapp: slow?.whatsapp ?? [] };
+  } catch {
+    return none;
+  }
+}
 
 export async function sidecarCall<T = any>(method: string, params: any = {}): Promise<T> {
   if (!isElectron) {
@@ -12,7 +41,8 @@ export async function sidecarCall<T = any>(method: string, params: any = {}): Pr
     throw new Error('Not running in Electron. Start with: npm run dev');
   }
 
-  const result = await window.openextract.call(method, params);
+  const answered = askedDuringSave(method, params);
+  const result = await window.openextract.call(method, params).finally(answered);
   if (!result.success) {
     throw new Error(result.error || 'Unknown error');
   }
@@ -46,14 +76,21 @@ export interface PdfSplit {
 export interface PdfExportResult {
   files: string[];
   message_count: number;
+  /** Messages: the reactions in it too, which aren't messages. */
+  reaction_count?: number;
   /** Conversations split into several PDFs; empty when each fit in one file. */
   splits: PdfSplit[];
   count?: number;
-  media_folder?: string;
-  /** export_person: how many files were copied, weren't in the backup, or couldn't be copied. */
-  media?: { copied: number; not_in_backup: number; failed: number };
+  /** export_person: how many files were copied (`recordings` of them voicemails'), weren't in the backup, or couldn't be copied. */
+  media?: { copied: number; not_in_backup: number; failed: number; recordings?: number };
+  /** export_person: how many of each kind it saved: { message: 3876, call: 14 }. */
+  counts?: Record<string, number>;
   /** export_person: the parts that couldn't be read, by kind. */
   errors?: Record<string, string>;
+  /** A "Save all": the conversations or chats that weren't saved, by name ("Mom (2023)" when only some of its PDFs weren't). */
+  not_saved?: string[];
+  /** Why they weren't and what to do, when it's more than saving them again. Names no conversation. */
+  not_saved_why?: string;
 }
 
 /** Save an engine export (conversations, chats, notes, calls…) as PDF. Resolves to the PDF paths written. */
@@ -88,9 +125,19 @@ export async function selectFolder(): Promise<string | null> {
   return window.openextract.selectFolder();
 }
 
-export async function saveFolder(): Promise<string | null> {
+export async function saveFolder(options?: { title?: string; startIn?: string }): Promise<string | null> {
   if (!isElectron) return null;
-  return window.openextract.saveFolder();
+  return window.openextract.saveFolder(options);
+}
+
+/** Where a backup goes and the room there; without a folder, the one to start on. null when it can't be told. */
+export async function backupPlace(folder?: string): Promise<BackupPlace | null> {
+  if (!isElectron || !window.openextract.backupPlace) return null;
+  try {
+    return await window.openextract.backupPlace(folder);
+  } catch {
+    return folder ? { folder, freeBytes: null } : null; // the room is only shown: never in the way of the backup
+  }
 }
 
 /** The cloud storage app, such as "OneDrive", that syncs `folder`, or null. */
@@ -110,5 +157,8 @@ export async function syncedFolder(folder: string): Promise<string | null> {
  */
 export async function exportFolder(): Promise<string | null> {
   if (!(await askPriceFirst())) return null;
-  return saveFolder();
+  savePlaceAsked();
+  const folder = await saveFolder();
+  if (folder) savePlaceChosen();
+  return folder;
 }

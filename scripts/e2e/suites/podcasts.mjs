@@ -52,7 +52,7 @@ export default {
       for (const [button, format] of [['Save', 'opml'], ['Save', 'csv'], ['Save all', 'csv']]) {
         await app.open('Podcasts', /\d+ podcasts?/);
         const dir = path.join(scratch, 'podcasts', `screen-${button === 'Save' ? '' : 'all-'}${format}`);
-        const res = await app.exportTo(dir, button, format);
+        const res = await app.exportTo(dir, button === 'Save' ? () => app.saveShown() : button, format);
         timing(`${button.toLowerCase()} podcasts ${format}`, res.ms ?? 0);
         const bad = res.files.filter(f => !looksValid(path.join(dir, f)));
         let pass, detail;

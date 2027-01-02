@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { sidecarCall } from '../lib/ipc';
+import { engineCantAnswer, ranOutOfTime, sidecarCall, slowReadsFor } from '../lib/ipc';
 import {
   TimelineEntry,
   TimelineEntryType,
@@ -21,8 +21,12 @@ import {
 } from '../lib/people';
 import { matchesTerms, parseQuery, searchText } from '../lib/search';
 import { attachmentKind } from '../lib/whatsapp';
+import { CHAT_PAGE, readChats } from '../lib/readChats';
 import type { Conversation, Message } from './useMessages';
 import type { PhotoAsset } from '../types';
+import type { CalendarEvent, CalendarEventsResult } from '../types/calendar';
+import type { PhotoAlbum } from '../lib/photoAlbums';
+import type { ContactAddress } from '../lib/saveData';
 import type { WhatsAppChatsResult, WhatsAppConversation, WhatsAppMessage, WhatsAppMessagesResult } from '../types/whatsapp';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,8 +42,6 @@ function appDisplayName(bundleId: string): string {
 const MAX_MESSAGES = 200000;
 // WhatsApp has its own allowance on top, so a big WhatsApp history can't crowd out Messages (or the other way round).
 const MAX_WHATSAPP = 200000;
-// Messages per request while reading a whole chat into the index.
-const CHAT_PAGE = 500;
 
 // Every kind of record the index reads, each one "still loading" until its read ends, however it ends.
 const ALL_KINDS: TimelineEntryType[] = ['message', 'whatsapp', 'call', 'photo', 'voicemail', 'note', 'browser'];
@@ -129,6 +131,7 @@ export function normalizeWhatsApp(msg: WhatsAppMessage, conv: WhatsAppConversati
       chatType,
       isGroup: chatType === 'group',
       sort: msg.sort ?? null,
+      ...(msg.starred && { starred: true }),
       call,
       ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
       ...(photos.length > 0 && { photos }),
@@ -231,6 +234,8 @@ interface RawNote {
   body: string;
   created: string;
   modified: string;
+  /** The iPhone's folder it's in; null in the standard one and in Recently Deleted. */
+  folder?: string | null;
   /** Who it's shared with, besides the phone's owner; empty or absent when it isn't shared. */
   shared_with?: RawNoteParticipant[];
   /** In the iPhone's Recently Deleted folder. */
@@ -261,7 +266,9 @@ function normalizeNote(note: RawNote): TimelineEntry {
       title: note.title || 'Untitled',
       bodyPreview: firstCodePoints(note.body || '', 120),
       body: note.body || '',
+      created: note.created || '',
       modified: note.modified,
+      ...(note.folder && { folder: note.folder }),
       ...(sharedWith.length > 0 && { sharedWith }),
       ...(note.is_deleted && { deleted: true }),
     },
@@ -299,6 +306,27 @@ function normalizeBrowserVisit(v: RawBrowserVisit): TimelineEntry {
   };
 }
 
+/**
+ * A chat whose messages aren't in the index yet: an entry in place of them, to say whose it is, and how many
+ * the backup's list of chats gives it. People counts it whole with these (people/gather.ts).
+ */
+export interface UnreadChat {
+  entry: TimelineEntry;
+  count: number;
+}
+
+function unreadConversation(conv: Conversation): UnreadChat {
+  const latest = { message_id: -conv.chat_id, date: conv.last_message_date, text: null } as unknown as Message;
+  return { entry: normalizeMessage(latest, conv), count: conv.message_count };
+}
+
+function unreadWhatsApp(conv: WhatsAppConversation): UnreadChat {
+  const latest = { message_id: -conv.chat_id, date: conv.last_message_date } as unknown as WhatsAppMessage;
+  // With no date on its last message there's nothing of it the Timeline can place
+  const entry = normalizeWhatsApp(latest, conv);
+  return entry ? { entry, count: conv.message_count } : { entry: normalizeWhatsApp({ ...latest, date: '1970-01-01' }, conv)!, count: 0 };
+}
+
 // ── The backup, read once ─────────────────────────────────────────────────────
 
 /** A card from the phone's address book. */
@@ -311,6 +339,9 @@ export interface AddressCard {
   phones: string[];
   emails: string[];
   note: string;
+  /** "1984-07-09", or "--07-09" when the card has no year. */
+  birthday?: string | null;
+  addresses?: ContactAddress[];
 }
 
 export interface BackupIndex {
@@ -320,10 +351,18 @@ export interface BackupIndex {
   contacts: ContactOption[];
   /** The address book; null until it's read. */
   addressBook: AddressCard[] | null;
+  /** Why the address book, or some of it, couldn't be read. */
+  addressBookProblem: string | null;
+  /** Every calendar's events and the photo albums: for the search over everything, not the Timeline. null until they're read. */
+  events: CalendarEvent[] | null;
+  /** Why the calendar couldn't be read. */
+  eventsProblem: string | null;
+  albums: PhotoAlbum[] | null;
   identifierGroupMap: IdentifierGroupMap;
   counts: Record<TimelineEntryType, number>;
   loading: boolean;
   loadingTypes: Set<TimelineEntryType>;
+  /** Why a kind couldn't be read, or why `entries` has only some of it. */
   errors: Partial<Record<TimelineEntryType, string>>;
   messageCap: { loaded: number; total: number } | null;
   /**
@@ -331,14 +370,54 @@ export interface BackupIndex {
    * `loaded` of `total` are in the Timeline, search and People.
    */
   whatsappCap: { loaded: number; total: number } | null;
+  /**
+   * How many conversations (Messages) and chats (WhatsApp) are left out because reading them ran
+   * out of time before: the engine was still at it, and every other call waited (OE-354).
+   */
+  slowChats: { message: number; whatsapp: number };
+  /**
+   * The chats `entries` has nothing of, or not all: not read yet, or left for when they're asked for because
+   * there are too many. null until the lists of chats are in.
+   */
+  unread: UnreadChat[] | null;
+  /** Reads these before the rest: the chats of whoever is open on People. */
+  readFirst: (chats: UnreadChat[]) => void;
   loadAllMessages: () => Promise<void>;
   /** Reads one day's messages ahead of the rest, for opening the Timeline on a day. */
   loadDay: (day: string) => void;
   refresh: () => void;
 }
 
-// While messages load, hand over what's read at most this often, so search fills in as it goes.
-const FLUSH_MS = 1500;
+// The engine ran out of time reading one conversation (OE-354). It's still at it, and every other
+// call waits for it, so the read stops there, and the app leaves that conversation out from the next
+// time on (electron/slowReads.ts): without that, reopening got stuck on the same one again.
+export const SLOW_CONVERSATION = "Reading one conversation took too long, so the rest weren't read. "
+  + 'Quit and reopen OpenExtract: it leaves that conversation out from then on.';
+export const SLOW_CHAT = "Reading one chat took too long, so the rest weren't read. "
+  + 'Quit and reopen OpenExtract: it leaves that chat out from then on.';
+
+/** What's said of the conversations (or chats) the read leaves out (slowChats), after "Messages: " or "WhatsApp: ". */
+export function slowChatsNote(kind: 'message' | 'whatsapp', count: number): string {
+  const noun = kind === 'message' ? 'conversation' : 'chat';
+  return count === 1
+    ? `one ${noun} is left out of the Timeline and search, because reading it took too long before.`
+    : `${count.toLocaleString()} ${noun}s are left out of the Timeline and search, because reading them took too long before.`;
+}
+
+/** What any list from the engine can say of itself: why it couldn't be read, or why there's nothing, or what's missing from it. */
+interface EngineList {
+  error?: string;
+  empty_reason?: string;
+  incomplete?: string;
+}
+
+/**
+ * Nothing with an empty_reason is a normal state, even with an error explaining it (call history is only in
+ * encrypted backups). Only an error on its own, like a database that couldn't be read, is a failure.
+ */
+function throwUnread(res: EngineList): void {
+  if (res.error && !res.empty_reason) throw new Error(res.error);
+}
 
 function dedupe(entries: TimelineEntry[]): TimelineEntry[] {
   // A message can be in two chats: keep it once.
@@ -361,8 +440,15 @@ export function useBackupIndex(udid: string): BackupIndex {
   const [messageCap, setMessageCap] = useState<{ loaded: number; total: number } | null>(null);
   // How many WhatsApp messages were read and how many there are, when there were too many to read every one
   const [whatsappCap, setWhatsappCap] = useState<{ loaded: number; total: number } | null>(null);
+  const [slowChats, setSlowChats] = useState<{ message: number; whatsapp: number }>({ message: 0, whatsapp: 0 });
   const [addressBook, setAddressBook] = useState<AddressCard[] | null>(null);
+  const [addressBookProblem, setAddressBookProblem] = useState<string | null>(null);
+  const [events, setEvents] = useState<CalendarEvent[] | null>(null);
+  const [eventsProblem, setEventsProblem] = useState<string | null>(null);
+  const [albums, setAlbums] = useState<PhotoAlbum[] | null>(null);
   const [identifierGroupMap, setIdentifierGroupMap] = useState<IdentifierGroupMap>(new Map());
+  const [unread, setUnread] = useState<Record<'message' | 'whatsapp', UnreadChat[] | null>>({ message: null, whatsapp: null });
+  const readFirstRef = useRef<Partial<Record<'message' | 'whatsapp', (chats: number[]) => void>>>({});
   const loadEpochRef = useRef(0);
   const conversationsRef = useRef<Conversation[] | null>(null);
   const messagesDoneRef = useRef(false);
@@ -370,15 +456,22 @@ export function useBackupIndex(udid: string): BackupIndex {
   const dayEntriesRef = useRef<TimelineEntry[]>([]);
   const daysAskedRef = useRef(new Set<string>());
 
-  const addEntries = useCallback((incoming: TimelineEntry[], type: TimelineEntryType) => {
-    const fresh = dedupe(incoming);
-    setRawEntries(prev => [...prev.filter(e => e.type !== type), ...fresh]);
+  const doneLoading = useCallback((type: TimelineEntryType) => {
     setLoadingTypes(prev => {
       const next = new Set(prev);
       next.delete(type);
       return next;
     });
   }, []);
+
+  const addEntries = useCallback((incoming: TimelineEntry[], type: TimelineEntryType) => {
+    const fresh = dedupe(incoming);
+    setRawEntries(prev => [...prev.filter(e => e.type !== type), ...fresh]);
+    doneLoading(type);
+  }, [doneLoading]);
+
+  // The chats still to read, set along with the messages of those that are
+  const leave = useCallback((kind: 'message' | 'whatsapp', chats: UnreadChat[]) => setUnread(prev => ({ ...prev, [kind]: chats })), []);
 
   const putMessages = useCallback((loaded: TimelineEntry[]) => {
     const all = dedupe([...loaded, ...dayEntriesRef.current]);
@@ -393,148 +486,144 @@ export function useBackupIndex(udid: string): BackupIndex {
 
   const markError = useCallback((type: TimelineEntryType, msg: string) => {
     setErrors(prev => ({ ...prev, [type]: msg }));
-    setLoadingTypes(prev => {
-      const next = new Set(prev);
-      next.delete(type);
-      return next;
-    });
-  }, []);
+    doneLoading(type);
+  }, [doneLoading]);
+
+  /** What could be read of a kind. One that couldn't be at all is thrown; one that's damaged in part says so beside it. */
+  const addRead = useCallback((type: TimelineEntryType, res: EngineList, incoming: TimelineEntry[]) => {
+    throwUnread(res);
+    addEntries(incoming, type);
+    if (res.incomplete) markError(type, res.incomplete);
+  }, [addEntries, markError]);
 
   const fetchMessages = useCallback(async (epoch: number) => {
     try {
-      const { conversations } = await sidecarCall<{ conversations: Conversation[] }>(
+      const res = await sidecarCall<{ conversations: Conversation[] } & EngineList>(
         'list_conversations',
         { udid }
       );
       if (loadEpochRef.current !== epoch) return;
+      throwUnread(res);
+      const { conversations } = res;
       conversationsRef.current = conversations;
+      const slow = new Set((await slowReadsFor(udid)).message);
+      if (loadEpochRef.current !== epoch) return;
 
       // Newest conversations first, so recent messages are searchable soonest
       const sorted = [...conversations].sort((a, b) =>
         (b.last_message_date || '').localeCompare(a.last_message_date || '')
       );
-
-      let loaded = 0;
-      const totalAcross = sorted.reduce((s, c) => s + c.message_count, 0);
-      const entries: TimelineEntry[] = [];
-      let flushedAt = Date.now();
-
-      for (const conv of sorted) {
-        if (loaded >= MAX_MESSAGES) break;
-        try {
-          // Every message in this conversation, a page at a time
-          let offset = 0;
-          const batchSize = 500;
-          while (true) {
-            const { messages, total } = await sidecarCall<{ messages: Message[]; total: number; next_offset: number }>(
-              'get_messages',
-              { udid, chat_id: conv.chat_id, offset, limit: batchSize }
-            );
-            if (loadEpochRef.current !== epoch) return;
-            entries.push(...messages.filter(m => !m.is_reaction).map(m => normalizeMessage(m, conv)));
-            loaded += messages.length;
-            offset += batchSize;
-            if (offset >= total || messages.length === 0) break;
-          }
-        } catch {
-          // Skip one failed conversation, continue with others
-        }
-        if (Date.now() - flushedAt > FLUSH_MS) {
+      const chats = sorted.filter(c => !slow.has(c.chat_id));
+      // Rows, as the read counts them: reactions are read too, though they aren't messages
+      const totalAcross = sorted.reduce((s, c) => s + (c.row_count ?? c.message_count), 0);
+      let read = 0;
+      leave('message', chats.map(unreadConversation));
+      const reading = readChats<Conversation, TimelineEntry>({
+        chats,
+        most: MAX_MESSAGES,
+        page: async (conv, offset) => {
+          const { messages, total } = await sidecarCall<{ messages: Message[]; total: number; next_offset: number }>(
+            'get_messages',
+            { udid, chat_id: conv.chat_id, offset, limit: CHAT_PAGE }
+          );
+          return {
+            entries: messages.filter(m => !m.is_reaction).map(m => normalizeMessage(m, conv)),
+            rows: messages.length,
+            last: offset + CHAT_PAGE >= total || messages.length === 0,
+          };
+        },
+        live: () => loadEpochRef.current === epoch,
+        put: (entries, waiting) => {
+          read = entries.length;
           putMessages(entries);
-          flushedAt = Date.now();
-        }
-      }
-
-      messagesDoneRef.current = true;
-      putMessages(entries);
-      setLoadingTypes(prev => {
-        const next = new Set(prev);
-        next.delete('message');
-        return next;
+          leave('message', waiting.map(unreadConversation));
+        },
+        over: ({ loaded, stopped }) => {
+          messagesDoneRef.current = true;
+          setSlowChats(prev => ({ ...prev, message: sorted.length - chats.length }));
+          if (stopped) {
+            markError('message', ranOutOfTime(stopped) ? SLOW_CONVERSATION : stopped.message);
+            return;
+          }
+          doneLoading('message');
+          setMessageCap(loaded < totalAcross
+            ? { loaded: read, total: sorted.reduce((s, c) => s + c.message_count, 0) } : null);
+        },
       });
-      setMessageCap(loaded < totalAcross ? { loaded, total: totalAcross } : null);
+      readFirstRef.current.message = reading.readFirst;
+      await reading.done;
     } catch (e: any) {
+      if (loadEpochRef.current !== epoch) return;
+      leave('message', []);
       markError('message', e.message || 'Failed to load messages');
     }
-  }, [udid, putMessages, markError]);
+  }, [udid, putMessages, leave, doneLoading, markError]);
 
   const fetchCalls = useCallback(async (epoch: number) => {
     try {
-      const res = await sidecarCall<{ calls: RawCall[]; error?: string; empty_reason?: string }>(
+      const res = await sidecarCall<{ calls: RawCall[] } & EngineList>(
         'list_calls',
         { udid, limit: 999999 }
       );
       if (loadEpochRef.current !== epoch) return;
-      // No calls with an empty_reason is a normal state, even with an error
-      // explaining it (call history is only in encrypted backups). Only an
-      // error on its own, like a database that couldn't be read, is a failure.
-      if (res.error && !res.empty_reason) throw new Error(res.error);
-      addEntries((res.calls ?? []).map(normalizeCall), 'call');
+      addRead('call', res, (res.calls ?? []).map(normalizeCall));
     } catch (e: any) {
       markError('call', e.message || 'Failed to load calls');
     }
-  }, [udid, addEntries, markError]);
+  }, [udid, addRead, markError]);
 
   const fetchPhotos = useCallback(async (epoch: number) => {
     try {
-      const res = await sidecarCall<{ photos: PhotoAsset[]; total: number }>(
+      const res = await sidecarCall<{ photos: PhotoAsset[]; total: number } & EngineList>(
         'list_photos',
         { udid, offset: 0, limit: 999999 }
       );
       if (loadEpochRef.current !== epoch) return;
       const normalized = res.photos.map(normalizePhoto).filter((e): e is TimelineEntry => e !== null);
-      addEntries(normalized, 'photo');
+      addRead('photo', res, normalized);
     } catch (e: any) {
       markError('photo', e.message || 'Failed to load photos');
     }
-  }, [udid, addEntries, markError]);
+  }, [udid, addRead, markError]);
 
   const fetchVoicemail = useCallback(async (epoch: number) => {
     try {
-      const res = await sidecarCall<{ voicemails: RawVoicemail[] }>(
+      const res = await sidecarCall<{ voicemails: RawVoicemail[] } & EngineList>(
         'list_voicemails',
         { udid }
       );
       if (loadEpochRef.current !== epoch) return;
-      addEntries(res.voicemails.map(normalizeVoicemail), 'voicemail');
+      addRead('voicemail', res, res.voicemails.map(normalizeVoicemail));
     } catch (e: any) {
       markError('voicemail', e.message || 'Failed to load voicemail');
     }
-  }, [udid, addEntries, markError]);
+  }, [udid, addRead, markError]);
 
   const fetchNotes = useCallback(async (epoch: number) => {
     try {
-      const res = await sidecarCall<{ notes: RawNote[] }>(
+      const res = await sidecarCall<{ notes: RawNote[] } & EngineList>(
         'list_notes',
         { udid }
       );
       if (loadEpochRef.current !== epoch) return;
-      addEntries(res.notes.map(normalizeNote), 'note');
+      addRead('note', res, res.notes.map(normalizeNote));
     } catch (e: any) {
       markError('note', e.message || 'Failed to load notes');
     }
-  }, [udid, addEntries, markError]);
+  }, [udid, addRead, markError]);
 
   const fetchBrowser = useCallback(async (epoch: number) => {
     try {
-      // Check first — not every backup has browser history
-      const hasRes = await sidecarCall<{ has_any: boolean }>('has_browser_history', { udid });
-      if (loadEpochRef.current !== epoch) return;
-      if (!hasRes.has_any) {
-        // No history — remove from loading set without adding entries
-        addEntries([], 'browser');
-        return;
-      }
-      const res = await sidecarCall<{ visits: RawBrowserVisit[] }>(
+      const res = await sidecarCall<{ visits: RawBrowserVisit[] } & EngineList>(
         'list_browser_history',
         { udid }
       );
       if (loadEpochRef.current !== epoch) return;
-      addEntries((res.visits ?? []).map(normalizeBrowserVisit), 'browser');
+      addRead('browser', res, (res.visits ?? []).map(normalizeBrowserVisit));
     } catch (e: any) {
       markError('browser', e.message || 'Failed to load browser history');
     }
-  }, [udid, addEntries, markError]);
+  }, [udid, addRead, markError]);
 
   // WhatsApp, read like Messages a chat at a time, newest chats first. A backup
   // without it, with none in it, or from a WhatsApp version this app can't read
@@ -544,6 +633,7 @@ export function useBackupIndex(udid: string): BackupIndex {
     try {
       const res = await sidecarCall<WhatsAppChatsResult>('list_whatsapp_chats', { udid });
       if (loadEpochRef.current !== epoch) return;
+      if (res?.empty_reason || res?.error) leave('whatsapp', []);
       if (res?.empty_reason) {
         addEntries([], 'whatsapp');
         return;
@@ -553,86 +643,98 @@ export function useBackupIndex(udid: string): BackupIndex {
         return;
       }
 
+      const slow = new Set((await slowReadsFor(udid)).whatsapp);
+      if (loadEpochRef.current !== epoch) return;
       const sorted = [...(res?.conversations ?? [])].sort((a, b) =>
         (b.last_message_date || '').localeCompare(a.last_message_date || '')
       );
+      const chats = sorted.filter(c => !slow.has(c.chat_id));
       const total = sorted.reduce((s, c) => s + (c.message_count || 0), 0);
-      const entries: TimelineEntry[] = [];
-      let loaded = 0;
-      let capped = false;
       let failure: string | null = null;
-      let flushedAt = Date.now();
-
-      for (const conv of sorted) {
-        if (loaded >= MAX_WHATSAPP) {
-          capped = true;
-          break;
-        }
-        try {
-          let offset = 0;
-          while (true) {
-            const page = await sidecarCall<WhatsAppMessagesResult>(
-              'get_whatsapp_messages',
-              { udid, chat_id: conv.chat_id, offset, limit: CHAT_PAGE }
-            );
-            if (loadEpochRef.current !== epoch) return;
-            // A chat that can't be read is skipped; the rest still load
-            if (page?.error) {
-              if (!page.empty_reason) failure ??= page.error;
-              break;
-            }
-            const messages = page?.messages ?? [];
-            for (const m of messages) {
-              const entry = normalizeWhatsApp(m, conv);
-              if (entry) entries.push(entry);
-            }
-            loaded += messages.length;
-            offset += CHAT_PAGE;
-            if (messages.length === 0 || offset >= (page?.total ?? 0)) break;
-            // One chat can be bigger than the allowance: keep its newest messages and stop
-            if (loaded >= MAX_WHATSAPP) {
-              capped = true;
-              break;
-            }
+      let none = true;
+      leave('whatsapp', chats.map(unreadWhatsApp));
+      const reading = readChats<WhatsAppConversation, TimelineEntry>({
+        chats,
+        most: MAX_WHATSAPP,
+        // One chat can be bigger than the allowance: its newest messages are kept
+        cut: true,
+        page: async (conv, offset) => {
+          let page: WhatsAppMessagesResult;
+          try {
+            page = await sidecarCall<WhatsAppMessagesResult>('get_whatsapp_messages', { udid, chat_id: conv.chat_id, offset, limit: CHAT_PAGE });
+          } catch (e: any) {
+            if (!engineCantAnswer(e)) failure ??= e?.message || "Couldn't read a WhatsApp chat";
+            throw e;
           }
-        } catch (e: any) {
-          if (loadEpochRef.current !== epoch) return;
-          failure ??= e?.message || "Couldn't read a WhatsApp chat";
-        }
-        if (Date.now() - flushedAt > FLUSH_MS) {
+          // A chat that can't be read is skipped; the rest still load
+          if (page?.error) {
+            if (!page.empty_reason) failure ??= page.error;
+            return { entries: [], rows: 0, last: true };
+          }
+          const messages = page?.messages ?? [];
+          return {
+            entries: messages.map(m => normalizeWhatsApp(m, conv)).filter((e): e is TimelineEntry => e !== null),
+            rows: messages.length,
+            last: messages.length === 0 || offset + CHAT_PAGE >= (page?.total ?? 0),
+          };
+        },
+        live: () => loadEpochRef.current === epoch,
+        put: (entries, waiting) => {
+          none = entries.length === 0;
           putWhatsApp(entries);
-          flushedAt = Date.now();
-        }
-      }
-
-      putWhatsApp(entries);
-      setWhatsappCap(capped ? { loaded, total } : null);
-      // Every chat failed: say so. Some did: show what could be read.
-      if (entries.length === 0 && failure) {
-        markError('whatsapp', failure);
-        return;
-      }
-      setLoadingTypes(prev => {
-        const next = new Set(prev);
-        next.delete('whatsapp');
-        return next;
+          leave('whatsapp', waiting.map(unreadWhatsApp));
+        },
+        over: ({ loaded, capped, stopped }) => {
+          setWhatsappCap(capped && !stopped ? { loaded, total } : null);
+          setSlowChats(prev => ({ ...prev, whatsapp: sorted.length - chats.length }));
+          if (stopped) markError('whatsapp', ranOutOfTime(stopped) ? SLOW_CHAT : stopped.message);
+          // Every chat failed: say so. Some did: show what could be read.
+          else if (none && failure) markError('whatsapp', failure);
+          else doneLoading('whatsapp');
+        },
       });
+      readFirstRef.current.whatsapp = reading.readFirst;
+      await reading.done;
     } catch (e: any) {
       if (loadEpochRef.current !== epoch) return;
+      leave('whatsapp', []);
       markError('whatsapp', e?.message || "Couldn't read WhatsApp");
     }
-  }, [udid, addEntries, putWhatsApp, markError]);
+  }, [udid, addEntries, putWhatsApp, leave, doneLoading, markError]);
 
   const fetchAddressBook = useCallback(async (epoch: number) => {
     try {
-      const res = await sidecarCall<{ contacts: AddressCard[] }>('list_contacts', { udid });
+      const res = await sidecarCall<{ contacts: AddressCard[] } & EngineList>('list_contacts', { udid });
       if (loadEpochRef.current !== epoch) return;
+      setAddressBookProblem(res.error || res.incomplete || null);
       setAddressBook(res.contacts ?? []);
       setIdentifierGroupMap(buildIdentifierGroupMap(res.contacts ?? []));
-    } catch {
-      // Non-critical: people are grouped by number alone, and the card links are left out
+    } catch (e: any) {
+      if (loadEpochRef.current !== epoch) return;
+      // Everything else still works: people are grouped by number alone, and the card links are left out
+      setAddressBookProblem(e?.message || "The address book couldn't be read.");
       setAddressBook([]);
     }
+  }, [udid]);
+
+  const fetchEvents = useCallback(async (epoch: number) => {
+    let read: CalendarEvent[] = [], problem: string | null = null;
+    try {
+      const res = await sidecarCall<CalendarEventsResult>('list_calendar_events', { udid });
+      throwUnread(res);
+      read = res.events ?? [];
+    } catch (e: any) {
+      problem = e?.message || "The calendar couldn't be read.";
+    }
+    if (loadEpochRef.current !== epoch) return;
+    setEventsProblem(problem);
+    setEvents(read);
+  }, [udid]);
+
+  const fetchAlbums = useCallback(async (epoch: number) => {
+    // Photos itself says when its library couldn't be read
+    const res = await sidecarCall<{ albums: PhotoAlbum[] }>('list_albums', { udid }).catch(() => null);
+    if (loadEpochRef.current === epoch) setAlbums(res?.albums ?? []);
   }, [udid]);
 
   const load = useCallback(() => {
@@ -642,23 +744,32 @@ export function useBackupIndex(udid: string): BackupIndex {
     setErrors({});
     setMessageCap(null);
     setWhatsappCap(null);
+    setSlowChats({ message: 0, whatsapp: 0 });
     setAddressBook(null);
+    setAddressBookProblem(null);
+    setEvents(null);
+    setEventsProblem(null);
+    setAlbums(null);
+    setUnread({ message: null, whatsapp: null });
+    readFirstRef.current = {};
     setLoadingTypes(new Set(ALL_KINDS));
     conversationsRef.current = null;
     messagesDoneRef.current = false;
     dayEntriesRef.current = [];
     daysAskedRef.current = new Set();
 
-    // Fire all fetches in parallel; each one updates state independently
-    fetchMessages(epoch);
-    fetchWhatsApp(epoch);
+    // Each one updates state on its own. Photos come after the chats: the engine does one thing at a time, and
+    // listing 30,000 keeps it for seconds, with the chats, the people and whatever screen is open waiting behind it
+    Promise.all([fetchMessages(epoch), fetchWhatsApp(epoch)])
+      .then(() => { if (loadEpochRef.current === epoch) fetchPhotos(epoch); });
     fetchCalls(epoch);
-    fetchPhotos(epoch);
     fetchVoicemail(epoch);
+    fetchAddressBook(epoch);
     fetchNotes(epoch);
     fetchBrowser(epoch);
-    fetchAddressBook(epoch);
-  }, [fetchMessages, fetchWhatsApp, fetchCalls, fetchPhotos, fetchVoicemail, fetchNotes, fetchBrowser, fetchAddressBook]);
+    fetchEvents(epoch);
+    fetchAlbums(epoch);
+  }, [fetchMessages, fetchWhatsApp, fetchCalls, fetchPhotos, fetchVoicemail, fetchNotes, fetchBrowser, fetchAddressBook, fetchEvents, fetchAlbums]);
 
   useEffect(() => {
     load();
@@ -667,6 +778,12 @@ export function useBackupIndex(udid: string): BackupIndex {
       loadEpochRef.current += 1;
     };
   }, [load]);
+
+  const readFirst = useCallback((chats: UnreadChat[]) => {
+    const ids = (kind: 'message' | 'whatsapp') => chats.flatMap(c => c.entry[kind]?.chatId ?? []);
+    readFirstRef.current.message?.(ids('message'));
+    readFirstRef.current.whatsapp?.(ids('whatsapp'));
+  }, []);
 
   const loadDay = useCallback(async (day: string) => {
     if (messagesDoneRef.current || daysAskedRef.current.has(day)) return;
@@ -708,31 +825,37 @@ export function useBackupIndex(udid: string): BackupIndex {
         { udid }
       );
       if (loadEpochRef.current !== epoch) return;
+      const slow = new Set((await slowReadsFor(udid)).message);
       const entries: TimelineEntry[] = [];
       for (const conv of conversations) {
+        if (slow.has(conv.chat_id)) continue;
         try {
           const { messages } = await sidecarCall<{ messages: Message[]; total: number; next_offset: number }>(
             'get_messages',
-            { udid, chat_id: conv.chat_id, offset: 0, limit: conv.message_count }
+            { udid, chat_id: conv.chat_id, offset: 0, limit: conv.row_count ?? conv.message_count }
           );
           if (loadEpochRef.current !== epoch) return;
           entries.push(...messages.filter(m => !m.is_reaction).map(m => normalizeMessage(m, conv)));
-        } catch {
-          // Skip
+        } catch (e: any) {
+          // Skip; but the rest would only wait behind an engine that can't answer
+          if (engineCantAnswer(e)) break;
         }
       }
       addEntries(entries, 'message');
+      leave('message', []);
       setMessageCap(null);
     } catch (e: any) {
       markError('message', e.message || 'Failed to load all messages');
     }
-  }, [udid, messageCap, addEntries, markError]);
+  }, [udid, messageCap, addEntries, leave, markError]);
 
   // Sorted once here, so every filter downstream keeps the order for free
   const entries = useMemo(
     () => [...rawEntries].sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? '')),
     [rawEntries],
   );
+
+  const unreadChats = useMemo(() => unread.message && unread.whatsapp && [...unread.message, ...unread.whatsapp], [unread]);
 
   const contacts = useMemo((): ContactOption[] => buildContactOptions(rawEntries), [rawEntries]);
 
@@ -751,6 +874,10 @@ export function useBackupIndex(udid: string): BackupIndex {
     entries,
     contacts,
     addressBook,
+    addressBookProblem,
+    events,
+    eventsProblem,
+    albums,
     identifierGroupMap,
     counts,
     loading: loadingTypes.size > 0,
@@ -758,10 +885,13 @@ export function useBackupIndex(udid: string): BackupIndex {
     errors,
     messageCap,
     whatsappCap,
+    slowChats,
+    unread: unreadChats,
+    readFirst,
     loadAllMessages,
     loadDay,
     refresh: load,
-  }), [entries, contacts, addressBook, identifierGroupMap, counts, loadingTypes, errors, messageCap, whatsappCap, loadAllMessages, loadDay, load]);
+  }), [entries, contacts, addressBook, addressBookProblem, events, eventsProblem, albums, identifierGroupMap, counts, loadingTypes, errors, messageCap, whatsappCap, slowChats, unreadChats, readFirst, loadAllMessages, loadDay, load]);
 }
 
 // ── One filtered view of it ───────────────────────────────────────────────────
@@ -771,7 +901,9 @@ export interface UseTimelineReturn {
   allEntries: TimelineEntry[];
   /** What the filters let through, newest first: the whole list (the screens show it a part at a time as you scroll). */
   filteredEntries: TimelineEntry[];
-  /** Every entry the Timeline shows with no filter at all (deleted notes left out): what Save all saves. */
+  /** What the person, dates and search leave, whichever kinds are ticked, newest first. */
+  everyKind: TimelineEntry[];
+  /** Every entry the Timeline shows with no filter at all (deleted notes left out). */
   everyEntry: TimelineEntry[];
   allContacts: ContactOption[];
   /** Of each kind, how many the person, dates and search leave: what ticking that kind would show. */
@@ -807,8 +939,8 @@ export function useTimeline(index: BackupIndex, startingFilters?: Partial<Timeli
   // `counts` goes through every filter but the kinds: it's how many of each
   // kind ticking its chip would show, so with someone chosen a chip counts only
   // what's with them.
-  const { filteredEntries, counts } = useMemo((): {
-    filteredEntries: TimelineEntry[]; counts: Record<TimelineEntryType, number>;
+  const { filteredEntries, everyKind, counts } = useMemo((): {
+    filteredEntries: TimelineEntry[]; everyKind?: TimelineEntry[]; counts: Record<TimelineEntryType, number>;
   } => {
     const { types, contactIdentifier, dateFrom, dateTo, searchQuery } = filters;
     const terms = parseQuery(searchQuery);
@@ -902,14 +1034,16 @@ export function useTimeline(index: BackupIndex, startingFilters?: Partial<Timeli
       message: 0, whatsapp: 0, call: 0, photo: 0, voicemail: 0, note: 0, browser: 0,
     };
     const out: TimelineEntry[] = [];
+    const left: TimelineEntry[] = [];
     for (const e of allEntries) {
       if (!inView(e)) continue;
+      left.push(e);
       c[e.type]++;
       const photos = matchesContact ? photosIn(e) : 0;
       c.photo += photos;
       if (types.has(e.type) || (photosOn && photos > 0)) out.push(e);
     }
-    return { filteredEntries: out, counts: c };
+    return { filteredEntries: out, everyKind: left, counts: c };
   }, [allEntries, filters, allContacts, identifierGroupMap, totals]);
 
   const setFilters = useCallback((patch: Partial<TimelineFilters>) => {
@@ -921,6 +1055,7 @@ export function useTimeline(index: BackupIndex, startingFilters?: Partial<Timeli
   return {
     allEntries,
     filteredEntries,
+    everyKind: everyKind ?? everyEntry,
     everyEntry,
     allContacts,
     counts,

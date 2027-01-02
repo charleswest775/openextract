@@ -39,7 +39,7 @@ export default function BusinessUsePrompt() {
 
   if (stage === 'opened') {
     return (
-      <NoticeCard title="Thanks for being straight with me" icon={<Briefcase size={16} />} onClose={close}>
+      <NoticeCard title="Thanks for being straight with me" icon={<Briefcase size={16} />} onClose={close} afterSave>
         <p className="text-xs text-text-secondary leading-relaxed mb-3">
           The business rates are open in your browser. Your receipt will have your business name on it,
           so you can bill it to your client.
@@ -53,7 +53,7 @@ export default function BusinessUsePrompt() {
   }
 
   return (
-    <NoticeCard title={`You've used OpenExtract on ${devices} iPhones in the past year`} icon={<Briefcase size={16} />} onClose={close} highlight>
+    <NoticeCard title={`You've used OpenExtract on ${devices} iPhones in the past year`} icon={<Briefcase size={16} />} onClose={close} highlight afterSave>
       <p className="text-xs text-text-secondary leading-relaxed mb-2">
         Maybe you're the family's tech person, and that's great. If this is paid work, I ask businesses
         to pay <span className="text-text-primary font-medium">$50 a case</span> or{' '}

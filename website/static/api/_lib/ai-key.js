@@ -131,7 +131,7 @@ async function keyForCheckout(req, env, fetchFn) {
   }
   const phone = cleanCode(session.client_reference_id);
   if (!phone) {
-    return { status: 422, body: { error: 'This purchase has no phone code, so no key can be made for it. Use Send feedback in OpenExtract, with your receipt, and we’ll sort it out.' } };
+    return { status: 422, body: { error: 'This purchase isn’t linked to an iPhone, so no key can be made for it. Use Send feedback in OpenExtract, with your receipt, and we’ll sort it out.' } };
   }
   const prices = (session.line_items?.data || []).map(item => item?.price?.id);
   const kind = prices.includes(env.AI_PRICE_PHONE) ? 'phone' : prices.includes(env.AI_PRICE_WEEK) ? 'week' : null;

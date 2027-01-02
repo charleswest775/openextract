@@ -20,6 +20,8 @@ import warnings
 from typing import Any, Callable, Optional
 
 import backup_beside
+import backup_dedupe
+import backup_room_log
 import backup_incremental
 import backup_status
 
@@ -138,7 +140,7 @@ _UNFINISHED_BACKUP = (
 _MANAGED_NEEDS_PASSWORD_RE = re.compile(r"'ErrorCode': 207\b.*required by device management", re.DOTALL)
 _MANAGED_NEEDS_PASSWORD = (
     "Your iPhone is managed by a work or school, and its rules allow only backups with a password. "
-    "Tick Encrypt backup, choose a password you'll remember (you'll need it to open the backup), "
+    "Choose Encrypt backup, set a password you'll remember (you'll need it to open the backup), "
     "then try again."
 )
 
@@ -174,6 +176,28 @@ _DRIVE_GONE = (
     "drive is unplugged, loses power or goes to sleep. Plug it straight into the computer (not a "
     "hub), keep the computer awake, then try again with a new, empty folder. If the backup was "
     "going to the computer's own drive, restart the computer first."
+)
+# Windows' words for a drive that isn't there: "[WinError 433] A device which does not exist was
+# specified" (ERROR_NO_SUCH_DEVICE; OE-336, the backup folder's drive was missing when the backup
+# started), "The device is not ready" (ERROR_NOT_READY, 21) and "The device is not connected"
+# (ERROR_DEVICE_NOT_CONNECTED, 1167). Python maps them to no errno of their own (EINVAL).
+_WINDOWS_DRIVE_NOT_FOUND = (21, 433, 1167)
+_DRIVE_NOT_FOUND = (
+    "Windows couldn't find the drive the backup folder is on. This happens when an external "
+    "drive is unplugged or asleep, or has a different drive letter than last time. Connect the "
+    "drive and open it in File Explorer to wake it, then try again. Or choose a folder on a "
+    "drive you can see in File Explorer."
+)
+
+# ErrorCode 1 with "SqliteErrorDomain error 13 - database or disk is full" and "No space left on
+# device (NSPOSIXErrorDomain/28)" (OE-377, 99% of the way through, with 3 TB free on the drive).
+# These are the iPhone's own errors, about its own storage: it keeps the list of the backup's files
+# in a database while it makes one. The computer's drive filling up is an OSError here (_is_disk_full).
+_IPHONE_FILLED_UP_RE = re.compile(r"SqliteErrorDomain(?:/| error )13\b|NSPOSIXErrorDomain(?:/| error )28\b")
+_IPHONE_FILLED_UP = (
+    "Your iPhone ran out of free space while it was making the backup. The drive the backup goes "
+    "to isn't the problem. Free up a few GB on the iPhone (Settings > General > iPhone Storage "
+    "shows what takes the most), then try again."
 )
 
 _SYNC_LOCK_RE = re.compile(r"Failed to lock itunes sync file|Could not lock the device's sync lock file")
@@ -214,15 +238,24 @@ def _is_disk_full(exc: Exception) -> bool:
     return isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112))
 
 
+def _resolved(path) -> str:
+    try:
+        return os.path.normcase(os.path.realpath(path))
+    except OSError:
+        # On Windows, realpath raises for a path on a drive that isn't there (WinError 21, 433
+        # or 1167), the very error being explained here. The path as given is the best we have.
+        return os.path.normcase(os.path.abspath(path))
+
+
 def _is_inside(path, folder: str) -> bool:
     if not isinstance(path, (str, os.PathLike)):
         return False
     # pymobiledevice3 names files from the folder's resolved path (DeviceLink resolves its root),
     # so resolve both: a folder reached through a link, a mapped drive or a short (8.3) name
     # wouldn't match otherwise.
-    folder = os.path.normcase(os.path.realpath(folder))
+    folder = _resolved(folder)
     try:
-        return os.path.commonpath([os.path.normcase(os.path.realpath(path)), folder]) == folder
+        return os.path.commonpath([_resolved(path), folder]) == folder
     except ValueError:  # on another drive
         return False
 
@@ -245,6 +278,8 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
         return _UNFINISHED_BACKUP
     if code == 207 and _MANAGED_NEEDS_PASSWORD_RE.search(str(exc)):
         return _MANAGED_NEEDS_PASSWORD
+    if code is not None and _IPHONE_FILLED_UP_RE.search(str(exc)):
+        return _IPHONE_FILLED_UP
     if _SYNC_LOCK_RE.search(str(exc)):
         return _SYNC_IN_PROGRESS
     if isinstance(exc, OSError) and (_is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
@@ -255,6 +290,9 @@ def _backup_error_message(exc: Exception, output_dir: str) -> Optional[str]:
     if isinstance(exc, OSError) and exc.errno in (errno.EIO, errno.ENXIO) and (
             exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
         return _DRIVE_IO_ERROR if exc.errno == errno.EIO else _DRIVE_GONE
+    if isinstance(exc, OSError) and getattr(exc, "winerror", None) in _WINDOWS_DRIVE_NOT_FOUND and (
+            exc.filename is None or _is_inside(exc.filename, output_dir) or _is_relative(exc.filename)):
+        return _DRIVE_NOT_FOUND
     return None
 
 
@@ -268,16 +306,59 @@ DEVICE_SERVICE_PREFIX = "DEVICE_SERVICE_REQUIRED:"
 def _device_service_error() -> RuntimeError:
     if sys.platform == "win32":
         detail = ("To find your iPhone, OpenExtract needs Apple Devices, Apple's free iPhone app "
-                  "for Windows, and it isn't installed. Install it from the Microsoft Store, then "
-                  "search again.")
+                  "for Windows, and it isn't installed. Install it from the Microsoft Store. "
+                  "OpenExtract carries on by itself once it's installed.")
     elif sys.platform == "darwin":
         detail = ("OpenExtract can't reach the part of macOS that talks to iPhones (usbmuxd). "
-                  "Restart your Mac, then search again.")
+                  "Restart your Mac, then open OpenExtract again.")
+    elif _usbmuxd_installed():
+        detail = ("usbmuxd, the service that talks to iPhones, isn't running. Unplug your iPhone and plug "
+                  "it back in, which starts it. If that doesn't help, restart your computer. "
+                  "OpenExtract finds your iPhone by itself.")
     else:
         detail = ("OpenExtract can't reach usbmuxd, the service that talks to iPhones. Install it "
-                  "(on Ubuntu or Debian: sudo apt install usbmuxd), plug in your iPhone, then "
-                  "search again.")
+                  "(on Ubuntu or Debian: sudo apt install usbmuxd), then plug in your iPhone. "
+                  "OpenExtract finds it by itself.")
     return RuntimeError(f"{DEVICE_SERVICE_PREFIX} {detail}")
+
+
+# On Linux usbmuxd normally runs only while an iPhone is plugged in: its udev rules start it for the
+# first one and stop it after the last ("Exit usbmuxd when the last device is removed"). So not
+# reaching it usually means no iPhone, not that it isn't installed, which is what the app told
+# someone whose iPhone had just dropped off after 57.7 GB (OE-386), and anyone who opened Back up my
+# iPhone before plugging in.
+_USBMUXD_FOLDERS = ("/usr/sbin", "/usr/bin", "/usr/local/sbin", "/usr/local/bin", "/sbin")  # often not on PATH
+_USB_DEVICES = "/sys/bus/usb/devices"
+# The products usbmuxd's own udev rule is for: 12[9a]x, and 8600 for some newer ones.
+_IPHONE_USB_PRODUCT_RE = re.compile(r"12[9a][0-9a-f]|8600")
+_USBMUXD_START_WAIT_S = 5  # from an iPhone being plugged in to usbmuxd answering
+
+
+def _usbmuxd_installed() -> bool:
+    folders = [os.environ.get("PATH", ""), *_USBMUXD_FOLDERS]
+    return shutil.which("usbmuxd", path=os.pathsep.join(folders)) is not None
+
+
+def _iphone_on_usb() -> Optional[bool]:
+    """Whether Linux itself sees an iPhone or iPad on USB; None when that can't be read."""
+    def read(device: str, name: str) -> str:
+        try:
+            with open(os.path.join(_USB_DEVICES, device, name), encoding="ascii") as f:
+                return f.read().strip().lower()
+        except (OSError, ValueError):
+            return ""  # a hub's port has none, and one being unplugged is gone by now
+
+    try:
+        devices = os.listdir(_USB_DEVICES)
+    except OSError:
+        return None
+    return any(read(d, "idVendor") == "05ac" and _IPHONE_USB_PRODUCT_RE.fullmatch(read(d, "idProduct"))
+               for d in devices)
+
+
+def _usbmuxd_idle() -> bool:
+    """On Linux, whether usbmuxd can't be reached only because no iPhone is plugged in."""
+    return sys.platform.startswith("linux") and _usbmuxd_installed() and _iphone_on_usb() is False
 
 
 # The Microsoft Store's Apple Devices app has no Windows service. Its usbmuxd
@@ -308,6 +389,68 @@ def _find_winget() -> Optional[str]:
     return shutil.which("winget") or (alias if os.path.exists(alias) else None)
 
 
+# Windows sets winget up in the background after someone signs in to a new account, so on a new
+# PC it can be missing for a few minutes. This asks for it now: Microsoft's own advice for that
+# (learn.microsoft.com/windows/package-manager/winget). No admin rights, and nothing is
+# downloaded: it only registers the App Installer that comes with Windows.
+_SET_UP_WINGET_PS = ("Add-AppxPackage -RegisterByFamilyName -MainPackage "
+                     "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe")
+
+
+def _powershell(command: str, timeout: float) -> subprocess.CompletedProcess:
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                       "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return _run_hidden([exe, "-NoProfile", "-NonInteractive", "-Command", command], timeout=timeout)
+
+
+def _winget() -> Optional[str]:
+    """winget, set up first when Windows hasn't got round to it, or None when this PC has none."""
+    found = _find_winget()
+    if found is None:
+        try:
+            result = _powershell(_SET_UP_WINGET_PS, timeout=60)
+            _dev_log(f"no winget; setting it up: exit {result.returncode} {result.stderr.strip()[-300:]}")
+        except (OSError, subprocess.SubprocessError) as e:
+            _dev_log(f"no winget, and it couldn't be set up: {e!r}")
+        found = _find_winget()
+    return found
+
+
+# Installing Apple Devices is tried several times before anyone is told it failed: the first try
+# can fail and the same command work moments later. The Store's
+# servers don't answer, Windows is installing something else, winget isn't set up yet, or
+# Apple's service is slow to start. The app shows one "Installing" throughout.
+_INSTALL_PAUSES_S = (0, 3, 10, 20)  # before each try
+_INSTALL_BUDGET_S = 780  # all of it: under the app's 900 s for this call (electron/main.ts)
+_WINGET_TIMEOUT_S = 600
+_START_ALLOWANCE_S = 90  # kept back from winget, for starting Apple's service after it
+# Trying again can't help with these (`winget error <code>`): blocked by the PC's own rules
+# (0x8a15003a, 0x8a15010f), no room (0x8a150105), or a Windows Apple Devices doesn't support.
+_WINGET_FINAL = {0x8A15003A, 0x8A15010F, 0x8A150105, 0x8A150113}
+_NO_WINGET = "no winget"
+
+
+def _winget_install(timeout: float) -> tuple[str, bool]:
+    """One try at installing Apple Devices: (how it went, whether another try could help)."""
+    winget = _winget()
+    if winget is None:
+        return _NO_WINGET, True
+    try:
+        result = _run_hidden(
+            [winget, "install", "--id", APPLE_DEVICES_STORE_ID, "--source", "msstore",
+             "--exact", "--silent", "--accept-package-agreements",
+             "--accept-source-agreements", "--disable-interactivity"],
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        _dev_log(f"winget install Apple Devices failed: {e!r}")
+        return "winget didn't finish", True
+    code = result.returncode & 0xFFFFFFFF
+    _dev_log(f"winget install Apple Devices: exit {result.returncode}\n"
+             f"{result.stdout[-2000:]}{result.stderr[-1000:]}")
+    return f"winget error {code:#010x}", code not in _WINGET_FINAL
+
+
 def _windows_usbmuxd_listening() -> bool:
     try:
         with socket.create_connection(_WINDOWS_USBMUXD, timeout=1):
@@ -318,11 +461,8 @@ def _windows_usbmuxd_listening() -> bool:
 
 def _start_apple_devices(wait_s: float = 20) -> str:
     """Start Apple Devices' usbmuxd: "running", "missing" (not installed) or "failed"."""
-    powershell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
-                              "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     try:
-        out = _run_hidden([powershell, "-NoProfile", "-NonInteractive", "-Command",
-                           _START_APPLE_DEVICES_PS], timeout=60).stdout.strip()
+        out = _powershell(_START_APPLE_DEVICES_PS, timeout=60).stdout.strip()
     except (OSError, subprocess.SubprocessError) as e:
         _dev_log(f"couldn't start Apple Devices: {e!r}")
         return "failed"
@@ -349,9 +489,13 @@ _APPLE_DEVICES_DID_NOT_START = (
 # pymobiledevice3 itself, and there the pip hint is right. Anything else is a broken install or
 # engine build that pip can't fix: 0.15.0 told everyone to install pymobiledevice3 when its own
 # copy couldn't load pyimg4 (OE-50, OE-51, OE-54). The traceback stays in the engine log.
+# "Install the latest version" was no help to someone who had it, with one file gone after an
+# update (OE-398), so it says to install over this one, as PART_MISSING does (electron/sidecar.ts).
 _DEVICE_CODE_DID_NOT_LOAD = (
     "OpenExtract couldn't load the part it uses to talk to your iPhone, so it can't make a "
-    "backup. Install the latest version from openextract.app, then try again."
+    "backup. One of its files may be missing: an update that didn't finish or security software "
+    "can cause that. Download OpenExtract from openextract.app and install it over this one, "
+    "even if you already have the latest version. Your backups stay where they are."
 )
 
 
@@ -594,6 +738,52 @@ def _keep_last_backup_apart(mb2) -> None:
     mb2.device_link = guarded_device_link
 
 
+def _store_repeats_once(mb2, repeats: "backup_dedupe.Repeats", guarded: bool) -> None:
+    """Has the DeviceLink a Mobilebackup2Service makes for its backup store each repeated file
+    once (backup_dedupe.py). Its writes must be guarded so a linked file is never written into:
+    if it can't be, repeats are left as sent."""
+    from contextlib import asynccontextmanager
+
+    device_link = mb2.device_link
+
+    @asynccontextmanager
+    async def deduping_device_link(*args, **kwargs):
+        async with device_link(*args, **kwargs) as dl:
+            if not (guarded or backup_incremental.guard(dl)) or not repeats.attach(dl):
+                repeats.enabled = False
+                _dev_log("repeated files can't be stored once with this pymobiledevice3")
+            yield dl
+
+    mb2.device_link = deduping_device_link
+
+
+def _answer_free_space(mb2, told_bytes: int) -> None:
+    """Has the DeviceLink a Mobilebackup2Service makes for its backup tell the device the drive
+    has at least told_bytes free (see _room_to_try_anyway)."""
+    from contextlib import asynccontextmanager
+
+    device_link = mb2.device_link
+
+    @asynccontextmanager
+    async def answering_device_link(*args, **kwargs):
+        async with device_link(*args, **kwargs) as dl:
+            handlers = getattr(dl, "_dl_handlers", None)
+            ask = handlers.get("DLMessageGetFreeDiskSpace") if isinstance(handlers, dict) else None
+            if ask is None or not hasattr(dl, "status_response"):
+                _dev_log("can't answer the free-space question with this pymobiledevice3")
+            else:
+                async def answering(message):
+                    real = _free_bytes(str(dl.root_path)) or 0
+                    told = max(real, told_bytes)
+                    _dev_log(f"the device asked for free space: {real} free, telling it {told}")
+                    dl._reported_free_space = told
+                    await dl.status_response(0, status_dict=told)
+                handlers["DLMessageGetFreeDiskSpace"] = answering
+            yield dl
+
+    mb2.device_link = answering_device_link
+
+
 def _can_start_from_last_backup() -> bool:
     """This pymobiledevice3's DeviceLink can be guarded (backup_incremental.guard)."""
     try:
@@ -696,11 +886,14 @@ def _device_connected(udid: str) -> bool:
     False once usbmuxd no longer lists the iPhone on the cable, as after it's unplugged. An
     iPhone with Wi-Fi syncing on stays listed over Wi-Fi, which doesn't count (_on_wifi).
     """
+    from pymobiledevice3.exceptions import ConnectionFailedToUsbmuxdError
     from pymobiledevice3.usbmux import list_devices
 
     try:
         return any(dev.serial == udid and not _on_wifi(dev) for dev in asyncio.run(list_devices()))
     except Exception as e:
+        if isinstance(e, ConnectionFailedToUsbmuxdError) and _usbmuxd_idle():
+            return False  # unplugged, and usbmuxd stopped with it
         _dev_log(f"couldn't check whether {udid} is still connected: {e!r}")
         return True  # can't tell, so leave the other explanations to the caller
 
@@ -743,6 +936,40 @@ def _disk_space_from_error(exc: Exception) -> tuple[Optional[int], Optional[int]
     return (int(match[1]), int(match[2])) if match else (None, None)
 
 
+# An iPhone or iPad counts each hard link and APFS clone of a file at full size when it works out
+# the room a backup needs, so one with many clones can ask for several times what it holds: a 1 TB
+# iPad with 854 GB on it asked for more than 4 TB free (OE-344). When the drive has room for what
+# the device really holds, the backup is tried once more, telling the device the drive has the room
+# it asked for, and each repeated file is stored once (backup_dedupe.py). If the drive does fill
+# up, the backup stops with the usual "Not enough free space" and the earlier backup is untouched.
+_ROOM_BEYOND_DATA = 1.1         # the drive must have this times what the device holds, free
+_ROOM_MARGIN_BYTES = 5_000_000_000
+_TOLD_BEYOND_NEEDED = 1 << 30   # tell the device this much more than it asked for
+
+
+def _room_to_try_anyway(exc: Exception, folder: str, phone_used_bytes: int) -> Optional[int]:
+    """The free space to tell the device on a second try after it refused the backup for room
+    (MBErrorDomain/105), or None when the drive in folder really is too small or nothing says
+    otherwise."""
+    if _IPHONE_FULL_RE.search(str(exc)):
+        _dev_log("no second try: the device itself has no room for its snapshot")
+        return None
+    needed_bytes, _reported = _disk_space_from_error(exc)
+    if needed_bytes is None or phone_used_bytes <= 0:
+        _dev_log(f"no second try: needed={needed_bytes} phone_used={phone_used_bytes} (a figure is missing)")
+        return None
+    free_bytes = _free_bytes(folder)
+    if free_bytes is None:
+        _dev_log("no second try: the drive's free space couldn't be read")
+        return None
+    wanted = phone_used_bytes * _ROOM_BEYOND_DATA + _ROOM_MARGIN_BYTES
+    if free_bytes < wanted:
+        _dev_log(f"no second try: the drive has {free_bytes} bytes free, under the {int(wanted)} "
+                 f"needed for what the device holds ({phone_used_bytes} bytes used)")
+        return None
+    return needed_bytes + _TOLD_BEYOND_NEEDED
+
+
 def _free_bytes(path: str) -> Optional[int]:
     try:
         return shutil.disk_usage(path).free
@@ -778,6 +1005,15 @@ def _disk_full_message(free_bytes: Optional[int], needed_bytes: Optional[int], p
             "folder on an external drive, then try again.")
 
 
+def _used_bytes(usage: Any) -> Optional[int]:
+    """Bytes in use on the iPhone, from its com.apple.disk_usage answer; None when it doesn't say."""
+    try:
+        used = int(usage["TotalDataCapacity"]) - int(usage["TotalDataAvailable"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return used if used > 0 else None
+
+
 async def _will_encrypt(lockdown) -> bool:
     """Whether the iPhone's backups are encrypted (its "Encrypt local backup" setting)."""
     from pymobiledevice3.exceptions import MissingValueError
@@ -798,6 +1034,8 @@ async def _will_encrypt(lockdown) -> bool:
 # misses one is listed as not answering, with what to do, and the search goes on without it.
 _ANSWER_TIMEOUT_S = 10  # usbmuxd's device list, each iPhone's handshake, each question after it
 _CLOSE_TIMEOUT_S = 3
+_USED_TIMEOUT_S = 2  # how much the iPhone holds, which only a warning needs
+_CONNECTED_TIMEOUT_S = 3  # just usbmuxd's list, which the app asks for every second
 _USB_SEARCH_TIMEOUT_S = 25  # all the USB iPhones, asked at once: a handshake, a question, closing
 # Asking an iPhone to trust this computer (pair_device) has the same per-step limit, and this
 # for the whole call: the handshake, a question, the Pair request, saving the pairing, closing.
@@ -806,8 +1044,7 @@ _PAIR_TIMEOUT_S = 25
 
 def _not_answering_message() -> str:
     """What to tell the user about an iPhone that's plugged in but didn't answer the search."""
-    first = ("Your iPhone is plugged in but isn't answering. Unplug it, unlock it, plug it back "
-             "in, then click Refresh.")
+    first = "Your iPhone is plugged in but isn't answering. Unplug it, unlock it, then plug it back in."
     if sys.platform == "win32":
         # Closing the Apple Devices window doesn't restart the part of it that talks to the
         # iPhone (AppleMobileDeviceProcess); restarting the PC does.
@@ -825,6 +1062,7 @@ def _not_answering_device(udid: str, name: str = "", ios_version: str = "") -> d
         "connection_type": "usb",
         "trusted": None,  # unknown, and pair_device would wait on it too
         "encrypts_backups": None,
+        "used_bytes": None,
         "answering": False,
         "message": _not_answering_message(),
     }
@@ -834,13 +1072,14 @@ def _device_service_not_answering() -> RuntimeError:
     """usbmuxd took the connection but didn't send the list of devices."""
     if sys.platform == "win32":
         detail = ("Apple Devices, which Windows uses to talk to iPhones, isn't answering. Restart "
-                  "your PC, then click Refresh.")
+                  "your PC, then open OpenExtract again.")
     elif sys.platform == "darwin":
         detail = ("The part of macOS that talks to iPhones (usbmuxd) isn't answering. Restart your "
-                  "Mac, then click Refresh.")
+                  "Mac, then open OpenExtract again.")
     else:
         detail = ("usbmuxd, the service that talks to iPhones, isn't answering. Restart it (sudo "
-                  "systemctl restart usbmuxd) or restart your computer, then click Refresh.")
+                  "systemctl restart usbmuxd) or restart your computer. OpenExtract finds your iPhone "
+                  "by itself once it answers.")
     return RuntimeError(detail)
 
 
@@ -852,6 +1091,10 @@ def _run_bounded(make_coro: Callable[[], Any], seconds: float) -> Any:
     waits on the iPhone (wait_for waits for a cancelled step to finish), and asyncio.run waits
     for both before it returns. This stops waiting either way, raising TimeoutError, and leaves the
     stuck step to end in the background. Otherwise it returns or raises what the coroutine did.
+
+    A CancelledError out of the coroutine is a TimeoutError here too: nothing cancels it from
+    outside, so it's from a connection that was given up on (_close_connection). It isn't an
+    Exception, so the callers' handlers would let it through and it would end the engine.
     """
     outcome: dict[str, Any] = {}
 
@@ -866,9 +1109,27 @@ def _run_bounded(make_coro: Callable[[], Any], seconds: float) -> Any:
     thread.join(seconds)
     if thread.is_alive():
         raise TimeoutError(f"no answer within {seconds:g}s")
+    if isinstance(outcome.get("error"), asyncio.CancelledError):
+        raise TimeoutError("the connection was given up on") from outcome["error"]
     if "error" in outcome:
         raise outcome["error"]
     return outcome.get("result")
+
+
+async def _close_connection(lockdown, udid: str) -> None:
+    """
+    Close the connection to an iPhone, whatever happened on it. Never raises.
+
+    When a request is given up on, pymobiledevice3 closes the connection itself. On an encrypted one
+    that waits for the iPhone's goodbye, for a second. An iPhone that has gone quiet, as one just
+    plugged back in can, never sends it, and giving up on that too cancels the one future asyncio
+    keeps for "closed". Closing again, here, then raises CancelledError at once, which isn't an
+    Exception: it went past every handler and ended the engine.
+    """
+    try:
+        await asyncio.wait_for(lockdown.close(), _CLOSE_TIMEOUT_S)
+    except (Exception, asyncio.CancelledError) as e:
+        _dev_log(f"couldn't close the connection to {udid}: {e!r}")
 
 
 async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
@@ -894,6 +1155,7 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
         name = lockdown.display_name or udid
         ios_version = lockdown.product_version or ""
         encrypts_backups = None
+        used_bytes = None
         if lockdown.paired:
             try:
                 encrypts_backups = await asyncio.wait_for(_will_encrypt(lockdown), _ANSWER_TIMEOUT_S)
@@ -902,6 +1164,11 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
                 return _not_answering_device(udid, name, ios_version)
             except Exception as e:
                 _dev_log(f"couldn't read whether {udid} encrypts its backups: {e!r}")
+            try:
+                used_bytes = _used_bytes(await asyncio.wait_for(
+                    lockdown.get_value("com.apple.disk_usage"), _USED_TIMEOUT_S))
+            except Exception as e:  # only for a warning about room: the iPhone is listed without it
+                _dev_log(f"couldn't read how much {udid} holds: {e!r}")
         return {
             "udid": udid,
             "name": name,
@@ -909,16 +1176,14 @@ async def _describe_usb_device(dev, create_using_usbmux) -> Optional[dict]:
             "connection_type": "usb",
             "trusted": bool(lockdown.paired),
             "encrypts_backups": encrypts_backups,
+            "used_bytes": used_bytes,
             "answering": True,
         }
     except Exception as e:
         _dev_log(f"skipped device {serial}: {e!r}")
         return None
     finally:
-        try:
-            await asyncio.wait_for(lockdown.close(), _CLOSE_TIMEOUT_S)
-        except Exception as e:
-            _dev_log(f"couldn't close the connection to {udid}: {e!r}")
+        await _close_connection(lockdown, udid)
 
 
 class DeviceBackupManager:
@@ -934,12 +1199,15 @@ class DeviceBackupManager:
         Detect the iPhones and iPads plugged in with a cable.
 
         Returns a list of device dicts: { udid, name, ios_version, connection_type, trusted,
-        encrypts_backups, answering }. A device that doesn't trust this computer yet is listed
+        encrypts_backups, used_bytes, answering }. A device that doesn't trust this computer yet is listed
         with trusted=False, and searching doesn't ask it to: pair_device does.
 
         encrypts_backups is True when the iPhone already has a backup password (its "Encrypt
         local backup" setting), so every backup uses that password and the app can't set a new
         one (OE-68). None when it couldn't be read: not trusted yet, or it didn't answer.
+
+        used_bytes is how much the iPhone holds, apps included, so the app can say when the
+        drive chosen has less room than that. None when it couldn't be read.
 
         answering is False for an iPhone usbmuxd lists that didn't answer in time (see
         _ANSWER_TIMEOUT_S). It has trusted=None, and `message` says what to do. Its name and
@@ -978,12 +1246,15 @@ class DeviceBackupManager:
         try:
             usb_devs = _usbmux_devices()
         except ConnectionFailedToUsbmuxdError:
-            status = _start_apple_devices() if sys.platform == "win32" else "missing"
-            if status == "missing":
-                raise _device_service_error() from None
-            if status == "failed":
-                raise RuntimeError(_APPLE_DEVICES_DID_NOT_START) from None
-            usb_devs = _usbmux_devices()
+            if sys.platform.startswith("linux"):
+                usb_devs = self._once_usbmuxd_starts(_usbmux_devices, ConnectionFailedToUsbmuxdError)
+            else:
+                status = _start_apple_devices() if sys.platform == "win32" else "missing"
+                if status == "missing":
+                    raise _device_service_error() from None
+                if status == "failed":
+                    raise RuntimeError(_APPLE_DEVICES_DID_NOT_START) from None
+                usb_devs = _usbmux_devices()
         usb_devs = [dev for dev in usb_devs if not _on_wifi(dev)]
 
         # Every iPhone is asked at once, so one that doesn't answer holds up no other. Each
@@ -995,12 +1266,17 @@ class DeviceBackupManager:
             described[i] = await _describe_usb_device(dev, create_using_usbmux)
 
         async def _describe_all():
-            await asyncio.gather(*(_describe(i, dev) for i, dev in enumerate(usb_devs)))
+            # return_exceptions: one iPhone's trouble doesn't end the search for the others
+            problems = await asyncio.gather(*(_describe(i, dev) for i, dev in enumerate(usb_devs)),
+                                            return_exceptions=True)
+            for dev, problem in zip(usb_devs, problems):
+                if problem is not None:
+                    _dev_log(f"gave up on device {dev.serial}: {problem!r}")
 
         try:
             _run_bounded(_describe_all, _USB_SEARCH_TIMEOUT_S)
-        except (TimeoutError, asyncio.TimeoutError):
-            _dev_log(f"the USB search was still running after {_USB_SEARCH_TIMEOUT_S}s")
+        except (TimeoutError, asyncio.TimeoutError) as e:
+            _dev_log(f"the USB search was given up on (at most {_USB_SEARCH_TIMEOUT_S}s): {e}")
         found = dict(described)
 
         devices: list[dict] = []
@@ -1021,6 +1297,52 @@ class DeviceBackupManager:
                 devices[kept] = entry
 
         return {"devices": devices}
+
+    @staticmethod
+    def _once_usbmuxd_starts(usbmux_devices: Callable[[], list], unreachable: type[Exception]) -> list:
+        """
+        The device list on Linux when usbmuxd couldn't be reached: empty when that's only because no
+        iPhone is plugged in. One just plugged in starts it, which takes a moment, so wait for that.
+        """
+        deadline = time.monotonic() + _USBMUXD_START_WAIT_S
+        while True:
+            if _usbmuxd_idle():
+                return []
+            if not _usbmuxd_installed() or time.monotonic() >= deadline:
+                raise _device_service_error() from None
+            time.sleep(0.25)
+            try:
+                return usbmux_devices()
+            except unreachable:
+                pass
+
+    def connected_devices(self) -> dict:
+        """
+        What's on the cable now, without asking the iPhones anything: { "service": bool,
+        "connected": [{ "udid", "attach" }] }. The app asks every second while Back up my iPhone
+        is open, and searches (list_devices) when the answer changes, so an iPhone shows up by
+        itself once it's plugged in, or unlocked where it only appears then.
+
+        `attach` is usbmuxd's number for this time it was plugged in: one unplugged and plugged
+        back in between two looks has a new one. `service` is False when usbmuxd can't be reached
+        or doesn't answer; list_devices then says why. Never raises, and doesn't start Apple's
+        service on Windows: list_devices does. On Linux it's True with nothing connected when
+        usbmuxd has stopped because no iPhone is plugged in (_usbmuxd_idle).
+        """
+        try:
+            from pymobiledevice3.exceptions import ConnectionFailedToUsbmuxdError
+            from pymobiledevice3.usbmux import list_devices
+
+            async def _list():
+                return await asyncio.wait_for(list_devices(), _CONNECTED_TIMEOUT_S)
+
+            devs = _run_bounded(_list, _CONNECTED_TIMEOUT_S + 1)
+        except Exception as e:
+            idle = isinstance(e, ConnectionFailedToUsbmuxdError) and _usbmuxd_idle()
+            return {"service": idle, "connected": []}
+        return {"service": True, "connected": [
+            {"udid": dev.serial, "attach": getattr(dev, "devid", 0)} for dev in devs if not _on_wifi(dev)
+        ]}
 
     def pair_device(self, udid: str) -> dict:
         """
@@ -1089,15 +1411,12 @@ class DeviceBackupManager:
                 _dev_log(f"pair_device {udid}: no answer within {_ANSWER_TIMEOUT_S}s")
                 return "not_answering"
             finally:
-                try:
-                    await asyncio.wait_for(lockdown.close(), _CLOSE_TIMEOUT_S)
-                except Exception as e:
-                    _dev_log(f"couldn't close the connection to {udid}: {e!r}")
+                await _close_connection(lockdown, udid)
 
         try:
             state = _run_bounded(_pair, _PAIR_TIMEOUT_S)
-        except (TimeoutError, asyncio.TimeoutError):
-            _dev_log(f"pair_device {udid}: still running after {_PAIR_TIMEOUT_S}s")
+        except (TimeoutError, asyncio.TimeoutError) as e:
+            _dev_log(f"pair_device {udid}: gave up (at most {_PAIR_TIMEOUT_S}s): {e}")
             state = "not_answering"
         _dev_log(f"pair_device {udid}: {state}")
         if state == "not_answering":
@@ -1108,41 +1427,42 @@ class DeviceBackupManager:
         """
         Windows: install Apple Devices from the Microsoft Store with winget and start it,
         so the user never has to leave OpenExtract. Returns { "installed": True } once
-        Apple's usbmuxd answers; raises with what to do instead if it can't.
+        Apple's usbmuxd answers; raises with what to do instead if it still can't after
+        several tries (_INSTALL_PAUSES_S), which are only in the log.
         """
         if sys.platform != "win32":
             raise RuntimeError("Only Windows needs Apple Devices.")
-        status = _start_apple_devices()
-        if status == "missing":
-            winget = _find_winget()
-            if winget is None:
-                raise RuntimeError(
-                    "OpenExtract couldn't install Apple Devices because this PC doesn't have the "
-                    "Windows Package Manager (winget). Get Apple Devices from the Microsoft Store "
-                    "instead, then click Check again."
-                )
-            try:
-                result = _run_hidden(
-                    [winget, "install", "--id", APPLE_DEVICES_STORE_ID, "--source", "msstore",
-                     "--exact", "--silent", "--accept-package-agreements",
-                     "--accept-source-agreements", "--disable-interactivity"],
-                    timeout=600,
-                )
-                outcome = f"winget error {result.returncode & 0xFFFFFFFF:#010x}"
-                _dev_log(f"winget install Apple Devices: exit {result.returncode}\n"
-                         f"{result.stdout[-2000:]}{result.stderr[-1000:]}")
-            except (OSError, subprocess.SubprocessError) as e:
-                outcome = "winget didn't finish"
-                _dev_log(f"winget install Apple Devices failed: {e!r}")
-            status = _start_apple_devices()
+        deadline = time.monotonic() + _INSTALL_BUDGET_S
+        status, outcome = "missing", ""
+        for attempt, pause in enumerate(_INSTALL_PAUSES_S, 1):
+            if pause:
+                if time.monotonic() + pause + _START_ALLOWANCE_S > deadline:
+                    break
+                time.sleep(pause)
+            # Looked for first: the Store can finish an install that winget gave up on.
+            status, again = _start_apple_devices(), True
             if status == "missing":
-                raise RuntimeError(
-                    f"Apple Devices couldn't be installed ({outcome}). Get it from the Microsoft "
-                    "Store instead, then click Check again."
-                )
+                left = deadline - time.monotonic() - _START_ALLOWANCE_S
+                outcome, again = _winget_install(max(30, min(_WINGET_TIMEOUT_S, left)))
+                status = _start_apple_devices() if outcome != _NO_WINGET else "missing"
+            if status == "running":
+                _dev_log(f"Apple Devices is running (try {attempt})")
+                return {"installed": True}
+            _dev_log(f"Apple Devices: {status} after try {attempt} ({outcome or 'already installed'})")
+            if status == "missing" and not again:
+                break
         if status == "failed":
             raise RuntimeError(_APPLE_DEVICES_DID_NOT_START)
-        return {"installed": True}
+        if outcome == _NO_WINGET:
+            raise RuntimeError(
+                "OpenExtract couldn't install Apple Devices because this PC doesn't have the "
+                "Windows Package Manager (winget). Get Apple Devices from the Microsoft Store "
+                "instead. OpenExtract carries on by itself once it's installed."
+            )
+        raise RuntimeError(
+            f"Apple Devices couldn't be installed ({outcome}). Get it from the Microsoft "
+            "Store instead. OpenExtract carries on by itself once it's installed."
+        )
 
     def start_backup(
         self,
@@ -1236,6 +1556,11 @@ class DeviceBackupManager:
         seeded: list = [None]
         # The iPhone's names for the files it couldn't send in the last try (MBErrorDomain/104).
         unsent: list = []
+        # Repeated files stored once in the latest try (backup_dedupe.Repeats), or None.
+        repeats: list = [None]
+        # Free space to tell the device on the second try after it asked for more room than it
+        # holds (_room_to_try_anyway), or None to tell it the truth.
+        told_free: list = [None]
 
         def _tracked_notify(phase: str, pct: int, fd: int, ft: int) -> None:
             """Emit a progress notification, enforcing monotone progress."""
@@ -1312,14 +1637,17 @@ class DeviceBackupManager:
                     ) from None
                 raise
             if not lockdown.paired:
-                await lockdown.close()
+                await _close_connection(lockdown, udid)
                 raise RuntimeError(
                     "TRUST_REQUIRED: Your iPhone doesn't trust this computer yet. Unlock it, tap "
                     "Trust when it asks, and enter your passcode."
                 )
 
+            _dev_log(f"the device: {getattr(lockdown, 'product_type', None)} "
+                     f"iOS {getattr(lockdown, 'product_version', None)}")
             try:
                 usage = await lockdown.get_value("com.apple.disk_usage")
+                _dev_log(backup_room_log.device_storage(usage))
                 phone_used_bytes = usage["TotalDataCapacity"] - usage["TotalDataAvailable"]
             except Exception as e:
                 _dev_log(f"couldn't read the iPhone's disk usage: {e!r}")
@@ -1407,6 +1735,19 @@ class DeviceBackupManager:
                     _report_setup_steps(service, _on_setup_step)
                     if seeded[0] is not None:
                         _keep_last_backup_apart(service)
+                    # Each file gets its own key in an encrypted backup, so copies never match.
+                    repeats[0] = None
+                    links = backup_dedupe.links_work(backup_root)
+                    if not (encrypted or already) and links:
+                        repeats[0] = backup_dedupe.Repeats(log=_dev_log)
+                        _store_repeats_once(service, repeats[0], guarded=seeded[0] is not None)
+                    _dev_log(backup_room_log.drive(backup_root, links))
+                    _dev_log(f"this backup: encrypted={'yes' if (encrypted or already) else 'no'} "
+                             f"repeats stored once={'yes' if repeats[0] is not None else 'no'} "
+                             f"from the last backup={'yes' if seeded[0] is not None else 'no'} "
+                             f"told free={told_free[0]}")
+                    if told_free[0] is not None:
+                        _answer_free_space(service, told_free[0])
                     async with service as mb2:
                         await mb2.backup(
                             # A seeded folder holds the last backup, which the iPhone builds on.
@@ -1423,6 +1764,8 @@ class DeviceBackupManager:
                     raise
                 finally:
                     bytes_reporter.cancel()
+                    if repeats[0] is not None and repeats[0].linked:
+                        _dev_log(f"during the backup: {repeats[0].summary()}")
                     mb2_logger.removeHandler(passcode_watcher)
                     mb2_logger.setLevel(mb2_level)
                     unsent[:] = _unsent_files(backup_warnings)
@@ -1433,20 +1776,57 @@ class DeviceBackupManager:
 
             _tracked_notify("finalizing", 100, 0, 0)
 
-        def _run_with_lock_retry():
+        def _run_once():
             try:
                 asyncio.run(_run_backup())
+            except asyncio.CancelledError as e:
+                # A connection that was given up on, not an Exception (_close_connection): handled
+                # below as any other that ended partway.
+                raise ConnectionTerminatedError() from e
+
+        def _run_with_lock_retry():
+            try:
+                _run_once()
             except Exception as e:
                 if not _is_backup_lock_error(e):
                     raise
                 _dev_log(f"backup lock held by another process (error 208), retrying in "
                          f"{_BACKUP_LOCK_RETRY_DELAY_S}s: {e}")
                 time.sleep(_BACKUP_LOCK_RETRY_DELAY_S)
-                asyncio.run(_run_backup())
+                _run_once()
+
+        def _run_with_room_retry():
+            free_before = _free_bytes(destination.root)
+            try:
+                _run_with_room_retry_once()
+            finally:
+                _dev_log(f"room used: {received.update()} bytes received; drive free before="
+                         f"{free_before} after={_free_bytes(destination.root)}")
+
+        def _run_with_room_retry_once():
+            try:
+                _run_with_lock_retry()
+            except NotEnoughDiskSpaceError as e:
+                # Only when repeated files can be stored once: otherwise they'd fill the drive.
+                told = None
+                if told_free[0] is not None:
+                    _dev_log("no second try: this was already the second try")
+                elif repeats[0] is None or not repeats[0].enabled:
+                    _dev_log("no second try: repeated files can't be stored once here "
+                             "(an encrypted backup, or a drive without hard links)")
+                else:
+                    told = _room_to_try_anyway(e, destination.root, phone_used_bytes)
+                if told is None:
+                    raise
+                _dev_log(f"the device asked for more room than it holds ({e}); phone_used="
+                         f"{phone_used_bytes}: trying again, telling it {told} bytes free and "
+                         "storing repeated files once")
+                told_free[0] = told
+                _run_with_lock_retry()
 
         started_at = time.time()
         try:
-            _run_with_lock_retry()
+            _run_with_room_retry()
         except PasswordRequiredError as e:
             # Raised by lockdown StartService when the device is locked.
             raise RuntimeError(

@@ -4,22 +4,50 @@ const path = require('path');
 const fs = require('fs');
 import { PythonSidecar } from './sidecar';
 import { initUpdater } from './updater';
-import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs } from './pdfExport';
-import { safeBaseName, writeNewFile } from './newFile';
+import { exportHtmlToPdf, exportMessagesPdf, PdfExportMethod, removeStaleStagingDirs, type PdfStep } from './pdfExport';
+import { replaceFile, safeBaseName, writeNewFile } from './newFile';
 import { FeedbackRecorder, appErrorLine } from './feedback';
-import { ActivityLog, activityItems, describeCall, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
-import { FeedbackReports } from './feedbackReports';
+import { ActivityLog, activityItems, describeCall, everythingSaved, summarizeActivity, SCREENS, FORMATS, KEEP_DAYS, type CallOutcome } from './activityLog';
+import { FeedbackReports, fixesUpTo } from './feedbackReports';
 import { installFolderFor, installFolderWarning, isInsideFolder, resolveReal } from './installFolder';
 import { syncedFolderAt, withSyncedFolderNote } from './syncedFolder';
 import { CHECK_OLDER_TIMEOUT_MS, takeMoveLock, trashBackup, trashOlderBackup } from './olderBackups';
 import { isBusinessAnswer, recordSave, shouldAskBusiness } from './businessUse';
-import { listedSessions } from './recentBackups';
+import { listedSessions, withSession, withoutSession } from './recentBackups';
+import { nicknameKey, readNicknames, withNickname } from './nicknames';
+import { SlowReads } from './slowReads';
+import { freeBytesAt, lastBackupFolder, suggestedBackupFolder } from './backupPlace';
 import { aiIndexUrl, bundledAddon } from './aiAddon';
 import { registerAskAi } from './askAi';
 // ── Media in the window (videos, posters): only from the engine's copy folders ──
 const os = require('os');
 const { nativeImage } = require('electron');
+import { showSaved } from './showSaved';
+import { EverythingFolders } from './everything';
 import { handleLocalMedia, mediaThumbnail } from './localMedia';
+import { AskRunner, type AskBackup } from './ask';
+
+// OpenExtract Ask Preview: a test build with Ask (questions about the open backup, answered by
+// Claude through openextract.app), installed beside the regular app. It has its own name (so its own
+// settings folder) and never updates itself to the regular app. The packaged build carries the flag
+// in its package.json (electron-builder extraMetadata).
+const ASK_PREVIEW: boolean = (() => {
+  if (process.env.OPENEXTRACT_ASK_PREVIEW === '1') return true;
+  try {
+    return require('../package.json').openextractFlavor === 'ask-preview';
+  } catch {
+    return false;
+  }
+})();
+
+// What electron-builder wrote into the packaged app's package.json
+const packagedInfo: any = (() => {
+  try {
+    return require('../package.json');
+  } catch {
+    return null;
+  }
+})();
 
 // Extensions that start a program or script when opened, on Windows, macOS or Linux.
 // shell:openPath refuses these: it opens media and documents from a backup, and a
@@ -53,6 +81,10 @@ export function hasFileType(filePath: string): boolean {
 
 let mainWindow: any = null;
 let sidecar: any = null;
+let ask: AskRunner | null = null;
+// Each backup opened in this run, by its ID and by its folder, with the password it was opened
+// with, for Ask: kept in memory only, never logged or written anywhere.
+const askBackups = new Map<string, AskBackup>();
 
 const isDev = !app.isPackaged;
 // The end-to-end tests (scripts/e2e) run an unpackaged build with the renderer from dist/,
@@ -63,8 +95,10 @@ const isE2E = isDev && process.env.OPENEXTRACT_E2E === '1';
 // window is what brings the app to the front on macOS, even showInactive(). A window that
 // was never shown still renders (paintWhenInitiallyHidden), so the tests and screenshots work.
 const e2eHidden = isE2E && process.env.OPENEXTRACT_E2E_HIDDEN === '1';
+// Ask "Keep OpenExtract up to date?" as an installed build does (updater.ts), for the suite about it.
+const e2eAsksAboutUpdates = isE2E && process.env.OPENEXTRACT_E2E_UPDATES === '1';
 
-app.setName('OpenExtract');
+app.setName(ASK_PREVIEW ? 'OpenExtract Ask Preview' : 'OpenExtract');
 
 // Register custom scheme before app is ready — required for streaming/range requests
 protocol.registerSchemesAsPrivileged([
@@ -128,10 +162,12 @@ const store = new JsonStore({
   // Settings > Text size: 'default', 'large' or 'larger'
   textSize: 'default',
   sessions: [],
+  // Nicknames for iPhones, by iPhone ID (nicknames.ts). Apart from sessions, which keeps only 20.
+  nicknames: {},
   stats: { totalExports: 0 },
   // null until the user answers the "check for updates automatically?" question.
   updatesAutoCheck: null,
-  // When "Not now" was picked on that question: the time (ms) to ask it again. 0 = ask now.
+  // When "Not now" was picked on that question: the time (ms) from which a save asks it again.
   updatesAskAfter: 0,
   // True once the "Pay it forward" card has introduced Charles (the first export). Later
   // exports get the shorter ask. It replaced `thanksCardShown` (the older "Say thanks"
@@ -144,6 +180,11 @@ const store = new JsonStore({
   exportCheckOptOut: false,
   // True once a thank-you was sent from the feedback form; the ask then drops its Say thanks button.
   thanksSent: false,
+  // When the share buttons last showed (ms), on the card after a save or the thank-you screen:
+  // the card comes at most once a month. 0 = never. What was clicked isn't kept.
+  shareShownAt: 0,
+  // True once the user picks "Don't show this again" on that card.
+  shareCardOptOut: false,
   // "Using it for paid work?" (businessUse.ts): hashed iPhone IDs → when something was last
   // saved from each, for the past year only; whether the question has shown (it shows once);
   // and the answer, 'work' or 'personal' (null if the card was closed without one).
@@ -194,6 +235,9 @@ if (!(process as any)[ERROR_HOOK]) {
 // Asks about open feedback reports this long after startup, if a check is due.
 const FEEDBACK_CHECK_DELAY_MS = 15_000;
 
+// "Know someone who needs this?" waits this long before it shows again.
+const SHARE_CARD_GAP_MS = 30 * 24 * 60 * 60 * 1000;
+
 // The export check shows at most once per run, and never on the same export as the ask.
 let exportCheckShownThisRun = false;
 // An ask was dismissed (the card's × or Say thanks) or the Save window's price step was shown:
@@ -218,6 +262,17 @@ function applyTextSize() {
 
 // macOS needs an app menu for Cmd+C, Cmd+V, Cmd+Q and friends to work, even in text fields.
 // Windows and Linux keep no menu bar; their editing shortcuts don't depend on one.
+/**
+ * Shows or hides the Mac's close, minimise and zoom buttons. With the app's own title bar they
+ * sit inside the window's content, so over a photo viewer they looked like the viewer's own
+ * close: a click on the red one closed the window, and the backup with it. The viewer hides them
+ * while it's open (window:buttons, MediaAttachment.tsx) and has its own Close where they were.
+ */
+function setWindowButtons(visible: boolean) {
+  if (process.platform !== 'darwin' || !mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setWindowButtonVisibility(visible);
+}
+
 function macMenu() {
   return Menu.buildFromTemplate([
     { role: 'appMenu' },
@@ -266,6 +321,9 @@ function createWindow() {
   mainWindow.on('unresponsive', () => logAppError('not-responding', `The window stopped responding${duringPicker()}.`));
 
   mainWindow.webContents.on('did-finish-load', applyTextSize);
+  // A page that loads again with a photo open (a crash, or a reload in development) gets the
+  // window's buttons back (see window:buttons)
+  mainWindow.webContents.on('did-finish-load', () => setWindowButtons(true));
 
   if (isDev && !isE2E) {
     mainWindow.loadURL('http://127.0.0.1:5179');
@@ -431,7 +489,7 @@ async function pickOutsideInstallFolder(
   }
 }
 
-// ── Keeping the computer awake during a backup ──────────────────────────────
+// ── Keeping the computer awake during a backup or a save ────────────────────
 // A big backup runs for hours while nobody touches the computer. Windows 11 laptops
 // sleep after 3 minutes idle on battery and 5 plugged in, Macs on battery soon after
 // the display sleeps, and a sleeping computer drops the iPhone partway (OE-29, OE-31).
@@ -442,7 +500,8 @@ async function pickOutsideInstallFolder(
 // per PowerSetRequest's docs), while a display request does. On macOS
 // 'prevent-app-suspension' is an IOPM assertion against idle system sleep, so the
 // screen may turn off there. Closing a laptop's lid sleeps it anyway, so a sleep is
-// noted in the engine log and the error then says what happened.
+// noted in the engine log and the error then says what happened. A save out of a backup is the
+// same: a whole phone's photos to a slow drive take hours, and a sleep can drop that drive.
 const BACKUP_WAKE_LOCK = process.platform === 'win32' ? 'prevent-display-sleep' : 'prevent-app-suspension';
 
 function appendLog(logPath: string, line: string) {
@@ -453,19 +512,23 @@ function appendLog(logPath: string, line: string) {
   }
 }
 
-function keepAwakeDuringBackup(logPath: string) {
+function keepAwakeDuring(method: string, logPath: string) {
   let blocker: number | null = null;
   try {
     blocker = powerSaveBlocker.start(BACKUP_WAKE_LOCK);
   } catch (err) {
-    appendLog(logPath, `[Electron] couldn't keep the computer awake for the backup: ${err}`);
+    appendLog(logPath, `[Electron] couldn't keep the computer awake for ${method}: ${err}`);
   }
   let slept = false;
   const onSuspend = () => {
     slept = true;
-    appendLog(logPath, '[Electron] the computer went to sleep during backup.start');
+    sidecar?.sleeping?.(true);
+    appendLog(logPath, `[Electron] the computer went to sleep during ${method}`);
   };
-  const onResume = () => appendLog(logPath, '[Electron] the computer woke up during backup.start');
+  const onResume = () => {
+    sidecar?.sleeping?.(false);
+    appendLog(logPath, `[Electron] the computer woke up during ${method}`);
+  };
   powerMonitor.on('suspend', onSuspend);
   powerMonitor.on('resume', onResume);
   return {
@@ -473,6 +536,7 @@ function keepAwakeDuringBackup(logPath: string) {
     stop() {
       powerMonitor.removeListener('suspend', onSuspend);
       powerMonitor.removeListener('resume', onResume);
+      if (slept) sidecar?.sleeping?.(false); // in case it never heard that it woke
       if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
     },
   };
@@ -573,8 +637,9 @@ app.whenReady().then(async () => {
 
   createWindow();
 
-  initUpdater({
+  if (!ASK_PREVIEW) initUpdater({
     store,
+    askUnpackaged: e2eAsksAboutUpdates,
     getWindow: () => mainWindow,
     // The installer replaces the engine binary, so it must not be running (Windows locks it).
     beforeInstall: async () => {
@@ -602,13 +667,52 @@ app.whenReady().then(async () => {
     fetch: (url: string, init: any) => net.fetch(url, init),
   });
 
+  // ── Ask (builds that carry OpenExtract AI's ask server) ──
+  ask = new AskRunner({
+    resourcesPath: (process as any).resourcesPath ?? "",
+    isDev,
+    aiHome: path.join(app.getPath('userData'), 'ask-ai'),
+    version: app.getVersion(),
+    statePath: path.join(app.getPath('userData'), 'ask.json'),
+  }, (id, event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ask:event', id, event);
+  }, (line) => appendLog(logPath, line));
+  ipcMain.handle('ask:available', () => !!ask?.available());
+  // Ask opens by itself beside a backup until someone closes it; then it stays closed until they open it
+  ipcMain.handle('ask:panel-open', () => store.get('askPanelClosed', false) !== true);
+  ipcMain.handle('ask:set-panel-open', (_e: any, open: unknown) => { store.set('askPanelClosed', open !== true); });
+  ipcMain.handle('ask:intro', (_e: any, udid: string, backupDir?: string) =>
+    ask?.intro(askBackups.get(udid) ?? (backupDir ? askBackups.get(resolveReal(backupDir)) : undefined) ?? null));
+  ipcMain.handle('ask:start', async (_e: any, udid: string, backupDir?: string) => {
+    if (!ask) throw new Error('Ask is not available.');
+    const known = askBackups.get(udid) ?? (backupDir ? askBackups.get(resolveReal(backupDir)) : undefined);
+    const backup = known ?? (backupDir ? { backupDir, password: null, udid } : null);
+    if (!backup) throw new Error('Open the backup again, then ask.');
+    return ask.start(backup);
+  });
+  ipcMain.handle('ask:send', (_e: any, id: string, text: string) => ask?.send(id, text));
+  ipcMain.handle('ask:standing', (_e: any, id: string) => ask?.standing(id));
+  ipcMain.handle('ask:add-key', (_e: any, id: string, text: string) => ask?.addKey(id, text));
+  ipcMain.handle('ask:read-notice', () => ask?.readNotice());
+  ipcMain.handle('ask:end-survey', (_e: any, how: unknown) => ask?.endSurvey(how));
+  ipcMain.handle('ask:cancel', (_e: any, id: string) => ask?.cancel(id));
+  ipcMain.handle('ask:stop', (_e: any, id: string) => ask?.stop(id));
+
+  // Conversations whose reading ran out of time: the background read leaves them out (slowReads.ts, OE-354).
+  const slowReads = new SlowReads(store, app.getVersion());
+  ipcMain.handle('slow-reads:get', (_event: any, udid: unknown) =>
+    slowReads.forBackup(typeof udid === 'string' ? udid : ''));
+
   // ── Sidecar IPC bridge ──────────────────────────────────────────────────
   // Backups being made now: none may go to the Trash meanwhile (backup:trash below).
   let backupsRunning = 0;
   ipcMain.handle('sidecar:call', async (_event: any, method: string, params: any) => {
-    const awake = method === 'backup.start' ? keepAwakeDuringBackup(logPath) : null;
+    const awake = method === 'backup.start' || method.startsWith('export_') ? keepAwakeDuring(method, logPath) : null;
     if (method === 'backup.start') backupsRunning++;
     const started = Date.now();
+    // Asked over and over by itself while Back up my iPhone is open, not something the person did:
+    // a line for each would push everything else out of the activity log.
+    const byItself = method === 'backup.connected_devices' || (method === 'backup.list_devices' && params?.quiet === true);
     try {
       // Backups and saves send progress reports, and each one starts the time limit
       // over (sidecar.ts), so these limits are how long they may go without one.
@@ -623,12 +727,23 @@ app.whenReady().then(async () => {
         : method === 'backup.list_devices' ? LIST_DEVICES_TIMEOUT_MS
         : undefined;
       const result = await sidecar.call(method, params, timeoutMs);
-      noteCall(method, params, { ok: true, result }, Date.now() - started);
+      if (!byItself) noteCall(method, params, { ok: true, result }, Date.now() - started);
+      // Where the next one goes, unless another folder is chosen (backupPlace.ts)
+      if (method === 'backup.start' && typeof params?.output_dir === 'string') store.set('backupFolder', params.output_dir);
       if (method === 'open_backup' && (result as any)?.status !== 'password_required') {
         // Info.plist's ID when the engine has it: a newer backup beside an older one has a
         // dated folder name, but it's still the same iPhone.
         const id = (result as any)?.info?.udid ?? params?.udid;
         openDeviceId = typeof id === 'string' && id.trim() ? id : null;
+        const dir = params?.backup_dir || (result as any)?.info?.backup_dir;
+        if (typeof dir === 'string' && dir) {
+          const opened: AskBackup = { backupDir: dir, password: typeof params?.password === 'string' && params.password ? params.password : null,
+            udid: typeof id === 'string' && id.trim() ? id : null,
+            made: typeof (result as any)?.info?.last_backup === 'string' ? (result as any).info.last_backup : null };
+          for (const key of [params?.udid, (result as any)?.info?.udid, resolveReal(dir)]) {
+            if (typeof key === 'string' && key) askBackups.set(key, opened);
+          }
+        }
       }
       if (method === 'open_backup' && (result as any)?.status === 'open') {
         askAi.backupOpened((result as any)?.info?.backup_dir ?? params?.backup_dir);
@@ -644,16 +759,19 @@ app.whenReady().then(async () => {
       }
       return { success: true, data: result };
     } catch (error: any) {
-      console.error(`Sidecar call failed: ${method}`, error);
+      if (!byItself) console.error(`Sidecar call failed: ${method}`, error);
       let message = String(error?.message ?? error);
-      if (awake?.slept() && LOST_CONNECTION.test(message)) {
+      if (method === 'backup.start' && awake?.slept() && LOST_CONNECTION.test(message)) {
         appendLog(logPath, `[Electron] backup.start failed after the computer slept: ${message.split('\n')[0]}`);
         message = message.includes(EARLIER_UNCHANGED) ? `${COMPUTER_SLEPT} ${EARLIER_UNCHANGED}` : COMPUTER_SLEPT;
       }
       // Space in OneDrive's online account doesn't count, which people expect it to (OE-212).
       // Said here, where the folder is known: a report shows the error but never the folder.
       if (method === 'backup.start') message = withSyncedFolderNote(message, syncedFolderAt(params?.output_dir));
-      noteCall(method, params, { ok: false, error: message }, Date.now() - started);
+      if (!byItself) noteCall(method, params, { ok: false, error: message }, Date.now() - started);
+      if (slowReads.note(method, params, error)) {
+        appendLog(logPath, `[Electron] ${method} ran out of time; the background read leaves that conversation out until the next version`);
+      }
       if (method === 'open_backup') {
         const ts = new Date().toTimeString().slice(0, 8);
         fs.appendFileSync(logPath,
@@ -729,6 +847,11 @@ app.whenReady().then(async () => {
           return found;
         },
         confirm: askInWindow,
+        // The list showed the nickname, so the question has to name it too.
+        nickname: () => {
+          const row = (store.get('sessions', []) as any[]).find((s: any) => s?.backupDir === backupDir);
+          return typeof row?.id === 'string' ? readNicknames(store.get('nicknames', {}))[nicknameKey(row.id)] : undefined;
+        },
         release: async dir => {
           await sidecar.call('backup.release_folder', { backup_dir: dir });
         },
@@ -747,15 +870,23 @@ app.whenReady().then(async () => {
 
   // ── PDF export of conversations (#91) ───────────────────────────────────
   removeStaleStagingDirs();
+  const sendPdfStep = (step: PdfStep) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
+    }
+  };
   ipcMain.handle('export:pdf', async (_event: any, method: PdfExportMethod, params: any) => {
     const started = Date.now();
     try {
-      const data = await exportMessagesPdf(sidecar, method, params, step => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('sidecar:notification', { jsonrpc: '2.0', method: 'pdf.progress', params: step });
-        }
+      const data = await exportMessagesPdf(sidecar, method, params, sendPdfStep, (one, error) => {
+        // A conversation a "Save all" went on without, as the engine or printer said it (OE-351).
+        // Only the folder and udid: the save's own params would count every conversation.
+        noteCall(`pdf:${one}`, { udid: params?.udid, output_dir: params?.output_dir }, { ok: false, error });
       });
-      noteCall(`pdf:${method}`, params, { ok: true, result: data }, Date.now() - started);
+      // A "Save all" that stopped early, or whose last conversation the engine is still busy with,
+      // is a problem a report should show; its words name no conversation.
+      noteCall(`pdf:${method}`, params, data.not_saved_why ? { ok: false, error: data.not_saved_why } : { ok: true, result: data },
+        Date.now() - started);
       return { success: true, data };
     } catch (error: any) {
       console.error('PDF export failed', error);
@@ -768,6 +899,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('export:pdf-html', async (_event: any, html: string, outputDir: string, baseName: string) => {
     const started = Date.now();
     try {
+      sendPdfStep({ kind: 'timeline', part: 1, parts: 1, printing: { file: 1, files: 1 } });
       const data = await exportHtmlToPdf(html, outputDir, baseName);
       noteCall('pdf:page', { output_dir: outputDir }, { ok: true, result: null }, Date.now() - started);
       return { success: true, data };
@@ -810,7 +942,11 @@ app.whenReady().then(async () => {
       console.warn('[shell:openExternal] rejected URL with disallowed scheme:', url);
       return;
     }
-    shell.openExternal(parsed.href);
+    // A failure would otherwise be logged with the whole link, and problem reports attach that
+    // log: a share link can hold the person's own note (src/lib/share.ts).
+    shell.openExternal(parsed.href).catch(() => {
+      console.warn('[shell:openExternal] could not open a link to', parsed.host || parsed.protocol);
+    });
   });
 
   // Used after the user grants macOS Full Disk Access, which only takes effect
@@ -833,6 +969,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('shell:showItemInFolder', (_event: any, filePath: string) => {
     if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
   });
+  ipcMain.handle('shell:showSaved', (_event: any, filePath: unknown) => showSaved(filePath, shell, runsCode));
 
   // A video's poster frame, from a copy the engine made (get_attachment / get_whatsapp_attachment
   // with as_file): a JPEG data: URL, or null (Linux, a path outside the copy folders, or a file the
@@ -852,15 +989,25 @@ app.whenReady().then(async () => {
   // (electron/syncedFolder.ts). Looks only at the path, so it answers at once.
   ipcMain.handle('folder:syncedService', (_event: any, folder: unknown) => syncedFolderAt(folder));
 
+  // Where a backup goes and how much room there is: for the folder asked about, or, without one, the
+  // folder Back up my iPhone starts on (electron/backupPlace.ts).
+  ipcMain.handle('backup:place', async (_event: any, folder: unknown) => {
+    const place = typeof folder === 'string' && folder
+      ? { folder }
+      : await suggestedBackupFolder(await lastBackupFolder(store.get('backupFolder', null), store.get('sessions', [])), os.homedir());
+    return { ...place, freeBytes: await freeBytesAt(place.folder) };
+  });
+
   // Back up my iPhone and every export save through these two, so neither accepts a
   // place inside the program folder, which every update deletes (see installFolder.ts).
-  ipcMain.handle('dialog:saveFolder', async () => {
+  ipcMain.handle('dialog:saveFolder', async (_event: any, options?: { title?: string; startIn?: string }) => {
     return pickOutsideInstallFolder(
       async (retryIn) => {
+        const startIn = retryIn ?? options?.startIn;
         const result = await runPicker('a folder', () => dialog.showOpenDialog(mainWindow, {
           properties: ['openDirectory', 'createDirectory'],
-          title: 'Choose Export Location',
-          ...(retryIn ? { defaultPath: retryIn } : {}),
+          title: options?.title || 'Choose Export Location',
+          ...(startIn ? { defaultPath: startIn } : {}),
         }));
         return result.canceled ? null : result.filePaths[0];
       },
@@ -891,7 +1038,7 @@ app.whenReady().then(async () => {
   // fs:writeFile replaces, so it's only for a file chosen in the Save dialog, which asks first.
   // A save into a chosen folder uses fs:writeNewFile, and shows the path that returns.
   ipcMain.handle('fs:writeFile', async (_event: any, filePath: string, content: string) => {
-    fs.writeFileSync(filePath, content, 'utf-8');
+    replaceFile(filePath, content);
     activity.record({ t: Date.now(), e: 'saved', kind: 'file', format: savedFormat(path.extname(String(filePath))), ok: true });
   });
   ipcMain.handle('fs:writeNewFile', async (_event: any, folder: string, baseName: string, extension: string, content: string) => {
@@ -901,6 +1048,14 @@ app.whenReady().then(async () => {
     activity.record({ t: Date.now(), e: 'saved', kind: 'file', format: savedFormat(extension), ok: true });
     return written;
   });
+
+  // ── Save everything ─────────────────────────────────────────────────────
+  // Its folder and the page in it to start from (everything.ts). The saves themselves are the
+  // engine's, called by the window one after another; when they're over it says how many.
+  const everything = new EverythingFolders();
+  ipcMain.handle('everything:folder', (_event: any, parent: unknown, name: unknown) => everything.make(parent, name));
+  ipcMain.handle('everything:page', (_event: any, folder: unknown, html: unknown) => everything.writePage(folder, html));
+  ipcMain.on('everything:done', (_event: any, counts: any) => activity.record(everythingSaved(counts)));
 
   // ── App state persistence ───────────────────────────────────────────────
   // A backup deleted since it was opened is left out of the list, not forgotten (recentBackups.ts).
@@ -930,17 +1085,20 @@ app.whenReady().then(async () => {
     store.set('firstLaunchCompleted', true);
   });
 
-  ipcMain.handle('add-session', (_event: any, session: any) => {
-    const sessions = store.get('sessions', []) as any[];
-    const existing = sessions.findIndex((s: any) => s.id === session.id);
-    const merged = existing >= 0 ? { ...sessions[existing], ...session } : session;
-    const rest = sessions.filter((s: any) => s.id !== session.id);
-    store.set('sessions', [merged, ...rest].slice(0, 20));
+  ipcMain.handle('add-session', (_event: any, session: any, movedFrom?: unknown) => {
+    store.set('sessions', withSession(store.get('sessions', []) as any[], session, movedFrom));
   });
 
-  ipcMain.handle('remove-session', (_event: any, id: string) => {
-    const sessions = store.get('sessions', []) as any[];
-    store.set('sessions', sessions.filter((s: any) => s.id !== id));
+  ipcMain.handle('remove-session', (_event: any, id: string, backupDir?: unknown) => {
+    store.set('sessions', withoutSession(store.get('sessions', []) as any[], id, backupDir));
+  });
+
+  ipcMain.handle('nicknames:get', () => readNicknames(store.get('nicknames', {})));
+  // An empty name takes the nickname off. Returns them all, as they are now.
+  ipcMain.handle('nicknames:set', (_event: any, udid: unknown, name: unknown) => {
+    const names = withNickname(store.get('nicknames', {}), udid, name);
+    store.set('nicknames', names);
+    return names;
   });
 
   ipcMain.handle('get-recent-sessions', () => {
@@ -960,14 +1118,19 @@ app.whenReady().then(async () => {
   const lastTimeCrashed = feedback.lastTimeCrashed();
   ipcMain.handle('feedback:last-time-crashed', () => lastTimeCrashed);
   // An error in the window (its own handlers and the screen that catches a crash, App.tsx).
+  // A photo or video viewer opened or closed (see setWindowButtons)
+  ipcMain.on('window:buttons', (_event: any, visible: unknown) => setWindowButtons(visible !== false));
   ipcMain.on('app:window-error', (_event: any, message: unknown) => {
     if (typeof message === 'string') logAppError('window', message.slice(0, 4000));
   });
 
   // ── The activity log (activityLog.ts) ───────────────────────────────────
-  // The window says which screen it shows; the main process notes everything else itself.
-  ipcMain.on('activity:screen', (_event: any, screen: unknown) => {
-    if ((SCREENS as readonly unknown[]).includes(screen)) activity.record({ t: Date.now(), e: 'screen', screen: screen as any });
+  // The window says which screen it shows, and which list tab on it (Voicemail's Deleted);
+  // the main process notes everything else itself. safeEvent() keeps only known words.
+  ipcMain.on('activity:screen', (_event: any, screen: unknown, list?: unknown) => {
+    if ((SCREENS as readonly unknown[]).includes(screen)) {
+      activity.record({ t: Date.now(), e: 'screen', screen: screen as any, list: list as any });
+    }
   });
   // The log as sentences: all of it (Settings), the last part (a report), and added up (a thank-you).
   // The window lays them out (src/lib/activity.ts).
@@ -990,7 +1153,7 @@ app.whenReady().then(async () => {
 
   // Development builds can point the form at a local copy of the site's API.
   const feedbackSite = isDev && process.env.OPENEXTRACT_FEEDBACK_SITE ? process.env.OPENEXTRACT_FEEDBACK_SITE : undefined;
-  const reports = new FeedbackReports(store, (url: string, init: any) => net.fetch(url, init), app.getVersion(), feedbackSite);
+  const reports = new FeedbackReports(store, (url: string, init: any) => net.fetch(url, init), fixesUpTo(app.getVersion(), packagedInfo), feedbackSite);
 
   ipcMain.handle('feedback:send', (_event: any, input: any) => reports.send(input ?? {}));
   ipcMain.handle('feedback:saved-email', () => store.get('feedbackEmail', ''));
@@ -1019,6 +1182,21 @@ app.whenReady().then(async () => {
   ipcMain.handle('support:paid', () => {
     store.set('paidItForward', true);
   });
+  // Whether the share card may show now (after a save with no other card, in a
+  // run where the pay ask is over or after "I've paid"). A yes counts as showing it. `shown`: the
+  // same buttons just showed on the thank-you screen, so the month starts again. A no leaves the
+  // date alone, or someone who saves every week would never see the card again. A date ahead of
+  // the clock (it was set back) doesn't hold it up.
+  ipcMain.handle('support:offer-share', (_event: any, shown?: unknown) => {
+    const now = Date.now();
+    const last = Number(store.get('shareShownAt', 0)) || 0;
+    const due = !store.get('shareCardOptOut', false) && (last > now || now - last >= SHARE_CARD_GAP_MS);
+    if (due || shown === true) store.set('shareShownAt', now);
+    return due;
+  });
+  ipcMain.handle('support:share-opt-out', () => {
+    store.set('shareCardOptOut', true);
+  });
   // "Using it for paid work?": 'work' or 'personal'. Kept on this computer only.
   ipcMain.handle('support:business-answer', (_event: any, answer: unknown) => {
     if (isBusinessAnswer(answer)) store.set('businessUse', answer);
@@ -1033,8 +1211,11 @@ app.whenReady().then(async () => {
     //  - First export: "Pay it forward" with Charles's introduction, unless the price step
     //    in the Save window already asked in this run.
     //  - Once per run: "Did this export come out right?", which catches exports that finish
-    //    without an error but come out empty or wrong. "Looks right" leads to the ask.
-    //  - Every other export: the shorter ask.
+    //    without an error but come out empty or wrong. "Looks right" leads to the ask, unless
+    //    that's over for this run or for good.
+    //  - Every other export: the shorter ask, or, when that's over, the share card if it's due
+    //    (the window checks with support:offer-share). So the card also reaches people who turned
+    //    the check off, or closed it without answering.
     // Dismissing the ask quiets it until the app is opened again; "I've paid" ends it.
     const exportArea = typeof area === 'string' ? area : undefined;
     const paid = store.get('paidItForward', false) === true;
@@ -1057,6 +1238,8 @@ app.whenReady().then(async () => {
       event.sender.send('export-check:show', exportArea, !paid && !askSnoozedThisRun);
     } else if (!paid && !askSnoozedThisRun) {
       event.sender.send('share-prompt:show', exportArea, false);
+    } else {
+      event.sender.send('share-card:offer');
     }
     return stats.totalExports;
   });
@@ -1066,7 +1249,11 @@ app.whenReady().then(async () => {
   });
 });
 
+// Cmd+Q quits without window-all-closed: Ask's servers end with the app all the same
+app.on('will-quit', () => ask?.stopAll());
+
 app.on('window-all-closed', () => {
+  ask?.stopAll();
   if (sidecar) sidecar.stop();
   if (process.platform !== 'darwin') app.quit();
 });

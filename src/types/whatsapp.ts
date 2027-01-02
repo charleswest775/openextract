@@ -180,6 +180,9 @@ export interface WhatsAppSearchResult {
  * base64 `data`. With `thumbnail: true`: a small picture of it (WhatsApp's own
  * stored thumbnail; for Messages a JPEG made from a photo, with the photo's
  * own `width` and `height`), or `no_thumbnail: true` when there's none to make.
+ * WhatsApp's stored thumbnail is too small and soft for a photo in a chat, so a
+ * WhatsApp photo is asked for with `from_photo: true` as well: a JPEG made from
+ * the photo, as Messages' are, or the stored one when the photo can't be read.
  * With `as_file: true`: a copy on disk named with its real extension (`path`),
  * to open in another app or play in the window. A file too big to send inline
  * comes back with `too_large: true` and no data: ask again with `as_file: true`.
@@ -194,7 +197,7 @@ export interface AttachmentResult {
   too_large?: boolean;
   /** Messages, with `thumbnail`: no picture can be made of this file (it isn't a photo). Not an error. */
   no_thumbnail?: boolean;
-  /** Messages, with `thumbnail`: the photo's own size, after turning it upright. */
+  /** With `thumbnail` (WhatsApp: and `from_photo`), from a photo: its own size, after turning it upright. */
   width?: number;
   height?: number;
   /**

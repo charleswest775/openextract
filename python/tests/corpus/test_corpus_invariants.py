@@ -7,6 +7,7 @@ screens agree with each other, and that no value is impossible.
 """
 
 import base64
+import hashlib
 import os
 import shutil
 import unicodedata
@@ -165,12 +166,27 @@ def test_conversations_match_sms_db(ctx):
     if rows is None:
         pytest.skip("no sms.db in this backup")
     expected = {r["chat_id"]: r["n"] for r in rows}
-    listed = {c["chat_id"]: c["message_count"] for c in ctx.conversations}
+    listed = {c["chat_id"]: c["row_count"] for c in ctx.conversations}
     assert set(listed) == set(expected), (
         f"missing chats {sorted(set(expected) - set(listed))}, unexpected chats {sorted(set(listed) - set(expected))}"
     )
     wrong = {cid: (listed[cid], n) for cid, n in expected.items() if listed[cid] != n}
-    assert not wrong, f"message_count differs from sms.db for chats (listed, actual): {wrong}"
+    assert not wrong, f"row_count differs from sms.db for chats (listed, actual): {wrong}"
+
+
+def test_a_conversation_counts_the_messages_it_shows(ctx):
+    """The list's number, the open conversation's and the messages themselves, as People counts
+    them: no reactions, and nothing no screen shows (message_counts.py)."""
+    ctx.require_open()
+    if not ctx.conversations:
+        pytest.skip("no conversations")
+    wrong = {}
+    for conv in ctx.conversations:
+        page = ctx.message_pages[conv["chat_id"]]
+        shown = sum(not m["is_reaction"] for m in page["messages"])
+        if not conv["message_count"] == page["message_total"] == shown:
+            wrong[conv["chat_id"]] = (conv["message_count"], page["message_total"], shown)
+    assert not wrong, f"chats whose number of messages differs (in the list, when open, shown): {_sample(list(wrong.items()))}"
 
 
 def test_no_plain_message_dropped(ctx):
@@ -396,11 +412,43 @@ def test_every_photo_listed(ctx):
     assert not undated, f"photos with a date in Photos.sqlite but none in list_photos: {_sample(undated)}"
 
 
+def test_edited_photos_are_listed_as_they_look_on_the_iphone(ctx):
+    """An asset the library calls edited has its edit's file when the backup has one, wherever the original
+    is, and no other asset has an edit's. (The public 15.3.1 backup has three, with originals only in iCloud.)"""
+    ctx.require_open()
+    conn = ctx.raw.connect(*PHOTOS)
+    if conn is None or not _has_photo_assets(ctx):
+        pytest.skip("no Photos library in this backup")
+    table = _asset_table(ctx.raw, conn)
+    columns = ctx.raw.columns(conn, table)
+    edited = next((c for c in ("ZHASADJUSTMENTS", "ZADJUSTMENTSSTATE") if c in columns), "0")
+    rows = conn.execute(f"SELECT ZUUID, ZDIRECTORY, ZFILENAME, ZKIND FROM {table} WHERE {edited} > 0").fetchall()
+    conn.close()
+    renders = [path for _, path in ctx.raw.find_files("Media/PhotoData/Mutations/%/Adjustments/FullSizeRender.%", "CameraRollDomain")]
+    theirs = {}
+    for r in rows:
+        directory, stem = (r["ZDIRECTORY"] or "").strip("/"), (r["ZFILENAME"] or "").rsplit(".", 1)[0]
+        for folder in (directory, f"DCIM/{directory}"):
+            for path in renders:
+                if (path.startswith(f"Media/PhotoData/Mutations/{folder}/{stem}/Adjustments/")
+                        and path.lower().endswith((".mov", ".mp4", ".m4v")) == (r["ZKIND"] == 1)):
+                    theirs[r["ZUUID"]] = path
+    keys = {path: {f"dcim:{path}", hashlib.sha1(f"CameraRollDomain-{path}".encode()).hexdigest()} for path in renders}
+    every_key = set().union(*keys.values())
+    photos = {p["uuid"]: p["file_hash"] for p in ctx.photos_result.get("photos", [])}
+    wrong = [uuid for uuid, file_hash in photos.items()
+             if (file_hash not in keys[theirs[uuid]] if uuid in theirs else file_hash in every_key)]
+    assert not wrong, f"photos not listed as they look on the iPhone: {_sample(wrong)}"
+    shown = {uuid for uuid, _, _ in _photo_rows(ctx)}
+    missing = [uuid for uuid in theirs if uuid in shown and uuid not in photos]
+    assert not missing, f"edited photos in the backup missing from list_photos: {_sample(missing)}"
+
+
 def test_photo_count_matches_listing(ctx):
     """The count the Photos screen shows (in_backup) equals the number of photos it can page through.
 
     total stays the library's row count, which paging steps through; the rows
-    left out are the ones whose original isn't in the backup (only in iCloud).
+    left out are the ones that aren't in the backup (only in iCloud).
     """
     ctx.require_open()
     result = ctx.photos_result
@@ -439,6 +487,24 @@ def test_photo_details_agree_with_list(ctx):
         elif details.get("date_created") != photo.get("date_created"):
             problems.append(f"{photo['uuid']}: details {details.get('date_created')} vs list {photo.get('date_created')}")
     assert not problems, "\n".join(problems)
+
+
+def test_live_photos_and_screenshots_match_photos_db(ctx):
+    """Each listed still is the kind Photos.sqlite says: a Live Photo, a screenshot or neither (OE-379)."""
+    ctx.require_open()
+    conn = ctx.raw.connect(*PHOTOS)
+    if conn is None or ctx.photos_result.get("source") != "photos_sqlite":
+        pytest.skip("no Photos.sqlite listing to compare against")
+    table = _asset_table(ctx.raw, conn)
+    if "ZKINDSUBTYPE" not in ctx.raw.columns(conn, table):
+        pytest.skip("Photos.sqlite doesn't record it in this backup")
+    rows = conn.execute(f"SELECT ZUUID, ZKIND, ZKINDSUBTYPE FROM {table}").fetchall()
+    conn.close()
+    subtypes = {2: "live_photo", 10: "screenshot"}
+    expected = {r["ZUUID"]: subtypes.get(r["ZKINDSUBTYPE"], "photo") for r in rows if r["ZKIND"] == 0}
+    wrong = {(expected[p["uuid"]], p["kind"]) for p in ctx.photos_result["photos"]
+             if p["uuid"] in expected and p["kind"] != expected[p["uuid"]]}
+    assert not wrong, f"(Photos.sqlite, list_photos) kinds that differ: {sorted(wrong)}"
 
 
 def test_albums_match_photos_db(ctx):
@@ -528,7 +594,12 @@ def test_stats_agree_with_lists(ctx):
             message_stats.get("one_on_one_conversations"), sum(1 for c in ctx.conversations if not c.get("is_group"))
         ),
         "overview.total_contacts": (overview.get("total_contacts"), len(ctx.contacts)),
-        "overview.total_notes": (overview.get("total_notes"), len(ctx.notes_result.get("notes", []))),
+        "overview.total_notes": (  # not those in Recently Deleted, as the Timeline and Year count them
+            overview.get("total_notes"), sum(1 for n in ctx.notes_result.get("notes", []) if not n.get("is_deleted"))
+        ),
+        "overview.total_deleted_notes": (
+            overview.get("total_deleted_notes"), sum(1 for n in ctx.notes_result.get("notes", []) if n.get("is_deleted"))
+        ),
         "overview.total_voicemails": (overview.get("total_voicemails"), len(ctx.voicemails_result.get("voicemails", []))),
         # The Photos tile shows photos_in_backup; total_photos + total_videos count library rows.
         "overview.photos_in_backup": (overview.get("photos_in_backup"), ctx.photos_result.get("in_backup")),
@@ -603,6 +674,9 @@ def test_stats_agree_with_lists(ctx):
         # An "Audio files" save is offered only when some listed recording's audio is in the backup.
         expected["overview.total_voice_memos_with_audio"] = (overview.get("total_voice_memos_with_audio"),
                                                              sum(1 for m in memos if m.get("audio_available")))
+        expected["overview.total_deleted_voice_memos_with_audio"] = (
+            overview.get("total_deleted_voice_memos_with_audio"),
+            sum(1 for m in memos if m.get("audio_available") and m.get("is_deleted")))
         expected["overview.total_voice_memo_seconds"] = (
             overview.get("total_voice_memo_seconds"),
             int(round(sum(m.get("duration_seconds") or 0 for m in kept if (m.get("duration_seconds") or 0) > 0))),
@@ -670,7 +744,9 @@ def test_export_conversation_round_trip(ctx, tmp_path):
         exported = tmp_path / exported
     assert exported.is_file() and exported.stat().st_size > 0, f"export didn't produce a file: {result}"
     shown = len(ctx.message_pages[biggest["chat_id"]]["messages"])
-    assert result["message_count"] == shown, f"exported {result['message_count']} messages, the app shows {shown}"
+    held = result["message_count"] + result["reaction_count"]
+    assert held == shown, f"exported {held} messages and reactions, the engine gives {shown}"
+    assert result["message_count"] == biggest["message_count"]
 
 
 def test_exports_never_call_a_bare_message_an_attachment(ctx, tmp_path):

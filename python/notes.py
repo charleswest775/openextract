@@ -9,19 +9,23 @@ to a PDF (record_document.py). A saved note's Created and Modified dates read
 library gives them in UTC.
 """
 
-import os
+
+from typing import Optional
 
 from ios_backup_core.extractors.notes import NoteExtractor as _CoreNoteExtractor
 
+from export_progress import ExportProgress, ProgressCallback
 from local_dates import readable_date
 from record_document import (
     RecordDocument,
     Section,
     file_base,
+    no_room_for,
     plural,
     unused_path,
     write_document,
 )
+from save_files import SaveStopped, make_folder, new_page
 
 # 'pdf' is the old PDF drawn by reportlab in the engine, kept so older callers
 # still work; the app prints 'pdf_source' with Chromium instead (one look with
@@ -43,6 +47,16 @@ LOCKED_NOTE = (
 MERGED_NAME = "Notes"
 
 
+def _folder(note: dict) -> str:
+    """The iPhone's folder a note is in, as the Notes screen says it: "" for the standard one."""
+    return RECENTLY_DELETED if note.get("is_deleted") else note.get("folder") or ""
+
+
+def _deleted(notes: list) -> int:
+    """How many of these are in the iPhone's Recently Deleted folder."""
+    return sum(1 for n in notes if n.get("is_deleted"))
+
+
 class NoteExtractor:
     """Adapter wrapping the ios-backup-core NoteExtractor."""
 
@@ -62,14 +76,16 @@ class NoteExtractor:
         """The note as written, or for a locked note what it is and how to save it."""
         return LOCKED_NOTE if note.get("is_locked") else note.get("body") or ""
 
-    def export_notes(self, backup, note_ids, format: str, output_dir: str, mode: str = "separate"):
+    def export_notes(self, backup, note_ids, format: str, output_dir: str, mode: str = "separate",
+                     on_progress: Optional[ProgressCallback] = None):
         """Save notes into ``output_dir``: those in ``note_ids`` (every note when
         it's None), one file each ('separate') or all in one ('merged').
 
         format: 'txt', 'html', 'pdf_source' or 'pdf' (reportlab). Returns
-        {status: 'ok', exported: [paths], files: [paths], count} plus, merged,
-        file; an unknown format or mode is {error}; no matching note is
-        {status: 'error', message}. Never overwrites a file.
+        {status: 'ok', exported: [paths], files: [paths], count, recently_deleted}
+        (how many of those saved are in Recently Deleted) plus, merged, file; an unknown format or mode is {error}; no matching note is
+        {status: 'error', message}. Never overwrites a file. ``on_progress`` hears
+        how many are done, when each gets its own file (export_progress.py).
         """
         fmt = str(format or "").lower()
         if fmt not in FORMATS:
@@ -85,23 +101,30 @@ class NoteExtractor:
             wanted = set(note_ids)
             notes = [n for n in all_notes if n["note_id"] in wanted]
         if not notes:
-            return {"status": "error", "message": "No matching notes found."}
+            unreadable = isinstance(all_notes_res, dict) and all_notes_res.get("error")
+            return {"status": "error", "message": unreadable or "No matching notes found."}
 
-        os.makedirs(output_dir, exist_ok=True)
+        files: list = []
         try:
+            make_folder(output_dir, no_room_for(fmt))
             if mode == "merged":
-                files = [self._write(notes, output_dir, MERGED_NAME, fmt, merged=True)]
+                files.append(self._write(notes, output_dir, MERGED_NAME, fmt, merged=True))
             else:
-                files = [
-                    self._write([note], output_dir, file_base(note.get("title"), f"Note_{note['note_id']}", 50), fmt)
-                    for note in notes
-                ]
+                progress = ExportProgress(on_progress, len(notes))
+                for done, note in enumerate(notes):
+                    progress.update(done, 0)
+                    base = file_base(note.get("title"), f"Note_{note['note_id']}", 50)
+                    files.append(self._write([note], output_dir, base, fmt))
+        except SaveStopped as e:
+            # No room, or the folder gone or not allowed: the notes saved before it are whole
+            # (a PDF's pages are only staged, so none of those is saved yet)
+            return {"status": "error", "message": str(e if fmt == "pdf_source" else e.after(len(files), "note"))}
         except ImportError:
             return {"status": "error", "message": "reportlab is required for PDF export."}
         except Exception as e:  # noqa: BLE001 - the save's failure is the answer
             return {"status": "error", "message": f"Export failed: {e}"}
 
-        result = {"status": "ok", "exported": files, "files": files, "count": len(notes)}
+        result = {"status": "ok", "exported": files, "files": files, "count": len(notes), "recently_deleted": _deleted(notes)}
         if mode == "merged":
             result["file"] = files[0]
         return result
@@ -115,12 +138,13 @@ class NoteExtractor:
     def _write(self, notes: list, output_dir: str, base: str, fmt: str, merged: bool = False) -> str:
         if fmt == "txt":
             path = unused_path(output_dir, base, ".txt")
-            with open(path, "w", encoding="utf-8") as f:
+            with new_page(path) as f:  # named once whole, as every file a save writes
                 f.write(("\n\n" + "-" * 60 + "\n\n").join(self._note_text(n) for n in notes))
             return path
         if fmt == "pdf":
             path = unused_path(output_dir, base, ".pdf")
-            self._write_reportlab_pdf(path, notes)
+            with new_page(path, binary=True) as f:
+                self._write_reportlab_pdf(f, notes)
             return path
         return write_document(self._document(notes, merged), output_dir, base, fmt)
 
@@ -128,7 +152,7 @@ class NoteExtractor:
         """The plain-text layout every saved note has had (and the app's own
         notes file had): a header, a rule, then the note as written."""
         created, modified = self._dates(note)
-        folder = f"Folder: {RECENTLY_DELETED}\n" if note.get("is_deleted") else ""
+        folder = f"Folder: {_folder(note)}\n" if _folder(note) else ""
         return (f"Title: {note['title']}\nCreated: {created}\nModified: {modified}\n{folder}"
                 + "=" * 40 + "\n\n" + self._text(note))
 
@@ -143,25 +167,26 @@ class NoteExtractor:
 
         def dates(note) -> str:
             created, modified = self._dates(note)
-            deleted = f" · {RECENTLY_DELETED}" if note.get("is_deleted") else ""
-            return f"Created {created} · Edited {modified}{deleted}"
+            return " · ".join(filter(None, [f"Created {created}", f"Edited {modified}", _folder(note)]))
 
         if not merged:
             note = notes[0]
             return RecordDocument(title=note.get("title") or "Untitled", summary=dates(note),
                                   sections=[Section(text=body(note))])
+        # The Notes screen counts only the others (stats.py)
+        deleted = _deleted(notes)
         return RecordDocument(
             title="Notes",
-            summary=plural(len(notes), "note"),
+            summary=plural(len(notes), "note") + (f", with {deleted:,} from {RECENTLY_DELETED}" if 0 < deleted < len(notes) else ""),
             sections=[Section(heading=n.get("title") or "Untitled", meta=dates(n), text=body(n)) for n in notes],
         )
 
-    def _write_reportlab_pdf(self, path: str, notes: list) -> None:
-        """The old engine-drawn PDF: Helvetica, one page or more per note."""
+    def _write_reportlab_pdf(self, out, notes: list) -> None:
+        """The old engine-drawn PDF: Helvetica, one page or more per note, into ``out`` (a path or a file)."""
         from reportlab.lib.pagesizes import letter
         from reportlab.pdfgen import canvas
 
-        c = canvas.Canvas(path, pagesize=letter)
+        c = canvas.Canvas(out, pagesize=letter)
         width, height = letter
         for i, note in enumerate(notes):
             if i:
@@ -174,8 +199,8 @@ class NoteExtractor:
             c.drawString(50, height - 70, f"Created: {created}")
             c.drawString(50, height - 85, f"Modified: {modified}")
             y = height - 120
-            if note.get("is_deleted"):
-                c.drawString(50, height - 100, f"Folder: {RECENTLY_DELETED}")
+            if _folder(note):
+                c.drawString(50, height - 100, f"Folder: {_folder(note)}")
                 y -= 15
 
             c.setFont("Helvetica", 11)

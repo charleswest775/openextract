@@ -20,28 +20,42 @@ const fs = require('fs');
 export const SCREENS = [
   'backups', 'create_backup',
   'home', 'dashboard', 'people', 'timeline', 'year', 'messages', 'whatsapp', 'photos', 'contacts', 'calls',
-  'notes', 'voicemail', 'podcasts', 'voice_memos', 'calendar', 'browser_history', 'record_recovery', 'export',
+  'notes', 'voicemail', 'podcasts', 'voice_memos', 'calendar', 'files', 'browser_history', 'record_recovery', 'export',
 ] as const;
 export type Screen = typeof SCREENS[number];
+
+/**
+ * Lists within a screen: Voicemail's Voicemail, Spam and Deleted. A list tab opened is
+ * an entry of its own, and counts per list go in `n` under the same names.
+ */
+export const LISTS = ['voicemail', 'spam', 'deleted'] as const;
+export type List = typeof LISTS[number];
+
+/** A list as the person saw its tab: "Looked at Deleted voicemails". */
+const LIST_WORDS: Record<List, string> = { voicemail: 'Voicemail', spam: 'Spam voicemails', deleted: 'Deleted voicemails' };
+/** A list as its tab is named. */
+const LIST_NAMES: Record<List, string> = { voicemail: 'Voicemail', spam: 'Spam', deleted: 'Deleted' };
 
 const SCREEN_NAMES: Record<Screen, string> = {
   backups: 'the list of backups', create_backup: 'Back up my iPhone',
   home: "the backup's main page", dashboard: 'Backup details', people: 'People', timeline: 'Timeline', year: 'Year',
   messages: 'Messages', whatsapp: 'WhatsApp', photos: 'Photos', contacts: 'Address book', calls: 'Calls',
-  notes: 'Notes', voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar',
+  notes: 'Notes', voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', files: 'Files',
   browser_history: 'Web history', record_recovery: 'Recover deleted', export: 'Save to computer',
 };
 
 /** Kinds of data a save can be of. */
 export const KINDS = [
+  'everything',
   'conversation', 'conversations', 'photos', 'voicemails', 'calls', 'notes', 'contacts', 'bundle', 'person',
   'browser_history', 'whatsapp_chat', 'whatsapp_chats', 'podcasts', 'voice_memos', 'calendar',
-  'recovered_messages', 'timeline', 'file', 'chat_media',
+  'recovered_messages', 'timeline', 'file', 'chat_media', 'chat_pictures', 'phone_files',
 ] as const;
 export type Kind = typeof KINDS[number];
 
 /** What a save was of, one and many: "a conversation" / "3 conversations". */
 const KIND_NOUNS: Record<Kind, [string, string]> = {
+  everything: ['kind of data', 'kinds of data'],
   conversation: ['conversation', 'conversations'], conversations: ['conversation', 'conversations'],
   photos: ['photo', 'photos'], voicemails: ['voicemail', 'voicemails'], calls: ['call', 'calls'],
   notes: ['note', 'notes'], contacts: ['contact', 'contacts'], bundle: ['data bundle', 'data bundles'],
@@ -51,9 +65,11 @@ const KIND_NOUNS: Record<Kind, [string, string]> = {
   calendar: ['calendar event', 'calendar events'], recovered_messages: ['recovered message', 'recovered messages'],
   timeline: ['Timeline', 'Timelines'], file: ['file', 'files'],
   chat_media: ['file from a chat', 'files from chats'],
+  chat_pictures: ['photo or video from chats, without the messages', 'photos and videos from chats, without the messages'],
+  phone_files: ['file from the Files app', 'files from the Files app'],
 };
 
-export const FORMATS = ['pdf', 'csv', 'txt', 'html', 'json', 'vcf', 'ics', 'xlsx', 'md', 'zip', 'files'] as const;
+export const FORMATS = ['pdf', 'csv', 'txt', 'html', 'json', 'vcf', 'ics', 'xlsx', 'md', 'zip', 'files', 'jpeg'] as const;
 export type Format = typeof FORMATS[number];
 
 /** Counts an entry can carry. */
@@ -70,6 +86,20 @@ export const COUNTS = {
   iphones: 'iPhones',
   missing: "files missing from the backup's folder",
   parts: 'parts',
+  voicemail: 'in Voicemail',
+  spam: 'in Spam',
+  deleted: 'in Deleted',
+  no_recording: 'had no recording in the backup',
+  not_converted: "couldn't be made into an MP3",
+  kept_heic: "couldn't be made into a JPEG",
+  messages: 'messages',
+  // One person's history, kind by kind (with `messages`)
+  whatsapp: 'WhatsApp messages',
+  calls: 'calls',
+  voicemails: 'voicemails',
+  notes: 'shared notes',
+  files_not_in_backup: "files weren't in the backup",
+  files_failed: "files couldn't be read",
 } as const;
 export type CountKey = keyof typeof COUNTS;
 
@@ -80,6 +110,7 @@ export const EVENTS = [
   'backup.opened',    // a backup was opened (model, ios, encrypted, gb)
   'backup.password',  // a backup password was tried (ok)
   'backup.checked',   // the backup's files were checked (n.missing)
+  'voicemail.checked', // Voicemail's lists were counted (n.voicemail, n.spam, n.deleted, n.no_recording)
   'search',           // a search ran (screen, n.results); never what was searched for
   'saved',            // something was saved to the computer (kind, format, counts)
   'iphones.searched', // Back up my iPhone looked for iPhones (n.iphones)
@@ -99,6 +130,8 @@ export interface ActivityEvent {
   t: number;
   e: EventName;
   screen?: Screen;
+  /** The list tab opened on the screen (Voicemail's Deleted). */
+  list?: List;
   kind?: Kind;
   format?: Format;
   /** An engine method's name ("list_photos"): code, never data. */
@@ -140,6 +173,7 @@ export function safeEvent(raw: any): ActivityEvent | null {
   if (t === undefined || !isOneOf(EVENTS, raw.e)) return null;
   const ev: ActivityEvent = { t, e: raw.e };
   if (isOneOf(SCREENS, raw.screen)) ev.screen = raw.screen;
+  if (ev.screen === 'voicemail' && isOneOf(LISTS, raw.list)) ev.list = raw.list;
   if (isOneOf(KINDS, raw.kind)) ev.kind = raw.kind;
   if (isOneOf(FORMATS, raw.format)) ev.format = raw.format;
   if (isOneOf(ERROR_PLACES, raw.where)) ev.where = raw.where;
@@ -174,14 +208,14 @@ const SAVE_KINDS: Record<string, Kind> = {
   export_bundle: 'bundle', export_person: 'person', export_browser_history: 'browser_history',
   export_whatsapp_chat: 'whatsapp_chat', export_whatsapp_chats: 'whatsapp_chats', export_podcasts: 'podcasts',
   export_voice_memos: 'voice_memos', export_calendar: 'calendar', export_recovered_messages: 'recovered_messages',
-  'pdf:page': 'timeline', write_file: 'file', save_chat_media: 'chat_media',
+  'pdf:page': 'timeline', write_file: 'file', save_chat_media: 'chat_media', save_chat_pictures: 'chat_pictures', export_files: 'phone_files',
 };
 
 // The params that list what was chosen to save: only how many there are is kept.
 const SELECTION_PARAMS = [
   'chat_ids', 'note_ids', 'call_ids', 'voicemail_ids', 'photo_ids', 'ids', 'memo_ids', 'episode_ids',
   'event_ids', 'message_ids', 'whatsapp_chat_ids', 'whatsapp_message_ids', 'contact_ids', 'visit_ids', 'recovery_ids', 'files',
-  'attachment_ids',
+  'attachment_ids', 'file_ids',
 ];
 
 // Counts in a save's result, by the names the engine uses, and the count each becomes.
@@ -193,6 +227,11 @@ const RESULT_COUNTS: Record<string, CountKey> = {
   unreadable: 'unreadable',
   errors: 'failed', failed: 'failed',
   parts: 'parts',
+  no_recording: 'no_recording',
+  not_converted: 'not_converted',
+  kept_heic: 'kept_heic',
+  // A conversation's save, and the files in it that it couldn't copy or draw (OE-393)
+  message_count: 'messages', failed_files: 'files_failed', files_not_in_backup: 'files_not_in_backup',
 };
 
 function lengthOf(v: unknown): number | undefined {
@@ -215,17 +254,23 @@ function resultCounts(result: any): Partial<Record<CountKey, number>> {
     // "exported" is a list of files in some results (notes.py).
     else if (name === 'exported' && Array.isArray(v) && result.count === undefined) add(key, v.length);
   }
+  // How many of each list a save held (voicemail.py: "lists": {"deleted": 205, …}).
+  if (result.lists && typeof result.lists === 'object') {
+    for (const list of LISTS) add(list, result.lists[list]);
+  }
   return n;
 }
 
 function saveFormat(method: string, params: any): Format | undefined {
   if (method.startsWith('pdf:')) return 'pdf';
   const f = typeof params?.format === 'string' ? params.format.toLowerCase() : undefined;
+  // Photos: the originals, or HEIC ones made into JPEGs
+  if (method === 'export_photos' && params?.options?.format === 'jpeg') return 'jpeg';
   // These save files, unless only a spreadsheet was asked for. A Voice Memos spreadsheet read
   // "Saved 168 voice memos" beside the audio files' save, as if both were recordings (OE-270).
   if (method === 'export_photos' || method === 'export_voicemails' || method === 'export_voice_memos'
       || method === 'export_podcasts') return f === 'csv' ? 'csv' : 'files';
-  if (method === 'save_chat_media') return 'files';
+  if (method === 'save_chat_media' || method === 'save_chat_pictures' || method === 'export_files') return 'files';
   return isOneOf(FORMATS, f) ? f : undefined;
 }
 
@@ -246,7 +291,25 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
   const kind = SAVE_KINDS[saveMethod];
   if (kind) {
     const n: Partial<Record<CountKey, number>> = ok ? resultCounts(result) : {};
-    for (const key of SELECTION_PARAMS) {
+    if (kind === 'person') {
+      // The ids sent are chats, calls and voicemails mixed, so how many says nothing. What was saved
+      // is the count of items, and `selected` is there only when the dates, a search or Photos
+      // picked some of them out: "only the latest month was saved" could be either (OE-396).
+      const items = n.messages;
+      delete n.messages;
+      const media = ok ? result?.media : undefined;
+      const held = ok ? result?.counts : undefined;
+      return safeEvent({
+        t, e: 'saved', kind, format: saveFormat(method, params), ok, ms, method: ok ? undefined : method,
+        n: {
+          ...n, saved: items, selected: params?.message_ids || params?.whatsapp_message_ids ? items : undefined,
+          messages: held?.message, whatsapp: held?.whatsapp, calls: held?.call, voicemails: held?.voicemail, notes: held?.note,
+          files_not_in_backup: media?.not_in_backup, files_failed: media?.failed,
+        },
+      });
+    }
+    // What was chosen is chats, and what's counted is their photos: "460 of 97" would say nothing
+    for (const key of kind === 'chat_pictures' ? [] : SELECTION_PARAMS) {
       const len = lengthOf(params?.[key]);
       if (len !== undefined) n.selected = (n.selected ?? 0) + len;
     }
@@ -275,6 +338,16 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
       return safeEvent({ t, e: 'backup.password', ok: result?.valid !== false && result?.ok !== false });
     case 'check_backup_files':
       return safeEvent({ t, e: 'backup.checked', ms, n: { missing: result?.missing } });
+    case 'check_voicemail': {
+      // Counts per list, and how many of them have no recording in the backup (voicemail.py)
+      const lists = result?.lists ?? {};
+      const missing = result?.no_recording ?? {};
+      const noRecording = LISTS.reduce((sum, list) => sum + (count(missing[list]) ?? 0), 0);
+      return safeEvent({
+        t, e: 'voicemail.checked', ms,
+        n: { voicemail: lists.voicemail, spam: lists.spam, deleted: lists.deleted, no_recording: noRecording },
+      });
+    }
     case 'search_messages':
     case 'search_whatsapp_messages':
       return safeEvent({
@@ -296,6 +369,17 @@ export function describeCall(method: string, params: any, outcome: CallOutcome, 
     default:
       return null;
   }
+}
+
+/**
+ * Save everything, once it's over: how many kinds of data were ticked, saved and not. Each kind's own
+ * save has its entry already; this one says they were one save. `ok` is false when it was cut short.
+ */
+export function everythingSaved(counts: any): ActivityEvent | null {
+  return safeEvent({
+    t: Date.now(), e: 'saved', kind: 'everything', ok: counts?.ok, ms: counts?.ms,
+    n: { selected: counts?.selected, saved: counts?.saved, failed: counts?.failed },
+  });
 }
 
 // ── Reading it ────────────────────────────────────────────────────────────
@@ -322,6 +406,7 @@ function took(ms: number | undefined): string {
 const FORMAT_WORDS: Partial<Record<Format, string>> = {
   pdf: 'as a PDF', csv: 'as a spreadsheet (CSV)', xlsx: 'as a spreadsheet', txt: 'as text', html: 'as a webpage',
   json: 'as data (JSON)', vcf: 'as contact cards', ics: 'as a calendar file', md: 'as Markdown', zip: 'as a zip file',
+  jpeg: 'as JPEGs',
 };
 
 const TIMES = ['never', 'once', 'twice'];
@@ -342,25 +427,76 @@ const LEFT_OVER = {
   missing_from_folder: ["was missing from the backup's folder", "were missing from the backup's folder"],
   unreadable: ["couldn't be read from the backup", "couldn't be read from the backup"],
   failed: ["couldn't be saved", "couldn't be saved"],
+  no_recording: ['had no recording in the backup', 'had no recording in the backup'],
+  not_converted: ["couldn't be made into an MP3", "couldn't be made into an MP3"],
+  kept_heic: ["couldn't be made into a JPEG", "couldn't be made into a JPEG"],
+  files_not_in_backup: ["file wasn't in the backup", "files weren't in the backup"],
+  files_failed: ["file couldn't be read", "files couldn't be read"],
 } as const;
 
+/**
+ * Which lists a save held: " from Deleted" for one, " (318 Voicemail, 14 Spam, 205 Deleted)"
+ * for more, "" when the save didn't say.
+ */
+function listsWords(c: Partial<Record<CountKey, number>>): string {
+  const held = LISTS.filter(list => c[list]);
+  if (!held.length) return '';
+  if (held.length === 1) return ` from ${LIST_NAMES[held[0]]}`;
+  return ` (${held.map(list => `${n(c[list]!)} ${LIST_NAMES[list]}`).join(', ')})`;
+}
+
+/** "318 in Voicemail, 14 in Spam and 205 in Deleted". */
+function listCounts(c: Partial<Record<CountKey, number>>): string {
+  const parts = LISTS.map(list => `${n(c[list] ?? 0)} in ${LIST_NAMES[list]}`);
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** What one person's history can hold, one and many. */
+const PERSON_KINDS: [CountKey, string, string][] = [
+  ['messages', 'message', 'messages'], ['whatsapp', 'WhatsApp message', 'WhatsApp messages'], ['calls', 'call', 'calls'],
+  ['voicemails', 'voicemail', 'voicemails'], ['notes', 'shared note', 'shared notes'],
+];
+
 function savedSentence(ev: ActivityEvent): string {
+  if (ev.kind === 'everything') return everythingSentence(ev);
   const as = ev.format && FORMAT_WORDS[ev.format] ? ` ${FORMAT_WORDS[ev.format]}` : '';
   if (ev.ok === false) {
     return `Tried to save ${ev.kind ? KIND_NOUNS[ev.kind][1] : 'something'}${as}, but it didn't work${took(ev.ms)}`;
   }
   const c = ev.n ?? {};
+  const extras = (Object.keys(LEFT_OVER) as (keyof typeof LEFT_OVER)[])
+    .filter(k => c[k])
+    .map(k => `${n(c[k]!)} ${LEFT_OVER[k][c[k] === 1 ? 0 : 1]}`);
+  const rest = `${extras.length ? `; ${extras.join(', ')}` : ''}${took(ev.ms)}`;
+  // One person's history: the count is the messages, calls and so on in it, not people. A log
+  // from 0.27.6 or earlier has only `selected`, which counted ids: "Saved 40 people's
+  // histories" was one person's (OE-396).
+  if (ev.kind === 'person') {
+    const what = c.saved !== undefined && c.selected !== undefined ? "part of a person's history" : "a person's history";
+    const kinds = PERSON_KINDS.filter(([key]) => c[key]).map(([key, one, many]) => `${n(c[key]!)} ${c[key] === 1 ? one : many}`);
+    // Without the counts by kind (0.27.6 and earlier), only how many in all
+    const held = kinds.length ? `${kinds.slice(0, -1).join(', ')}${kinds.length > 1 ? ' and ' : ''}${kinds[kinds.length - 1]}`
+      : c.saved ? `${n(c.saved)} ${c.saved === 1 ? 'item' : 'items'}` : '';
+    return `Saved ${what}${as}${held ? `, with ${held}` : ''}${rest}`;
+  }
+  const held = c.messages ? `, with ${n(c.messages)} ${c.messages === 1 ? 'message' : 'messages'}` : '';
   const saved = c.saved;
   const chosen = c.selected;
   let what: string;
   if (saved !== undefined && chosen !== undefined && chosen !== saved) what = `${n(saved)} of ${n(chosen)} ${noun(ev.kind, chosen)}`;
   else if (saved !== undefined) what = `${n(saved)} ${noun(ev.kind, saved)}`;
   else if (chosen !== undefined) what = `${n(chosen)} ${noun(ev.kind, chosen)}`;
-  else what = ev.kind === 'timeline' ? 'the Timeline' : ev.kind ? `${KIND_NOUNS[ev.kind][1]}` : 'a file';
-  const extras = (Object.keys(LEFT_OVER) as (keyof typeof LEFT_OVER)[])
-    .filter(k => c[k])
-    .map(k => `${n(c[k]!)} ${LEFT_OVER[k][c[k] === 1 ? 0 : 1]}`);
-  return `Saved ${what}${as}${extras.length ? `; ${extras.join(', ')}` : ''}${took(ev.ms)}`;
+  else what = ev.kind === 'timeline' ? 'the Timeline' : ev.kind === 'conversation' ? 'a conversation'
+    : ev.kind === 'whatsapp_chat' ? 'a WhatsApp chat' : ev.kind ? `${KIND_NOUNS[ev.kind][1]}` : 'a file';
+  return `Saved ${what}${listsWords(c)}${as}${held}${rest}`;
+}
+
+/** "Saved everything: 9 kinds of data (took 3 minutes)", "Saved everything: 8 of 9 kinds of data; 1 couldn't be saved". */
+function everythingSentence(ev: ActivityEvent): string {
+  const { saved = 0, selected = saved, failed } = ev.n ?? {};
+  const which = `${saved === selected ? n(saved) : `${n(saved)} of ${n(selected)}`} ${noun('everything', selected)}`;
+  if (ev.ok === false) return `Started to save everything, and it stopped after ${which}${took(ev.ms)}`;
+  return `Saved everything: ${which}${failed ? `; ${n(failed)} couldn't be saved` : ''}${took(ev.ms)}`;
 }
 
 const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {
@@ -374,7 +510,9 @@ const APP_TROUBLE: Partial<Record<ErrorPlace, string>> = {
 export function describeEvent(ev: ActivityEvent): string {
   switch (ev.e) {
     case 'app.started': return `Opened OpenExtract${ev.version ? ` ${ev.version}` : ''}`;
-    case 'screen': return `Looked at ${ev.screen ? SCREEN_NAMES[ev.screen] : 'a screen'}`;
+    case 'screen':
+      if (ev.list) return `Looked at ${LIST_WORDS[ev.list]}`;
+      return `Looked at ${ev.screen ? SCREEN_NAMES[ev.screen] : 'a screen'}`;
     case 'backups.listed': return `Looked for backups and ${found(ev.n?.backups)}`;
     case 'backup.opened': {
       const facts = [
@@ -390,6 +528,13 @@ export function describeEvent(ev: ActivityEvent): string {
       return ev.n?.missing
         ? `Checked the backup: ${n(ev.n.missing)} of its files weren't in its folder${took(ev.ms)}`
         : `Checked the backup: nothing missing${took(ev.ms)}`;
+    case 'voicemail.checked': {
+      const c = ev.n ?? {};
+      if (!LISTS.some(list => c[list])) return `Counted voicemails: none in this backup${took(ev.ms)}`;
+      const none = c.no_recording
+        ? `; ${n(c.no_recording)} ${c.no_recording === 1 ? 'has' : 'have'} no recording in the backup` : '';
+      return `Counted voicemails: ${listCounts(c)}${none}${took(ev.ms)}`;
+    }
     case 'search': return `Searched${ev.screen ? ` ${SCREEN_NAMES[ev.screen]}` : ''} and ${found(ev.n?.results)}${took(ev.ms)}`;
     case 'saved': return savedSentence(ev);
     case 'iphones.searched':
@@ -460,6 +605,8 @@ export function summarizeActivity(events: ActivityEvent[]): { days: number; line
       case 'search': bump('Searched'); break;
       case 'saved': {
         if (ev.ok === false) break;
+        // Each kind it saved is counted on its own
+        if (ev.kind === 'everything') { bump('Saved everything'); break; }
         const as = ev.format && FORMAT_WORDS[ev.format] ? ` ${FORMAT_WORDS[ev.format]}` : '';
         bump(`Saved ${ev.kind === 'timeline' ? 'the Timeline' : ev.kind ? KIND_NOUNS[ev.kind][1] : 'files'}${as}`);
         saved += ev.n?.saved ?? 0;

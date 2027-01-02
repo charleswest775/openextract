@@ -59,7 +59,7 @@ export default function HomeScreen({ reload = 0, onOpenBackup, onOpenFoundBackup
   }
 
   // Look in the folders Finder, iTunes and Apple Devices save backups to.
-  // Nothing shows until this answers. If it fails, say so and offer to look
+  // The welcome page waits for the answer (below). If it fails, say so and offer to look
   // again, rather than leaving out the list without a word (OE-27).
   async function findBackups() {
     setLooking(true);
@@ -74,7 +74,11 @@ export default function HomeScreen({ reload = 0, onOpenBackup, onOpenFoundBackup
     }
   }
 
-  if (loading || !appState) {
+  // To someone who hasn't opened a backup, the page says by its list whether this computer has one, so it
+  // waits until that's known: the answer takes as long as the engine does to start, and a backup that came
+  // in later pushed the buttons down from under the pointer. They need the engine as well.
+  const firstLook = appState?.state !== 'has_data' && !found && !lookFailed;
+  if (loading || !appState || firstLook) {
     return <LoadingScreen />;
   }
 
@@ -123,12 +127,7 @@ export default function HomeScreen({ reload = 0, onOpenBackup, onOpenFoundBackup
         <WorkspaceView
           data={appState}
           found={foundList}
-          onOpenSession={(id) => {
-            const session = appState.sessions.find(s => s.id === id);
-            if (session) {
-              onOpenBackup(session);
-            }
-          }}
+          onOpenSession={onOpenBackup}
           onSessionsChanged={loadState}
           onGetMoreData={onCreateBackup}
           onBrowseForBackup={onBrowseForBackup}

@@ -8,6 +8,7 @@ asserts what the app would get: the result or the error text it shows, the backu
 notifications, and what's left in the backup folder. See fake_iphone/README.md to add one.
 """
 
+import asyncio
 import errno
 import os
 import sqlite3
@@ -160,6 +161,24 @@ def test_connection_drops_partway(out):
     assert not (run.backup_dir / "Manifest.db").exists()
     arrived = sum((run.backup_dir / name).stat().st_size for name in run.files() if name.startswith("Snapshot/"))
     assert 0 < arrived <= 12 * MiB
+
+
+@pytest.mark.parametrize("unplugged", [False, True])
+def test_a_connection_that_was_given_up_on_is_an_error_in_plain_words(out, monkeypatch, unplugged):
+    # pymobiledevice3 can raise CancelledError for one (_close_connection), which no
+    # "except Exception" catches: it would end the engine, and the app would lose it mid-backup.
+    phone = FakeIPhone()
+
+    async def given_up_on(self, *args, **kwargs):
+        if unplugged:
+            phone.unplug()
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(module("pymobiledevice3.services.mobilebackup2").Mobilebackup2Service, "backup", given_up_on)
+    run = run_backup(phone, out)
+
+    assert run.result is None
+    assert run.error.startswith("DEVICE_DISCONNECTED:" if unplugged else TERMINATED), run.error
 
 
 def test_unplugged_partway(out):
@@ -375,11 +394,60 @@ def test_drive_goes_away_while_creating_a_file(out, monkeypatch):
     assert run.error == device_backup._DRIVE_GONE, run.error
 
 
+def _windows_drive_error(winerror: int, filename: str) -> OSError:
+    # As Windows raises it: Python maps these codes to no particular errno (EINVAL), so only
+    # winerror says what happened. Set by hand because OSError ignores winerror elsewhere.
+    error = OSError(errno.EINVAL, "A device which does not exist was specified", filename)
+    error.winerror = winerror
+    return error
+
+
+# ERROR_NOT_READY (21), ERROR_NO_SUCH_DEVICE (433), ERROR_DEVICE_NOT_CONNECTED (1167)
+@pytest.mark.parametrize("winerror", [21, 433, 1167])
+def test_windows_cant_find_the_backup_folders_drive(out, monkeypatch, winerror):
+    # "[WinError 433] A device which does not exist was specified" from pymobiledevice3's mkdir
+    # in the backup folder (OE-336): the drive the folder is on wasn't there. Say so, not the raw text.
+    real_mkdir = Path.mkdir
+
+    def mkdir(self, *args, **kwargs):
+        if self != Path(out) and device_backup._is_inside(self, str(out)):
+            raise _windows_drive_error(winerror, str(self))
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    run = run_backup(FakeIPhone(), out)
+
+    assert run.error == device_backup._DRIVE_NOT_FOUND, run.error
+    assert "WinError" not in run.error
+    assert run.exception.__cause__.winerror == winerror
+
+
+@pytest.mark.parametrize("winerror", [21, 433, 1167])
+def test_windows_cant_find_the_drive_even_to_resolve_the_folder(monkeypatch, winerror):
+    # On Windows, os.path.realpath raises these codes itself for a path on a drive that isn't
+    # there: its non-strict mode lets only a few other codes through. Checking whether the error
+    # is about the backup folder must not raise the raw WinError again (OE-336).
+    out = os.path.abspath("Backups")
+    inside = os.path.join(out, "00008030-001A2B3C4D5E", "Snapshot")
+
+    def realpath(path, *args, **kwargs):
+        raise _windows_drive_error(winerror, os.fspath(path))
+
+    monkeypatch.setattr(device_backup.os.path, "realpath", realpath)
+    error = _windows_drive_error(winerror, inside)
+
+    assert device_backup._backup_error_message(error, out) == device_backup._DRIVE_NOT_FOUND
+    elsewhere = _windows_drive_error(winerror, os.path.abspath(os.sep + "elsewhere"))
+    assert device_backup._backup_error_message(elsewhere, out) is None
+
+
 def test_drive_errors_outside_the_backup_folder_are_passed_on():
     # Only the backup folder's drive is ours to explain.
     for code in (errno.EIO, errno.ENXIO):
         elsewhere = OSError(code, os.strerror(code), os.path.abspath(os.sep + "elsewhere"))
         assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
+    elsewhere = _windows_drive_error(433, os.path.abspath(os.sep + "elsewhere"))
+    assert device_backup._backup_error_message(elsewhere, os.path.abspath("Backups")) is None
 
 
 def test_iphone_needs_more_space_than_the_drive_has(out):
@@ -399,6 +467,27 @@ def test_iphone_itself_is_full(out):
     }})
     run = run_backup(phone, out)
     assert run.error == device_backup._IPHONE_FULL
+
+
+def test_iphone_fills_up_during_the_backup(out):
+    # OE-377: after 3.5 hours, onto a drive with 3 TB free. It showed pymobiledevice3's raw
+    # words, with "Please report it at ..." a page of someone else's.
+    phone = FakeIPhone(refuse_attempts={0: {
+        "ErrorCode": 1,
+        "ErrorDescription": "The operation couldn\u2019t be completed. (SqliteErrorDomain error 13 - database or disk "
+                            "is full) (SqliteErrorDomain/13). Underlying error: The operation couldn\u2019t be "
+                            "completed. No space left on device (NSPOSIXErrorDomain/28).",
+    }})
+    run = run_backup(phone, out)
+    assert run.error == device_backup._IPHONE_FILLED_UP
+
+
+def test_only_the_iphones_own_words_mean_the_iphone_filled_up(out):
+    # Not another device error, nor the same words from anywhere but the iPhone's answer.
+    other = Exception("The device reported an error: {'ErrorCode': 1, 'ErrorDescription': "
+                      "'(SqliteErrorDomain/130) (NSPOSIXErrorDomain/2)'}")
+    assert device_backup._backup_error_message(other, out) is None
+    assert device_backup._backup_error_message(Exception("NSPOSIXErrorDomain/28"), out) is None
 
 
 # ── Files in use by another program ──────────────────────────────────────────

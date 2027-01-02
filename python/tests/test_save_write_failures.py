@@ -330,14 +330,14 @@ def test_no_room_for_the_page_stops_the_save_in_plain_words(saver, monkeypatch):
 
 def test_no_room_for_the_folder_of_files_stops_the_save(saver, monkeypatch):
     saver.add("IMG_1.jpg")
-    real = os.makedirs
+    real = os.mkdir
 
-    def makedirs(path, *args, **kwargs):
+    def mkdir(path, *args, **kwargs):
         if str(path).endswith("_attachments"):
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), path)
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "makedirs", makedirs)
+    monkeypatch.setattr(os, "mkdir", mkdir)
     stops(NO_ROOM, saver.save)
     assert list(saver.out.iterdir()) == []
 
@@ -544,12 +544,12 @@ def test_a_file_that_cant_have_its_name_there_is_counted_and_the_save_goes_on(sa
 
 
 def test_a_file_too_big_for_that_drive_is_counted_and_the_save_goes_on(saver, monkeypatch):
-    saver.add("small.jpg", b"small")
     saver.add("huge.jpg", os.urandom(5000))
+    saver.add("small.jpg", b"small")  # the newer, so it's saved first
     SmallDisk(monkeypatch, saver.out, 1000, error=errno.EFBIG)
     assert saver.save()["failed_files"] == 1
     assert f"{saver.image_word} couldn&#x27;t be saved: huge.jpg" in saver.pages()
-    assert [n for n in saver.saved() if not n.endswith(".html")] == [f"{saver.prefix}1-small.jpg"]
+    assert [n for n in saver.saved() if not n.endswith(".html")] == [f"{saver.prefix}2-small.jpg"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows' limit on a path's length")
@@ -627,8 +627,8 @@ def test_a_file_that_turns_up_while_copying_is_left_alone(saver, monkeypatch):
 @pytest.mark.parametrize("free, failed", [(10 * MB, True), (0, False)])
 def test_a_video_over_4_gb_on_fat32_costs_that_file_whatever_the_error(saver, monkeypatch, free, failed):
     # Windows can call it "no space" when there's plenty: FAT32 takes no file of 4 GB
-    saver.add("small.jpg", b"small")
     saver.add("huge.jpg", os.urandom(5000))
+    saver.add("small.jpg", b"small")  # the newer, so it's saved first
     monkeypatch.setattr("save_files.FAT32_LARGEST", 4000)
     monkeypatch.setattr(shutil, "disk_usage", lambda path: type("Usage", (), {"free": free}))
     SmallDisk(monkeypatch, saver.out, 1000)

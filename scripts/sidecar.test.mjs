@@ -44,6 +44,13 @@ describe('PythonSidecar with a running engine', () => {
     assert.equal(env.PYTHONUNBUFFERED, '1');
   });
 
+  test('each call tells the engine its time limit, for the stack it writes when stuck (OE-354)', async () => {
+    const plain = await sidecar.call('request', { udid: 'x' });
+    assert.deepEqual(Object.keys(plain).sort(), ['id', 'method', 'params', 'time_limit_ms']);
+    assert.equal(plain.time_limit_ms, 300_000);
+    assert.equal((await sidecar.call('request', {}, 7_200_000)).time_limit_ms, 7_200_000);
+  });
+
   test('ids are unique and unguessable, and each of many concurrent calls gets its own answer', async () => {
     const first = await Promise.all(Array.from({ length: 200 }, (_, i) => sidecar.call('echo', { i })));
     first.forEach((r, i) => assert.equal(r.params.i, i, `call ${i} got another call's answer`));
@@ -194,8 +201,10 @@ describe('PythonSidecar with a running engine', () => {
     const started = Date.now();
     const save = sidecar.call('busy', { ms: 900 }, 150);
     const next = sidecar.call('echo', { sent: true }, 5000);
-    await assert.rejects(save, { message: 'Sidecar call timed out: busy' });
+    // A save of many (pdfExport.ts) tells these apart by their code
+    await assert.rejects(save, { message: 'Sidecar call timed out: busy', code: sidecarModule.TIMED_OUT });
     await assert.rejects(next, err => {
+      assert.equal(err.code, sidecarModule.STILL_BUSY);
       assert.match(err.message, /^OpenExtract is still busy with something that took too long/);
       assert.match(err.message, /quit and reopen OpenExtract/);
       assert.doesNotMatch(err.message, /sidecar|engine|timed out/i);
@@ -208,7 +217,7 @@ describe('PythonSidecar with a running engine', () => {
 
     // A new call is told straight away, and never sent.
     const asked = Date.now();
-    await assert.rejects(sidecar.call('echo', { refused: true }), /still busy/);
+    await assert.rejects(sidecar.call('echo', { refused: true }), { message: /still busy/, code: sidecarModule.STILL_BUSY });
     assert.ok(Date.now() - asked < 100);
 
     // Once the engine is free again, calls work.
@@ -234,6 +243,22 @@ describe('PythonSidecar with a running engine', () => {
     } finally {
       sidecar.notificationHandler = null;
     }
+  });
+
+  test("a call isn't timed while the computer sleeps, and has its whole limit again once it wakes", async () => {
+    const call = sidecar.call('hold', { overnight: true }, 200);
+    sidecar.sleeping(true);
+    await new Promise(resolve => setTimeout(resolve, 450)); // the lid closed for longer than the limit
+    sidecar.sleeping(false);
+    await sidecar.call('release');
+    assert.deepEqual(await call, { overnight: true });
+    // Awake, it's timed as before
+    const late = sidecar.call('hold', {}, 150);
+    sidecar.sleeping(true);
+    sidecar.sleeping(false);
+    await assert.rejects(late, { message: 'Sidecar call timed out: hold' });
+    await sidecar.call('release');
+    assert.equal(sidecar.pending.size, 0);
   });
 
   test('a call that keeps reporting progress runs past its time limit', async () => {
@@ -267,6 +292,35 @@ describe('PythonSidecar with a running engine', () => {
     assert.equal(sidecar.pending.size, 0);
   });
 
+  test('a screen is answered in the middle of a save, on its own time limit, and neither times the other out', async t => {
+    const { sidecar } = fakeSidecar();
+    t.after(() => sidecar.stop());
+    await sidecar.start();
+    const seen = [];
+    sidecar.notificationHandler = n => seen.push(n.method);
+    const order = [];
+    // The save's limit is shorter than the screen's answer takes, and the screen's than the save does
+    const save = sidecar.call('save', { count: 12, every: 60 }, 400).then(r => (order.push('save'), r));
+    const screens = [1, 2].map(n => sidecar.call('screen', { n, ms: 550 }, 700).then(r => (order.push(n), r)));
+    assert.deepEqual(await Promise.all(screens), [{ screen: 1 }, { screen: 2 }]);
+    assert.equal(await save, 'saved');
+    assert.deepEqual(order, [1, 2, 'save']);
+    assert.ok(seen.length === 12 && seen.every(m => m === 'export.progress'), `the window isn't told which call it's on: ${seen}`);
+  });
+
+  test('a screen the engine never answers in the middle of a save times out by its own limit', async t => {
+    const { sidecar } = fakeSidecar();
+    t.after(() => sidecar.stop());
+    await sidecar.start();
+    const save = sidecar.call('save', { count: 50, every: 30 }, 60_000);
+    save.catch(() => {});
+    const t0 = Date.now();
+    await assert.rejects(sidecar.call('screen', { n: 1, stall: true }, 300), /timed out: screen/);
+    assert.ok(Date.now() - t0 < 5_000, 'not by the save\'s');
+    // The engine is still on it, so the save is told so as well, once it has waited as long again
+    await assert.rejects(save, /still busy with something/);
+  });
+
   test('the engine\'s stderr is appended to the log file', async () => {
     await waitFor(() => readLog(logPath).includes('[STDERR] fake engine starting'), { what: 'startup stderr in the log' });
     await sidecar.call('stderr', { text: 'Traceback (most recent call last):\nValueError: bad manifest\n' });
@@ -286,6 +340,26 @@ test('an engine that dies while starting fails start(), and calls fail straight 
   const log = readLog(logPath);
   assert.match(log, /\[EXIT\] code 7/);
   assert.match(log, /ModuleNotFoundError/);
+});
+
+// The same wait: these engines are gone within it too.
+test('a part of the engine that is missing is said, with what to do (OE-378)', async () => {
+  const [missing, blocked] = [fakeSidecar('library-missing'), fakeSidecar('library-blocked')];
+  await Promise.all([missing, blocked].map(({ sidecar }) => assert.rejects(sidecar.start(), { message: 'Python sidecar failed to start' })));
+  await assert.rejects(missing.sidecar.call('list_backups'), { message: sidecarModule.PART_MISSING, code: sidecarModule.NOT_RUNNING });
+  // Windows refused a file that is there: installing again wouldn't help, so it isn't suggested.
+  await assert.rejects(blocked.sidecar.call('list_backups'), { message: 'Python sidecar is not running', code: sidecarModule.NOT_RUNNING });
+  // The log still has the launcher's own words, for a report.
+  assert.match(readLog(missing.logPath), /Failed to load Python DLL/);
+});
+
+test('an engine that starts after one with a missing part works, and its crash is just a crash', async () => {
+  const { sidecar } = fakeSidecar('library-missing');
+  await sidecar.start().catch(() => {});
+  sidecar.pythonArgs = [FAKE_ENGINE, 'normal']; // installed again
+  await sidecar.start();
+  await assert.rejects(sidecar.call('crash', { code: 3 }), { message: 'Sidecar exited with code 3' });
+  await assert.rejects(sidecar.call('echo'), { message: 'Python sidecar is not running' });
 });
 
 // Each of these starts its own engine (start() waits 500 ms), so they run side by side.
@@ -314,11 +388,12 @@ describe('PythonSidecar engine lifecycle', { concurrency: true }, () => {
     for (const r of results) {
       assert.equal(r.status, 'rejected');
       assert.equal(r.reason.message, 'Sidecar exited with code 3');
+      assert.equal(r.reason.code, sidecarModule.NOT_RUNNING);
     }
     assert.equal(sidecar.pending.size, 0);
 
     const started = Date.now();
-    await assert.rejects(sidecar.call('echo'), { message: 'Python sidecar is not running' });
+    await assert.rejects(sidecar.call('echo'), { message: 'Python sidecar is not running', code: sidecarModule.NOT_RUNNING });
     assert.ok(Date.now() - started < 1000);
     assert.match(readLog(logPath), /\[EXIT\] code 3/);
     sidecar.stop(); // no-op once it's gone
@@ -372,7 +447,8 @@ describe('PythonSidecar engine lifecycle', { concurrency: true }, () => {
     const missing = path.join(freshDir('missing'), 'openextract-engine');
     const sidecar = new PythonSidecar(missing, [], logPath);
     await sidecar.start().catch(() => {});
-    await assert.rejects(sidecar.call('ping', {}, 600), { message: 'Python sidecar is not running' });
+    // The engine's program isn't there at all, which is a missing part too.
+    await assert.rejects(sidecar.call('ping', {}, 600), { message: sidecarModule.PART_MISSING });
   });
 
   test('stop() kills the engine, rejects what was pending, and later calls fail', async () => {

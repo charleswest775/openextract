@@ -27,19 +27,26 @@ const EXPECTED_CHANNELS = [
   'add-session', 'app:get-version', 'app:relaunch', 'clipboard:writeText', 'dialog:saveFile',
   'dialog:saveFolder', 'dialog:selectFolder', 'export:pdf', 'export:pdf-html', 'feedback:export-check-opt-out',
   'feedback:fixed-reports', 'feedback:get-diagnostics', 'feedback:mark-announced', 'feedback:saved-email',
+  'everything:folder', 'everything:page',
   'feedback:send', 'fs:writeFile', 'fs:writeNewFile', 'get-app-state', 'get-recent-sessions', 'increment-export-count',
   'remove-session', 'set-first-launch-completed', 'shell:openExternal', 'shell:openPath',
-  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:paid', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
+  'shell:showItemInFolder', 'sidecar:call', 'support:business-answer', 'support:offer-share', 'support:paid', 'support:share-opt-out', 'support:snooze', 'support:status', 'text-size:get', 'text-size:set', 'updates:check',
   'updates:download', 'updates:get-state', 'updates:install', 'updates:set-auto-check',
   // Media in the window (electron/localMedia.ts)
   'media:thumbnail',
   // An older backup to the Trash, and any backup on the home screen's list (electron/olderBackups.ts)
   'backup:trashOlder', 'backup:trash',
+  // Nicknames for iPhones (electron/nicknames.ts)
+  'nicknames:get', 'nicknames:set',
   // Whether a chosen backup folder is in OneDrive or the like (electron/syncedFolder.ts)
   'folder:syncedService',
   // Ask AI (electron/askAi.ts): registered in every build, answering "off" in most
   'ask-ai:state', 'ask-ai:status', 'ask-ai:install', 'ask-ai:connect-claude', 'ask-ai:connect-chatgpt',
   'ask-ai:set-hidden', 'ask-ai:note-seen', 'ask-ai:open-full-disk-access',
+  // Where a backup goes, and the room there (electron/backupPlace.ts)
+  'backup:place',
+  // Conversations whose reading ran out of time before (electron/slowReads.ts)
+  'slow-reads:get',
 ];
 
 // Development-only switches in main.ts that a developer's shell might have set.
@@ -147,7 +154,7 @@ function fakeModules() {
     },
     // appErrorLine as in feedback.ts: one line per error.
     './feedback': { FeedbackRecorder, appErrorLine: (where, message) => `[APP ERROR] ${where}: ${String(message).replace(/\s+/g, ' ').trim()}` },
-    './feedbackReports': { FeedbackReports },
+    './feedbackReports': { FeedbackReports, fixesUpTo: version => version },
   };
   return f;
 }
@@ -316,6 +323,7 @@ describe('startup', () => {
     assert.equal(opts.getWindow(), m.window);
     opts.store.set('updatesAutoCheck', true);
     assert.equal(m.readState().updatesAutoCheck, true);
+    assert.equal(opts.askUnpackaged, false, 'only for the end-to-end tests');
   });
 
   test('the updater\'s beforeInstall stops the engine, so the installer can replace it', async () => {
@@ -395,6 +403,21 @@ describe('shell:openExternal', () => {
       await assert.doesNotReject(m.invoke('shell:openExternal', url), String(url));
     }
     assert.deepEqual(m.env.callsTo('shell.openExternal'), []);
+  });
+
+  test('a link that fails to open is logged by its site only, never with the words in it', async () => {
+    const m = await loadMain();
+    const lines = [];
+    const warn = console.warn;
+    console.warn = (...args) => lines.push(args.join(' '));
+    try {
+      m.env.electron.shell.openExternal = async url => { throw new Error(`Failed to open ${url}`); };
+      await assert.doesNotReject(m.invoke('shell:openExternal', 'https://x.com/intent/tweet?text=My%20private%20note'));
+      await flush();
+    } finally {
+      console.warn = warn;
+    }
+    assert.deepEqual(lines, ['[shell:openExternal] could not open a link to x.com']);
   });
 
   test('the app links the renderer uses are the ones main allows', async () => {
@@ -589,6 +612,29 @@ describe('small handlers', () => {
     // A folder with that name is in the way too
     fs.mkdirSync(path.join(dir, 'timeline-export (3).html'));
     assert.equal(await m.invoke('fs:writeNewFile', dir, 'timeline-export', 'html', 'third'), path.join(dir, 'timeline-export (4).html'));
+  });
+
+  test("Save everything's folder is always a new one, and only the page in it is ever replaced", async () => {
+    const m = await loadMain();
+    const dir = freshDir('main-everything');
+    // As the window names it; Windows takes no colon, slash or question mark
+    const first = await m.invoke('everything:folder', dir, 'Maren: "work"? a/b, saved Dec 31, 2026');
+    assert.equal(first, path.join(dir, 'Maren work a b, saved Dec 31, 2026'));
+    assert.equal(await m.invoke('everything:folder', dir, 'Maren: "work"? a/b, saved Dec 31, 2026'), `${first} (2)`);
+    fs.writeFileSync(path.join(dir, 'taken'), 'a file');
+    assert.equal(await m.invoke('everything:folder', dir, 'taken'), path.join(dir, 'taken (2)'));
+    await m.invoke('everything:page', first, 'saving');
+    const page = await m.invoke('everything:page', first, 'finished');
+    assert.equal(page, path.join(first, 'Start here.html'));
+    assert.equal(fs.readFileSync(page, 'utf-8'), 'finished');
+    assert.deepEqual(fs.readdirSync(first), ['Start here.html']);
+    // Not in a folder it didn't make, nor once the one it made has gone (a drive unplugged)
+    await assert.rejects(m.invoke('everything:page', dir, 'x'), /wasn't made by this save/);
+    fs.rmSync(first, { recursive: true });
+    await assert.rejects(m.invoke('everything:page', first, 'x'), /Check that the drive is still connected/);
+    assert.equal(fs.existsSync(first), false);
+    await assert.rejects(m.invoke('everything:folder', '', 'x'), /Choose a folder/);
+    await assert.rejects(m.invoke('everything:folder', path.join(dir, 'gone'), 'x'), /Check that the drive is still connected/);
   });
 
   test('fs:writeNewFile writes only a plainly named file, directly in a folder that exists', async () => {
@@ -903,6 +949,32 @@ describe('app state', () => {
     assert.equal(m.readState().sessions.length, 20);
   });
 
+  // OE-404: a row an iPhone, so opening its backup on another drive took the first one off the list
+  test('each backup of one iPhone is remembered, by its folder, and removed on its own', async () => {
+    const m = await loadMain();
+    const rows = async () => (await m.invoke('get-recent-sessions')).map(s => [s.id, s.backupDir, s.exportCount]);
+    const open = (backupDir, more = {}, ...rest) => m.invoke('add-session', session('phone', '2026-01-01T00:00:00Z', { backupDir, ...more }), ...rest);
+    await open('/Volumes/One/phone', { exportCount: 4 });
+    await open('/Volumes/Two/phone');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/Two/phone', undefined], ['phone', '/Volumes/One/phone', 4]]);
+    // The same one again, however its path is written, is brought up to date and moved to the front
+    await open('/Volumes/One/phone/');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/One/phone/', 4], ['phone', '/Volumes/Two/phone', undefined]]);
+    await m.invoke('remove-session', 'phone', '/Volumes/One/phone');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/Two/phone', undefined]]);
+    // Found again somewhere else with Find it: its row moves with it
+    await open('/Volumes/Three/phone', {}, '/Volumes/Two/phone');
+    assert.deepEqual(await rows(), [['phone', '/Volumes/Three/phone', undefined]]);
+    // Windows: any case, either slash
+    await open('E:\\Backups\\Phone');
+    await open('e:/backups/phone/');
+    assert.equal((await rows()).length, 2);
+    // One remembered before its folder was: the next opened takes it over
+    const old = await loadMain({ state: { sessions: [session('phone', '2025-01-01T00:00:00Z', { exportCount: 2 })] } });
+    await old.invoke('add-session', session('phone', '2026-01-01T00:00:00Z', { backupDir: '/a/phone' }));
+    assert.deepEqual((await old.invoke('get-recent-sessions')).map(s => [s.backupDir, s.exportCount]), [['/a/phone', 2]]);
+  });
+
   test('remove-session removes only that session and persists it', async () => {
     const m = await loadMain();
     for (const id of ['a', 'b', 'c']) await m.invoke('add-session', session(id, '2026-01-01T00:00:00Z'));
@@ -910,6 +982,21 @@ describe('app state', () => {
     await m.invoke('remove-session', 'not-there');
     assert.deepEqual((await m.invoke('get-recent-sessions')).map(s => s.id), ['c', 'a']);
     assert.deepEqual(m.readState().sessions.map(s => s.id), ['c', 'a']);
+  });
+
+  test('nicknames survive a restart, the 20-backup limit and Remove from list; an empty one is taken off', async () => {
+    const userData = freshDir('main-userdata');
+    const m = await loadMain({ userData });
+    await m.invoke('add-session', session('00008030-001A', '2026-01-01T00:00:00Z'));
+    assert.deepEqual({ ...await m.invoke('nicknames:set', '00008030-001A', '  Front   desk ') }, { '00008030001a': 'Front desk' });
+    for (let i = 0; i < 25; i++) await m.invoke('add-session', session(`s${i}`, '2026-03-01T00:00:00Z'));
+    assert.ok(!m.readState().sessions.some(s => s.id === '00008030-001A'));
+    await m.invoke('remove-session', '00008030-001A');
+
+    const again = await loadMain({ userData });
+    assert.deepEqual({ ...await again.invoke('nicknames:get') }, { '00008030001a': 'Front desk' });
+    await again.invoke('nicknames:set', '00008030001A', '');
+    assert.deepEqual(again.readState().nicknames, {});
   });
 
   test('state survives a restart', async () => {
@@ -983,8 +1070,8 @@ describe('after an export: "Pay it forward" and the export check', () => {
     await run1.invoke('support:snooze');
     await run1.invoke('increment-export-count', 'calls');
     await run1.invoke('increment-export-count', 'notes');
-    // The export check still comes, but "Looks right" won't lead to the ask.
-    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'messages', true], ['export-check:show', 'calls', false]]);
+    // The export check still comes, but "Looks right" won't lead to the ask. After that, sharing is offered.
+    assert.deepEqual(run1.env.senderSent, [['share-prompt:show', 'messages', true], ['export-check:show', 'calls', false], ['share-card:offer']]);
 
     const run2 = await loadMain({ userData });
     await run2.invoke('increment-export-count', 'calls');
@@ -1002,7 +1089,8 @@ describe('after an export: "Pay it forward" and the export check', () => {
     await run1.invoke('increment-export-count', 'messages');
     await run1.invoke('increment-export-count', 'calls');
     await run1.invoke('increment-export-count', 'notes');
-    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false]], 'no introduction, and "Looks right" won\'t ask');
+    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false], ['share-card:offer'], ['share-card:offer']],
+      'no introduction, and "Looks right" won\'t ask');
     assert.equal(run1.readState().payIntroShown, false, 'the introduction is still owed to a run with no step');
 
     // Next run: the step may ask again.
@@ -1018,12 +1106,60 @@ describe('after an export: "Pay it forward" and the export check', () => {
     assert.deepEqual(await run1.invoke('support:status'), { paid: true, thanksSent: false, snoozed: false });
     await run1.invoke('increment-export-count', 'messages');
     await run1.invoke('increment-export-count', 'calls');
-    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false]]);
+    assert.deepEqual(run1.env.senderSent, [['export-check:show', 'messages', false], ['share-card:offer']]);
     assert.equal(run1.readState().paidItForward, true);
 
     const run2 = await loadMain({ userData });
     for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'photos');
-    assert.deepEqual(run2.env.senderSent, [['export-check:show', 'photos', false]]);
+    assert.deepEqual(run2.env.senderSent, [['export-check:show', 'photos', false], ['share-card:offer'], ['share-card:offer']]);
+  });
+
+  // Charles's own settings when he tested 0.27.7-rc.2: "Don't ask again" clicked long ago, so the
+  // only way to the share buttons after a save never came.
+  test('with the export check turned off, a save after the price step offers sharing', async () => {
+    const m = await loadMain({ state: { payIntroShown: true, exportCheckOptOut: true, stats: { totalExports: 27 } } });
+    await m.invoke('support:snooze');
+    await m.invoke('increment-export-count', 'contacts');
+    assert.deepEqual(m.env.senderSent, [['share-card:offer']]);
+    assert.equal(m.readState().shareShownAt, 0, 'offering isn\'t showing: the window asks support:offer-share first');
+    assert.equal(await m.invoke('support:offer-share'), true);
+  });
+
+  test('"Don\'t show this again" on the share card ends it for good', async () => {
+    const userData = freshDir('main-userdata');
+    const run1 = await loadMain({ userData });
+    await run1.invoke('support:share-opt-out');
+    assert.equal(await run1.invoke('support:offer-share'), false);
+    const run2 = await loadMain({ userData });
+    assert.equal(await run2.invoke('support:offer-share'), false);
+  });
+
+  test('the share card: yes the first time, then not for 30 days, over restarts too', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const userData = freshDir('main-userdata');
+    const run1 = await loadMain({ userData });
+    assert.equal(await run1.invoke('support:offer-share'), true);
+    assert.ok(Math.abs(run1.readState().shareShownAt - Date.now()) < 60_000, 'a yes counts as showing it');
+    assert.equal(await run1.invoke('support:offer-share'), false);
+    const run2 = await loadMain({ userData });
+    assert.equal(await run2.invoke('support:offer-share'), false);
+
+    const shownAt = Date.now() - 29 * DAY;
+    const early = await loadMain({ state: { shareShownAt: shownAt } });
+    assert.equal(await early.invoke('support:offer-share'), false);
+    assert.equal(early.readState().shareShownAt, shownAt, 'a no leaves the date alone: weekly saves must not put it off for ever');
+    const due = await loadMain({ state: { shareShownAt: Date.now() - 31 * DAY } });
+    assert.equal(await due.invoke('support:offer-share'), true);
+    const clockSetBack = await loadMain({ state: { shareShownAt: Date.now() + 400 * DAY } });
+    assert.equal(await clockSetBack.invoke('support:offer-share'), true);
+  });
+
+  test('share buttons on the thank-you screen start the share card\'s month again', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const m = await loadMain({ state: { shareShownAt: Date.now() - 29 * DAY } });
+    await m.invoke('support:offer-share', true);
+    assert.ok(Date.now() - m.readState().shareShownAt < 60_000);
+    assert.equal(await m.invoke('support:offer-share'), false);
   });
 
   test('people who saw the older Say thanks card, or already sent thanks, get the introduction once', async () => {
@@ -1049,7 +1185,7 @@ describe('after an export: "Pay it forward" and the export check', () => {
     const run2 = await loadMain({ userData });
     await run2.invoke('support:paid');
     for (let i = 0; i < 3; i++) await run2.invoke('increment-export-count', 'messages');
-    assert.deepEqual(run2.env.senderSent, []);
+    assert.deepEqual(run2.env.senderSent, [['share-card:offer'], ['share-card:offer'], ['share-card:offer']], 'never the check');
     assert.equal(run2.readState().stats.totalExports, 4);
   });
 });
@@ -1300,6 +1436,27 @@ describe('sidecar:call', () => {
     assert.match(log, /\[Electron\] open_backup FAILED: Manifest\.db is missing \| udid=bad dir=D2/);
   });
 
+  test('a conversation whose reading ran out of time is left out of the background read from then on (OE-354)', async () => {
+    const m = await loadMain();
+    m.sidecar.answer = async (method, params) => {
+      if (params.chat_id === 7) throw new Error(`Sidecar call timed out: ${method}`);
+      if (params.chat_id === 8) throw new Error('OpenExtract is still busy with something that took too long');
+      return { messages: [], total: 0 };
+    };
+    for (const [method, chat_id] of [['get_messages', 7], ['get_messages', 8], ['get_whatsapp_messages', 7], ['get_messages', 9]]) {
+      await m.invoke('sidecar:call', method, { udid: 'U1', chat_id, offset: 0, limit: 500 });
+    }
+    // Only the reads that ran out of time; a call refused behind one isn't the slow one.
+    assert.deepEqual(await m.invoke('slow-reads:get', 'U1'), { message: [7], whatsapp: [7] });
+    assert.deepEqual(await m.invoke('slow-reads:get', 'U2'), { message: [], whatsapp: [] });
+    assert.deepEqual(await m.invoke('slow-reads:get', 42), { message: [], whatsapp: [] });
+    // Kept with the app's state, under the version that couldn't read them
+    assert.equal(m.readState().slowReads.version, '1.2.3');
+    const log = fs.readFileSync(m.sidecar.logPath, 'utf-8');
+    assert.match(log, /\[Electron\] get_messages ran out of time; the background read leaves that conversation out/);
+    assert.doesNotMatch(log, /U1/, 'the log names no backup');
+  });
+
   test('a stopped engine comes back as a failure, not a throw', async () => {
     const m = await loadMain();
     m.sidecar.stop();
@@ -1351,10 +1508,22 @@ describe('backups keep the computer awake', () => {
 
   test('nothing else takes a wake lock', async () => {
     const m = await loadMain();
-    for (const method of ['backup.list_devices', 'export_photos', 'list_messages']) {
+    for (const method of ['backup.list_devices', 'list_photos', 'list_messages']) {
       await m.invoke('sidecar:call', method, {});
     }
     assert.deepEqual(m.env.callsTo('powerSaveBlocker.start'), []);
+  });
+
+  test('a save holds one while it runs: a whole phone to a slow drive takes hours', async () => {
+    const m = await asPlatform('darwin', () => loadMain());
+    let finish;
+    m.sidecar.call = () => new Promise(resolve => { finish = resolve; });
+    const saving = m.invoke('sidecar:call', 'export_photos', { udid: 'u', output_dir: '/x' });
+    await waitFor(() => finish, { what: 'the save to reach the engine' });
+    assert.deepEqual([...m.env.blockers.values()], ['prevent-app-suspension']);
+    finish({ exported: 1 });
+    assert.equal((await saving).success, true);
+    assert.equal(m.env.blockers.size, 0);
   });
 
   test('a backup that fails after the computer slept says so, and the log keeps what the engine said', async () => {
@@ -1429,6 +1598,44 @@ describe('synced folders (electron/syncedFolder.ts)', () => {
     assert.equal(plain.error, NO_SPACE);
     m.sidecar.answer = () => Promise.reject(new Error(NO_SPACE));
     assert.equal((await m.invoke('sidecar:call', 'export_photos', { output_dir: synced })).error, NO_SPACE);
+  });
+});
+
+describe('Back up my iPhone', () => {
+  test('starts on the folder of the last backup that worked, and says how much room a folder has', async () => {
+    const m = await loadMain();
+    const first = await m.invoke('backup:place');
+    assert.equal(path.basename(first.folder), 'iPhone Backups');
+    assert.ok(first.freeBytes > 0);
+
+    const failed = freshDir('failed'), worked = freshDir('worked');
+    m.sidecar.answer = () => Promise.reject(new Error('Backup failed'));
+    await m.invoke('sidecar:call', 'backup.start', { udid: 'U1', output_dir: failed });
+    assert.equal((await m.invoke('backup:place')).folder, first.folder);
+    m.sidecar.answer = async () => ({ success: true });
+    await m.invoke('sidecar:call', 'backup.start', { udid: 'U1', output_dir: worked });
+    assert.equal((await m.invoke('backup:place')).folder, worked);
+    assert.equal((await m.invoke('backup:place', failed)).folder, failed); // one chosen instead
+  });
+
+  test('choosing a folder starts in the one shown; an export\'s window is as before', async () => {
+    const m = await loadMain();
+    await m.invoke('dialog:saveFolder', { title: 'Choose where to save the backup', startIn: m.userData });
+    await m.invoke('dialog:saveFolder');
+    const [backup, save] = m.env.callsTo('dialog.showOpenDialog').map(c => c[1]);
+    assert.deepEqual([backup.title, backup.defaultPath], ['Choose where to save the backup', m.userData]);
+    assert.deepEqual([save.title, save.defaultPath], ['Choose Export Location', undefined]);
+  });
+
+  test('looks and searches made by themselves stay out of the log and reports; the person\'s don\'t', async () => {
+    const m = await loadMain();
+    m.sidecar.answer = method => (method === 'backup.list_devices' ? Promise.reject(new Error('DEVICE_SERVICE_REQUIRED: x')) : Promise.resolve({ service: false, connected: [] }));
+    const before = m.recorder.recorded.length;
+    await m.invoke('sidecar:call', 'backup.connected_devices', {});
+    await m.invoke('sidecar:call', 'backup.list_devices', { quiet: true });
+    assert.equal(m.recorder.recorded.length, before);
+    await m.invoke('sidecar:call', 'backup.list_devices', {});
+    assert.equal(m.recorder.recorded.length, before + 1);
   });
 });
 
@@ -1678,6 +1885,16 @@ describe('backup:trash', () => {
     assert.ok(!fs.existsSync(mine));
   });
 
+  test("the question names the iPhone's nickname, as the list does", async () => {
+    const { m, asked, run } = await setUp({ response: 0 });
+    await m.invoke('add-session', { id: '00008030-001A', type: 'device', name: 'iPhone', backupDir: asked, lastOpened: '2026-01-01T00:00:00Z' });
+    await m.invoke('nicknames:set', '00008030-001A', 'Front desk');
+    await run();
+    const [[, options]] = m.env.callsTo('dialog.showMessageBox');
+    assert.match(options.message, /^Move the backup of Front desk \(iPhone\) from /);
+    assert.match(options.detail, /This backup: Front desk \(iPhone\), /);
+  });
+
   test('a no moves nothing, and nothing is let go', async () => {
     const { m, mine, run } = await setUp({ response: 0 });
     assert.deepEqual(await run(), { status: 'cancelled' });
@@ -1870,6 +2087,30 @@ describe('a Linux picker that never opened', () => {
     assert.deepEqual(m.recorder.appErrors ?? [], []);
     assert.equal(m.env.callsTo('dialog.showMessageBox').length, 0);
     assert.equal(m.window.listenerCount('blur'), 0, 'the picker\'s blur listener is left behind');
+  });
+});
+
+describe('the window\'s own buttons', () => {
+  test('a photo viewer hides the Mac\'s close, minimise and zoom buttons while it\'s open; a page that loads again shows them', async () => {
+    const m = await loadMain();
+    await asPlatform('darwin', () => {
+      m.env.sendFromWindow('window:buttons', false);
+      m.env.sendFromWindow('window:buttons', true);
+      m.env.sendFromWindow('window:buttons', false);
+      m.window.webContents.emit('did-finish-load');
+    });
+    assert.deepEqual(m.window.windowButtons, [false, true, false, true]);
+  });
+
+  test('on Windows and Linux the buttons are outside the app: nothing changes', async () => {
+    const m = await loadMain();
+    for (const platform of ['win32', 'linux']) {
+      await asPlatform(platform, () => {
+        m.env.sendFromWindow('window:buttons', false);
+        m.window.webContents.emit('did-finish-load');
+      });
+    }
+    assert.equal(m.window.windowButtons, undefined);
   });
 });
 

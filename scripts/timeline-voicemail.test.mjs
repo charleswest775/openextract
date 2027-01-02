@@ -34,6 +34,8 @@ function hooksRuntime() {
     useMemo: fn => fn(),
     useCallback: fn => fn,
     memo: component => component,
+    createContext: value => ({ Provider: ({ children }) => children, value }),
+    useContext: ctx => ctx.value,
   };
 
   function mount(Component, props) {
@@ -116,6 +118,18 @@ test('a voicemail in the main store plays by its ROWID', async t => {
   const { asked, audio, html } = await play(card(t, { id: 12 }));
   assert.deepEqual(asked.map(String), ['12']);
   assert.equal(audio.length, 1, html);
+});
+
+test("an opened voicemail shows all its words; a closed one keeps to a line", async t => {
+  // Opened, it still cut them off: the price and the closing time in one were nowhere to be read
+  const words = 'Hi Sam, Casey here. The couch is 240 dollars if you can pick it up, and we close at half past six on Saturdays, so come before that.';
+  const opened = card(t, { id: 12, transcript: words });
+  const style = () => findAll(opened.probe.out, el => el.type === 'div' && [el.props.children].flat().includes(words))[0].props.style;
+  const line = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+  const cut = () => Object.keys(line).filter(k => style()[k] === line[k]);
+  assert.deepEqual(cut(), Object.keys(line));
+  await play(opened);
+  assert.deepEqual(cut(), []);
 });
 
 test('a voicemail whose audio is in a per-line store plays by its "A-<UUID>.<ROWID>" id', async t => {

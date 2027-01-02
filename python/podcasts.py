@@ -33,6 +33,7 @@ from email.utils import format_datetime
 
 from local_dates import csv_date
 from record_document import wanted_ids
+from save_files import SaveStopped, make_folder, new_page, remove
 
 try:
     from ios_backup_core.extractors.podcasts import (
@@ -186,8 +187,10 @@ class PodcastExtractor:
             if fmt == "opml":
                 return self._write_opml(backup, podcasts, output_dir, now)
             return self._write_csv(backup, podcasts, output_dir, wanted_ids(episode_ids))
-        except OSError as e:
-            return {"error": f"The podcasts couldn't be saved there: {e.strerror or e}"}
+        except SaveStopped as e:  # no room, the folder gone or not allowed: in plain words
+            return {"error": str(e)}
+        except OSError as e:  # anything else about the folder chosen
+            return {"error": str(SaveStopped.because(e))}
 
     def _write_opml(self, backup, podcasts, output_dir, now=None) -> dict:
         followed = [p for p in podcasts if p.get("followed")]
@@ -198,9 +201,9 @@ class PodcastExtractor:
         title = f"Podcasts from {device}" if device else "Podcasts"
         created = format_datetime(now or datetime.now(timezone.utc), usegmt=True)
         text = podcasts_to_opml(shows, title=title, date_created=created)
-        os.makedirs(output_dir, exist_ok=True)
+        make_folder(output_dir)
         path = os.path.join(output_dir, _unused_name(output_dir, OPML_NAME, ".opml"))
-        with open(path, "x", encoding="utf-8", errors="replace", newline="\n") as f:
+        with new_page(path, errors="replace", newline="\n") as f:  # named once whole
             f.write(text)
         return {"status": "success", "count": len(shows), "path": path, "files": [path]}
 
@@ -213,18 +216,22 @@ class PodcastExtractor:
         episodes = episodes_result.get("episodes") or []
         if episode_ids is not None:
             episodes = [e for e in episodes if str(e.get("id")) in episode_ids]
-        os.makedirs(output_dir, exist_ok=True)
+        make_folder(output_dir)
         shows_path = os.path.join(output_dir, _unused_name(output_dir, SHOWS_CSV_NAME, ".csv"))
         self._write_rows(shows_path, _SHOWS_HEADER, (self._show_row(p) for p in podcasts))
         episodes_path = os.path.join(output_dir, _unused_name(output_dir, EPISODES_CSV_NAME, ".csv"))
-        self._write_rows(episodes_path, _EPISODES_HEADER, (self._episode_row(e) for e in episodes))
+        try:
+            self._write_rows(episodes_path, _EPISODES_HEADER, (self._episode_row(e) for e in episodes))
+        except SaveStopped:
+            remove(shows_path)  # the two are one save: never half of the pair
+            raise
         return {"status": "success", "count": len(podcasts), "path": shows_path,
                 "files": [shows_path, episodes_path]}
 
     @staticmethod
     def _write_rows(path, header, rows) -> None:
-        # utf-8-sig: Excel reads the file as UTF-8 only with the BOM in front.
-        with open(path, "x", newline="", encoding="utf-8-sig", errors="replace") as f:
+        # utf-8-sig: Excel reads the file as UTF-8 only with the BOM in front. Named once whole.
+        with new_page(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             writer = csv.writer(f)
             writer.writerow(header)
             for row in rows:

@@ -2,6 +2,7 @@
 // those (OE-193, OE-195: Photos could save every photo or a whole album, nothing less).
 // What a click picks, what the screen and the Save button say, and the dates as the
 // engine takes them. Picks are keyed by file_hash, the key each tile already has.
+import { daysInOrder, daysWords, localDay } from './dates';
 
 export interface PickablePhoto {
   file_hash: string;
@@ -12,6 +13,18 @@ export interface PickablePhoto {
 /** Whether a tile is a video: the grid shows a play triangle and a length on these. */
 export function isVideo(photo: { kind: string; duration: number }): boolean {
   return photo.kind === 'video' || photo.duration > 0;
+}
+
+/** The kinds that are a still picture: what the Show menu's "Photos" means (python/photos.py STILL_KINDS). */
+const STILL_KINDS = ['photo', 'live_photo', 'screenshot'];
+
+/**
+ * Whether the Show menu's `kind` lists a photo. "Photos" is every still picture, Live Photos and
+ * screenshots too: most photos an iPhone takes are Live Photos. The engine saves by the same rule.
+ */
+export function isOfKind(photo: { kind: string }, kind: string): boolean {
+  if (kind === 'all') return true;
+  return kind === 'photo' ? STILL_KINDS.includes(photo.kind) : photo.kind === kind;
 }
 
 /**
@@ -35,6 +48,54 @@ export function pickPhoto(
   return next;
 }
 
+/** How many of each kind are listed, all pages of them, as list_photos says: { photo: 170, video: 14 }. */
+export type KindCounts = Record<string, number>;
+
+/** What the grid shows: every photo listed (`total`) and how many of each kind, and the Show menu's kind. */
+export interface Shown {
+  total: number;
+  /** Missing when the engine couldn't count them. */
+  kinds?: KindCounts | null;
+  kind: string;
+}
+
+/** How many photos the grid shows once every page is read, or null when that can't be told before then. */
+export function shownCount({ total, kinds, kind }: Shown): number | null {
+  if (kind === 'all') return total;
+  if (!kinds) return null;
+  return Object.entries(kinds).reduce((n, [k, many]) => n + (isOfKind({ kind: k }, kind) ? many : 0), 0);
+}
+
+/** What the grid shows is called: one, and several. */
+function shownNouns({ total, kinds, kind }: Shown): [string, string] {
+  if (kind === 'video') return ['video', 'videos'];
+  if (kind === 'live_photo') return ['Live Photo', 'Live Photos'];
+  if (kind === 'screenshot') return ['screenshot', 'screenshots'];
+  if (kind === 'photo' || (kinds && !kinds.video)) return ['photo', 'photos'];
+  if (kinds && kinds.video === total) return ['video', 'videos'];
+  return ['photo or video', 'photos and videos'];
+}
+
+/** "14 videos", "47 photos and videos": what the grid shows, or null when that can't be counted. */
+export function shownWords(shown: Shown): string | null {
+  const n = shownCount(shown);
+  return n === null ? null : count(n, ...shownNouns(shown));
+}
+
+/**
+ * The title line: "205 photos and videos", "14 videos from these dates". An open album's name goes
+ * before it: "Olympic 2025: 20 photos". It doesn't say "in this backup": that has the hidden ones too.
+ */
+export function shownLine(shown: Shown, dated: boolean): string {
+  const words = shownWords(shown) ?? count(shown.total, 'photo or video', 'photos and videos');
+  return dated ? `${words} from these dates` : words;
+}
+
+/** The same without the number, for the folder it's saved in: "videos". */
+export function shownNoun(shown: Shown): string {
+  return shownNouns(shown)[1];
+}
+
 function count(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
@@ -47,23 +108,26 @@ export function pickedWords(photos: readonly { kind: string; duration: number }[
   return videos > 0 ? count(videos, 'video') : count(stills, 'photo');
 }
 
+/** The same without the numbers, for the folder they're saved in: "photo", "videos", "photos and videos". */
+export function pickedNoun(photos: readonly { kind: string; duration: number }[]): string {
+  const videos = photos.filter(isVideo).length;
+  if (videos > 0 && videos < photos.length) return 'photos and videos';
+  return `${videos > 0 ? 'video' : 'photo'}${photos.length === 1 ? '' : 's'}`;
+}
+
+/**
+ * Whether what's being saved can have HEIC photos in it, so it's worth asking whether to save
+ * them as JPEGs: the photos picked say by their names; otherwise anything but videos can.
+ */
+export function mayHaveHeic(picked: readonly { filename: string }[], kind: string): boolean {
+  return picked.length > 0 ? picked.some(p => /\.hei[cf]$/i.test(p.filename)) : kind !== 'video';
+}
+
 /** Under the header while picking: what's picked, or how to pick. */
 export function pickingHint(photos: readonly { kind: string; duration: number }[]): string {
   return photos.length > 0
     ? `${pickedWords(photos)} selected`
     : 'Click the photos and videos to save. Shift-click selects every one in between.';
-}
-
-/** A local day 'YYYY-MM-DD' as a Date at its start, or null for '' or a day that doesn't exist. */
-function dayStart(day: string, after = 0): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
-  const date = new Date(2000, 0, 1);
-  date.setFullYear(y, mo, d); // not new Date(y, ...), which reads a year before 100 as 19xx
-  if (date.getFullYear() !== y || date.getMonth() !== mo || date.getDate() !== d) return null;
-  if (after) date.setDate(date.getDate() + after);
-  return date;
 }
 
 export interface PhotoDates {
@@ -78,10 +142,9 @@ export interface PhotoDates {
  * them: each whole local day, both included. Days given the wrong way round are swapped.
  */
 export function photoDates(from: string, to: string): PhotoDates {
-  let [first, last] = [from, to];
-  if (dayStart(first) && dayStart(last) && first > last) [first, last] = [last, first];
-  const start = dayStart(first);
-  const end = dayStart(last, 1);
+  const [first, last] = daysInOrder(from, to);
+  const start = localDay(first);
+  const end = localDay(last, 1);
   const out: PhotoDates = {};
   if (start) out.date_from = start.getTime() / 1000;
   if (end) out.date_to = end.getTime() / 1000;
@@ -93,16 +156,13 @@ export function hasDates(dates: PhotoDates): boolean {
 }
 
 function longDay(day: string): string {
-  return dayStart(day)!.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  return localDay(day)!.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
 /** " from July 1, 2024 to July 31, 2024", " on July 4, 2024", " from July 1, 2024 on", " up to July 31, 2024", or "". */
 export function datesWords(from: string, to: string): string {
-  let [first, last] = [dayStart(from) ? from : '', dayStart(to) ? to : ''];
-  if (first && last && first > last) [first, last] = [last, first];
-  if (first && last) return first === last ? ` on ${longDay(first)}` : ` from ${longDay(first)} to ${longDay(last)}`;
-  if (first) return ` from ${longDay(first)} on`;
-  return last ? ` up to ${longDay(last)}` : '';
+  const words = daysWords(from, to, longDay);
+  return words && ` ${words}`;
 }
 
 /** The Photos screen's kinds (its "All types" menu), as said in a sentence. */

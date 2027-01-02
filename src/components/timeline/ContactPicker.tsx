@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { ContactOption } from '../../types/timeline';
+import { giveFocus } from '../../lib/focus';
 import { identifiersMatch, isWhatsAppAddress } from '../../lib/people';
+import { matches } from '../../lib/search';
 
 interface Props {
   value: string;                       // empty string = all contacts
@@ -12,35 +14,48 @@ export default function ContactPicker({ value, options, onChange }: Props) {
   const [contactSearch, setContactSearch] = useState('');
   const [contactOpen, setContactOpen] = useState(false);
   const contactRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
-  // Close contact dropdown on outside click
+  // Close contact dropdown on a click outside it, or Tab past its end
   useEffect(() => {
-    function handler(e: MouseEvent) {
+    function handler(e: Event) {
       if (contactRef.current && !contactRef.current.contains(e.target as Node)) {
         setContactOpen(false);
       }
     }
     document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('focusin', handler);
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      document.removeEventListener('focusin', handler);
+    };
   }, []);
 
-  const filteredContacts = options.filter(c =>
-    c.name.toLowerCase().includes(contactSearch.toLowerCase()) ||
-    (!isWhatsAppAddress(c.identifier) && c.identifier.includes(contactSearch))
-  );
+  const filteredContacts = options.filter(c => matches(contactSearch, c.name, c.identifier));
 
   const isSelected = (c: ContactOption) => value !== '' && identifiersMatch(value, c.identifier);
   const selectedContact = options.find(isSelected);
 
+  function close() {
+    setContactOpen(false);
+    giveFocus(buttonRef.current!);
+  }
+
   function pick(identifier: string) {
     onChange(identifier);
-    setContactOpen(false);
+    close();
     setContactSearch('');
   }
 
   return (
-    <div ref={contactRef} style={{ position: 'relative' }}>
+    <div
+      ref={contactRef}
+      onKeyDown={e => { if (e.key === 'Escape' && contactOpen) close(); }}
+      style={{ position: 'relative' }}
+    >
       <button
+        ref={buttonRef}
+        aria-expanded={contactOpen}
         onClick={() => setContactOpen(o => !o)}
         style={{
           height: 36,

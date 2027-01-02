@@ -1,13 +1,20 @@
-import { useState, useEffect, useMemo } from 'react';
+import { Fragment, useState, useEffect, useMemo } from 'react';
 import { sidecarCall } from '../../lib/ipc';
 import { NoteIcon } from '../shared/Icons';
 import OrganicLoader from '../shared/OrganicLoader';
 import { formatDate } from '../../lib/dates';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { ConversationModeChoice, FORMATS, SaveButton, SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import { ReportProblemButton } from '../shared/Feedback';
+import SomeUnreadable from '../shared/SomeUnreadable';
+import SaveDialog, { ConversationModeChoice, FORMATS, SaveButton, SaveButtons } from '../shared/SaveDialog';
+import { useListKeys } from '../../hooks/useListKeys';
+import { useSaid } from '../../hooks/useSaid';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveNote, saveNotes, type NotesFormat } from '../../lib/saveData';
+import { alsoWords } from '../../lib/alsoSaved';
+import { thatMatch } from '../../lib/chatDates';
+import { noteDates } from '../../lib/notes';
 import { matches } from '../../lib/search';
 import Highlight from '../shared/Highlight';
 
@@ -27,6 +34,8 @@ interface Note {
   is_deleted?: boolean;
   /** Locked in Notes: its title is listed, its text is encrypted, so its body is empty. */
   is_locked?: boolean;
+  /** The iPhone's folder it's in; null in the standard one and in Recently Deleted. */
+  folder?: string | null;
 }
 
 /** The tag a note in Recently Deleted has, in the list and above the open note. */
@@ -50,12 +59,16 @@ interface Props {
 export default function NoteExplorer({ udid, query, openNoteId }: Props) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(false);
+  // Why none of the notes could be read, and why only some of them could
+  const [error, setError] = useState<string | null>(null);
+  const [incomplete, setIncomplete] = useState<string | null>(null);
   const [selected, setSelected] = useState<Note | null>(null);
-  // What the Save dialog is for: the open note, or the list (what it shows, or every note)
-  const [choosing, setChoosing] = useState<SaveScope | 'one' | null>(null);
-  const [saving, setSaving] = useState<SaveScope | 'one'>('one');
+  // What the Save dialog is for: the open note, or the notes the list shows
+  const [choosing, setChoosing] = useState<'shown' | 'one' | null>(null);
+  const [saving, setSaving] = useState<'shown' | 'one'>('one');
   const [mode, setMode] = useState<'merged' | 'separate'>('merged');
   const { busy, run } = useSaveAction('notes');
+  const listKeys = useListKeys();
 
   useEffect(() => {
     loadNotes();
@@ -63,22 +76,30 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
 
   async function loadNotes() {
     setLoading(true);
+    setError(null);
+    setIncomplete(null);
     try {
-      const result = await sidecarCall<{ notes: Note[] }>('list_notes', { udid });
+      const result = await sidecarCall<{ notes: Note[]; error?: string; incomplete?: string }>('list_notes', { udid });
       setNotes(result.notes);
+      setError(result.error ?? null);
+      setIncomplete(result.incomplete ?? null);
       // Open on the asked-for note, else the newest rather than an empty pane
       setSelected(result.notes.find(n => n.note_id === openNoteId) ?? result.notes[0] ?? null);
+    } catch (e) {
+      setNotes([]);
+      setError((e as Error)?.message || String(e));
     } finally {
       setLoading(false);
     }
   }
 
-  const filtered = useMemo(() => notes.filter(n => matches(query, n.title, n.body)), [notes, query]);
+  const filtered = useMemo(() => notes.filter(n => matches(query, n.title, n.folder, n.body)), [notes, query]);
+  // The number leaves out the notes in Recently Deleted, as on the main page and the Timeline; the list has them, tagged
+  const kept = (list: Note[]) => list.filter(n => !n.is_deleted).length;
+  const [total, shown] = useMemo(() => [kept(notes), kept(filtered)], [notes, filtered]);
 
-  // Save saves the notes the list shows (the search); Save all, there while a search hides
-  // some, every note (SaveButtons). Save note, above the open note, saves just that one.
-  const narrowed = filtered.length < notes.length;
-  const toSave = choosing === 'one' ? (selected ? [selected] : []) : choosing === 'shown' && narrowed ? filtered : notes;
+  // Save saves the notes the list shows (SaveButtons). Save note, above the open note, just that one.
+  const toSave = choosing === 'one' ? (selected ? [selected] : []) : filtered.length < notes.length ? filtered : notes;
 
   function save(format: NotesFormat) {
     const what = choosing;
@@ -98,9 +119,18 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
 
   function saveTitle(): string {
     if (choosing === 'one' || toSave.length === 1) return `Save "${toSave[0]?.title || 'Untitled'}"`;
-    if (toSave === notes) return `Save all ${plural(notes.length, 'note')}`;
-    return `Save ${plural(toSave.length, 'note')}`;
+    return `Save ${toSave === notes ? 'all ' : ''}${plural(toSave.length, 'note')}${alsoWords('notes', toSave.length - kept(toSave), toSave.length)}`;
   }
+
+  // None when all that's listed is in Recently Deleted, which each one says
+  const count = shown > 0 || (total > 0 && filtered.length === 0) ? (query ? `${shown.toLocaleString()} of ${plural(total, 'note')}` : plural(total, 'note')) : undefined;
+  const noneMatch = query ? `No notes match "${query}"` : 'No notes in this backup';
+  // What a screen reader says by itself: how many a search leaves, and which note is open, which stands after all the others
+  const said = useSaid([
+    [loading || error ? null : filtered.length === 0 ? noneMatch
+      : !count ? `${plural(filtered.length, 'note')} in Recently Deleted` : query ? `${count} ${thatMatch(query)}` : count],
+    [selected && `${selected.title || 'Untitled'} is open`, selected?.note_id],
+  ]);
 
   // A search that hides the open note opens the first one that matches
   useEffect(() => {
@@ -111,20 +141,29 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
     <div className="h-full flex flex-col">
       <PageHeader
         title="Notes"
-        count={notes.length > 0 ? (query ? `${filtered.length} of ${plural(notes.length, 'note')}` : plural(notes.length, 'note')) : undefined}
+        count={count}
         actions={(
           <SaveButtons
-            onSave={setChoosing}
-            narrowed={narrowed}
-            busy={busy && saving !== 'one'}
-            busyScope={saving === 'one' ? 'shown' : saving}
-            disabled={filtered.length === 0 || (busy && saving === 'one')}
+            onSave={() => setChoosing('shown')}
+            opening={!query}
+            what={plural(filtered.length, 'note')}
+            busy={busy}
+            busyScope={saving === 'one' ? null : 'shown'}
+            disabled={filtered.length === 0}
           />
         )}
       />
-      <div className="flex-1 flex min-h-0">
+      <span role="status" className="sr-only">{said}</span>
+      <SomeUnreadable words={incomplete} area="notes" />
+      {error ? (
+        <EmptyState
+          icon={NoteIcon}
+          title="Couldn't read the notes"
+          detail={<>{error}<div><ReportProblemButton error={error} area="notes" className="mt-2" /></div></>}
+        />
+      ) : <div className="flex-1 flex min-h-0">
         {/* Notes list */}
-        <div className="w-[300px] flex-shrink-0 border-r border-rule overflow-y-auto">
+        <div {...listKeys} className="w-[300px] flex-shrink-0 border-r border-rule overflow-y-auto">
           {loading && (
             <div className="flex justify-center py-8 text-accent">
               <OrganicLoader size={56} />
@@ -133,6 +172,7 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
           {filtered.map((note) => (
             <button
               key={note.note_id}
+              data-list-row=""
               onClick={() => setSelected(note)}
               aria-current={selected?.note_id === note.note_id ? 'true' : undefined}
               className={`w-full px-4 py-3 text-left border-b border-rule transition-colors ${
@@ -141,7 +181,7 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
             >
               <div className="text-sm font-medium text-text-primary truncate"><Highlight text={note.title || 'Untitled'} query={query} /></div>
               <div className="text-xs text-text-tertiary mt-0.5 flex items-center gap-1.5">
-                {formatDate(note.modified)}
+                <span className="truncate">{formatDate(note.modified)}{note.folder && <> · <Highlight text={note.folder} query={query} /></>}</span>
                 {note.is_locked && <LockedTag />}
                 {note.is_deleted && <DeletedTag />}
               </div>
@@ -150,7 +190,7 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
           ))}
           {!loading && filtered.length === 0 && (
             <div className="text-center px-4 py-6 text-sm text-text-secondary">
-              {query ? `No notes match "${query}"` : 'No notes in this backup'}
+              {noneMatch}
             </div>
           )}
         </div>
@@ -159,9 +199,10 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
         <div className="flex-1 flex flex-col min-w-0">
           {selected ? (
             <div className="flex-1 overflow-y-auto px-10 py-8">
-              <div className="flex items-start justify-between gap-4 mb-1">
-                <div className="text-sm text-text-tertiary flex items-center gap-2 pt-2">
-                  Edited {formatDate(selected.modified)}
+              {/* The dates go under Save note when there's no room beside it, and it stays in its corner */}
+              <div className="flex flex-wrap-reverse items-center justify-end gap-x-4 gap-y-2 mb-1">
+                <div className="mr-auto min-w-0 text-sm text-text-tertiary flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>{noteDates(selected).split(' · ').map((date, i) => <Fragment key={date}>{i > 0 && ' '}<span className="whitespace-nowrap">{i > 0 && '· '}{date}</span></Fragment>)}</span>
                   {selected.is_locked && <LockedTag />}
                   {selected.is_deleted && <DeletedTag />}
                 </div>
@@ -200,7 +241,7 @@ export default function NoteExplorer({ udid, query, openNoteId }: Props) {
             !loading && <EmptyState icon={NoteIcon} title="Pick a note to read it" />
           )}
         </div>
-      </div>
+      </div>}
       {choosing && toSave.length > 0 && (
         <SaveDialog
           title={saveTitle()}

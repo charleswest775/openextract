@@ -6,16 +6,16 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { check, csvRows, launch, looksValid, num, pdfStats, sleep, timing } from '../harness.mjs';
+import { check, csvRows, launch, localDay, looksValid, noReactions, num, pdfStats, PHOTOS_HEADER, sleep, timing } from '../harness.mjs';
 
 // Every kind on "Save to this computer" (ExportPanel's KINDS) with every format it offers, in
 // the order its dialog lists them: the kind's own format first, then PDF, web page, spreadsheet,
 // plain text (scripts/save-formats.test.mjs). scripts/e2e-coverage.test.mjs fails if ExportPanel
 // gains a kind or format missing here.
 export const PANEL_EXPORTS = {
-  messages: ['pdf', 'html', 'csv', 'txt'],
-  whatsapp: ['pdf', 'html', 'csv', 'txt'],
-  photos: ['originals'],
+  messages: ['pdf', 'html', 'csv', 'txt', 'pictures'],
+  whatsapp: ['pdf', 'html', 'csv', 'txt', 'pictures'],
+  photos: ['originals', 'jpeg'],
   contacts: ['vcf', 'csv'],
   calls: ['pdf', 'html', 'csv', 'txt'],
   voicemail: ['audio'],
@@ -23,6 +23,7 @@ export const PANEL_EXPORTS = {
   voice_memos: ['recordings', 'csv'],
   calendar: ['ics', 'csv'],
   notes: ['pdf', 'html', 'txt'],
+  files: ['originals'],
   browser_history: ['pdf', 'html', 'csv', 'txt'],
 };
 // The four core formats, in that order: what a list of records saves as.
@@ -31,10 +32,10 @@ const escapeHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/
 // Rows in a saved record page (python/record_document.py: a heading row, then one per record),
 // and lines in its plain text (one per record, starting with its date in brackets).
 const pageRows = file => (fs.readFileSync(file, 'utf-8').match(/<tr>/g) || []).length - 1;
-const textRecords = file => fs.readFileSync(file, 'utf-8').split('\n').filter(l => l.startsWith('[')).length;
+const textRecords = file => fs.readFileSync(file, 'utf-8').replace(/^\uFEFF/, '').split('\n').filter(l => l.startsWith('[')).length;
 const PANEL_LABELS = {
   messages: 'Messages', whatsapp: 'WhatsApp', photos: 'Photos & videos', contacts: 'Address book', calls: 'Call history',
-  voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', notes: 'Notes',
+  voicemail: 'Voicemail', podcasts: 'Podcasts', voice_memos: 'Voice Memos', calendar: 'Calendar', notes: 'Notes', files: 'Files',
   browser_history: 'Web history',
 };
 
@@ -72,6 +73,8 @@ export default {
       let shareSeen = null;
       let thanksOpened = null;
       let exportCheckSeen = 0;
+      let shareCard = null;
+      let onScreen = null, afterRight = null;
       const prompts = async () => {
         const t = await app.text();
         // The "Pay it forward" card after an export: its buttons, in order (it shouldn't come in this
@@ -88,7 +91,27 @@ export default {
           thanksOpened = await app.waitFor(() => document.getElementById('feedback-title')?.textContent, null, 5_000);
           await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
         }
-        if (/Did that come out right/i.test(t)) exportCheckSeen++;
+        if (/Did that come out right/i.test(t)) {
+          exportCheckSeen++;
+          // One thing on screen after a save: the card, with the save's own notice inside it.
+          onScreen ??= await app.eval(() => [...document.querySelectorAll('.save-notices > *, .notice-stack > *')]
+            .filter(x => x.getClientRects().length).map(x => x.innerText.replace(/\s+/g, ' ')));
+          // The price step was this run's ask, so "Looks right" only closes it
+          await app.eval(() => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === 'Looks right')?.click());
+          await sleep(1500);
+          afterRight ??= await app.eval(() => [...document.querySelectorAll('.save-notices > *, .notice-stack > *')].map(x => x.innerText));
+        }
+        if (/Know someone who needs this/.test(t) && !shareCard) {
+          // Its links are recorded, not opened (App.opened())
+          const buttons = await app.eval(() => [...[...document.querySelectorAll('.fixed [role=status]')].find(x => /Know someone who needs this/.test(x.textContent))
+            .querySelectorAll('[role=group] button')].map(b => b.textContent.trim()));
+          await app.opened();
+          for (const name of ['Facebook', 'WhatsApp', 'X', 'Reddit']) {
+            await app.eval(n => [...document.querySelectorAll('.fixed button')].find(b => b.textContent.trim() === n)?.click(), name);
+          }
+          await sleep(300);
+          shareCard = { buttons, links: (await app.opened()).map(([, url]) => url) };
+        }
         await app.eval(() => [...document.querySelectorAll('button')].filter(b => /^(Not now|Close|Dismiss|No thanks|×)$/.test(b.textContent.trim()) && b.closest('.fixed')).forEach(b => b.click()));
       };
 
@@ -108,6 +131,7 @@ export default {
       const withAudio = memos.filter(m => m.audio_available);
       const calendars = (await app.api('call', 'list_calendars', { udid: key.udid })).value?.data?.calendars ?? [];
       const events = (await app.api('call', 'list_calendar_events', { udid: key.udid })).value?.data?.events ?? [];
+      const ownEvents = events.filter(e => calendars.find(c => c.id === e.calendar_id)?.kind === 'normal').length;
 
       // ── Save to this computer: every kind × every format ──
       for (const [kind, formats] of Object.entries(PANEL_EXPORTS)) {
@@ -125,7 +149,8 @@ export default {
           continue;
         }
         // Voice Memos is offered for recordings in Recently Deleted too: a save writes them
-        if ((kind === 'voice_memos' && memos.length === 0) || (kind === 'calendar' && events.length === 0)) {
+        // maren has nothing in the Files app: suites/files.mjs saves some
+        if (kind === 'files' || (kind === 'voice_memos' && memos.length === 0) || (kind === 'calendar' && events.length === 0)) {
           await app.open('Save to this computer', /Copy what's in this backup/);
           const offered = await app.eval(l => [...document.querySelectorAll('li')].some(li => li.innerText.trim().startsWith(l)), PANEL_LABELS[kind]);
           check(`Save panel: no ${PANEL_LABELS[kind]} on a backup without them`, !offered);
@@ -145,8 +170,14 @@ export default {
           const files = res.files;
           const ext = f => path.extname(f).slice(1).toLowerCase();
           let pass = true, detail = {};
-          if (kind === 'messages') { pass = files.filter(f => ext(f) === format).length === key.conversations.length; detail = { want: key.conversations.length }; }
-          if (kind === 'whatsapp') {
+          if (kind === 'messages' && format !== 'pictures') { pass = files.filter(f => ext(f) === format).length === key.conversations.length; detail = { want: key.conversations.length }; }
+          if (format === 'pictures') {
+            // Every photo sent in the chats, as files in one folder and nothing else
+            const want = (kind === 'messages' ? key.messages.filter(m => m.attachment)
+              : waKey?.messages.filter(m => m.kind === 'image' && m.attachment?.available) ?? files).length;
+            pass = files.length === want && files.every(f => path.dirname(f) === `${label} photos and videos`); detail = { want, names: files.slice(0, 3) };
+          }
+          if (kind === 'whatsapp' && format !== 'pictures') {
             const pages = files.filter(f => ext(f) === format && !f.includes('/'));
             pass = pages.length === waChats; detail = { pages: pages.length, want: waChats };
             if (waKey && format === 'csv') {
@@ -165,6 +196,15 @@ export default {
               const want = waKey.messages.filter(m => m.attachment?.available || m.location).length;
               pass = pass && copied >= want; detail.copied = copied; detail.wantMedia = want;
             }
+            if (waKey && format === 'pdf') {
+              // Recordings, videos and documents, which a page can't show, in a folder beside their chat's PDF; photos only in it
+              const beside = files.filter(f => f.includes('/'));
+              const sent = waKey.messages.filter(m => m.attachment?.available && !/^image\//.test(m.attachment.mime_type));
+              pass = pass && sent.length > 0 && beside.length === sent.length
+                && beside.every(f => pages.includes(f.split('/')[0].replace(/_attachments$/, '.pdf')))
+                && sent.every(m => beside.some(f => fs.statSync(path.join(dir, f)).size === m.attachment.bytes));
+              detail.beside = beside; detail.wantBeside = sent.length;
+            }
           }
           if (kind === 'photos') { const media = files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f)); pass = media.length === key.photos.length; detail = { media: media.length, want: key.photos.length }; }
           if (kind === 'contacts' && format === 'vcf') { const cards = files.map(f => (fs.readFileSync(path.join(dir, f), 'utf-8').match(/BEGIN:VCARD/g) || []).length).reduce((a, n) => a + n, 0); pass = cards === key.contacts.length; detail = { cards }; }
@@ -177,8 +217,12 @@ export default {
             const shown = tiles.Calls;
             pass = one.length === 1 && files.length === 1 && (rows === null || rows === shown); detail = { files, rows, shown };
           }
-          // Every list's voicemails, deleted ones too, each whose audio is in the backup
-          if (kind === 'voicemail') { const audio = files.filter(f => /\.(amr|m4a|wav|mp3|caf)$/i.test(f)); pass = audio.length === key.voicemails.filter(v => v.audio_available ?? true).length; detail = { audio: audio.length }; }
+          // Every list's voicemails, deleted ones too, each whose audio is in the backup: an MP3 and the iPhone's original
+          if (kind === 'voicemail') {
+            const mp3s = files.filter(f => ext(f) === 'mp3'), originals = files.filter(f => /\/Original AMR\/.*\.amr$/.test(f));
+            const want = key.voicemails.filter(v => v.audio_available ?? true).length;
+            pass = mp3s.length === want && originals.length === want; detail = { mp3s: mp3s.length, originals: originals.length, want };
+          }
           if (kind === 'podcasts' && format === 'opml') {
             const opml = files.filter(f => ext(f) === 'opml');
             const outlines = opml.length === 1 ? (fs.readFileSync(path.join(dir, opml[0]), 'utf-8').match(/<outline\b[^>]*xmlUrl=/g) || []).length : -1;
@@ -226,7 +270,7 @@ export default {
             const rows = sheet.length === 1 ? csvRows(path.join(dir, sheet[0])) : -1;
             pass = rows === events.length; detail = { rows, want: events.length };
           }
-          if (format === 'pdf') { const stats = files.map(f => pdfStats(path.join(dir, f))); pass = pass && stats.every(s => s.header && s.pages > 0); }
+          if (format === 'pdf') { const stats = files.filter(f => !f.includes('/')).map(f => pdfStats(path.join(dir, f))); pass = pass && stats.every(s => s.header && s.pages > 0); }
           ok(`Save panel: ${kind} as ${format}`, res, { pass, detail });
           await prompts();
         }
@@ -235,6 +279,7 @@ export default {
       {
         await app.open('Save to this computer', /Copy what's in this backup/);
         const dir = path.join(root, 'panel-bundle');
+        await app.eval(() => [...document.querySelectorAll('summary')].find(s => s.textContent.trim() === 'For other programs')?.click());
         const res = await run(dir, () => app.eval(() => {
           const el = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Export');
           el?.click();
@@ -288,6 +333,18 @@ export default {
           headerCard?.join() === 'Say thanks,Pay $5' && thanks === 'Say thanks to Charles', { headerCard, thanks });
       }
       check('"Did this export come out right?" showed at most once', exportCheckSeen <= 1, exportCheckSeen);
+      check('a save brings one card, with its "Saved" notice inside', onScreen?.length === 1 && /Saved.*Did that come out right\?/.test(onScreen[0]), onScreen);
+      check('"Looks right" closes it, and no second card follows', afterRight?.length === 0, afterRight);
+      check('a later save brings the share card, whose links hold only the site\'s address',
+        JSON.stringify(shareCard) === JSON.stringify({
+          buttons: ['Facebook', 'WhatsApp', 'X', 'Reddit', 'Copy link'],
+          links: [
+            'https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fwww.openextract.app',
+            'https://api.whatsapp.com/send?text=https%3A%2F%2Fwww.openextract.app',
+            'https://x.com/intent/tweet?url=https%3A%2F%2Fwww.openextract.app',
+            'https://www.reddit.com/submit?url=https%3A%2F%2Fwww.openextract.app',
+          ],
+        }), shareCard);
 
       // ── One conversation, every format, and saving twice keeps both files ──
       await app.open('Messages', /\d+ conversations/);
@@ -298,7 +355,8 @@ export default {
         await app.click('Save conversation');
         const offered = await app.saveFormats();
         const picked = await app.eval(() => document.querySelector('[role=dialog] input[name=save-format]:checked')?.value);
-        check('Save conversation offers PDF, web page, spreadsheet, plain text, PDF picked', offered?.join() === RECORD.join() && picked === 'pdf', { offered, picked });
+        check('Save conversation offers PDF, web page, spreadsheet, plain text, then photos and videos only, PDF picked',
+          offered?.join() === [...RECORD, 'pictures'].join() && picked === 'pdf', { offered, picked });
         await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
       }
       for (const format of RECORD) {
@@ -332,6 +390,208 @@ export default {
         await prompts();
       }
 
+      // ── Only some dates (OE-403): one conversation, several, and a WhatsApp chat ──
+      {
+        const KARIN = '+14065550107', THEO = [...key.conversations].sort((a, z) => z.message_count - a.message_count)[0].chat_identifier;
+        const [from, to] = ['2026-01-01', '2026-03-31'];
+        const inDates = m => localDay(m.date) >= from && localDay(m.date) <= to;
+        const of = (...ids) => key.messages.filter(m => ids.includes(m.chat_identifier));
+        // What's saved: this many messages, as every screen counts them, in a file that holds the reactions too
+        const [karinAll, karin, two] = [of(KARIN), of(KARIN).filter(inDates), of(KARIN, THEO).filter(inDates)];
+        const [whole, want, both] = [karinAll, karin, two].map(list => noReactions(list).length);
+        check('the answer key has reactions in those dates', want < karin.length && whole < karinAll.length);
+        // How many messages and reactions a saved file holds; a PDF's are only in the notice
+        const held = file => file.endsWith('.csv') ? csvRows(file) : file.endsWith('.txt') ? textRecords(file)
+          : file.endsWith('.html') ? (fs.readFileSync(file, 'utf-8').match(/<div class="msg /g) || []).length : null;
+        const pages = res => res.files.filter(f => !f.includes('/')).map(f => path.join(res.dir, f));
+        const saved = (res, n, rows = n) => {
+          const held_ = pages(res).map(held);
+          const says = new RegExp(`\\b${n.toLocaleString('en-US')} (?:WhatsApp )?messages?${rows > n ? ` and ${rows - n} reactions?` : ''}\\b`);
+          return { pass: says.test(res.notice?.text ?? '') && (held_.includes(null) || held_.reduce((a, x) => a + x, 0) === rows), detail: { want: [n, rows], held: held_ } };
+        };
+        // Photos and videos only: that many files, in one folder, and no page of messages beside them
+        const pictures = (res, n, folder = 'Messages photos and videos') => ({
+          pass: res.files.length === n && res.files.every(f => f.startsWith(`${folder}/`) && !f.slice(folder.length + 1).includes('/') && /\.(jpe?g|heic|png|mov|mp4)$/i.test(f))
+            && new RegExp(`^Saved ${n} photos?`).test(res.notice?.text ?? ''),
+          detail: { want: n, names: res.files.slice(0, 4) },
+        });
+        const button = re => () => app.eval(src => {
+          const el = [...document.querySelectorAll('button')].find(b => new RegExp(src).test(b.textContent.trim()) && !b.disabled);
+          el?.click();
+          return !!el;
+        }, re.source);
+        const dialogSays = async open => {
+          await open();
+          await app.saveFormats();
+          await app.saveReady();
+          const says = await app.eval(() => document.querySelector('[role=dialog]')?.innerText ?? '');
+          await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+          return says;
+        };
+
+        await app.open('Messages', /\d+ conversations/);
+        await app.click('Karin Lindqvist');
+        await sleep(1000);
+        const wholeSays = await dialogSays(button(/^Save conversation$/));
+        check('with no dates, the Save window says it saves everything, and has From and To',
+          wholeSays.includes(`All ${whole} messages`) && /Dates\s+(Any date\s+)?From\s+Pick a date\s+To\s+Pick a date/.test(wholeSays), wholeSays.slice(0, 200));
+
+        // Most people press Save first and want the dates there: no Filter, just the window's own
+        {
+          const DIALOG = '[role=dialog]';
+          const says = () => app.eval(() => document.querySelector('[data-save-count]')?.innerText ?? null);
+          const saysSoon = text => app.waitFor(t => document.querySelector('[data-save-count]')?.innerText === t || null, text, 10_000);
+          const canSave = () => app.eval(() => [...document.querySelectorAll('[role=dialog] button')].some(b => b.textContent.trim() === 'Save' && !b.disabled));
+          const inWindow = (open, a, z) => async () => { await open(); await app.saveFormats(); await app.pickDates(a, z, { within: DIALOG }); return true; };
+          const close = () => app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+          const one = button(/^Save conversation$/);
+          const span = 'Jan 1 to Mar 31, 2026';
+
+          await inWindow(one, from, to)();
+          check('dates picked in the Save window: it counts their messages', !!(await saysSoon(`${want} messages, ${span}`)) && await canSave(), await says());
+          await app.page.screenshot({ path: path.join(out, 'exports-save-dates.png') }).catch(() => {});
+          // A start after the end: the end is asked for again, and can't be before it
+          const press = selector => app.eval(s => { const e = document.querySelector(s); if (!e || e.disabled) return false; e.click(); return true; }, selector);
+          const calendar = () => app.eval(() => ({
+            asks: document.querySelector('[data-day-picker]')?.dataset.dayPicker ?? null, window: !!document.querySelector('#save-dialog-title'),
+            days: [...document.querySelectorAll('[role=dialog] [data-date]')].map(e => e.dataset.day),
+          }));
+          for (const s of [`${DIALOG} [data-date=from]`, '[data-pick=months]', '[data-pick="2026-04"]', '[data-pick="2026-04-10"]']) { await press(s); await sleep(60); }
+          const again = await calendar();
+          check('a start after the end: the calendar asks for the end again', again.asks === 'to' && again.days.join() === '2026-04-10,', again);
+          check('and no day before the start can be the end', !(await press('[data-pick="2026-04-09"]')) && (await calendar()).days[1] === '', await calendar());
+          await app.page.keyboard.press('Escape');
+          await sleep(60);
+          const escaped = await calendar();
+          check('Escape closes the calendar, not the Save window', escaped.asks === null && escaped.window, escaped);
+          const since = noReactions(of(KARIN)).filter(m => localDay(m.date) >= from).length;
+          await app.pickDates(from, '', { within: DIALOG });
+          check('one of the two is enough', !!(await saysSoon(`${since} messages, from Jan 1, 2026 on`)), await says());
+          // The first and the last day of the conversation are in, whole
+          const days = noReactions(of(KARIN)).map(m => localDay(m.date)).sort();
+          await app.pickDates(days[0], days.at(-1), { within: DIALOG });
+          check('the first and the last day are in', !!(await app.waitFor(n => document.querySelector('[data-save-count]')?.innerText.startsWith(`${n} messages, `) || null, whole, 10_000)), await says());
+          const none = [...new Set(key.messages.map(m => localDay(m.date)))].sort().find(d => d > days[0] && d < days.at(-1) && !of(KARIN).some(m => localDay(m.date) === d));
+          await app.pickDates(none, none, { within: DIALOG });
+          check('dates with nothing: it says so, and Save is off', !!(await saysSoon('No messages from these dates, so nothing to save')) && !(await canSave()), await says());
+          await app.click('Any date', { within: DIALOG });
+          check('Any date is all of it again', !!(await saysSoon(`All ${whole} messages`)) && await canSave(), await says());
+          await close();
+
+          for (const format of RECORD) {
+            const res = await run(path.join(root, `window-dates-${format}`), inWindow(one, from, to), format);
+            ok(`dates picked in the Save window: ${want} messages as ${format}`, res, saved(res, want, karin.length));
+            await prompts();
+          }
+          const photos = karin.filter(m => m.attachment).length;
+          const only = await run(path.join(root, 'window-dates-pictures'), inWindow(one, from, to), 'pictures');
+          ok(`dates picked in the Save window: only the ${photos} photo${photos === 1 ? '' : 's'} from them`, only, pictures(only, photos));
+          await prompts();
+          const screen = await app.eval(() => ({ button: [...document.querySelectorAll('[data-save-buttons] button')].map(b => b.textContent.trim()), filter: [...document.querySelectorAll('button')].find(b => /^Filter/.test(b.textContent.trim()))?.textContent.trim() }));
+          check('they are that save\'s alone: the screen and its Filter are as they were', screen.button.join() === 'Save conversation' && screen.filter === 'Filter', screen);
+          await one();
+          await app.saveFormats();
+          check('and the next save starts from everything', (await says()) === `All ${whole} messages`, await says());
+          await close();
+
+          // All of them, from Save to computer: the conversations with nothing from those dates make no file
+          const spring = noReactions(key.messages.filter(inDates));
+          const chats = new Set(spring.map(m => m.chat_identifier)).size;
+          const all = () => app.eval(() => {
+            const row = [...document.querySelectorAll('li')].find(li => li.innerText.startsWith('Messages'));
+            row?.querySelector('button').click();
+            return !!row;
+          });
+          await app.open('Save to this computer', /Or save one kind/);
+          await inWindow(all, from, to)();
+          check('Save to computer: how many messages in how many conversations', !!(await saysSoon(`${spring.length.toLocaleString('en-US')} messages in ${chats} conversations, ${span}`)), await says());
+          await close();
+          const every = await run(path.join(root, 'window-dates-all'), inWindow(all, from, to), 'csv');
+          ok(`Save to computer: ${chats} conversations' messages from those dates`, every, { pass: every.files.length === chats && saved(every, spring.length, key.messages.filter(inDates).length).pass, detail: { want: [chats, spring.length], notice: every.notice?.text } });
+          await prompts();
+          await app.open('Messages', /\d+ conversations/);
+          await app.click('Karin Lindqvist');
+          await sleep(1000);
+        }
+
+        await app.click('Filter');
+        await app.pickDates(from, to);
+        const these = button(new RegExp(`^Save ${want} messages$`));
+        await app.waitFor(n => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === `Save ${n} messages`) || null, want, 15_000);
+        const says = await dialogSays(these);
+        check('the Save window starts from the dates under Filter', says.includes(`${want} messages, Jan 1 to Mar 31, 2026`), says.slice(0, 200));
+        // Beside it, every conversation with messages from those dates
+        const spring = noReactions(key.messages.filter(inDates)), many = new Set(spring.map(m => m.chat_identifier)).size;
+        const listed = button(new RegExp(`^Save ${many} conversations$`));
+        const allSays = await dialogSays(listed);
+        check(`the button beside it is for all ${many} listed, from those dates`, allSays.startsWith(`Save ${many} conversations`) && allSays.includes(`${spring.length.toLocaleString('en-US')} messages, Jan 1 to Mar 31, 2026`), allSays.slice(0, 200));
+        for (const format of RECORD) {
+          const res = await run(path.join(root, `dates-${format}`), these, format);
+          ok(`a conversation's ${want} messages from January to March as ${format}`, res, saved(res, want, karin.length));
+          await prompts();
+        }
+        const all = await run(path.join(root, 'dates-all'), listed, 'csv');
+        ok(`all ${many} conversations' messages from those dates`, all, { pass: all.files.length === many && saved(all, spring.length, key.messages.filter(inDates).length).pass, detail: { want: [many, spring.length], notice: all.notice?.text } });
+        await prompts();
+        const photosOf = list => list.filter(m => m.attachment).length;
+        const only = await run(path.join(root, 'dates-pictures'), these, 'pictures');
+        ok(`only a conversation's ${photosOf(karin)} photos from those dates`, only, pictures(only, photosOf(karin)));
+        await prompts();
+
+        await app.click('Select');
+        await sleep(300);
+        for (const n of ['Karin Lindqvist', 'Theo Navarro']) await app.click(n);
+        await sleep(300);
+        const picked = button(/^Save 2 conversations$/);
+        const bothSay = await dialogSays(picked);
+        check('the Save window says how many messages the picked conversations have from those dates', bothSay.includes(`${both.toLocaleString('en-US')} messages, Jan 1 to Mar 31, 2026`), bothSay.slice(0, 300));
+        for (const [format, mode] of [['csv', 'separate'], ['txt', 'merged'], ['html', 'merged'], ['pdf', 'separate']]) {
+          const res = await run(path.join(root, `dates-bulk-${format}-${mode}`), picked, format, { mode });
+          ok(`2 conversations' ${both} messages from those dates as ${format}, ${mode}`, res, saved(res, both, two.length));
+          await prompts();
+        }
+        const onlyPhotos = await run(path.join(root, 'dates-bulk-pictures'), picked, 'pictures');
+        ok(`only 2 conversations' ${photosOf(two)} photos from those dates`, onlyPhotos, pictures(onlyPhotos, photosOf(two)));
+        await prompts();
+        await app.click('Done');
+        await app.click('Any date');
+
+        // WhatsApp: a chat from the day after its first message to the day before its last
+        const waMessages = c => waKey.messages.filter(m => m.chat === c.chat);
+        const chat = waKey && [...waKey.chats].sort((a, z) => z.message_count - a.message_count)[0];
+        const days = chat ? [...new Set(waMessages(chat).map(m => localDay(m.date)))].sort() : [];
+        if (days.length > 2) {
+          const [first, last] = [days[1], days.at(-2)];
+          const n = waMessages(chat).filter(m => localDay(m.date) >= first && localDay(m.date) <= last).length;
+          await app.open('WhatsApp', /\d+ chats?/);
+          await app.click(chat.name);
+          await app.click('Filter');
+          await app.pickDates(first, last);
+          await app.waitFor(n => [...document.querySelectorAll('button')].some(b => new RegExp(`^Save ${n} messages?$`).test(b.textContent.trim())) || null, n, 15_000);
+          for (const format of RECORD) {
+            const res = await run(path.join(root, `dates-whatsapp-${format}`), button(new RegExp(`^Save ${n} messages?$`)), format);
+            ok(`a WhatsApp chat's ${n} messages from ${first} to ${last} as ${format}`, res, format === 'html' ? { pass: new RegExp(`\\b${n} messages?\\b`).test(res.notice?.text ?? '') } : saved(res, n));
+            await prompts();
+          }
+          const photos = waMessages(chat).filter(m => m.kind === 'image' && m.attachment?.available && localDay(m.date) >= first && localDay(m.date) <= last).length;
+          const these = button(new RegExp(`^Save ${n} messages?$`));
+          if (photos) {
+            const res = await run(path.join(root, 'dates-whatsapp-pictures'), these, 'pictures');
+            ok(`only a WhatsApp chat's ${photos} photos from those dates`, res, pictures(res, photos, 'WhatsApp photos and videos'));
+          } else {
+            await these();
+            await app.saveFormats();
+            await app.eval(() => document.querySelector('[role=dialog] input[value=pictures]').click());
+            const none = await app.waitFor(() => document.querySelector('[data-save-count]')?.innerText.match(/^(No photos or videos from these dates, so nothing to save|.* in this backup)$/)?.[0] ?? null, null, 10_000);
+            const off = await app.eval(() => [...document.querySelectorAll('[role=dialog] button')].some(b => b.textContent.trim() === 'Save' && b.disabled));
+            check('a WhatsApp chat with no photos from those dates says so, and Save is off', !!none && off, { none, off });
+            await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+          }
+          await prompts();
+          await app.click('Any date');
+        }
+      }
+
       // ── A conversation's Media view: Save writes its photos into "<name> media", and again copies nothing ──
       {
         await app.open('Messages', /\d+ conversations/);
@@ -350,6 +610,33 @@ export default {
         const again = await run(dir, save, undefined, { keep: true });
         check('saving them again into the same folder copies nothing twice', again.notice?.kind === 'status'
           && /already saved/.test(again.notice.text) && again.files.length === res.files.length, { notice: again.notice?.text, files: again.files.length });
+        await prompts();
+
+        // From there, every conversation's: the dialog opens on photos and videos only (OE-326)
+        const everyone = 'Save from all conversations';
+        const buttons = () => app.eval(() => [...document.querySelectorAll('button')].map(b => b.textContent.trim()).filter(t => /^(Save|Select|Done)/.test(t)).join());
+        const was = await buttons();
+        await app.click(everyone);
+        await app.saveFormats();
+        const dialog = await app.eval(() => ({ picked: document.querySelector('[role=dialog] input[name=save-format]:checked')?.value,
+          modes: [...document.querySelectorAll('[role=dialog] input[name=save-mode]')].filter(i => i.checkVisibility({ visibilityProperty: true })).length, text: document.querySelector('[role=dialog]')?.innerText }));
+        check('Save from all conversations: every one, on photos and videos only, with no question about files', dialog.picked === 'pictures'
+          && dialog.modes === 0 && dialog.text.startsWith(`Save ${key.conversations.length} conversations`), dialog);
+        await app.page.screenshot({ path: path.join(out, 'exports-pictures-dialog.png') }).catch(() => {});
+        await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+        await sleep(300);
+        const left = await buttons();
+        check('Cancel leaves the screen as it was, with nothing ticked', left === was && !/Select|Done|selected/.test(left), { was, left });
+        const photos = key.messages.filter(m => m.attachment);
+        const folder = 'Messages photos and videos';
+        const every = await run(path.join(root, 'pictures-all'), everyone, 'pictures');
+        const says = new RegExp(`^Saved ${photos.length} photos\\s+From the ${new Set(photos.map(m => m.chat_identifier)).size} conversations that have any`);
+        ok(`every conversation's ${photos.length} photos, in one folder`, every, { pass: every.files.length === photos.length
+          && every.files.every(f => path.dirname(f) === folder) && says.test(every.notice.text)
+          && every.files.some(f => /^Karin Lindqvist \d{4}-\d\d-\d\d \d\d\.\d\d( from me)?( \(\d+\))?\.jpe?g$/.test(path.basename(f))),
+        detail: { names: every.files.slice(0, 5), notice: every.notice?.text } });
+        // Again, once one of them is the person's own file: that one is kept, and saved beside it
+        await keeps('saving them again keeps what is there and adds only what is missing', every, [every.files[0]], everyone, 'pictures', 1);
         await app.click('Messages', { within: '[aria-label=Show]' });
         await prompts();
       }
@@ -408,13 +695,15 @@ export default {
         { name: 'Timeline', ready: /[\d,]+ events/, button: 'Save', formats: RECORD },
         // Only on a backup with a Podcasts library
         ...(podcasts.length ? [{ name: 'Podcasts', ready: /\d+ podcasts?/, button: 'Save', formats: ['opml', 'csv'] }] : []),
-        // Only with voice memos, and with calendar events (from All calendars: every calendar)
+        // Only with voice memos, and with calendar events (the person's own, with Save all beside it when there are others)
         ...(memos.length ? [{ name: 'Voice Memos', ready: /\d+ recordings?/, button: 'Save', formats: withAudio.length ? ['recordings', 'csv'] : ['csv'] }] : []),
-        ...(events.length ? [{ name: 'Calendar', ready: /\d+ events?/, button: 'Save', formats: ['ics', 'csv'] }] : []),
+        ...(events.length ? [{ name: 'Calendar', ready: /\d+ events?/, button: ownEvents < events.length ? `Save ${ownEvents} events` : 'Save', formats: ['ics', 'csv'] }] : []),
       ];
-      // Waits for the button: a screen's Save can turn up or be enabled after its ready text
+      // Waits for the button: a screen's Save can turn up or be enabled after its ready text. 'Save' is the
+      // screen's own, at the right end, whatever number it says
       const clickSave = async label => !!(await app.waitFor(label => {
-        const el = [...document.querySelectorAll('button')].filter(b => !b.closest('.titlebar') && !b.disabled).find(b => b.textContent.trim() === label);
+        const own = label === 'Save' ? [...document.querySelectorAll('[data-save-buttons] button')].slice(-1) : [...document.querySelectorAll('button')].filter(b => b.textContent.trim() === label);
+        const el = own.find(b => !b.closest('.titlebar') && !b.disabled);
         el?.click();
         return !!el;
       }, label, 10_000));
@@ -426,6 +715,9 @@ export default {
           await clickSave(s.button);
           const offered = await app.saveFormats();
           check(`${s.name} screen: Save offers ${s.formats.join(', ')}`, offered?.join() === s.formats.join(), offered);
+          // A click beside the window closed it, and the save was gone without a word
+          await app.page.mouse.click(12, 300);
+          check(`${s.name} screen: a click beside the Save window leaves it open`, (await app.saveFormats())?.join() === s.formats.join());
           await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
         }
         for (const format of s.formats) {
@@ -442,11 +734,32 @@ export default {
           await prompts();
           if (s.name === 'Timeline' || s.name === 'Voicemail') {
             const changed = s.name === 'Timeline' ? res.files
-              : [res.files.find(f => f.endsWith('voicemails.csv')), res.files.find(f => f.endsWith('.amr'))];
-            await keeps(`${s.name} screen: saving${format ? ` ${format}` : ''} again keeps what's in the folder`, res, changed, () => clickSave(s.button), format ?? undefined, changed.length);
+              : [res.files.find(f => f.endsWith('Voicemails.csv')), res.files.find(f => f.endsWith('.amr'))];
+            await keeps(`${s.name} screen: saving${format ? ` ${format}` : ''} again keeps what's in the folder`, res, changed, () => clickSave(s.button), format ?? undefined,
+              s.name === 'Voicemail' ? res.files.length : changed.length); // each voicemail save is a folder of its own
             await prompts();
           }
         }
+      }
+
+      // Calls and Web history: only some dates, picked in the Save window
+      for (const [name, ready, list, noun] of [['Calls', /\d+ calls?/, key.calls, 'call'], ['Web history', /Most Visited Sites|Browsing Activity/, key.browser_history, 'page visit']]) {
+        const days = list.map(x => localDay(x.date)).sort(), from = days[Math.floor(days.length / 3)], to = days[Math.floor(days.length / 2)];
+        const want = `${days.filter(d => d >= from && d <= to).length} ${noun}s`;
+        await app.open(name, ready);
+        let says;
+        const res = await run(path.join(root, `some-${noun.replace(' ', '-')}s`), async () => {
+          await clickSave('Save');
+          await app.saveFormats();
+          says = [await app.eval(() => document.querySelector('[data-save-count]')?.innerText)];
+          await app.pickDates(from, to, { within: '[role=dialog]' });
+          says.push(await app.eval(() => document.querySelector('[data-save-count]')?.innerText));
+          return true;
+        }, 'csv');
+        check(`${name}: the Save window counts all of them, and then those from the dates picked`, says[0] === `All ${list.length} ${noun}s` && says[1]?.startsWith(`${want}, `), says);
+        const rows = res.files.map(f => csvRows(path.join(res.dir, f)));
+        ok(`${name}: Save saves the ${want} from those dates`, res, { pass: rows.join() === String(parseInt(want, 10)) && res.notice?.text.includes(`Saved ${want}`), detail: { rows, notice: res.notice?.text } });
+        await prompts();
       }
 
       // Voice Memos: Save on Recently Deleted saves only those, in their folder (in-app report
@@ -463,10 +776,32 @@ export default {
           pass: audio.length === gone.length && audio.every(f => f.includes('Recently Deleted/')), detail: { audio },
         });
         await prompts();
+        await app.click('All Recordings');
         const all = await run(path.join(root, 'voice-memos-save-all'), () => clickSave('Save all'), 'recordings');
         const every = all.files.filter(f => /\.(m4a|qta|qt)$/i.test(f));
         ok('Voice Memos: Save all saves every recording', all, { pass: every.length === withAudio.length, detail: { every: every.length, want: withAudio.length } });
         await prompts();
+      }
+
+      // A day saved from the Timeline is newest first, as a saved chat is. The PDF is the web page, printed
+      {
+        const perDay = new Map();
+        for (const m of noReactions(key.messages)) perDay.set(localDay(m.date), (perDay.get(localDay(m.date)) ?? 0) + 1);
+        const day = [...perDay].sort((a, z) => z[1] - a[1])[0][0];
+        await app.open('Timeline', /[\d,]+ events/);
+        await app.pickDates(day, day);
+        const label = await app.waitFor(() => { const b = [...document.querySelectorAll('[data-save-buttons] button')]; return b.length === 1 && /^Save [\d,]+ /.test(b[0].textContent) ? b[0].textContent.trim() : null; }, null, 10_000);
+        check('Timeline, on one day: one Save, which says how many', !!label, label);
+        const TIMES = { html: /font-size:11px">([^<]+)</g, csv: /^"[^"]+",([^,]+),/gm, txt: /^(\d+:\d+[^·\n]*) · /gm };
+        const minutes = said => { const [, h, m, half] = said.match(/(\d+):(\d+)\s*([AP]M)?/i); return (half ? h % 12 + (/p/i.test(half) ? 12 : 0) : +h) * 60 + +m; };
+        for (const [format, times] of Object.entries(TIMES)) {
+          const res = await run(path.join(root, `timeline-day-${format}`), () => clickSave('Save'), format);
+          const at = res.files.length === 1 ? [...fs.readFileSync(path.join(res.dir, res.files[0]), 'utf-8').matchAll(times)].map(m => minutes(m[1])) : [];
+          ok(`a day from the Timeline as ${format} is newest first`, res, {
+            pass: at.length >= perDay.get(day) && at[0] > at.at(-1) && at.every((t, i) => i === 0 || t <= at[i - 1]), detail: { day, at: at.slice(0, 12) },
+          });
+          await prompts();
+        }
       }
 
       // People: a person's whole history, in the four core formats (PDF first).
@@ -477,38 +812,260 @@ export default {
         const dir = path.join(root, `people-${format}`);
         const res = await run(dir, 'Save everything', format);
         const page = res.files.filter(f => f.endsWith(`.${format}`) && !f.includes('/'));
-        ok(`People: a person's history as ${format}`, res, { pass: page.length === 1, detail: { files: res.files.slice(0, 5) } });
+        // It names what it saved, kind by kind, never "events"
+        const said = res.notice?.text ?? '';
+        ok(`People: a person's history as ${format}`, res, {
+          pass: page.length === 1 && /^Saved everything with Theo Navarro\n[\d,]+ messages(, | and )/.test(said) && !/events/.test(said),
+          detail: { files: res.files.slice(0, 5), said: said.split('\n')[1] },
+        });
+        await prompts();
+      }
+      // Only the messages: the chip over the stream, or the same choice in the Save window, which the page follows
+      {
+        const texts = key.messages.filter(m => m.chat_identifier === '+15035550102' && !m.is_reaction).length;
+        const label = n => `Save ${n.toLocaleString('en-US')} messages`;
+        await app.open('People', /Most in touch first/);
+        await app.click('Theo Navarro');
+        await app.waitForText(/Save everything/, 10_000);
+        await app.click(`${texts.toLocaleString('en-US')} messages`, { within: '[aria-label=Show]' });
+        const says = await app.waitFor(l => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === l) || null, label(texts), 10_000);
+        check(`People: with only messages shown, the button says "${label(texts)}"`, !!says);
+        await app.click('Everything', { within: '[aria-label=Show]' });
+        const dir = path.join(root, 'people-messages');
+        const res = await run(dir, async () => {
+          await app.click('Save everything');
+          await app.saveFormats();
+          return app.click(`${texts.toLocaleString('en-US')} messages`, { within: '[role=dialog]' });
+        }, 'csv');
+        const sheet = res.files.find(f => f.endsWith('.csv') && !f.includes('/'));
+        const rows = sheet ? csvRows(path.join(dir, sheet)) : -1;
+        ok('People: only the messages, picked in the Save window', res, {
+          pass: rows === texts && res.notice.text.startsWith(`Saved ${texts.toLocaleString('en-US')} messages with Theo Navarro`), detail: { rows, texts },
+        });
         await prompts();
       }
 
-      // Photos: Save on All Photos copies the originals.
-      await app.open('Photos', /in this backup/);
+      // ── Single things, by the circle on each: two cards, the second after another search; two recordings, and one;
+      // two voicemails; one picture of a chat; and the one that's open ──
+      {
+        const tick = (within, words) => app.waitFor(([within, words]) => { const b = [...document.querySelectorAll(within)].find(b => (b.getAttribute('aria-label') ?? '').includes(words)); b?.click(); return !!b || null; }, [within, words], 10_000);
+        const search = words => app.page.fill('.titlebar input[type=search]', words);
+        const EMPTY = '[data-pick][aria-pressed=false]', letGo = () => app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+        await app.open('Address book', /\d+ cards?/);
+        const who = ['Karin Lindqvist', 'Theo Navarro'];
+        for (const name of who) { await search(name); await tick(EMPTY, `Select ${name}`); }
+        const cards = await run(path.join(root, 'picked-cards'), 'Save 2 selected', 'vcf');
+        const names = (fs.readFileSync(path.join(cards.dir, cards.files[0]), 'utf-8').match(/^FN:.*$/gm) ?? []).map(l => l.slice(3).trim()).sort();
+        ok('Address book: the two cards picked, one of them hidden by the search, and no others', cards, { pass: names.join() === who.join(), detail: { names } });
+        await search('');
+        await prompts();
+
+        const two = withAudio.filter(m => !m.is_deleted && m.title).slice(0, 2), named = (f, m) => path.basename(f).includes(m.title.replace(/[<>:"/\\|?*]/g, '').slice(0, 12));
+        const sound = f => /\.(m4a|qta|caf|wav|aac)$/i.test(f);
+        if (two.length === 2) {
+          await app.open('Voice Memos', /\d+ recordings?/);
+          for (const m of two) await tick(EMPTY, m.title);
+          const both = await run(path.join(root, 'picked-memos'), 'Save 2 selected', 'recordings'), sounds = both.files.filter(sound);
+          ok('Voice Memos: the two recordings picked, and no others', both, { pass: sounds.length === 2 && two.every(m => sounds.some(f => named(f, m))), detail: { files: both.files } });
+          await prompts();
+          await tick('[data-pick][aria-pressed=true]', two[1].title);
+          const alone = await run(path.join(root, 'picked-memo'), 'Save 1 selected', 'recordings');
+          ok('Voice Memos: one recording picked, straight into the folder', alone, { pass: alone.files.filter(sound).length === 1 && alone.files.every(f => !f.includes('/')) && alone.files.some(f => named(f, two[0])), detail: { files: alone.files } });
+          await prompts();
+        }
+
+        await app.open('Voicemail', /\d+ voicemails?/);
+        await app.eval(() => [...document.querySelectorAll('[data-pick]')].slice(0, 2).forEach(b => b.click()));
+        const voice = await run(path.join(root, 'picked-voicemails'), 'Save 2 selected');
+        ok('Voicemail: the two picked, and no others', voice, { pass: voice.files.filter(f => /\.(mp3|amr)$/i.test(f) && !/Original/.test(f)).length <= 2 && /^Saved 2 voicemails/.test(voice.notice?.text ?? ''), detail: { files: voice.files } });
+        await prompts();
+
+        await app.open('Messages', /\d+ conversations/);
+        await app.click('Karin Lindqvist');
+        await app.click('Media', { within: '[aria-label=Show]' });
+        await tick(EMPTY, 'Select Photo');
+        const one = await run(path.join(root, 'picked-picture'), 'Save 1 selected');
+        ok('a picture of a chat, picked in its Media', one, { pass: one.files.length === 1 && one.files[0].startsWith('Karin Lindqvist media/'), detail: { files: one.files } });
+        await prompts();
+        await letGo();
+        // Opened: Save is in place of "Open in another app", and says how it went there, as the notice is behind the picture
+        await app.eval(() => document.querySelector('[data-list-item] button:not([data-pick])').click());
+        await app.waitFor(() => document.querySelector('[role=dialog] img') || null, null, 15_000);
+        const offers = await app.eval(() => [...document.querySelectorAll('[role=dialog] button')].map(b => b.textContent.trim()).filter(Boolean));
+        check('an opened picture has Save, and no other app', offers.join() === 'Show in chat,Save', offers);
+        const inPicture = () => app.eval(() => { const b = [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Save'); b?.click(); return !!b; });
+        const opened = await run(path.join(root, 'opened-picture'), inPicture);
+        ok('the picture that is open, alone', opened, { pass: opened.files.length === 1 && opened.files[0].startsWith('Karin Lindqvist media/'), detail: { files: opened.files } });
+        const said = await app.waitFor(() => document.querySelector('[role=dialog] [role=status]')?.textContent || null, null, 5_000);
+        check('which it says on the picture', said === 'Saved 1 file from Karin Lindqvist', said);
+        await letGo();
+        await prompts();
+      }
+
+      // Only the pictures of one person, or of a group: with the photos shown, the Save window opens on them
+      {
+        const THEO = '+15035550102';
+        const shows = label => app.waitFor(l => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === l && !b.disabled) || null, label, 10_000);
+        const picked = () => app.eval(() => ({
+          format: document.querySelector('[role=dialog] input[name=save-format]:checked')?.value,
+          what: document.querySelector('[role=dialog] [role=radio][aria-checked=true]')?.textContent.trim(),
+          title: document.querySelector('#save-dialog-title')?.innerText.trim(),
+        }));
+        const inDialog = words => app.click(words, { within: '[role=dialog]' });
+        const pictures = (res, name, n, missing = 0) => ({
+          pass: res.files.length === n && res.files.every(f => path.posix.dirname(f) === `${name} photos and videos` && path.basename(f).startsWith(`${name} 20`))
+            && res.notice?.text.startsWith(`Saved ${n} photo${n === 1 ? '' : 's'}\nFrom ${name}${missing ? ` · ${missing} not in this backup` : ''}`),
+          detail: { want: n, names: res.files.slice(0, 4), said: res.notice?.text },
+        });
+        const theirs = key.messages.filter(m => m.chat_identifier === THEO && m.attachment);
+        await app.open('People', /Most in touch first/);
+        await app.click('Theo Navarro');
+        await shows('Save everything');
+        await app.click(`${theirs.length} photos`, { within: '[aria-label=Show]' });
+        await shows(`Save ${theirs.length} photos`);
+        await app.click(`Save ${theirs.length} photos`);
+        const formats = await app.saveFormats();
+        const opens = await picked();
+        check('People: with photos shown, the Save window opens on photos and videos only', formats.join() === [...RECORD, 'pictures'].join()
+          && opens.format === 'pictures' && opens.title === 'Save photos and videos with Theo Navarro', { formats, opens });
+        await app.page.screenshot({ path: path.join(out, 'exports-people-pictures.png') }).catch(() => {});
+        // What to save and the format go together, both ways
+        await inDialog('Everything');
+        const everything = await picked();
+        await app.eval(() => document.querySelector('[role=dialog] input[value=csv]').click());
+        await inDialog(`${theirs.length} photos`);
+        const photos = await picked();
+        await inDialog('Everything');
+        const back = await picked();
+        const calls = await app.eval(() => [...document.querySelectorAll('[role=dialog] [role=radio]')].map(b => b.textContent.trim()).find(t => / calls?$/.test(t)));
+        await inDialog(calls);
+        await app.eval(() => document.querySelector('[role=dialog] input[value=pictures]').click());
+        const notCalls = await picked();
+        check('People: picking photos there picks that format, and leaving them goes back to the document picked before', everything.format === 'pdf'
+          && photos.format === 'pictures' && back.format === 'csv' && notCalls.format === 'pictures' && notCalls.what === `${theirs.length} photos`, { everything, photos, back, calls, notCalls });
+        await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+        const save = () => app.eval(() => {
+          const el = [...document.querySelectorAll('button')].find(b => /^Save [\d,]+ photos?$/.test(b.textContent.trim()) && !b.disabled);
+          el?.click();
+          return !!el;
+        });
+        const res = await run(path.join(root, 'people-pictures'), save, 'pictures');
+        ok(`People: only the ${theirs.length} photos with Theo, no texts`, res, pictures(res, 'Theo Navarro', theirs.length));
+        await prompts();
+        // Only those from the dates on screen
+        const days = theirs.map(m => localDay(m.date)).sort();
+        const some = days.filter(d => d >= days[1] && d <= days.at(-2)).length;
+        await app.pickDates(days[1], days.at(-2));
+        await shows(`Save ${some} photos`);
+        const dated = await run(path.join(root, 'people-pictures-dates'), save, 'pictures');
+        ok(`People: only the ${some} photos from the dates on screen`, dated, pictures(dated, 'Theo Navarro', some));
+        await prompts();
+        // Someone who writes on WhatsApp as well, with photos there; and a WhatsApp group, one of whose photos isn't in the backup
+        for (const chat of (waKey?.chats ?? []).filter(c => c.contact || c.type === 'group')) {
+          const sent = waKey.messages.filter(m => m.chat === chat.chat && m.kind === 'image');
+          const there = sent.filter(m => m.attachment.available).length;
+          if (there === 0) continue;
+          await app.open('People', /Most in touch first/);
+          await app.click(chat.name);
+          await app.waitForText(/Search (everything between you|this group)/, 10_000);
+          await app.click(`${there} photo`, { within: '[aria-label=Show]' });
+          await shows(`Save ${there} ${there === 1 ? 'photo' : 'photos'}`);
+          const wa = await run(path.join(root, `people-pictures-${chat.chat}`), save, 'pictures');
+          const more = key.messages.filter(m => m.chat_identifier === chat.handle && m.attachment).length;
+          ok(`People: the ${there + more} photos of ${chat.type === 'group' ? 'the WhatsApp group' : 'someone on both apps,'} ${chat.name}`, wa,
+            pictures(wa, chat.name.replace(/[<>:"/\\|?*]/g, ' ').trim(), there + more, sent.length - there));
+          await prompts();
+        }
+      }
+
+      // Photos: Save on All Photos asks for the original files or JPEGs, and where to put them. (maren has no HEIC
+      // photos: python/tests/test_photo_save_as_jpeg.py checks the JPEGs.)
+      await app.open('Photos', PHOTOS_HEADER);
+      // "Save 170 photos", "Save 17 favorites"
+      const saveShown = () => app.eval(() => {
+        const el = [...document.querySelectorAll('button')].find(b => /^Save [\d,]+ /.test(b.textContent.trim()) && !b.disabled);
+        el?.click();
+        return !!el;
+      });
+      const isMedia = f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f);
+      // One folder, named for what's in it, with nothing but the photos in it
+      const inOneFolder = (res, name) => {
+        const folders = [...new Set(res.files.map(f => path.posix.dirname(f)))];
+        return folders.length === 1 && name.test(folders[0]) && (res.notice?.text ?? '').includes(`“${folders[0]}”`);
+      };
+      const albumsOf = p => (p.trashed ? [] : p.albums), albums = [...new Set(key.photos.flatMap(albumsOf))];
+      {
+        await saveShown();
+        const formats = await app.saveFormats();
+        const folders = await app.waitFor(n => { const s = document.querySelector('[role=dialog] select'); return s?.options.length === n ? { value: s.value, options: [...s.options].map(o => o.textContent) } : null; }, albums.length ? 3 : 2, 10_000);
+        check('Photos: saving all of them asks for originals or JPEGs, and how to put them in folders, one folder first', formats?.join() === 'originals,jpeg' && folders?.value === 'one'
+          && folders.options.join() === ['One folder', ...(albums.length ? ['A folder for each album'] : []), 'Folders by year and month'].join(), { formats, folders });
+        await app.page.screenshot({ path: path.join(out, 'exports-photos-save.png') }).catch(() => {});
+        await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+      }
+      if (albums.length) {
+        const shown = key.photos.filter(p => !p.trashed), want = shown.reduce((n, p) => n + Math.max(1, p.albums.length), 0), several = shown.filter(p => p.albums.length > 1).length;
+        const res = await run(path.join(root, 'photos-by-album'), saveShown, 'only', { timeoutMs: 600_000, folders: 'album' });
+        const media = res.files.filter(isMedia), found = [...new Set(media.map(f => path.posix.dirname(f)))].sort();
+        const wanted = [...albums, ...(shown.some(p => p.albums.length === 0) ? ['Not in an album'] : [])].map(a => `Photos by album/${a}`).sort();
+        ok('Photos: a folder for each album, and a photo in two albums is in both', res, {
+          pass: media.length === want && found.join() === wanted.join() && res.notice?.text.includes('with a folder for each album')
+            && (several === 0 || res.notice.text.includes(`${several} in more than one album`)), detail: { media: media.length, want, found, wanted, several },
+        });
+        await prompts();
+      }
+      {
+        const res = await run(path.join(root, 'photos-by-month'), saveShown, 'only', { timeoutMs: 600_000, folders: 'month' });
+        const media = res.files.filter(isMedia);
+        ok('Photos: in folders by year and month', res, {
+          pass: media.length === key.photos.length && media.every(f => /^(\d{4}\/\d\d|Unknown Date)\/[^/]+$/.test(f)), detail: { media: media.length, first: media[0] },
+        });
+        await prompts();
+        // One folder, into that: it goes on as it was, as the library would be there twice
+        const on = await run(path.join(root, 'photos-by-month'), saveShown, 'only', { timeoutMs: 600_000, folders: 'one', keep: true });
+        check('Photos: one folder, into a folder that has them by month: nothing is saved twice, and it says so', on.files.length === res.files.length
+          && /as an earlier save put them/.test(on.notice?.text ?? ''), { files: on.files.length, was: res.files.length, says: on.notice?.text });
+        await prompts();
+      }
       {
         const dir = path.join(root, 'photos-save-all');
-        const res = await run(dir, 'Save', 'only', { timeoutMs: 600_000 });
-        const media = res.files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f));
-        ok('Photos: Save on All Photos', res, { pass: media.length === key.photos.length, detail: { media: media.length } });
+        const res = await run(dir, saveShown, 'only', { timeoutMs: 600_000, folders: 'one' });
+        const media = res.files.filter(isMedia);
+        ok('Photos: Save on All Photos, in one folder', res, { pass: media.length === key.photos.length && inOneFolder(res, /^Photos$/), detail: { media: media.length, first: media[0] } });
         await prompts();
         // Only the changed one is saved again, beside it; the rest are there already
-        await keeps("Photos: saving again keeps what's in the folder and copies only what's missing", res, [media[0]], 'Save', 'only', 1, { timeoutMs: 600_000 });
+        await keeps("Photos: saving again keeps what's in the folder and copies only what's missing", res, [media[0]], saveShown, 'only', 1, { timeoutMs: 600_000 });
       }
       // Photos: only the ones picked (OE-193, OE-195). Select, click the first, Shift-click the third.
       {
         await app.click('Select');
         await app.waitForText(/Shift-click selects every one in between/, 5_000);
         const tiles = await app.eval(() => {
-          const t = [...document.querySelectorAll('div.grid .aspect-square')];
-          if (t.length < 3) return t.length;
-          t[0].click();
-          t[2].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
-          return t.length;
+          const at = place => document.querySelector(`[data-photo][aria-posinset="${place}"]`);
+          if (!at(3)) return document.querySelectorAll('[data-photo]').length;
+          at(1).click();
+          at(3).dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+          return 3;
         });
         const bar = await app.waitForText(/3 (photos|videos)[^\n]* selected|\d+ photos? and \d+ videos? selected/, 5_000);
-        check('Photos: Select, a click and a Shift-click pick 3', tiles >= 3 && !!bar, { tiles });
+        check('Photos: Select, a click and a Shift-click pick 3', tiles === 3 && !!bar, { tiles });
         const dir = path.join(root, 'photos-picked');
         const res = await run(dir, 'Save 3 selected', 'only', { timeoutMs: 120_000 });
-        const media = res.files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f));
-        ok('Photos: Save 3 selected saves just those 3', res, { pass: media.length === 3, detail: { media: media.length } });
+        const media = res.files.filter(isMedia);
+        // None of the three is a HEIC, so there's nothing to choose: it goes straight to the folder
+        ok('Photos: Save 3 selected saves just those 3, in one folder', res,
+          { pass: media.length === 3 && res.saved === 'no dialog' && inOneFolder(res, /^Selected (photos|videos|photos and videos), /), detail: { files: res.files, saved: res.saved, says: res.notice?.text } });
+        // The notice's button opens that folder (recorded here, not opened)
+        await app.app.evaluate(({ shell }) => {
+          globalThis.__openPath = shell.openPath;
+          shell.openPath = async p => { globalThis.__opened.push(['path', p]); return ''; };
+        });
+        await app.eval(() => [...document.querySelectorAll('[data-save-notice] button')].find(b => b.textContent.trim() === 'Show in folder')?.click());
+        await sleep(300);
+        const shown = (await app.opened()).filter(([how]) => how === 'path').map(([, p]) => p);
+        await app.app.evaluate(({ shell }) => { shell.openPath = globalThis.__openPath; });
+        check('Photos: Show in folder opens the folder they are in', shown.length === 1 && media.length > 0
+          && path.resolve(shown[0]) === path.resolve(dir, path.dirname(media[0])), shown);
         await prompts();
         const again = await run(dir, 'Save 3 selected', 'only', { timeoutMs: 120_000, keep: true });
         check('Photos: saving them again copies nothing and says they were there',
@@ -519,30 +1076,50 @@ export default {
       }
       // Photos: only those from some dates. From the 11th photo's day to the 31st's, in this computer's time zone.
       {
-        const day = iso => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
         const shown = key.photos.filter(p => !p.trashed);
-        const days = shown.map(p => day(p.date)).sort();
+        const days = shown.map(p => localDay(p.date)).sort();
         const [from, to] = [days[10], days[30]];
         const want = days.filter(d => d >= from && d <= to).length;
-        await app.eval(([from, to]) => {
-          const set = (el, v) => {
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-          };
-          const [a, b] = document.querySelectorAll('input[type=date]');
-          set(a, from);
-          set(b, to);
-        }, [from, to]);
-        const header = await app.waitForText(new RegExp(`\\b${want.toLocaleString('en-US')} photos? (?:and videos|or video) from these dates`), 15_000);
-        const count = num((await app.text()).match(/([\d,]+) photos? (?:and videos|or video) from these dates/)?.[1]);
+        await app.pickDates(from, to);
+        const header = await app.waitForText(new RegExp(`\\b${want.toLocaleString('en-US')} (?:photos?|videos?)[a-z ]* from these dates`), 15_000);
+        const count = num((await app.text()).match(PHOTOS_HEADER)?.[1]);
         check(`Photos: ${from} to ${to} shows its ${want}`, !!header && count === want, { count, want });
         const dir = path.join(root, 'photos-dates');
-        const res = await run(dir, 'Save these', 'only', { timeoutMs: 300_000 });
-        const media = res.files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f));
-        ok('Photos: Save these saves the photos from those dates', res,
-          { pass: media.length === want && /^Saved photos and videos from /.test(res.notice?.text ?? ''), detail: { media: media.length, want } });
+        const res = await run(dir, saveShown, 'only', { timeoutMs: 300_000 });
+        const media = res.files.filter(isMedia);
+        ok('Photos: Save saves the photos from those dates, in one folder', res, {
+          pass: media.length === want && /^Saved photos and videos from /.test(res.notice?.text ?? '') && inOneFolder(res, /^(Photos|Photos and videos), .+ to .+/),
+          detail: { media: media.length, want, first: media[0] },
+        });
         await prompts();
         await app.click('Any date');
+        await app.waitFor(() => { const line = document.querySelector('header h1')?.nextSibling?.textContent; return !!line && !/these dates/.test(line) || null; }, null, 15_000);
+      }
+      // Photos: an album, into a place that already has a folder of that name with something else in it,
+      // then the same album again, which finds the folder it made and adds nothing.
+      {
+        const album = [...new Set(key.photos.flatMap(p => p.albums))].sort()[0];
+        const want = key.photos.filter(p => !p.trashed && p.albums.includes(album)).length;
+        await app.page.click(`nav button[title="${album}"]`);
+        const named = await app.waitFor(([album, want]) => {
+          const line = document.querySelector('header h1')?.nextSibling?.textContent ?? '';
+          return line.startsWith(`${album}: ${want} `) && /^(photos?|videos?|photos and videos)$/.test(line.slice(`${album}: ${want} `.length)) ? line : null;
+        }, [album, want], 15_000);
+        check(`Photos: with the album "${album}" open, the title line names it`, !!named,
+          await app.eval(() => document.querySelector('header h1')?.nextSibling?.textContent));
+        const dir = path.join(root, 'photos-album');
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.mkdirSync(path.join(dir, album), { recursive: true });
+        fs.writeFileSync(path.join(dir, album, 'mine.txt'), "the person's own");
+        const res = await run(dir, saveShown, 'only', { timeoutMs: 300_000, keep: true });
+        const media = res.files.filter(isMedia);
+        ok(`Photos: the album "${album}" gets a folder of its own beside one of that name`, res,
+          { pass: media.length === want && media.every(f => path.posix.dirname(f) === `${album} (2)`), detail: { media: media.length, want, first: media[0] } });
+        await prompts();
+        const again = await run(dir, saveShown, 'only', { timeoutMs: 300_000, keep: true });
+        check('Photos: saving that album again adds nothing', again.files.length === res.files.length
+          && new RegExp(`${want} (was|were) already in that folder`).test(again.notice?.text ?? ''), again.notice?.text);
+        await prompts();
       }
 
       // Recovered messages, when the scan finds any.
@@ -562,6 +1139,29 @@ export default {
         }
       } else {
         check('recovered messages: nothing to recover in this backup, so nothing to save', true);
+      }
+
+      // Until a folder is chosen nothing says it's saving: the button keeps its words, and the
+      // corner where "Saved" comes up says to choose.
+      {
+        await app.open('Calls', /\d+ calls?/);
+        const dir = path.join(root, 'choosing');
+        fs.mkdirSync(dir, { recursive: true });
+        await app.app.evaluate(({ dialog }, dir) => {
+          dialog.showOpenDialog = () => new Promise(resolve => { globalThis.__choose = () => resolve({ canceled: false, filePaths: [dir] }); });
+        }, dir);
+        await app.clearNotices();
+        await app.trackNotices();
+        await clickSave('Save');
+        await app.saveAs('csv');
+        const waiting = await app.waitFor(() => document.querySelector('[data-saving=choosing]')?.innerText ?? null, null, 10_000);
+        const buttons = await app.eval(() => [...document.querySelectorAll('button')].map(b => b.textContent.trim()).filter(t => /^Sav/.test(t)));
+        await app.app.evaluate(() => globalThis.__choose());
+        const { notice } = await app.waitNotice(30_000);
+        check('while a folder is being chosen, it says to choose one and nothing says "Saving…"', /Choose where to save/.test(waiting ?? '')
+          && buttons.includes('Save') && !buttons.some(t => /Saving/.test(t)) && /^Saved/.test(notice?.text ?? ''), { waiting, buttons, notice: notice?.text });
+        check('and the card goes once one is chosen', !(await app.eval(() => document.querySelector('[data-saving=choosing]'))));
+        await prompts();
       }
 
       // A cancelled folder picker saves nothing and says nothing alarming.

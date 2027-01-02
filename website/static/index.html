@@ -119,6 +119,9 @@
     <!-- Hero: free, front and center -->
     <section class="hero" id="top">
       <div class="wrap hero__in">
+        <!-- The Ask edition's beta: this chip, the panel below and the card by the downloads are the only places
+             the home page mentions it, or AI. All three stay hidden unless js/ask-places.js finds places left. -->
+        <a class="chip chip--beta" href="#ask-beta" data-ask-open hidden><b>New beta</b> Ask your iPhone backup a question<span class="chip__left" data-ask-chip-count></span> <span aria-hidden="true">&darr;</span></a>
         <a class="chip" href="https://github.com/charleswest775/openextract">22,500+ downloads · Open source on GitHub <span aria-hidden="true">&rarr;</span></a>
         <h1 class="hero__h1"><span class="hero__kicker">The free, open-source iPhone backup extractor</span> Get everything off your iPhone. <mark>Free.</mark></h1>
         <p class="hero__sub">Texts, photos, WhatsApp chats and voicemails, saved from your iPhone to your computer as files you keep. Phone lost or broken? It works from an old backup too.</p>
@@ -142,6 +145,35 @@
           <li>No trial</li><li>No limits</li><li>No account</li><li>No ads</li><li>No paywall</li>
         </ul>
         <p class="hero__pay">Free to use. Free to decide what it&rsquo;s worth. <a href="#price">How that works</a></p>
+      </div>
+    </section>
+
+    <!-- The Ask edition's beta: a separate, limited download with its own page (/ask), and its film -->
+    <section class="askbeta" id="ask-beta" aria-labelledby="askbeta-title" data-ask-open hidden>
+      <div class="wrap wrap--wide">
+        <div class="askbeta__panel">
+          <div class="askbeta__head">
+            <p class="eyebrow">Ask &middot; beta</p>
+            <h2 class="askbeta__h" id="askbeta-title">&ldquo;What are the nicest things people have said to&nbsp;me?&rdquo;</h2>
+            <p class="askbeta__sub">Type a question and get the answer from your own texts, notes and photos, with the originals one click away.</p>
+            <p class="askbeta__all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg><span>Everything in the free version is included, <b>and it&rsquo;s still free.</b></span></p>
+          </div>
+          <figure class="askbeta__film">
+            <div class="askbeta__frame">
+              <video controls muted playsinline preload="none" poster="/img/ask/ask-2.webp" width="1920" height="1200" data-ask-film aria-label="Ask answering two questions about a made-up backup. No sound.">
+                <source src="/img/ask/demo.mp4" type="video/mp4" />
+                <a href="/img/ask/demo.mp4">Watch the film</a>
+              </video>
+              <button type="button" class="askbeta__play" data-ask-play hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Watch it answer <small>43 seconds</small></button>
+            </div>
+            <figcaption>A made-up person&rsquo;s backup. The waiting is shortened; the replies are real.</figcaption>
+          </figure>
+          <div class="askbeta__act">
+            <p class="askbeta__count" data-ask-card-count></p>
+            <a class="btn btn--lg askbeta__go" href="/ask">Try the beta <span aria-hidden="true">&rarr;</span></a>
+            <p class="askbeta__fine">Only Ask can cost anything: three questions on the house, then $29 for 30 more if you want them. Answers come from Claude, Anthropic&rsquo;s AI, so what you ask and what it reads to reply are sent to Anthropic. It&rsquo;s its own download, for Mac and Windows; the regular app has no AI in it.</p>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -319,7 +351,7 @@
           <details><summary>I only back up to iCloud. Does it work?</summary><p>Yes, if you have the phone. Plug it into your computer once and OpenExtract makes a backup there, then opens it. It can't open backups stored in iCloud.</p></details>
           <details><summary>Does it work with encrypted backups?</summary><p>Yes, if you know the password. Encrypted backups are usually the better kind: they also hold Safari history and other things a plain backup leaves out.</p></details>
           <details><summary>Is it really free? What's the catch?</summary><p>Yes. Every feature is free: no trial, no limit on what you can save, and nothing to upgrade to. There&rsquo;s no catch, only an expectation, and nobody will hold you to it: if it gets you what you came for, pay what it was worth to you. If it doesn&rsquo;t, tell me why, so I can make it better. <a href="/support">How the open value exchange works</a></p></details>
-          <details><summary>What can I save, and as what?</summary><p>Texts and WhatsApp chats as PDF, web page, spreadsheet or plain text (here's <a href="/use-cases/export-whatsapp-chats-from-iphone-backup">how to export WhatsApp chats</a>). Photos and videos as the originals. Contacts as vCard or CSV. Voicemails as audio. Notes as PDF, web page or text. Calls and web history as a PDF, a web page, a spreadsheet or text. Podcast subscriptions as OPML, which most podcast apps import (<a href="/use-cases/export-podcasts-from-iphone-backup">how to move your podcasts</a>). Voice memos as audio files named by date, with their transcripts (<a href="/use-cases/export-voice-memos-from-iphone-backup">how to export voice memos</a>). Calendars as .ics files for Google, Outlook or a Mac, or a spreadsheet (<a href="/use-cases/export-calendar-from-iphone-backup">how to export your calendar</a>).</p></details>
+          <details><summary>What can I save, and as what?</summary><p>Texts and WhatsApp chats as PDF, web page, spreadsheet or plain text (here's <a href="/use-cases/export-whatsapp-chats-from-iphone-backup">how to export WhatsApp chats</a>). Photos and videos as the originals, or just the ones from a single chat (<a href="/use-cases/save-photos-from-iphone-messages">how to save every photo from a conversation</a>). Contacts as vCard or CSV. Voicemails as audio. Notes as PDF, web page or text. Calls and web history as a PDF, a web page, a spreadsheet or text. Podcast subscriptions as OPML, which most podcast apps import (<a href="/use-cases/export-podcasts-from-iphone-backup">how to move your podcasts</a>). Voice memos as audio files named by date, with their transcripts (<a href="/use-cases/export-voice-memos-from-iphone-backup">how to export voice memos</a>). Calendars as .ics files for Google, Outlook or a Mac, or a spreadsheet (<a href="/use-cases/export-calendar-from-iphone-backup">how to export your calendar</a>).</p></details>
           <details><summary>Coming from iMazing?</summary><p>Here's what the <a href="/use-cases/free-imazing-alternative">free iMazing alternative</a> covers, and <a href="/vs-imazing">where iMazing still wins</a>.</p></details>
           <details><summary>Will Apple know I'm using it?</summary><p>No. OpenExtract only works with your computer and the iPhone you plug into it. It never talks to Apple or iCloud.</p></details>
         </div>
@@ -336,7 +368,16 @@
           <a class="os__card" href="/download/windows" data-dl="windows"><span class="os__name">Windows</span><span class="os__meta">Windows 10 and 11 · 134 MB</span><span class="os__go">Download</span></a>
           <a class="os__card" href="/download/linux" data-dl="linux"><span class="os__name">Linux</span><span class="os__meta">Ubuntu, Debian · 147 MB</span><span class="os__go">Download</span></a>
         </div>
-        <p class="final__alt"><span class="latest-version">v0.26.0</span> · Free to use. You decide what it was worth · Other Linux: <a href="/download/linux-appimage">AppImage</a> (<a href="/use-cases/iphone-backup-extractor-linux">Linux guide</a>) · <a href="https://github.com/charleswest775/openextract/releases/latest">All files and release notes</a></p>
+        <p class="final__alt"><span class="latest-version">v0.27.7</span> · Free to use. You decide what it was worth · Other Linux: <a href="/download/linux-appimage">AppImage</a> (<a href="/use-cases/iphone-backup-extractor-linux">Linux guide</a>) · <a href="https://github.com/charleswest775/openextract/releases/latest">All files and release notes</a></p>
+        <!-- The Ask edition again, for people who came straight to the downloads -->
+        <a class="ask-card" href="/ask" data-ask-open hidden>
+          <span class="ask-card__text">
+            <span class="ask-card__name">The Ask edition</span>
+            <span class="ask-card__line">The whole free app, plus AI that answers questions about your backup.</span>
+            <span class="ask-card__count" data-ask-card-count></span>
+          </span>
+          <span class="ask-card__go">See what it does <span aria-hidden="true">&rarr;</span></span>
+        </a>
       </div>
     </section>
   </main>
@@ -441,5 +482,6 @@
     })();
   </script>
   <script src="/js/home.js" defer></script>
+  <script src="/js/ask-places.js" defer></script>
 </body>
 </html>

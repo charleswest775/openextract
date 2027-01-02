@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { HelpIcon, SettingsIcon } from '../shared/Icons';
+import { AskIcon } from '../ask/AskIcons';
 import PayItForwardButton from '../shared/PayItForwardButton';
 import AskAiButton from '../ai/AskAiButton';
 
@@ -10,10 +11,13 @@ interface Props {
   onLogo?: () => void;
   onHelp: () => void;
   onSettings: () => void;
+  /** Opens or closes Ask (only in a build that has it). */
+  onAsk?: () => void;
+  askOpen?: boolean;
 }
 
 /** The top row inside a backup; on macOS it is also the window's title bar. */
-export default function TitleBar({ left, center, onLogo, onHelp, onSettings }: Props) {
+export default function TitleBar({ left, center, onLogo, onHelp, onSettings, onAsk, askOpen = false }: Props) {
   const logo = (
     <>
       <span
@@ -37,6 +41,19 @@ export default function TitleBar({ left, center, onLogo, onHelp, onSettings }: P
       {left}
       <div className="flex-1 min-w-0 flex justify-center">{center}</div>
       <PayItForwardButton />
+      {onAsk && (
+        <button
+          onClick={onAsk}
+          title={askOpen ? 'Close Ask' : 'Ask about this backup'}
+          aria-label="Ask"
+          aria-pressed={askOpen}
+          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-full text-sm transition-colors ${askOpen
+            ? 'bg-accent-wash text-accent' : 'text-text-secondary hover:text-text-primary hover:bg-surface'}`}
+        >
+          <AskIcon size={20} />
+          <span className="hidden lg:inline">Ask</span>
+        </button>
+      )}
       <AskAiButton />
       <button
         onClick={onHelp}

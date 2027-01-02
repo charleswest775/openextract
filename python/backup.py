@@ -15,6 +15,7 @@ What stays in openextract:
     ``get_manifest_db`` public method that ``photos.py`` calls.
 """
 
+import contextlib
 import os
 import sys
 import json
@@ -77,6 +78,17 @@ _LOG_PATH = os.environ.get('OPENEXTRACT_LOG_PATH') or os.path.join(tempfile.gett
 # app can offer to find it (src/lib/foundBackups.ts). It used to say only "Backup not
 # found: <udid>", which reads as if the backup were gone (in-app report OE-40).
 BACKUP_MISSING = "BACKUP_MISSING:"
+
+# What the app says instead of SQLite's bare "disk I/O error", reading an open backup whose
+# folder is there (BackupManager.read_error). The drive it's on failed a read: in in-app
+# report OE-337 (Windows) a backup on another drive dropped out for a moment and came back,
+# and every conversation said just "disk I/O error" until the backup was opened again.
+DRIVE_READ_ERROR = (
+    "Your computer had trouble reading this backup from its drive (an input/output error). This "
+    "can happen when an external drive is unplugged for a moment or goes to sleep. Check the drive "
+    "is plugged straight into the computer (not a hub), keep the computer awake, and try again. If "
+    "it keeps happening, or the backup is on the computer's own drive, restart the computer."
+)
 
 
 def _tlog(msg: str) -> None:
@@ -145,6 +157,8 @@ class OpenBackup(LocalBackupAccessor):
         # exist on the base — attempting to assign here would raise
         # ``AttributeError: property '...' of '...' object has no setter``.
         # Read access works transparently through the descriptors.
+        # Decrypted copies made for a screen in the middle of a save (for_a_screen)
+        self._window_copies: set = set()
 
     def get_manifest_db(self) -> Optional[str]:
         """Public alias for the inherited private ``_get_manifest_db``.
@@ -214,13 +228,28 @@ class OpenBackup(LocalBackupAccessor):
         """The decrypted temp copies kept now: a save leaves these for whoever already has them."""
         return {path for path in self._file_cache.values() if self._is_temp_copy(path)}
 
+    @contextlib.contextmanager
+    def for_a_screen(self):
+        """Around answering a screen in the middle of a save: a copy decrypted in here is the screen's.
+
+        The save deletes its own copies as it goes, and would take the photo or video
+        someone has just opened with them.
+        """
+        before, transient = self.temp_copies(), getattr(self, "_transient", 0)
+        self._transient = 0  # not transient_copies(), which the save is in
+        try:
+            yield
+        finally:
+            self._transient = transient
+            self._window_copies |= self.temp_copies() - before
+
     def drop_temp_copy(self, path: str) -> None:
         """Delete ``path`` if it's a decrypted temp copy, and forget it: get_file decrypts it again if asked.
 
         A save from an encrypted backup drops each photo's copy once it's saved,
         so it needs room on this computer for one photo, not for all it saves.
         """
-        if not self._is_temp_copy(path):
+        if not self._is_temp_copy(path) or path in self._window_copies:
             return
         drop_copy = getattr(super(), "drop_copy", None)  # also takes it off the library's budget
         if callable(drop_copy) and drop_copy(path):
@@ -580,14 +609,21 @@ class BackupManager:
         elif backup_dir:
             _tlog(f"open_backup: backup_dir supplied but is not a directory: {backup_dir!r}")
 
-        # Slow path: scan all default locations
+        # Slow path: scan all default locations. With a folder given, only to learn whether it's one
+        # the system won't let us read.
         blocked = []
         if not backup_info:
             _tlog(f"open_backup slow-path: scanning default backup locations for udid={udid!r}")
             all_backups = self.list_backups()
             _tlog(f"open_backup slow-path: found {len(all_backups['backups'])} backup(s) in default dirs")
             blocked = all_backups["permission_denied"]
-            same_iphone = [b for b in all_backups["backups"] if self._norm_udid(b["udid"]) == norm_udid]
+            if backup_dir:
+                # That folder's backup or none: another of the same iPhone isn't the one that was
+                # chosen (each has its own row, with its folder, on the home screen: OE-404)
+                same_iphone = []
+                blocked = [b for b in blocked if os.path.normpath(backup_dir).startswith(os.path.normpath(b))]
+            else:
+                same_iphone = [b for b in all_backups["backups"] if self._norm_udid(b["udid"]) == norm_udid]
             if same_iphone:
                 backup_info = next((b for b in same_iphone if b["openable"]), same_iphone[0])
                 _tlog(f"open_backup slow-path: matched udid in {backup_info['backup_dir']!r}")
@@ -607,7 +643,6 @@ class BackupManager:
 
         backup_dir = backup_info["backup_dir"]
         encrypted = backup_info["encrypted"]
-        legacy = backup_info.get("manifest_format") == "mbdb"
 
         # A backup that stopped partway opens with whatever arrived (the app says it didn't
         # finish), unless there's nothing to open.
@@ -648,17 +683,17 @@ class BackupManager:
             decrypted_backup=decrypted_backup,
         )
         backup.opened_as = opened_as
-        if legacy and not encrypted:
-            # Turn Manifest.mbdb into a database now, so a damaged one fails here
-            # with a clear message instead of every screen coming up empty.
-            # (Opening an encrypted one above has already read it.)
+        if not encrypted:
+            # Read the backup's list of files now (an iOS 9 one is turned into a database),
+            # so a damaged one fails here with a clear message instead of every screen coming
+            # up empty. (Opening an encrypted one above has already read it.)
             t_mb = time.perf_counter()
             try:
                 backup.check_manifest()
             except ValueError:
                 backup.close()
                 raise
-            _tlog(f"open_backup read Manifest.mbdb: {time.perf_counter()-t_mb:.3f}s")
+            _tlog(f"open_backup read the list of files: {time.perf_counter()-t_mb:.3f}s")
 
         # Opening a backup again replaces the earlier one; release its files.
         self.close_backup(backup_info["udid"])
@@ -761,6 +796,9 @@ class BackupManager:
         _save_size_cache(cache)
         return {"size_bytes": total_size, "size_gb": size_gb}
 
+    def open_backups(self) -> list:
+        return list(self._open_backups.values())
+
     def open_backup_if_any(self, udid) -> Optional[OpenBackup]:
         """The backup open as ``udid``, or None (never raises: for things done around a request)."""
         if not isinstance(udid, str):
@@ -792,6 +830,18 @@ class BackupManager:
             "and that folder isn't there any more. If it's on an external drive, plug the drive in "
             "and try again. If the folder was moved or renamed, go back to Your backups and open it again."
         )
+
+    def read_error(self, udid) -> str:
+        """What to say when reading an open backup's database failed with SQLite's "disk I/O error".
+
+        Its folder gone: what get_open_backup says. Otherwise the drive failed
+        a read, and ios-backup-core has already opened the database again and
+        tried once more (in-app report OE-337).
+        """
+        backup = self.open_backup_if_any(udid)
+        if backup is not None and not os.path.isdir(backup.backup_dir):
+            return str(self._gone_error(backup.backup_dir))
+        return DRIVE_READ_ERROR
 
     def close_backup(self, udid: str) -> None:
         """Close an opened backup, releasing its database handles and temp files."""

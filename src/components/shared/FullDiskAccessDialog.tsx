@@ -1,3 +1,4 @@
+import Dialog from './Dialog';
 import { LockIcon } from './Icons';
 
 export const FULL_DISK_ACCESS_PREFIX = 'FULL_DISK_ACCESS_REQUIRED:';
@@ -17,7 +18,7 @@ export default function FullDiskAccessDialog({ message, blockedFolder, onClose }
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div role="dialog" aria-labelledby="fda-title" className="bg-base rounded-xl shadow-xl w-[420px] p-6">
+      <Dialog aria-labelledby="fda-title" className="bg-base rounded-xl shadow-xl w-[420px] p-6">
         <div className="flex items-center gap-3 mb-4">
           <div className="w-10 h-10 rounded-full bg-elevated flex items-center justify-center">
             <LockIcon className="text-text-secondary" size={20} />
@@ -67,7 +68,7 @@ export default function FullDiskAccessDialog({ message, blockedFolder, onClose }
             </button>
           </div>
         </div>
-      </div>
+      </Dialog>
     </div>
   );
 }

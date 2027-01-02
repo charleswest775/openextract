@@ -30,13 +30,15 @@ interface Props {
   counts: Record<TimelineEntryType, number>;
   /** How many of each kind the backup has, when that isn't `counts`: a kind it has none of gets no chip. */
   totals?: Record<TimelineEntryType, number>;
+  /** Kinds still being read: no number until it's the whole one. */
+  loading?: Set<TimelineEntryType>;
   onToggle: (type: TimelineEntryType) => void;
   // Types that can't be chosen right now, with the reason shown on hover.
   unavailable?: Set<TimelineEntryType>;
   unavailableReason?: string;
 }
 
-export default function TimelineTypeChips({ active, counts, totals = counts, onToggle, unavailable, unavailableReason }: Props) {
+export default function TimelineTypeChips({ active, counts, totals = counts, loading, onToggle, unavailable, unavailableReason }: Props) {
   return (
     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
       {/* Kinds the backup has none of are left out; a kind the filters leave none of stays, at 0 */}
@@ -75,7 +77,7 @@ export default function TimelineTypeChips({ active, counts, totals = counts, onT
               flexShrink: 0,
             }} />
             {label}
-            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{counts[type].toLocaleString()}</span>
+            {!loading?.has(type) && <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{counts[type].toLocaleString()}</span>}
           </button>
         );
       })}

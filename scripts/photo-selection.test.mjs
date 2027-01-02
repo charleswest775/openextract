@@ -8,9 +8,10 @@ import { loadTs } from './test-helpers/load-ts.mjs';
 import { enUS, onlyIn, rerunInTimeZones } from './test-helpers/time-zones.mjs';
 
 const {
-  pickPhoto, pickedWords, pickingHint, photoDates, hasDates, datesWords, savedNarrowedTitle, isVideo,
+  pickPhoto, pickedWords, pickedNoun, pickingHint, photoDates, hasDates, datesWords, savedNarrowedTitle, isVideo, isOfKind, mayHaveHeic,
+  shownCount, shownLine, shownWords, shownNoun,
 } = loadTs('src/lib/photoSelection.ts');
-const { saveLabel, albumTitle, ALL_PHOTOS, FAVORITES } = loadTs('src/lib/photoAlbums.ts');
+const { albumTitle, ALL_PHOTOS } = loadTs('src/lib/photoAlbums.ts');
 
 const ORDER = ['a', 'b', 'c', 'd', 'e', 'f'];
 const sorted = set => [...set].sort();
@@ -57,10 +58,30 @@ test('what is picked, in words', () => {
   assert.equal(pickedWords([]), '0 photos');
 });
 
+test('the Show menu: Photos is every still picture, and the others are just themselves (OE-379)', () => {
+  const all = ['photo', 'live_photo', 'screenshot', 'video', 'unknown'];
+  const listed = kind => all.filter(k => isOfKind(photo(k), kind));
+  assert.deepEqual(listed('all'), all);
+  assert.deepEqual(listed('photo'), ['photo', 'live_photo', 'screenshot']);
+  assert.deepEqual(listed('live_photo'), ['live_photo']);
+  assert.deepEqual(listed('screenshot'), ['screenshot']);
+  assert.deepEqual(listed('video'), ['video']);
+});
+
 test('anything with a length counts as a video, as the grid draws it', () => {
   assert.equal(isVideo(photo('unknown', 4)), true);
   assert.equal(isVideo(photo('video')), true);
   assert.equal(isVideo(photo('live_photo')), false);
+});
+
+test('originals or JPEGs is asked only when there may be HEIC photos to save', () => {
+  const named = (...names) => names.map(filename => ({ filename }));
+  assert.equal(mayHaveHeic(named('IMG_0001.JPG', 'IMG_0002.HEIC'), 'all'), true);
+  assert.equal(mayHaveHeic(named('img_0003.heif'), 'photo'), true);
+  assert.equal(mayHaveHeic(named('IMG_0001.JPG', 'IMG_0004.PNG', 'IMG_0005.MOV'), 'all'), false);
+  // Nothing picked: what's shown. Only videos never have one
+  for (const kind of ['all', 'photo', 'live_photo', 'screenshot']) assert.equal(mayHaveHeic([], kind), true, kind);
+  assert.equal(mayHaveHeic([], 'video'), false);
 });
 
 test('English numbers in what is picked', { skip: !enUS && 'needs an en-US locale' }, () => {
@@ -72,21 +93,46 @@ test('while picking, the screen says how to pick until something is picked', () 
   assert.equal(pickingHint([photo('photo'), photo('video', 2)]), '1 photo and 1 video selected');
 });
 
-test('the Save button names what it saves', () => {
-  assert.equal(saveLabel(null), 'Save');
-  assert.equal(saveLabel('12'), 'Save album');
-  assert.equal(saveLabel(FAVORITES, 0, true), 'Save these');
-  assert.equal(saveLabel(null, 0, true), 'Save these');
-  assert.equal(saveLabel('12', 3, true), 'Save 3 selected');
-  assert.equal(saveLabel(null, 1), 'Save 1 selected');
+test('what is picked, without the numbers', () => {
+  assert.equal(pickedNoun([photo('photo')]), 'photo');
+  assert.equal(pickedNoun([photo('photo'), photo('live_photo')]), 'photos');
+  assert.equal(pickedNoun([photo('video', 12)]), 'video');
+  assert.equal(pickedNoun([photo('video', 12), photo('photo')]), 'photos and videos');
+});
+
+// The title line said "205 photos and videos" while Videos was picked in the Show menu
+test('the title line counts what the grid shows', () => {
+  const kinds = { photo: 170, live_photo: 12, screenshot: 9, video: 14 };
+  const words = kind => shownWords({ total: 205, kinds, kind });
+  assert.deepEqual(['all', 'photo', 'video', 'live_photo', 'screenshot'].map(words),
+    ['205 photos and videos', '191 photos', '14 videos', '12 Live Photos', '9 screenshots']);
+  assert.equal(shownNoun({ total: 205, kinds, kind: 'video' }), 'videos');
+  assert.equal(shownWords({ total: 40, kinds: { photo: 40 }, kind: 'all' }), '40 photos');
+  assert.equal(shownWords({ total: 2, kinds: { video: 2 }, kind: 'all' }), '2 videos');
+  assert.equal(shownWords({ total: 1, kinds: { screenshot: 1 }, kind: 'screenshot' }), '1 screenshot');
+  assert.equal(shownWords({ total: 40, kinds: { photo: 40 }, kind: 'video' }), '0 videos');
+});
+
+// It said "205 photos and videos in this backup", and the backup had 5 more in Hidden
+test('the title line counts what is shown', () => {
+  const twenty = { total: 20, kinds: { photo: 20 }, kind: 'all' };
+  assert.equal(shownLine(twenty, false), '20 photos'); // "Olympic 2025: 20 photos" in an album
+  assert.equal(shownLine(twenty, true), '20 photos from these dates');
+  // The engine couldn't count the kinds
+  assert.equal(shownLine({ total: 9, kinds: null, kind: 'video' }, false), '9 photos and videos');
+});
+
+test('without the engine\'s count of each kind, only every kind together can be counted', () => {
+  assert.equal(shownWords({ total: 1, kinds: null, kind: 'all' }), '1 photo or video');
+  assert.equal(shownCount({ total: 9, kinds: undefined, kind: 'video' }), null);
+  assert.equal(shownWords({ total: 9, kinds: undefined, kind: 'video' }), null);
 });
 
 test('an album is named, All Photos is not', () => {
   const albums = [{ id: ALL_PHOTOS, title: 'All Photos', asset_count: 9 }, { id: '12', title: 'Trip', asset_count: 3 }];
-  assert.equal(albumTitle(null, albums), null);
-  assert.equal(albumTitle(ALL_PHOTOS, albums), null);
-  assert.equal(albumTitle('12', albums), 'Trip');
-  assert.equal(albumTitle('404', albums), null);
+  assert.equal(albumTitle({ selected: null, favorites: false }, albums), null);
+  assert.equal(albumTitle({ selected: '12', favorites: false }, albums), 'Trip');
+  assert.equal(albumTitle({ selected: '404', favorites: false }, albums), null);
 });
 
 // ── Dates ──

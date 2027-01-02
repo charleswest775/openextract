@@ -6,7 +6,7 @@ people and text): Messages pages newest first, WhatsApp chats in arrival
 order, calls with integer and text ids ("ft_3", "vm_74"), voicemails with
 their recordings. What must hold:
 
-  * every format (html, pdf_source with and without media_dir, csv, txt)
+  * every format (html, pdf_source with and without a folder beside it, csv, txt)
     holds every item, merged by date, with reaction rows left out;
   * each source has its own file writer, so ids that collide (a Messages
     attachment and a WhatsApp one both numbered 5) never share a file;
@@ -31,7 +31,7 @@ import unittest
 from datetime import timezone
 from types import SimpleNamespace
 from unittest import mock
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from PIL import Image
 
@@ -39,15 +39,19 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import person_export  # noqa: E402
-from messages import MessageExtractor  # noqa: E402
+from messages import MessageExtractor, PdfFolder  # noqa: E402
 from person_export import CSV_HEADER, NOTHING_TO_SAVE, PersonExporter  # noqa: E402
 from save_files import NO_ROOM_FOR_PDF, NO_ROOM_TO_DECRYPT, SaveStopped  # noqa: E402
+from voicemail_audio import mp3_of  # noqa: E402
 from whatsapp import SHARED_DOMAIN, WhatsAppExtractor  # noqa: E402
 
 UNREADABLE = "WhatsApp is in this backup but could not be read. The backup may be incomplete or damaged."
 D = "2024-03-01T12:{:02d}:00+00:00".format
 SMS_DIR = "Library/SMS/Attachments/ab"
-AMR = b"#!AMR\n" + bytes(16)
+AMR = b"#!AMR\n" + (b"\x3c" + bytes(31)) * 5  # a tenth of a second of silence
+# Where standard()'s voicemail is saved, in the save's folder
+RECORDING = "Voicemails/2024-03-01 12.05 Riley Sample.mp3"
+RECORDING_ORIGINAL = "Voicemails/Original AMR/2024-03-01 12.05 Riley Sample.amr"
 
 
 # ── Fakes ────────────────────────────────────────────────────────────────────
@@ -287,9 +291,9 @@ class PersonExportCase(unittest.TestCase):
         ]
         self.voicemails = [voicemail(52, D(5), transcript="Call me back")]
         self.vm_bytes = self.vm_file(52)
-        # What each item shows, in date order
-        self.markers = ["first sms", "wa hello", "Outgoing call", "look at this", "Call me back",
-                        "FaceTime video call", "wa5-IMG_0005.jpg", "wa6-voice.opus", "Missed call", "last sms"]
+        # What each item shows, newest first, as every save is written
+        self.markers = ["last sms", "Missed call", "wa6-voice.opus", "wa5-IMG_0005.jpg", "FaceTime video call", "Call me back",
+                        "look at this", "Outgoing call", "wa hello", "first sms"]
 
     def assert_in_order(self, text, markers):
         positions = [text.find(m) for m in markers]
@@ -309,7 +313,7 @@ class TestEveryFormat(PersonExportCase):
         result = self.ok("html")
         self.assertEqual(result["counts"], {"message": 3, "whatsapp": 3, "call": 3, "voicemail": 1})
         self.assertEqual(result["message_count"], 10)
-        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0})
+        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0, "recordings": 1})
         self.assertEqual(result["errors"], {})
         page = self.read(result["file"])
         self.assert_in_order(page, self.markers)
@@ -333,11 +337,12 @@ class TestEveryFormat(PersonExportCase):
         self.assertNotEqual(self.sms_photo, self.wa_photo)
         self.assertEqual(content("6-clip.mov"), self.sms_clip)
         self.assertEqual(content("wa6-voice.opus"), self.wa_voice)
-        self.assertEqual(content("vm52-Riley Sample 2024-03-01.amr"), self.vm_bytes)
+        self.assertEqual(content(RECORDING_ORIGINAL), self.vm_bytes)
+        self.assertEqual(content(RECORDING), mp3_of(self.vm_bytes))
         self.assertEqual(sorted(os.listdir(folder)), sorted([
-            "5-IMG_0005.jpg", "6-clip.mov", "wa5-IMG_0005.jpg", "wa6-voice.opus", "vm52-Riley Sample 2024-03-01.amr"]))
+            "5-IMG_0005.jpg", "6-clip.mov", "wa5-IMG_0005.jpg", "wa6-voice.opus", "Voicemails"]))
 
-    def test_html_shows_photos_plays_video_and_voice_notes_and_links_the_recording(self):
+    def test_html_shows_photos_and_plays_video_voice_notes_and_voicemail(self):
         result = self.ok("html")
         page = self.read(result["file"])
         rel = re.escape("Riley%20Sample%2C%20Mar%201%202024_attachments")
@@ -345,7 +350,9 @@ class TestEveryFormat(PersonExportCase):
         self.assertRegex(page, rf'<img src="{rel}/wa5-IMG_0005.jpg"')
         self.assertRegex(page, rf'<video controls[^>]* src="{rel}/6-clip.mov#t=0.001"')
         self.assertRegex(page, rf'<audio controls[^>]* src="{rel}/wa6-voice.opus"')
-        self.assertRegex(page, rf'<a href="{rel}/vm52-Riley%20Sample%202024-03-01.amr"[^>]*>Recording: ')
+        self.assertRegex(page, rf'<audio controls[^>]* src="{rel}/{re.escape(quote(RECORDING))}"')
+        self.assertRegex(page, rf'<a href="{rel}/{re.escape(quote(RECORDING_ORIGINAL))}">iPhone\'s original')
+        self.assertNotIn("not_converted", result)
         self.assertIn("Call me back", page)
 
     def test_each_bubble_says_where_it_came_from(self):
@@ -368,8 +375,8 @@ class TestEveryFormat(PersonExportCase):
         body = rows[1:]
         self.assertEqual(len(body), 10)
         self.assertEqual([r[1] for r in body],
-                         ["Messages", "WhatsApp", "Call", "Messages", "Voicemail", "Call", "WhatsApp", "WhatsApp",
-                          "Call", "Messages"])
+                         ["Messages", "Call", "WhatsApp", "WhatsApp", "Call", "Voicemail", "Messages", "Call",
+                          "WhatsApp", "Messages"])
         by_text = {r[6]: r for r in body}
         photo_row = by_text["look at this"]
         self.assertEqual(photo_row[7], "Image: IMG_0005.jpg; Video: clip.mov")
@@ -382,9 +389,9 @@ class TestEveryFormat(PersonExportCase):
         self.assertEqual((outgoing[3], outgoing[4], outgoing[5], outgoing[9]), ("Outgoing", "me", "", "65"))
         vm = by_text["Voicemail"]
         self.assertEqual((vm[3], vm[7], vm[10]), ("Received", "Recording", "Call me back"))
-        self.assertEqual(vm[8], f"{folder}/vm52-Riley Sample 2024-03-01.amr")
+        self.assertEqual(vm[8], f"{folder}/{RECORDING}")
         self.assertEqual(vm[4:6], ["Riley Sample (+12025550101)", "'+12025550101"])
-        self.assertEqual(body[0][0], "2024-03-01T12:00:00+00:00")
+        self.assertEqual(body[-1][0], "2024-03-01T12:00:00+00:00")
         # Who sent each, and from which number: a number starts with +, so it gets a ' to stay text
         self.assertEqual(by_text["first sms"][3:6], ["Received", "Riley Sample", "'+12025550101"])
         self.assertEqual(by_text["last sms"][3:6], ["Sent", "me", "'+12025550100"])
@@ -397,7 +404,7 @@ class TestEveryFormat(PersonExportCase):
         self.sms_chats[1].append(sms(9, D(11), '=HYPERLINK("https://example.com","x")', sender="+1 555 0100"))
         with open(self.ok("csv")["file"], newline="", encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
-        last = rows[-1]
+        last = rows[1]  # the newest is first
         self.assertEqual(last[6], '\'=HYPERLINK("https://example.com","x")')
         self.assertEqual(last[4:6], ["'+1 555 0100", "'+12025550101"])
 
@@ -408,18 +415,18 @@ class TestEveryFormat(PersonExportCase):
         text = self.read(result["file"], encoding="utf-8-sig")
         lines = text.splitlines()
         self.assertEqual(len(lines), 11)
-        self.assertEqual(lines[0], "[Mar 1, 2024, 12:00 PM] (Messages) Riley Sample: first sms")
+        self.assertEqual(lines[-1], "[Mar 1, 2024, 12:00 PM] (Messages) Riley Sample: first sms")
         folder = "Riley Sample, Mar 1 2024_attachments"
         self.assertIn(f"Riley Sample: look at this [Image: IMG_0005.jpg -> {folder}/5-IMG_0005.jpg] "
                       f"[Video: clip.mov -> {folder}/6-clip.mov]", text)
         self.assertIn(f"(WhatsApp) Riley Sample: [Photo: IMG_0005.jpg -> {folder}/wa5-IMG_0005.jpg]", text)
         self.assertIn("(Call) Outgoing call · Riley Sample (+12025550101) · 1 min 5 s", text)
         self.assertIn(f"(Voicemail) Voicemail · Riley Sample (+12025550101) · 51 s "
-                      f"[Recording -> {folder}/vm52-Riley Sample 2024-03-01.amr] Transcript: “Call me back”",
+                      f"[Recording -> {folder}/{RECORDING}] Transcript: “Call me back”",
                       text)
         self.assertIn("(WhatsApp, in Weekend Plans) Casey: group hello", text)
-        self.assert_in_order(text, ["first sms", "wa hello", "Outgoing call", "look at this", "Call me back",
-                                    "FaceTime video call", "wa5-", "wa6-", "Missed call", "last sms", "group hello"])
+        self.assert_in_order(text, ["group hello", "last sms", "Missed call", "wa6-", "wa5-", "FaceTime video call",
+                                    "Call me back", "look at this", "Outgoing call", "wa hello", "first sms"])
 
     def test_pdf_source_without_a_media_folder_draws_images_and_labels_the_rest(self):
         result = self.ok("pdf_source")
@@ -445,25 +452,36 @@ class TestEveryFormat(PersonExportCase):
         chosen = os.path.join(self.root, "chosen")
         os.makedirs(staging)
         os.makedirs(chosen)
-        result = self.ok("pdf_source", output_dir=staging, media_dir=chosen)
+        result = self.ok("pdf_source", output_dir=staging, beside=PdfFolder(chosen))
         self.assertEqual(result["file"], os.path.join(staging, "Riley Sample, Mar 1 2024.html"))
         folder = os.path.join(chosen, "Riley Sample, Mar 1 2024_attachments")
         self.assertEqual(result["media_folder"], folder)
         self.assertEqual(sorted(os.listdir(folder)), sorted([
-            "5-IMG_0005.jpg", "6-clip.mov", "wa5-IMG_0005.jpg", "wa6-voice.opus", "vm52-Riley Sample 2024-03-01.amr"]))
+            "5-IMG_0005.jpg", "6-clip.mov", "wa5-IMG_0005.jpg", "wa6-voice.opus", "Voicemails"]))
         with open(os.path.join(folder, "5-IMG_0005.jpg"), "rb") as f:
             self.assertEqual(f.read(), self.sms_photo)  # the original, not the PDF's copy
-        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0})
+        self.assertEqual(result["media"], {"copied": 5, "not_in_backup": 0, "failed": 0, "recordings": 1})
         page = self.read(result["file"])
         note = "in the “Riley Sample, Mar 1 2024_attachments” folder"
         self.assertIn(f"[Video: clip.mov]</div><div class=\"attachment-link\">Saved as 6-clip.mov {note}", page)
         self.assertIn(f"Saved as wa6-voice.opus {note}", page)
-        self.assertIn(f"Recording saved as vm52-Riley Sample 2024-03-01.amr {note}", page)
+        self.assertIn(f"Recording saved as {RECORDING} {note}", page)
         self.assertNotIn("Saved as 5-IMG_0005.jpg", page)  # a photo is on the page itself
         # No links into the media folder: they would point into the staging folder, which is deleted
         self.assertNotIn("href=\"Riley", page)
         self.assertIn("next to this PDF", page)
         self.assertEqual(os.listdir(chosen), ["Riley Sample, Mar 1 2024_attachments"])  # Electron writes the PDF
+
+    def test_the_folder_beside_a_pdf_is_called_unfinished_until_the_pdf_is_there(self):
+        staging, chosen = (os.path.join(self.root, name) for name in ("staging", "chosen"))
+        os.makedirs(staging)
+        os.makedirs(chosen)
+        result = self.ok("pdf_source", output_dir=staging, beside=PdfFolder(chosen, ".1a2b3c4d.partial"))
+        name = "Riley Sample, Mar 1 2024_attachments"
+        self.assertEqual(os.listdir(chosen), [f"{name}.1a2b3c4d.partial"])  # the recordings in it too
+        self.assertEqual(result["media_folder"], os.path.join(chosen, name))
+        self.assertEqual(result["media"]["copied"], 5)
+        self.assertNotIn("partial", self.read(result["file"]))
 
     def test_unsupported_format(self):
         for fmt in ("docx", "pdf", "md", None):
@@ -480,9 +498,9 @@ class TestEveryFormat(PersonExportCase):
         self.assertEqual((done[0], done[-1]), (0, total))
         self.assertEqual(done.count(total), 1)
 
-    def test_media_dir_is_ignored_for_other_formats(self):
+    def test_the_folder_beside_a_pdf_is_ignored_for_other_formats(self):
         chosen = os.path.join(self.root, "chosen")
-        result = self.ok("html", media_dir=chosen)
+        result = self.ok("html", beside=PdfFolder(chosen))
         self.assertEqual(os.path.dirname(result["media_folder"]), self.out)
         self.assertFalse(os.path.exists(chosen))
 
@@ -523,8 +541,8 @@ class TestReading(PersonExportCase):
         data = self.vm_file(account_id)
         result = self.ok("html", voicemail_ids=[account_id, 3, "4"])
         self.assertEqual(result["counts"]["voicemail"], 3)
-        self.assertEqual(result["media"], {"copied": 1, "not_in_backup": 2, "failed": 0})
-        name = "vmA-0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D_38-Riley Sample 2024-03-01.amr"
+        self.assertEqual(result["media"], {"copied": 1, "not_in_backup": 2, "failed": 0, "recordings": 1})
+        name = "Voicemails/Original AMR/2024-03-01 12.00 Riley Sample.amr"
         with open(os.path.join(result["media_folder"], name), "rb") as f:
             self.assertEqual(f.read(), data)
         page = self.read(result["file"])
@@ -532,13 +550,33 @@ class TestReading(PersonExportCase):
         self.assertEqual(page.count("Recording not in this backup"), 2)
         self.assertNotIn("Someone else", page)
 
+    def test_a_recording_that_cant_be_converted_is_kept_and_said(self):
+        self.voicemails = [voicemail(1, D(0)), voicemail(2, D(1))]
+        damaged = self.vm_file(1, data=b"damaged")
+        self.vm_file(2)
+        kept = "Voicemails/Original AMR/2024-03-01 12.00 Riley Sample.amr"
+        for fmt, said in (("html", "This recording couldn't be made into an MP3."),
+                          ("pdf_source", f"Recording saved as {kept} in the"),
+                          ("csv", "Recording, as the iPhone's AMR file"), ("txt", "Recording, as the iPhone's AMR file")):
+            with self.subTest(fmt):
+                result = self.ok(fmt, **({"beside": PdfFolder(os.path.join(self.root, "pdf"))} if fmt == "pdf_source" else {}))
+                self.assertEqual(result["not_converted"], 1)
+                self.assertEqual(result["media"], {"copied": 2, "not_in_backup": 0, "failed": 0, "recordings": 2})
+                with open(os.path.join(result["media_folder"], kept), "rb") as f:
+                    self.assertEqual(f.read(), damaged)
+                page = self.read(result["file"], encoding="utf-8-sig")
+                self.assertIn(said, page)
+                if fmt == "html":
+                    self.assertEqual(page.count("<audio"), 1)  # only the one that plays
+                    self.assertIn(quote(kept), page)
+
     def test_whatsapp_keeps_its_arrival_order_inside_the_merge(self):
         # Arrived second, though its sender's clock put it before the first.
         self.wa_chats[1] = [wa(1, 1, D(5), "arrived first"), wa(2, 2, D(1), "arrived second, stamped early"),
                             wa(3, 3, D(6), "arrived third")]
         self.sms_chats[1] = [sms(1, D(0), "sms at 0"), sms(2, D(7), "sms at 7")]
         text = self.read(self.ok("txt")["file"], encoding="utf-8-sig")
-        self.assert_in_order(text, ["sms at 0", "arrived first", "arrived second", "arrived third", "sms at 7"])
+        self.assert_in_order(text, ["sms at 7", "arrived third", "arrived second", "arrived first", "sms at 0"])
 
     def test_a_late_whatsapp_message_keeps_its_own_date_under_the_days_heading(self):
         self.wa_chats[1] = [wa(1, 1, "2024-03-02T09:00:00+00:00", "Saturday"),
@@ -622,7 +660,7 @@ class TestWhatTheScreenPicked(PersonExportCase):
         self.assertEqual(result["counts"], {"message": 1, "whatsapp": 1, "call": 0, "voicemail": 0})
         self.assertEqual(result["media"], {"copied": 3, "not_in_backup": 0, "failed": 0})
         page = self.read(result["file"])
-        self.assert_in_order(page, ["look at this", "wa5-IMG_0005.jpg"])
+        self.assert_in_order(page, ["wa5-IMG_0005.jpg", "look at this"])
         for gone in ("first sms", "last sms", "wa hello", "wa6-voice.opus"):
             self.assertNotIn(gone, page)
 
@@ -653,7 +691,7 @@ class TestSharedNotes(PersonExportCase):
 
     def test_a_shared_note_is_in_every_format_in_date_order(self):
         page = self.read(self.ok("html", note_ids=["41"])["file"])
-        self.assert_in_order(page, ["first sms", "Trip packing list", "stove &lt;and&gt; fuel", "last sms"])
+        self.assert_in_order(page, ["last sms", "Trip packing list", "stove &lt;and&gt; fuel", "first sms"])
         self.assertIn('<span class="src">Shared note</span>', page)
         self.assertNotIn("<and>", page)
         self.assertNotIn("not hers", page)
@@ -757,7 +795,7 @@ class TestFiles(PersonExportCase):
         os.makedirs(os.path.join(chosen, "Riley Sample, Mar 1 2024 (2)_attachments"))
         staging = os.path.join(self.root, "staging")
         os.makedirs(staging)
-        result = self.ok("pdf_source", output_dir=staging, media_dir=chosen)
+        result = self.ok("pdf_source", output_dir=staging, beside=PdfFolder(chosen))
         self.assertEqual(os.path.basename(result["file"]), "Riley Sample, Mar 1 2024 (3).html")
         self.assertEqual(result["media_folder"], os.path.join(chosen, "Riley Sample, Mar 1 2024 (3)_attachments"))
         self.assertTrue(os.path.isfile(os.path.join(result["media_folder"], "1-a.jpg")))

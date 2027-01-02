@@ -4,12 +4,17 @@ import { MessageCircle, MessagesSquare, PhoneCall, Image, Voicemail, NotebookPen
 import type { TimelineAttachment, TimelineEntry } from '../../types/timeline';
 import { TYPE_COLORS } from './TimelineTypeChips';
 import { formatTime, formatDate, formatDuration } from '../../lib/dates';
-import { whatsAppMediaLabel, whatsAppSender, whatsAppText } from '../../lib/timelineExport';
+import { isGroupNotice, messageSender, whatsAppMediaLabel, whatsAppSender, whatsAppText } from '../../lib/timelineExport';
+import { clearWithBackup } from '../../lib/backupCaches';
+import type { Sent } from '../../lib/soundName';
 import { sidecarCall } from '../../lib/ipc';
 import { attachmentSummary } from '../../lib/attachmentSummary';
+import { callOutcome, isMissed } from '../../lib/calls';
 import { useNearScreen } from '../../hooks/useNearScreen';
 import AmrPlayer from '../voicemail/AmrPlayer';
-import MediaAttachment, { type MediaSource } from '../explore/MediaAttachment';
+import { pressable } from '../../lib/focus';
+import Dialog from '../shared/Dialog';
+import MediaAttachment, { ChatOfFiles, onMac, useWindowButtonsHidden, type MediaSource } from '../explore/MediaAttachment';
 import type { BubbleAttachment } from '../explore/ChatBubble';
 
 /**
@@ -32,6 +37,16 @@ function useEscape(onClose: () => void) {
 
 // ── A message's files ─────────────────────────────────────────────────────────
 
+/** Around the files of a message: the chat it's in, which an opened picture is saved from. */
+export function FilesOfEntry({ entry, children }: { entry: TimelineEntry; children: React.ReactNode }) {
+  const said = entry.message ?? entry.whatsapp;
+  return (
+    <ChatOfFiles.Provider value={said?.chatId != null ? { chat_id: said.chatId, name: said.conversationName } : null}>
+      {children}
+    </ChatOfFiles.Provider>
+  );
+}
+
 // As many as fit on a card's row; the rest are in the message's own view
 const TILES = 4;
 
@@ -40,12 +55,13 @@ const TILES = 4;
  * its card, each opening on its own (full-size photo, video player, sound,
  * document) without opening the card. Thumbnails load as they near the screen.
  */
-function AttachmentTiles({ attachments, source, udid, isMine, messageType, onMore }: {
+export function AttachmentTiles({ attachments, source, udid, isMine, messageType, sent, onMore }: {
   attachments: TimelineAttachment[];
   source: MediaSource;
   udid: string;
   isMine: boolean;
   messageType: string;
+  sent: Sent;
   onMore: () => void;
 }) {
   const shown = attachments.slice(0, TILES);
@@ -60,6 +76,7 @@ function AttachmentTiles({ attachments, source, udid, isMine, messageType, onMor
           attachment={a as BubbleAttachment}
           isMine={isMine}
           messageType={messageType}
+          sent={sent}
           source={source}
           size="tile"
         />
@@ -93,6 +110,7 @@ export function TimelinePhotoLightbox({ fileHash, udid, filename, onClose }: Lig
   const [src, setSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,10 +129,17 @@ export function TimelinePhotoLightbox({ fileHash, udid, filename, onClose }: Lig
   }, [fileHash, udid]);
 
   useEscape(onClose);
+  // On a Mac the window's red button sat over this dark viewer, where a photo viewer's close
+  // goes, and closed the window and the backup with it: hidden while it's open, as in Messages
+  useWindowButtonsHidden();
 
   return (
     <Overlay>
-    <div
+    <Dialog
+      aria-label={filename}
+      first={closeRef}
+      // Over the title bar, a click is the viewer's (its Close is there), not a drag of the window
+      className="no-drag"
       style={{
         position: 'fixed', inset: 0, zIndex: 9999,
         background: 'rgba(0,0,0,0.85)',
@@ -123,11 +148,14 @@ export function TimelinePhotoLightbox({ fileHash, udid, filename, onClose }: Lig
       }}
       onClick={e => { e.stopPropagation(); onClose(); }}
     >
-      {/* Close button */}
+      {/* Close: top left on a Mac, where the window's own close was; top right elsewhere */}
       <button
-        onClick={onClose}
+        ref={closeRef}
+        onClick={e => { e.stopPropagation(); onClose(); }}
+        title="Close (Esc)"
+        aria-label="Close"
         style={{
-          position: 'absolute', top: 16, right: 16,
+          position: 'absolute', top: 16, ...(onMac() ? { left: 16 } : { right: 16 }),
           background: 'rgba(255,255,255,0.12)',
           border: 'none', borderRadius: '50%',
           width: 36, height: 36,
@@ -174,9 +202,14 @@ export function TimelinePhotoLightbox({ fileHash, udid, filename, onClose }: Lig
           {filename}
         </div>
       )}
-    </div>
+    </Dialog>
     </Overlay>
   );
+}
+
+/** Who a message is from and to: "Me → Mom", "Mom", and in a group "Ana → Family". */
+function fromTo(conversationName: string, isFromMe: boolean, sender: string | undefined): string {
+  return isFromMe ? `Me → ${conversationName}` : sender ? `${sender} → ${conversationName}` : conversationName;
 }
 
 // ── Message viewer modal ──────────────────────────────────────────────────────
@@ -208,6 +241,7 @@ function MessageViewerModal({
   useEscape(onClose);
 
   const isSpecial = !text || displayText !== text;
+  const title = fromTo(conversationName, isFromMe, sender);
 
   return (
     <Overlay>
@@ -220,7 +254,8 @@ function MessageViewerModal({
       }}
       onClick={e => { e.stopPropagation(); onClose(); }}
     >
-      <div
+      <Dialog
+        aria-label={title}
         style={{
           background: 'var(--bg-base)',
           border: '0.5px solid var(--border-default)',
@@ -241,7 +276,7 @@ function MessageViewerModal({
         }}>
           <div>
             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
-              {isFromMe ? `Me → ${conversationName}` : sender ? `${sender} → ${conversationName}` : conversationName}
+              {title}
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-tertiary)', marginTop: 2 }}>
               {service} · {formatDate(timestamp)} at {formatTime(timestamp)}
@@ -259,6 +294,7 @@ function MessageViewerModal({
           )}
           <button
             onClick={onClose}
+            aria-label="Close"
             style={{
               background: 'var(--bg-elevated)', border: 'none', borderRadius: '50%',
               width: 30, height: 30,
@@ -290,13 +326,14 @@ function MessageViewerModal({
                   attachment={a as BubbleAttachment}
                   isMine={false}
                   messageType={messageType ?? ''}
+                  sent={{ date: timestamp, is_from_me: isFromMe, sender: sender ?? conversationName }}
                   source={source}
                 />
               ))}
             </div>
           )}
         </div>
-      </div>
+      </Dialog>
     </div>
     </Overlay>
   );
@@ -325,7 +362,8 @@ function NoteViewerModal({ title, body, modified, onClose }: NoteViewerProps) {
       }}
       onClick={e => { e.stopPropagation(); onClose(); }}
     >
-      <div
+      <Dialog
+        aria-label={title}
         style={{
           background: 'var(--bg-base)',
           border: '0.5px solid var(--border-default)',
@@ -352,6 +390,7 @@ function NoteViewerModal({ title, body, modified, onClose }: NoteViewerProps) {
           </div>
           <button
             onClick={onClose}
+            aria-label="Close"
             style={{
               background: 'var(--bg-elevated)', border: 'none', borderRadius: '50%',
               width: 30, height: 30,
@@ -374,7 +413,7 @@ function NoteViewerModal({ title, body, modified, onClose }: NoteViewerProps) {
         }}>
           {body || <span style={{ color: 'var(--text-tertiary)', fontStyle: 'italic' }}>No content</span>}
         </div>
-      </div>
+      </Dialog>
     </div>
     </Overlay>
   );
@@ -393,8 +432,9 @@ const TYPE_CONFIG = {
 };
 
 function accentColor(entry: TimelineEntry): string {
-  if (entry.type === 'call' && entry.call?.status === 'missed') return 'var(--error)';
-  if (entry.type === 'whatsapp' && entry.whatsapp?.call?.outcome === 'missed') return 'var(--error)';
+  if (entry.type === 'call' && entry.call && isMissed(entry.call)) return 'var(--error)';
+  const wa = entry.type === 'whatsapp' ? entry.whatsapp?.call : null;
+  if (wa && isMissed({ direction: wa.direction, status: wa.outcome })) return 'var(--error)';
   return TYPE_CONFIG[entry.type].color;
 }
 
@@ -402,16 +442,17 @@ function accentColor(entry: TimelineEntry): string {
 
 // Thumbnails already read, so scrolling back up doesn't ask the engine again
 const photoThumbs = new Map<string, string>();
+clearWithBackup(() => photoThumbs.clear());
 const PHOTO_THUMB_CACHE = 500;
 
-function PhotoThumb({ fileHash, udid, kind, onClick }: { fileHash: string; udid: string; kind: string; onClick?: () => void }) {
+function PhotoThumb({ fileHash, filename, udid, kind, onClick }: { fileHash: string; filename: string; udid: string; kind: string; onClick?: () => void }) {
   const key = `${udid}:${fileHash}`;
   const [src, setSrc] = useState<string | null>(() => photoThumbs.get(key) ?? null);
   const [hovered, setHovered] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   // The engine answers one call at a time: ask only for thumbnails about to be seen
   const near = useNearScreen(ref);
-  const isVideo = kind === 'video' || kind === 'live_photo';
+  const isVideo = kind === 'video'; // a Live Photo's file is its still picture
   const isClickable = !isVideo && !!onClick;
 
   useEffect(() => {
@@ -432,6 +473,7 @@ function PhotoThumb({ fileHash, udid, kind, onClick }: { fileHash: string; udid:
   return (
     <div
       ref={ref}
+      {...(isClickable ? { ...pressable(() => onClick!()), 'aria-label': filename } : {})}
       style={{
         width: 48, height: 48,
         borderRadius: 6,
@@ -518,25 +560,29 @@ interface Props {
   onOpenWhatsApp?: (entry: TimelineEntry) => void;
   /** Opens a text message in its conversation on the Messages screen. */
   onOpenMessage?: (entry: TimelineEntry) => void;
+  /** Shows the date beside the time (where no day heading above the card says it, as in Ask). */
+  withDate?: boolean;
 }
 
 // Drawn again only when its own entry changes: a stream holds thousands of cards
 export default memo(TimelineEntryCard);
 
-function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props) {
+function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage, withDate = false }: Props) {
   const [vmExpanded, setVmExpanded] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [msgOpen, setMsgOpen] = useState(false);
   const color = accentColor(entry);
   const { icon: Icon, badge } = TYPE_CONFIG[entry.type];
+  // A click anywhere on a message's or a note's card opens it; for the keyboard, its name does
+  const opens = pressable(handleCardClick);
 
   const metaLeft = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <Icon size={18} style={{ color, flexShrink: 0 }} />
       <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)' }}>{badge}</span>
       <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
-        · {formatTime(entry.timestamp)}
+        · {withDate ? [formatDate(entry.timestamp), formatTime(entry.timestamp)].filter(Boolean).join(', ') : formatTime(entry.timestamp)}
         {entry.type === 'message' && entry.message?.service && entry.message.service !== 'iMessage' && ` · ${entry.message.service}`}
       </span>
     </div>
@@ -545,7 +591,10 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
   let body: React.ReactNode = null;
 
   if (entry.type === 'message' && entry.message) {
-    const { text, isFromMe, conversationName, service, messageType, eventText, attachments } = entry.message;
+    const { text, conversationName, service, messageType, eventText, attachments } = entry.message;
+    // Someone in a group wrote it: "Ana → Family". A change to the group ("Theo left") is no one's.
+    const sender = messageSender(entry.message) ?? undefined;
+    const isFromMe = entry.message.isFromMe && !isGroupNotice(entry.message);
     const files = attachments ?? [];
     // Its words; else what its files are ("Photo", "2 videos", "Voice message"); else what it was
     const filesLine = attachmentSummary(files, messageType);
@@ -563,8 +612,8 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
           {metaLeft}
         </div>
-        <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)', marginBottom: 1 }}>
-          {isFromMe ? `Me → ${conversationName}` : conversationName}
+        <div {...opens} style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)', marginBottom: 1 }}>
+          {fromTo(conversationName, isFromMe, sender)}
         </div>
         <div style={{
           fontSize: 14, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -579,6 +628,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
             udid={udid}
             isMine={isFromMe}
             messageType={messageType}
+            sent={{ date: entry.timestamp, is_from_me: isFromMe, sender: sender ?? conversationName }}
             onMore={() => setMsgOpen(true)}
           />
         )}
@@ -588,6 +638,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
             displayText={text || (files.length > 0 ? '' : displayText)}
             isFromMe={isFromMe}
             conversationName={conversationName}
+            sender={sender}
             service={service}
             timestamp={entry.timestamp}
             onClose={() => setMsgOpen(false)}
@@ -616,8 +667,8 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
           {metaLeft}
         </div>
-        <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)', marginBottom: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {isFromMe ? `Me → ${conversationName}` : sender ? `${sender} → ${conversationName}` : conversationName}
+        <div {...opens} style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)', marginBottom: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {fromTo(conversationName, isFromMe, sender)}
         </div>
         <div style={{
           fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -632,6 +683,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
             udid={udid}
             isMine={isFromMe}
             messageType={w.messageType}
+            sent={{ date: entry.timestamp, is_from_me: isFromMe, sender: sender ?? conversationName }}
             onMore={() => setMsgOpen(true)}
           />
         )}
@@ -658,9 +710,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
     );
   } else if (entry.type === 'call' && entry.call) {
     const { direction, status, duration, app } = entry.call;
-    const isMissed = status === 'missed';
     const dirLabel = direction === 'incoming' ? 'Incoming' : direction === 'outgoing' ? 'Outgoing' : '';
-    const statusLabel = status === 'answered' ? 'Answered' : status === 'missed' ? 'Missed' : '';
     // Strip team-ID prefix from bundle IDs: "T84QZS65DQ.com.facebook.Facebook" → "Facebook"
     const appLabel = app && app !== 'Phone' && app !== 'com.apple.mobilephone'
       ? app.replace(/^[A-Z0-9]{10}\./, '').split('.').pop() || app
@@ -670,9 +720,9 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
       <>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
           {metaLeft}
-          <span style={{ fontSize: 13, color: isMissed ? 'var(--error)' : 'var(--text-secondary)', flexShrink: 0 }}>
-            {[dirLabel, statusLabel].filter(Boolean).join(' · ')}
-            {!isMissed && duration > 0 && `  ·  ${formatDuration(duration)}`}
+          <span style={{ fontSize: 13, color: isMissed(entry.call) ? 'var(--error)' : 'var(--text-secondary)', flexShrink: 0 }}>
+            {[dirLabel, callOutcome(entry.call)].filter(Boolean).join(' · ')}
+            {status !== 'missed' && duration > 0 && `  ·  ${formatDuration(duration)}`}
           </span>
         </div>
         <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)' }}>
@@ -696,9 +746,10 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <PhotoThumb
             fileHash={fileHash}
+            filename={filename}
             udid={udid}
             kind={kind}
-            onClick={kind !== 'video' && kind !== 'live_photo' ? () => setLightboxOpen(true) : undefined}
+            onClick={kind !== 'video' ? () => setLightboxOpen(true) : undefined}
           />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -739,13 +790,16 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
           </div>
         </div>
         <div
+          {...pressable(() => setVmExpanded(x => !x))}
+          aria-expanded={vmExpanded}
           style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)', cursor: 'pointer' }}
           onClick={() => setVmExpanded(x => !x)}
         >
           {entry.contactName || phoneNumber || 'Unknown'}
         </div>
         {transcript && (
-          <div style={{ fontSize: 14, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          // One line on a closed card; all its words on an open one
+          <div style={{ fontSize: 14, color: 'var(--text-secondary)', ...(vmExpanded ? {} : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }) }}>
             "{transcript}"
           </div>
         )}
@@ -760,12 +814,12 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
       </>
     );
   } else if (entry.type === 'note' && entry.note) {
-    const { title, bodyPreview, body: noteBody, modified, deleted } = entry.note;
+    const { title, bodyPreview, body: noteBody, modified, folder, deleted } = entry.note;
 
     body = (
       <>
         <div style={{ marginBottom: 2 }}>{metaLeft}</div>
-        <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)' }}>
+        <div {...opens} style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-primary)' }}>
           {title}
         </div>
         {bodyPreview && (
@@ -774,7 +828,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
           </div>
         )}
         <div style={{ fontSize: 13, color: 'var(--text-tertiary)', marginTop: 1 }}>
-          Modified: {formatDate(modified)}{deleted && ' · Recently Deleted'}
+          Modified: {formatDate(modified)}{folder && ` · ${folder}`}{deleted && ' · Recently Deleted'}
         </div>
         {noteOpen && (
           <NoteViewerModal
@@ -833,7 +887,7 @@ function TimelineEntryCard({ entry, udid, onOpenWhatsApp, onOpenMessage }: Props
       <div style={{ width: 4, flexShrink: 0, background: color }} />
       {/* Content */}
       <div style={{ flex: 1, padding: '10px 14px', minWidth: 0 }}>
-        {body}
+        <FilesOfEntry entry={entry}>{body}</FilesOfEntry>
       </div>
     </div>
   );

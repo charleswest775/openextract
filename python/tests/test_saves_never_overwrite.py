@@ -275,27 +275,15 @@ class TestVoicemail(_InATempFolder):
                                         "get_audio_path.return_value": source})
         return extractor.export_voicemails(None, {}, self.out)
 
-    def test_a_second_list_keeps_the_first(self):
+    def test_a_second_save_gets_a_folder_of_its_own(self):
         self.save(b"amr", transcript="the first save")
-        self.save(b"amr", transcript="another save")
+        first = _files(self.out)
+        self.save(b"another", transcript="another save")
         saved = _files(self.out)
-        self.assertIn(b"the first save", saved["voicemails.csv"])
-        self.assertIn(b"another save", saved["voicemails (2).csv"])
-
-    def test_a_different_recording_with_that_name_is_kept(self):
-        # Two phones' first voicemails, from the same person on the same day
-        for folder, where in (("voicemail", "audio"), ("spam", "audio/Spam"), ("deleted", "audio/Deleted")):
-            with self.subTest(folder):
-                self.save(b"one phone's", folder)
-                self.save(b"the other's", folder)
-                saved = _files(self.out)
-                self.assertEqual(saved[f"{where}/Mum_2024-07-05_1.amr"], b"one phone's")
-                self.assertEqual(saved[f"{where}/Mum_2024-07-05_1 (2).amr"], b"the other's")
-
-    def test_saving_again_makes_no_copies_of_the_recordings(self):
-        self.save(b"amr")
-        self.save(b"amr")
-        self.assertEqual([p for p in _files(self.out) if p.endswith(".amr")], ["audio/Mum_2024-07-05_1.amr"])
+        self.assertEqual({p: data for p, data in saved.items() if p.startswith("Voicemails/")}, first)
+        self.assertIn(b"another save", saved["Voicemails (2)/Voicemails.csv"])
+        # This can't be made into an MP3: test_voicemail_audio.py has ones that can
+        self.assertEqual(saved["Voicemails (2)/Original AMR/2024-07-05 12.00 Mum.amr"], b"another")
 
     def test_a_save_that_fails_leaves_no_part_of_a_list_and_keeps_the_earlier_one(self):
         with mock.patch("shutil.copyfile", side_effect=OSError(28, "No space left on device")):

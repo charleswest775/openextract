@@ -4,6 +4,7 @@
  */
 import type { BackupInfo } from '../hooks/useBackup';
 import type { RecentSession } from './appState';
+import { partMissing } from './engineMissing';
 
 /** What list_backups returns when called without a folder. */
 export interface FoundBackups {
@@ -21,6 +22,9 @@ function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** Tells one remembered backup from another of the same iPhone. */
+export const sessionKey = (s: Pick<RecentSession, 'id' | 'backupDir'>): string => `${s.id}\n${s.backupDir ?? ''}`;
+
 /** The found backups that aren't already in the recent list. */
 export function notYetOpened(found: BackupInfo[], sessions: RecentSession[]): BackupInfo[] {
   return found.filter(b => !sessions.some(s =>
@@ -34,6 +38,7 @@ export function notYetOpened(found: BackupInfo[], sessions: RecentSession[]): Ba
  * `error` is the failed list_backups call's message.
  */
 export function lookFailedMessage(error: string): string {
+  if (partMissing(error)) return error;
   // The engine has exited (it used to on an iOS 6 backup's photos) and the app
   // doesn't start it again by itself, so only reopening it helps.
   if (/sidecar is not running|sidecar exited/i.test(error)) {
@@ -114,6 +119,7 @@ export function backupMenuWords(platform: string) {
     show: windows ? 'Show in File Explorer' : platform === 'darwin' ? 'Show in Finder' : 'Show in folder',
     canMove: platform === 'darwin' || windows,
     move: `Move to ${trash}…`,
+    nickname: 'Nickname…',
     remove: 'Remove from list',
     moved: `Moved to the ${trash}. It takes up the same space until the ${trash} is emptied.`
       + (windows ? " If things you delete later don't fit in the Recycle Bin, Windows erases it for good, without asking." : ''),

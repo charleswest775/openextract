@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { AppStateData } from '../../lib/appState';
+import type { AppStateData, RecentSession } from '../../lib/appState';
 import AppHeader from '../shared/AppHeader';
 import PrivacyFooter from '../shared/PrivacyFooter';
 import RecentSessionList from './RecentSessionList';
@@ -10,7 +10,7 @@ interface Props {
   data: AppStateData;
   /** Backups found in the usual folders that aren't in the recent list. */
   found: ReactNode;
-  onOpenSession: (id: string) => void;
+  onOpenSession: (session: RecentSession) => void;
   /** A backup was moved to the Trash or taken off the list. */
   onSessionsChanged?: () => void;
   onGetMoreData: () => void;
@@ -46,7 +46,7 @@ export default function WorkspaceView({ data, found, onOpenSession, onSessionsCh
 
           {found}
 
-          <PrivacyFooter variant="compact" />
+          <PrivacyFooter />
         </div>
       </div>
     </div>

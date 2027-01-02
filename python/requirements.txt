@@ -7,6 +7,13 @@ debugpy>=1.8.0
 # release all install this one. Bump it on purpose: see "pymobiledevice3" in RELEASING.md.
 pymobiledevice3==11.55.0
 reportlab>=4.0
+# A small FFmpeg of our own that makes the MP3 beside each saved voicemail (voicemail_audio.py,
+# OE-385): sound only, and none of FFmpeg's GPL parts. One package a system, by checksum;
+# without one (another system) voicemails are saved as the iPhone's AMR files alone.
+# ffmpeg-audio/README.md says how a new one is made.
+openextract-ffmpeg-audio @ https://github.com/charleswest775/openextract/releases/download/ffmpeg-audio-9.1/openextract_ffmpeg_audio-9.1-py3-none-macosx_11_0_arm64.whl#sha256=2fa31fbb85fe518dc01dd95c53fd9662cd514a2dc3a2f9a2edb9eac591798595 ; sys_platform == 'darwin' and platform_machine == 'arm64'
+openextract-ffmpeg-audio @ https://github.com/charleswest775/openextract/releases/download/ffmpeg-audio-9.1/openextract_ffmpeg_audio-9.1-py3-none-win_amd64.whl#sha256=5c2607616e1dd1add0abd93ce8a8dae519319e9a5edede49eda49cd1d9f6b052 ; sys_platform == 'win32' and platform_machine == 'AMD64'
+openextract-ffmpeg-audio @ https://github.com/charleswest775/openextract/releases/download/ffmpeg-audio-9.1/openextract_ffmpeg_audio-9.1-py3-none-manylinux_2_35_x86_64.whl#sha256=2056bc6adb22b8a505c0b39964819ebfc4ba622a8b7a8e7e7e64bd550ae0c0a2 ; sys_platform == 'linux' and platform_machine == 'x86_64'
 # The time zone database for Calendar (zoneinfo). macOS and Linux have one of their own;
 # Windows doesn't, so Python reads it from this package there. scripts/bundle-engine.mjs
 # bundles it into the engine and python/self_check.py checks a zone resolves.

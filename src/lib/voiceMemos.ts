@@ -61,14 +61,12 @@ export function missingAudioChip(reason: AudioMissingReason | null | undefined):
   return reason === 'in_icloud_only' ? 'Kept in iCloud only' : 'Audio not in this backup';
 }
 
-/** A recording's chips: favourite, how it was made, and when its audio isn't in the backup. */
+/** A recording's chips: favourite, made on a watch, whether opening it shows a transcript, and when its audio isn't in the backup. */
 export function memoChips(memo: VoiceMemo): string[] {
   const chips: string[] = [];
   if (memo.is_favorite) chips.push('Favorite');
-  if (memo.is_enhanced) chips.push('Enhanced');
   if (memo.recorded_on_watch) chips.push('Recorded on Apple Watch');
-  if (memo.is_layered) chips.push('Layered');
-  if (memo.is_spatial) chips.push('Spatial audio');
+  if (memo.has_transcript && memo.audio_available) chips.push('Transcript');
   if (!memo.audio_available) chips.push(missingAudioChip(memo.audio_missing_reason));
   return chips;
 }
@@ -198,8 +196,7 @@ export function emptyCopy(
 
 /** A search that finds nothing. */
 export function noMatchCopy(query: string): { title: string; detail: string } {
-  // Transcripts are read when a recording is opened, so search finds only those words
-  return { title: `No recordings match "${query}"`, detail: "Try a recording's name or its folder. Transcripts are searched once you've opened the recording." };
+  return { title: `No recordings match "${query}"`, detail: "Try a recording's name or its folder." };
 }
 
 // ── Saving ─────────────────────────────────────────────────────────────────
@@ -217,7 +214,11 @@ export function voiceMemoSaveDetail(result: Partial<VoiceMemoExportResult>, form
   if (format === 'recordings' && deleted > 0 && deleted < (result.count ?? 0)) {
     parts.push(`${count(deleted, 'of them', 'of them')} from Recently Deleted`);
   }
-  if (format === 'recordings' && missing > 0) {
+  // Just one is named: "1 recording wasn't in the backup" left people to work out which
+  if (format === 'recordings' && missing === 1 && result.missing_memo) {
+    const { title, reason } = result.missing_memo;
+    parts.push(`"${memoName({ title })}" ${reason === 'in_icloud_only' ? 'is only in iCloud' : "wasn't in the backup"}`);
+  } else if (format === 'recordings' && missing > 0) {
     parts.push(`${count(missing, 'recording')} ${missing === 1 ? "wasn't" : "weren't"} in the backup`);
   }
   if (gone > 0) parts.push(`${count(gone, 'recording')} ${gone === 1 ? 'was' : 'were'} missing from the backup's folder`);

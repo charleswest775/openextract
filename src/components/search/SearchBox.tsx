@@ -9,7 +9,7 @@ interface Props {
   scope: string | null;
   onClearScope: () => void;
   placeholder: string;
-  /** Up and down move through results, Enter opens one. */
+  /** Up and down move through results, Enter opens the one they went to. */
   onKey?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
 }
 
@@ -23,7 +23,7 @@ export default function SearchBox({ inputRef, text, onText, scope, onClearScope,
         <span className="ml-2 flex-shrink-0 flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-lg bg-accent-wash text-sm text-accent font-medium">
           in {scope}
           <button
-            onClick={() => { onClearScope(); inputRef.current?.focus(); }}
+            onClick={() => { onClearScope(); inputRef.current?.focus(); inputRef.current?.select(); }}
             title="Search the whole backup instead"
             aria-label="Search the whole backup instead"
             className="w-5 h-5 rounded flex items-center justify-center hover:bg-[var(--accent-soft)] hover:text-white"
@@ -39,6 +39,13 @@ export default function SearchBox({ inputRef, text, onText, scope, onClearScope,
         placeholder={placeholder}
         value={text}
         onChange={e => onText(e.target.value)}
+        // A click into the box marks the old words, so typing replaces them; a second one places the cursor
+        onMouseDown={e => {
+          if (e.button !== 0 || document.activeElement === e.currentTarget) return;
+          e.preventDefault();
+          e.currentTarget.focus();
+          e.currentTarget.select();
+        }}
         onKeyDown={e => {
           if (e.key === 'Escape') {
             onText('');

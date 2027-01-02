@@ -234,12 +234,12 @@ describe('src/lib/askAi.ts', () => {
     assert.equal(L.fullDiskAccessStep('claude', ON), null);
   });
 
-  test('the price: 3 questions free, then $29 per iPhone or $9 a week, as the site says; plain words', () => {
-    assert.equal(L.PRICE_LINE, '3 questions free. After that, a key for each iPhone: $29 for good, or $9 for a week.');
-    // The store's page sells the same two.
+  test('the price: 3 questions free, then $29 per iPhone, as the site says; plain words', () => {
+    assert.equal(L.PRICE_LINE, '3 questions free. After that, a key for each iPhone: $29 once, for unlimited questions.');
+    // The store's page sells the same one key (the $9 week was dropped on 2026-12-21).
     const buy = fs.readFileSync(path.join(root, 'website', 'static', 'ai', 'buy.html'), 'utf-8');
     assert.match(buy, /\$29 <span>once<\/span>/);
-    assert.match(buy, /\$9 <span>for 7 days<\/span>/);
+    assert.doesNotMatch(buy, /\$9 <span>/);
     for (const line of [L.PRICE_LINE, L.KEYS_LINE, L.EXAMPLE_QUESTION, L.UNRESTRICTED_LINE, L.UNRESTRICTED_STATUS, L.UNRESTRICTED_NOTE,
       ...L.EXAMPLES.flatMap(e => [e.what, e.ask])]) {
       assert.doesNotMatch(line, BANNED);
@@ -314,7 +314,7 @@ describe('the title bar entry, the note in an open backup, and Settings', () => 
     assert.match(page, />New</);
     assert.match(page, /Ask AI about this backup/);
     assert.match(page, /Claude and ChatGPT are on this computer\. With the OpenExtract AI add-on, they can read this backup and answer your questions about it\./);
-    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 for good, or \$9 for a week\./);
+    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 once, for unlimited questions\./);
     assert.doesNotMatch(page, /friends-and-family/);
     assert.doesNotMatch(page, BANNED);
     button(r.out(), 'See how it works').props.onClick();
@@ -326,7 +326,7 @@ describe('the title bar entry, the note in an open backup, and Settings', () => 
 
   test('a copy carrying the unrestricted edition says so in the note, after the price', async t => {
     const page = (await render(t, 'src/components/ai/AskAiNote.tsx', { ...ON, edition: 'unrestricted' })).html();
-    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 for good, or \$9 for a week\. <span[^>]*>Your copy is the friends-and-family edition, with no limit and no key\.<\/span>/);
+    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 once, for unlimited questions\. <span[^>]*>Your copy is the friends-and-family edition, with no limit and no key\.<\/span>/);
     assert.doesNotMatch(page, BANNED);
   });
 
@@ -368,7 +368,7 @@ describe('the Ask AI screen', () => {
     assert.match(page, /What you can ask/);
     assert.match(page, /“What was the gate code Dana texted me last summer\?”/);
     assert.match(page, /“Show me the photos from the day Leo learned to ride his bike\.”/);
-    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 for good, or \$9 for a week\./);
+    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 once, for unlimited questions\./);
     assert.match(page, /When the free questions run out, the AI gives you a link to buy a key for the iPhone you asked about\. OpenExtract itself stays free, with no limits\./);
     assert.doesNotMatch(page, /Charles West/, 'keys come from the store now, not by hand');
     assert.match(page, /What the AI reads goes to that AI's company: Anthropic for Claude and Claude Code, OpenAI for ChatGPT\./);
@@ -389,7 +389,7 @@ describe('the Ask AI screen', () => {
 
   test('a copy carrying the unrestricted edition still shows the price, then says theirs needs none of it', async t => {
     const page = (await render(t, SCREEN, { ...ON, edition: 'unrestricted' }, { props: { onBack: () => {} } })).html();
-    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 for good, or \$9 for a week\..*OpenExtract itself stays free, with no limits\..*Your copy is the friends-and-family edition: your questions are unlimited and you won't need a key\./s);
+    assert.match(page, /3 questions free\. After that, a key for each iPhone: \$29 once, for unlimited questions\..*OpenExtract itself stays free, with no limits\..*Your copy is the friends-and-family edition: your questions are unlimited and you won't need a key\./s);
     assert.doesNotMatch(page, BANNED);
     const usual = (await render(t, SCREEN, ON, { props: { onBack: () => {} } })).html();
     assert.doesNotMatch(usual, /friends-and-family edition/);

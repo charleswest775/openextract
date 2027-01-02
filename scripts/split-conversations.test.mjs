@@ -127,7 +127,7 @@ test('with several other conversations, each has its own link; with the date fil
   const sms = { chat: chat(), where: 'SMS', messages: 14 };
   const none = { chat: chat(), where: 'RCS', messages: 0 };
   const opened = [];
-  const props = { name: 'Avery Quinn', others: [email, none, sms], since: 'from Nov 3, 2026 on', onOpen: id => opened.push(id) };
+  const props = { name: 'Avery Quinn', others: [email, none, sms], dates: 'from Nov 3, 2026 on', onOpen: id => opened.push(id) };
   const out = html(createElement(SplitConversationNote, props));
   assert.match(out, /52 more messages from Nov 3, 2026 on with Avery Quinn in 2 other conversations\./);
   assert.match(out, /aria-label="Open the other conversation \(email\), 38 messages"/);

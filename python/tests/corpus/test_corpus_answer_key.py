@@ -59,7 +59,10 @@ def test_conversations_match_answer_key(ctx):
     assert set(listed) == {c["chat_identifier"] for c in expected["conversations"]}
     for want in expected["conversations"]:
         got = listed[want["chat_identifier"]]
-        assert got["message_count"] == want["message_count"], want["chat"]
+        # The answer key's count is every row, reactions too
+        assert got["row_count"] == want["message_count"], want["chat"]
+        assert got["message_count"] == sum(m["chat_identifier"] == want["chat_identifier"] and not m["is_reaction"]
+                                           for m in expected["messages"]), want["chat"]
         assert got["is_group"] == want["is_group"], want["chat"]
         assert got["service"] == want["service"], want["chat"]
         if want["is_group"]:
@@ -155,13 +158,14 @@ def test_browser_history_matches_answer_key(ctx):
     expected = _expected(ctx)
     if not expected.get("browser_history"):
         pytest.skip("no browser history in this backup")
-    # The app folds a page revisited within two minutes into one visit.
+    # The app folds a page revisited within two minutes into one visit. A page is its address: a
+    # site can give two of its pages one title.
     want, kept = Counter(), {}
     for v in sorted(expected["browser_history"], key=lambda v: v["date"]):
-        when, headline = parse_iso(v["date"]), v["title"] or v["url"]
-        if headline in kept and (when - kept[headline]).total_seconds() < 120:
+        when = parse_iso(v["date"])
+        if v["url"] in kept and (when - kept[v["url"]]).total_seconds() < 120:
             continue
-        kept[headline] = when
+        kept[v["url"]] = when
         want[(v["url"], v["title"], when)] += 1
     got = Counter((v["url"], v["title"], parse_iso(v["visit_date"])) for v in ctx.browser_result.get("visits", []))
     missing, extra = want - got, got - want
@@ -459,7 +463,7 @@ ABSENT_CHECKS = {
     "contacts": (lambda ctx: ctx.contacts, ("total_contacts",)),
     "calls": (lambda ctx: ctx.calls_result.get("calls", []), ("total_calls",)),
     "voicemail": (lambda ctx: ctx.voicemails_result.get("voicemails", []), ("total_voicemails",)),
-    "notes": (lambda ctx: ctx.notes_result.get("notes", []), ("total_notes",)),
+    "notes": (lambda ctx: ctx.notes_result.get("notes", []), ("total_notes", "total_deleted_notes")),
     "photos": (lambda ctx: ctx.photos_result.get("photos", []) + ctx.albums_result.get("albums", []),
                ("total_photos", "total_videos", "photos_in_backup")),
     "browser_history": (lambda ctx: ctx.browser_result.get("visits", []), ()),

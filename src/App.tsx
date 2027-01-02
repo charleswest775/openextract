@@ -1,11 +1,14 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { useNicknames } from './hooks/useNicknames';
 import { useBackup, type BackupInfo } from './hooks/useBackup';
+import { useScreenHeading } from './hooks/useScreenHeading';
 import HomeScreen from './components/HomeScreen';
 import ExploreLayout from './components/explore/ExploreLayout';
 import BackupFlow from './components/backup/BackupFlow';
 import PasswordDialog from './components/shared/PasswordDialog';
 import BackupChooserDialog from './components/shared/BackupChooserDialog';
 import type { RecentSession } from './lib/appState';
+import { passwordErrorMessage, WRONG_PASSWORD } from './lib/backupPassword';
 import { backupMissingMessage, noBackupsMessage } from './lib/foundBackups';
 import FullDiskAccessDialog, { FULL_DISK_ACCESS_PREFIX } from './components/shared/FullDiskAccessDialog';
 import UpdateNotice from './components/shared/UpdateNotice';
@@ -58,14 +61,19 @@ export default function App() {
     if (screen === 'home') window.openextract?.activity?.screen('backups');
     else if (screen === 'create-backup') window.openextract?.activity?.screen('create_backup');
   }, [screen]);
+  const page = useRef<HTMLDivElement>(null);
+  useScreenHeading(page, [screen]);
   const backup = useBackup();
+  const nickname = useNicknames();
   const [currentSession, setCurrentSession] = useState<RecentSession | null>(null);
   const [pendingOpen, setPendingOpen] = useState<PendingOpen | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
-  // The recent backup that couldn't be found, which the alert offers to take off the list.
-  const [missingSessionId, setMissingSessionId] = useState<string | null>(null);
+  // The recent backup that couldn't be found, which the alert offers to find or take off the list.
+  const [missingSession, setMissingSession] = useState<RecentSession | null>(null);
+  // The one being looked for with Find it: a backup of that iPhone opened next takes its place in the list.
+  const lookingFor = useRef<RecentSession | null>(null);
   // Counts up to have the home screen read its list again.
   const [homeReload, setHomeReload] = useState(0);
   const [browseChoices, setBrowseChoices] = useState<{ folder: string; backups: BackupInfo[] } | null>(null);
@@ -89,10 +97,12 @@ export default function App() {
     passwordHint?: string,
   ) => {
     setOpenError(null);
-    setMissingSessionId(null);
-    const result = await backup.openBackup(udid, password, backupDir);
+    setMissingSession(null);
+    if (session) lookingFor.current = null; // another one on the list, not the one that was missing
+    const result = await backup.openBackup(udid, password, backupDir, lookingFor.current);
 
-    if (result.status === 'password_required') {
+    // A password typed in Back up my iPhone isn't this backup's when the iPhone already had another.
+    if (result.status === 'password_required' || (password && passwordErrorMessage(result.status) === WRONG_PASSWORD)) {
       setPendingOpen({ udid, backupDir, deviceName: session?.name ?? backupInfo?.device_name, session, backupInfo, hint: passwordHint });
       return;
     }
@@ -108,7 +118,7 @@ export default function App() {
     if (result.status.startsWith('error:')) {
       const message = result.status.slice(6);
       setOpenError(message);
-      if (session && backupMissingMessage(message)) setMissingSessionId(session.id);
+      if (session && backupMissingMessage(message)) setMissingSession(session);
     } else {
       setOpenError(`Could not open backup (status: ${result.status}).`);
     }
@@ -118,7 +128,8 @@ export default function App() {
   // where it was. Opening it again saves its new folder in the recent list.
   const browseForBackup = useCallback(async () => {
     setOpenError(null);
-    setMissingSessionId(null);
+    lookingFor.current = missingSession;
+    setMissingSession(null);
     const path = await window.openextract.selectFolder();
     if (!path) return;
     try {
@@ -138,30 +149,30 @@ export default function App() {
     } catch (e: any) {
       setOpenError(e?.message || 'Failed to read backup folder.');
     }
-  }, [backup, openAndNavigate]);
+  }, [backup, openAndNavigate, missingSession]);
 
   // A backup that isn't where it was (moved, or on a drive that isn't plugged in): its
   // words, shown with Find it. null for any other error.
-  const missingBackup = backupMissingMessage(openError, !!missingSessionId);
+  const missingBackup = backupMissingMessage(openError, !!missingSession);
 
   // Remove from list, on a recent backup that isn't where it was: one deleted along with the
   // folder it was in, or kept on a drive that's gone (OE-214). Only the app's list changes.
   const removeMissingSession = useCallback(async () => {
-    if (!missingSessionId) return;
-    await window.openextract.removeSession(missingSessionId);
+    if (!missingSession) return;
+    await window.openextract.removeSession(missingSession.id, missingSession.backupDir);
     setOpenError(null);
-    setMissingSessionId(null);
+    setMissingSession(null);
     setHomeReload(n => n + 1);
-  }, [missingSessionId]);
+  }, [missingSession]);
 
   const handlePasswordSubmit = useCallback(async (password: string) => {
     if (!pendingOpen) return;
     setUnlocking(true);
     setPasswordError(null);
     try {
-      const result = await backup.openBackup(pendingOpen.udid, password, pendingOpen.backupDir);
+      const result = await backup.openBackup(pendingOpen.udid, password, pendingOpen.backupDir, lookingFor.current);
       if (result.status === 'password_required') {
-        setPasswordError('Incorrect password. Please try again.');
+        setPasswordError(WRONG_PASSWORD);
       } else if (result.status === 'open' && result.info) {
         setCurrentSession(sessionFromInfo(result.info, pendingOpen.session));
         setScreen('explore');
@@ -171,7 +182,7 @@ export default function App() {
         setPendingOpen(null);
         setOpenError(result.status.slice(6));
       } else if (result.status.startsWith('error:')) {
-        setPasswordError(result.status.slice(6));
+        setPasswordError(passwordErrorMessage(result.status.slice(6)));
       }
     } finally {
       setUnlocking(false);
@@ -182,7 +193,7 @@ export default function App() {
     <FeedbackProvider>
     <CrashCatcher>
     <NoticeProvider>
-    <div className="h-screen flex flex-col bg-base text-text-primary">
+    <div ref={page} className="h-screen flex flex-col bg-base text-text-primary">
       {screen === 'home' && (
         <HomeScreen
           reload={homeReload}
@@ -222,21 +233,21 @@ export default function App() {
       {screen === 'create-backup' && (
         <BackupFlow
           onBack={() => setScreen('home')}
-          onBackupComplete={async (udid, backupPath, existingPassword) => {
-            await openAndNavigate(udid, undefined, backupPath, undefined, undefined,
+          onBackupComplete={async (udid, backupPath, existingPassword, password) => {
+            await openAndNavigate(udid, password, backupPath, undefined, undefined,
               existingPassword ? EXISTING_PASSWORD_HINT : undefined);
           }}
         />
       )}
 
       {/* Bottom-right notices, stacked so they never overlap */}
-      <div className="fixed right-6 bottom-6 z-40 flex flex-col items-end gap-3">
+      <div className="notice-stack fixed right-6 bottom-6 z-40 flex flex-col items-end gap-3">
         <PayItForwardPrompt />
         <BusinessUsePrompt />
         <ExportCheckPrompt />
         <FixedReportNotice />
         <CrashNotice />
-        <UpdateNotice />
+        <UpdateNotice inBackup={screen === 'explore'} />
       </div>
 
       {/* "What's this worth to you?" before saves that skip the Save window */}
@@ -270,7 +281,7 @@ export default function App() {
                   Find it
                 </button>
               )}
-              {missingBackup && missingSessionId && (
+              {missingBackup && missingSession && (
                 <button type="button" onClick={removeMissingSession} className="text-xs font-medium text-accent hover:underline">
                   Remove from list
                 </button>
@@ -279,7 +290,7 @@ export default function App() {
             </div>
           </div>
           <button
-            onClick={() => { setOpenError(null); setMissingSessionId(null); }}
+            onClick={() => { setOpenError(null); setMissingSession(null); }}
             className="text-text-tertiary hover:text-text-primary flex-shrink-0"
             aria-label="Dismiss"
           >×</button>
@@ -300,7 +311,7 @@ export default function App() {
 
       {pendingOpen && (
         <PasswordDialog
-          deviceName={pendingOpen.deviceName}
+          deviceName={nickname(pendingOpen.udid) ?? pendingOpen.deviceName}
           hint={pendingOpen.hint}
           error={passwordError}
           loading={unlocking}
@@ -308,6 +319,11 @@ export default function App() {
           onCancel={() => {
             setPendingOpen(null);
             setPasswordError(null);
+          }}
+          onBackUp={() => {
+            setPendingOpen(null);
+            setPasswordError(null);
+            setScreen('create-backup');
           }}
         />
       )}

@@ -7,10 +7,13 @@
 //   normal         announce {"status":"ready"} like the engine, then serve requests
 //   crlf           the same, but end every line with \r\n (Windows text-mode stdout)
 //   crash-on-start write to stderr and exit with code 7 before serving anything
+//   library-missing, library-blocked
+//                  exit as PyInstaller's launcher does when it can't load Python's library
 //   close-stdin    close stdin straight away but keep running
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 
 const mode = process.argv[2] || 'normal';
 const EOL = mode === 'crlf' ? '\r\n' : '\n';
@@ -21,6 +24,17 @@ setInterval(() => {}, 60_000);
 const out = text => process.stdout.write(text);
 const line = obj => out(JSON.stringify(obj) + EOL);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+if (mode === 'library-missing' || mode === 'library-blocked') {
+  // In two writes, ending in the middle of the path, as OE-378's log had it.
+  const why = mode === 'library-missing' ? 'The specified module could not be found.'
+    : 'An Application Control policy has blocked this file.';
+  process.stderr.write("[PYI-1:ERROR] Failed to load Python DLL 'C:\\OpenExtract\\resources\\python\\");
+  setTimeout(() => {
+    process.stderr.write(`_internal\\python311.dll'.\nLoadLibrary: ${why}\n`, () => process.exit(255));
+  }, 30);
+  return;
+}
 
 if (mode === 'crash-on-start') {
   process.stderr.write('Traceback (most recent call last):\nModuleNotFoundError: No module named fake\n');
@@ -41,6 +55,8 @@ process.stderr.write('fake engine starting\n');
 line({ status: 'ready' });
 
 const held = [];
+const screens = [];
+let saving = false;
 let seq = 0;
 
 const handlers = {
@@ -53,6 +69,9 @@ const handlers = {
     }),
 
   pid: id => line({ id, result: process.pid }),
+
+  // The whole request, as the engine got it.
+  request: (id, params, req) => line({ id, result: req }),
 
   // No answer until a `release` call.
   hold: (id, params) => held.push({ id, params }),
@@ -115,6 +134,27 @@ const handlers = {
     else line({ id, result: { reports: params.count } });
   },
 
+  // A long save: a progress report every params.every ms, params.count of them, and no answer till then. A
+  // `screen` call that comes meanwhile is answered out of turn, as python/main.py does: it says which it's
+  // on, and answers after params.ms with no progress sent (or never, with params.stall).
+  save: async (id, params) => {
+    saving = true;
+    for (let i = 1; i <= params.count; i++) {
+      await sleep(params.every);
+      while (screens.length) {
+        const screen = screens.shift();
+        line({ jsonrpc: '2.0', method: 'engine.on', params: { id: screen.id } });
+        if (screen.params.stall) return;
+        await sleep(screen.params.ms);
+        line({ id: screen.id, result: { screen: screen.params.n } });
+      }
+      line({ jsonrpc: '2.0', method: 'export.progress', params: { done: i } });
+    }
+    saving = false;
+    line({ id, result: 'saved' });
+  },
+  screen: (id, params) => (saving ? screens.push({ id, params }) : line({ id, result: { screen: params.n } })),
+
   // Things a stray print, a library or a broken engine could put on stdout.
   noise: id => {
     out('WARN: decrypted 1234 bytes' + EOL);
@@ -132,6 +172,23 @@ const handlers = {
   stderr: (id, params) => {
     process.stderr.write(params.text);
     line({ id, result: 'ok' });
+  },
+
+  // A "Save all" PDF (electron/pdfExport.ts): no plan to split anything, then one call per
+  // conversation that writes its print-ready page into the staging folder it's given.
+  // params.slow[chat_id] ms first, reading nothing else meanwhile, like an engine stuck on
+  // one conversation's picture (OE-351).
+  plan_pdf_parts: id => line({ id, result: { groups: [] } }),
+  export_conversation: (id, params) => {
+    const ms = params.slow?.[params.chat_id];
+    if (ms) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    try {
+      const file = path.join(params.output_dir, `${params.display_name}.html`);
+      fs.writeFileSync(file, '<html><body>a conversation</body></html>');
+      line({ id, result: { file, message_count: 1 } });
+    } catch (err) {
+      line({ id, error: { code: -32000, message: err.message } }); // the app gave up and took its folder back
+    }
   },
 
   // Die mid-line, like a crash in native code.
@@ -158,6 +215,6 @@ process.stdin.on('data', chunk => {
     }
     const handler = handlers[req.method];
     if (!handler) line({ id: req.id, error: { code: -32601, message: `Unknown method: ${req.method}` } });
-    else handler(req.id, req.params ?? {});
+    else handler(req.id, req.params ?? {}, req);
   }
 });

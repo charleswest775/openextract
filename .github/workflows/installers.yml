@@ -46,6 +46,9 @@ on:
       # Moving the OpenExtract AI pin changes the add-on the Mac and Windows apps carry.
       - 'ai-addon.json'
       - 'scripts/ai-addon-pin.mjs'
+      # Moving the ask server's pin changes the program the Mac and Windows apps carry.
+      - 'ask-server.json'
+      - 'scripts/ask-server-pin.mjs'
       - 'scripts/bundle-engine.mjs'
       - 'scripts/installers/**'
       - 'scripts/update-feed.mjs'
@@ -150,6 +153,12 @@ jobs:
           set -euo pipefail
           MCPB="$(node scripts/ai-addon-pin.mjs fetch)"
           echo "OPENEXTRACT_AI_BUNDLED_MCPB=$MCPB" >> "$GITHUB_ENV"
+      # As release.yml does: the Mac and Windows apps carry the pinned ask server (none while
+      # ask-server.json pins nothing).
+      - name: Fetch Ask's program
+        if: runner.os != 'Linux'
+        shell: bash
+        run: node scripts/ask-server-pin.mjs fetch
 
       - name: Build Electron app
         run: npm run build

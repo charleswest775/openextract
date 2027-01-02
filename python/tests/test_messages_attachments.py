@@ -606,7 +606,7 @@ class TestPageFields(Case):
         """get_messages_on_day reads its pages through get_messages."""
         self.folder.attach(1, "here.jpeg", picture())
         self.folder.attach(2, "gone.jpeg", picture(), stored=False)
-        counter = YearCounter(self.ext, None, None, None, None)
+        counter = YearCounter(self.ext, None, None, None, None, None)
         days = {messages.local_datetime(m["date"]).date().isoformat() for m in self.page()}
         found = {}
         for day in days:

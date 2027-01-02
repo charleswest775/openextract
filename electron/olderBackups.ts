@@ -57,6 +57,8 @@ export interface TrashBackupDeps {
   /** Whether OpenExtract is making a backup now; its folder may be this one. */
   backingUp: () => boolean;
   check: (backupDir: string) => Promise<TrashCheck>;
+  /** The nickname the person gave this iPhone, if any (nicknames.ts). */
+  nickname?: () => string | undefined;
   confirm: (options: Record<string, unknown>) => Promise<{ response: number }>;
   /** The engine closes the backup if it's open, and whatever it reads from it. */
   release: (backupDir: string) => Promise<void>;
@@ -171,10 +173,13 @@ export function confirmation(older: BackupFacts, newer: BackupFacts, platform: s
  * The dialog for any backup on the list. This one may be the only copy of what's in it, so that
  * comes first; then what else of this iPhone stays. The first button keeps it, as does closing it.
  */
-export function backupConfirmation(c: { backup: TrashFacts; others: OtherBackup[]; more_others: number }, platform: string) {
+export function backupConfirmation(c: { backup: TrashFacts; others: OtherBackup[]; more_others: number }, platform: string, nickname?: string) {
   const trash = trashName(platform);
   const { backup, others } = c;
-  const name = shortName(backup.device_name) || 'this iPhone';
+  // With a nickname, both: the list shows the nickname, the backup itself has the iPhone's own name.
+  const ownName = shortName(backup.device_name);
+  const given = shortName(nickname);
+  const name = given && ownName && given !== ownName ? `${given} (${ownName})` : given || ownName || 'this iPhone';
   const warnings: string[] = [];
   // One that didn't finish isn't a copy to count on.
   const whole = others.filter(o => !o.unfinished);
@@ -319,7 +324,7 @@ export async function trashBackup(deps: TrashBackupDeps, backupDir: unknown): Pr
     const first = await deps.check(backupDir);
     if (first.allowed !== true) return { status: 'refused', message: first.reason };
 
-    const { response } = await deps.confirm(backupConfirmation(first, deps.platform));
+    const { response } = await deps.confirm(backupConfirmation(first, deps.platform, deps.nickname?.()));
     if (response !== 1) return { status: 'cancelled' };
 
     // The dialog may have been up for hours: a drive swapped, a backup started or written into it,

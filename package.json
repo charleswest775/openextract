@@ -1,6 +1,6 @@
 {
   "name": "openextract",
-  "version": "0.26.0",
+  "version": "0.27.7",
   "description": "Free, open-source iPhone backup extractor",
   "main": "dist-electron/main.js",
   "author": "OpenExtract Contributors",
@@ -22,6 +22,7 @@
     "python:bundle": "node scripts/bundle-engine.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@fontsource/fraunces": "^5.2.9",
     "@fontsource/geist": "^5.2.8",
     "@fontsource/ibm-plex-mono": "^5.2.7",
@@ -69,6 +70,18 @@
         "filter": [
           "*.mcpb"
         ]
+      },
+      {
+        "from": "build/ask-server",
+        "to": "ask-server"
+      },
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "licenses",
+        "to": "licenses"
       }
     ],
     "publish": {

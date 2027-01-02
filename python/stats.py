@@ -9,10 +9,11 @@ from collections import Counter
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from ios_backup_core.db import connect_readonly, get_database
+from ios_backup_core.db import is_other_layout, open_database
 from ios_backup_core.extractors.voicemail import VoicemailExtractor as CoreVoicemailExtractor
 
 from contacts import resolve_contact
+from message_counts import is_message
 from messages import apple_date_to_iso, NANOSECOND_THRESHOLD
 
 
@@ -25,18 +26,16 @@ _GROUP_CHAT_IDENTIFIER = re.compile(r"chat\d+", re.IGNORECASE)
 _DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
-def _safe_connect(db_path: str, backup=None) -> Optional[sqlite3.Connection]:
-    """Open a SQLite DB read-only (never writing into the backup) with performance PRAGMAs."""
-    if not db_path:
-        return None
-    try:
-        conn = connect_readonly(db_path, backup)
+def _connect(backup, path: str, domain: str = "HomeDomain") -> Optional[sqlite3.Connection]:
+    """Open a database of the backup read-only (never writing into the backup) with performance PRAGMAs.
+
+    None when the backup has none; raises when it has and it can't be read."""
+    conn = open_database(backup, path, domain)
+    if conn is not None:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA cache_size = -10000")
         conn.execute("PRAGMA temp_store = MEMORY")
-        return conn
-    except Exception:
-        return None
+    return conn
 
 
 def _apple_ts_to_iso(ts) -> Optional[str]:
@@ -54,7 +53,8 @@ class StatsComputer:
     """Computes comprehensive backup statistics in a single call."""
 
     def __init__(self, photo_extractor=None, whatsapp_extractor=None, podcast_extractor=None, *,
-                 voice_memo_extractor=None, calendar_extractor=None):
+                 voice_memo_extractor=None, calendar_extractor=None, files_extractor=None,
+                 browser_history_extractor=None):
         # The Photos screen's extractor, so the Overview counts photos the same
         # way and from the same per-backup cache.
         self._photo_extractor = photo_extractor
@@ -66,62 +66,52 @@ class StatsComputer:
         # The Voice Memos and Calendar screens' (their local_tz and stand-ins), likewise.
         self._voice_memo_extractor = voice_memo_extractor
         self._calendar_extractor = calendar_extractor
+        # The Files and Web history screens'
+        self._files_extractor = files_extractor
+        self._browser_history_extractor = browser_history_extractor
 
     def compute(self, backup, contacts: dict) -> dict:
-        """Return all stats for a backup. Each section is independent — failures are isolated."""
+        """Return all stats for a backup. Each section is independent — failures are isolated.
+
+        ``overview["unreadable"]`` names the kinds, as the app's screens are named, that are in the
+        backup and couldn't be read: none of it when its number is 0, and otherwise some of it. Their
+        numbers are only of what could be.
+        """
         errors = []
+        unreadable = []
 
         info = backup.info if hasattr(backup, "info") else {}
         overview = {
             "device_name": info.get("device_name", getattr(backup, "device_name", "Unknown")),
             "product_type": info.get("product_type", ""),
             "ios_version": info.get("product_version", ""),
+            "serial_number": info.get("serial_number", ""),
             "last_backup": info.get("last_backup", ""),
             "encrypted": info.get("encrypted", False),
             "size_gb": info.get("size_gb", getattr(backup, "size_gb", 0)) or 0,
         }
 
-        # Messages
-        try:
-            msg_stats = self._message_stats(backup, contacts)
-        except Exception as e:
-            msg_stats = self._empty_message_stats()
-            errors.append(f"messages: {e}")
+        def read(kind: str, what: str, stats, empty):
+            try:
+                found = stats()
+            except Exception as e:
+                errors.append(f"{what}: {e}")
+                # An older iOS's layout isn't damage, but what the Messages screen says of one is why there are none
+                if kind == "messages" or not is_other_layout(e):
+                    unreadable.append(kind)
+                return empty
+            if isinstance(found, dict) and found.pop("incomplete", None):
+                unreadable.append(kind)
+            return found
 
-        # Photos
-        try:
-            photo_stats = self._photo_stats(backup)
-        except Exception as e:
-            photo_stats = self._empty_photo_stats()
-            errors.append(f"photos: {e}")
-
-        # Contacts
-        try:
-            contact_count = self._contact_count(backup)
-        except Exception as e:
-            contact_count = 0
-            errors.append(f"contacts: {e}")
-
-        # Calls
-        try:
-            call_stats = self._call_stats(backup, contacts)
-        except Exception as e:
-            call_stats = self._empty_call_stats()
-            errors.append(f"calls: {e}")
-
-        # Notes
-        try:
-            note_stats = self._note_stats(backup)
-        except Exception as e:
-            note_stats = {"total": 0, "avg_length_chars": 0, "longest_chars": 0}
-            errors.append(f"notes: {e}")
-
-        # Voicemails
-        try:
-            vm_stats = self._voicemail_stats(backup)
-        except Exception as e:
-            vm_stats = {"total": 0, "total_duration_seconds": 0, "read": 0, "unread": 0}
-            errors.append(f"voicemails: {e}")
+        msg_stats = read("messages", "messages", lambda: self._message_stats(backup, contacts), self._empty_message_stats())
+        photo_stats = read("photos", "photos", lambda: self._photo_stats(backup), self._empty_photo_stats())
+        contact_count = read("contacts", "contacts", lambda: self._contact_count(backup), 0)
+        call_stats = read("calls", "calls", lambda: self._call_stats(backup, contacts), self._empty_call_stats())
+        note_stats = read("notes", "notes", lambda: self._note_stats(backup),
+                          {"total": 0, "deleted": 0, "avg_length_chars": 0, "longest_chars": 0})
+        vm_stats = read("voicemail", "voicemails", lambda: self._voicemail_stats(backup),
+                        {"total": 0, "total_duration_seconds": 0, "read": 0, "unread": 0})
 
         overview["total_messages"] = msg_stats.get("total", 0)
         overview["total_conversations"] = msg_stats.get("total_conversations", 0)
@@ -150,7 +140,11 @@ class StatsComputer:
             errors.append(f"hidden photos in backup: {e}")
         overview["total_contacts"] = contact_count
         overview["total_calls"] = call_stats.get("total", 0)
+        # Not encrypted, so the calls are only the ones known from their voicemails (calls.py)
+        overview["call_history_left_out"] = call_stats.pop("history_left_out", False)
+        # Those in Recently Deleted are counted apart, as the Timeline leaves them out; the Notes screen lists them
         overview["total_notes"] = note_stats.get("total", 0)
+        overview["total_deleted_notes"] = note_stats.pop("deleted", 0)
         overview["total_voicemails"] = vm_stats.get("total", 0)
 
         # WhatsApp: kept apart from total_messages, which is sms.db's.
@@ -182,13 +176,14 @@ class StatsComputer:
         try:
             memo_stats = self._voice_memo_stats(backup)
         except Exception as e:
-            memo_stats = {"recordings": 0, "seconds": 0, "deleted": 0, "with_audio": 0, "status": "error"}
+            memo_stats = {"recordings": 0, "seconds": 0, "deleted": 0, "with_audio": 0, "deleted_with_audio": 0, "status": "error"}
             errors.append(f"voice memos: {e}")
         if memo_stats.get("error"):
             errors.append(f"voice memos: {memo_stats['error']}")
         overview["total_voice_memos"] = memo_stats["recordings"]
         overview["total_deleted_voice_memos"] = memo_stats["deleted"]
         overview["total_voice_memos_with_audio"] = memo_stats["with_audio"]
+        overview["total_deleted_voice_memos_with_audio"] = memo_stats["deleted_with_audio"]
         overview["total_voice_memo_seconds"] = memo_stats["seconds"]
         overview["voice_memos_status"] = memo_stats["status"]
 
@@ -205,6 +200,23 @@ class StatsComputer:
         overview["total_calendars"] = cal_stats["calendars"]
         overview["total_calendars_with_events"] = cal_stats["with_events"]
         overview["calendar_status"] = cal_stats["status"]
+
+        # Files (the Files app's own, On My iPhone): Recently Deleted counted apart, as the screen lists them
+        files = []
+        try:
+            files = self._files_extractor.list_files(backup)["files"] if self._files_extractor is not None else []
+        except Exception as e:
+            errors.append(f"files: {e}")
+        kept = [f for f in files if not f["is_deleted"]]
+        overview["total_files"] = len(kept)
+        overview["total_deleted_files"] = len(files) - len(kept)
+        overview["total_files_bytes"] = sum(f["size"] or 0 for f in kept)
+
+        # Web history: the page visits its screen lists
+        overview["total_web_visits"] = read("browser_history", "web history", lambda: self._web_history(backup), {"total": 0})["total"]
+
+        unreadable += [kind for kind in ("whatsapp", "podcasts", "voice_memos", "calendar") if overview[f"{kind}_status"] == "error"]
+        overview["unreadable"] = unreadable
 
         # Remove internal keys from sub-dicts
         msg_stats.pop("total", None)
@@ -224,21 +236,23 @@ class StatsComputer:
     # ── Messages ──────────────────────────────────────────────────────────────
 
     def _message_stats(self, backup, contacts: dict) -> dict:
-        db_path = get_database(backup, "Library/SMS/sms.db", "HomeDomain")
-        conn = _safe_connect(db_path, backup)
+        conn = _connect(backup, "Library/SMS/sms.db")
         if not conn:
             return self._empty_message_stats()
 
         try:
             c = conn.cursor()
 
+            # Messages, not every row: the same ones the Messages and People screens count
+            message, params = is_message(c)
             total = c.execute(
-                "SELECT COUNT(DISTINCT message_id) FROM chat_message_join"
+                "SELECT COUNT(DISTINCT m.ROWID) FROM message m "
+                f"JOIN chat_message_join cmj ON cmj.message_id = m.ROWID WHERE {message}", params
             ).fetchone()[0]
             sent = c.execute(
                 "SELECT COUNT(DISTINCT m.ROWID) FROM message m "
                 "JOIN chat_message_join cmj ON cmj.message_id = m.ROWID "
-                "WHERE m.is_from_me = 1"
+                f"WHERE m.is_from_me = 1 AND {message}", params
             ).fetchone()[0]
             received = total - sent
 
@@ -272,7 +286,7 @@ class StatsComputer:
             try:
                 imessage_count = c.execute(
                     "SELECT COUNT(*) FROM message m JOIN chat_message_join cmj ON m.ROWID = cmj.message_id "
-                    "JOIN chat ch ON ch.ROWID = cmj.chat_id WHERE ch.service_name = 'iMessage'"
+                    f"JOIN chat ch ON ch.ROWID = cmj.chat_id WHERE ch.service_name = 'iMessage' AND {message}", params
                 ).fetchone()[0]
                 sms_count = total - imessage_count
             except Exception:
@@ -318,10 +332,12 @@ class StatsComputer:
                            COUNT(cmj.message_id) AS msg_count
                     FROM chat ch
                     JOIN chat_message_join cmj ON ch.ROWID = cmj.chat_id
+                    JOIN message m ON m.ROWID = cmj.message_id
+                    WHERE {message}
                     GROUP BY ch.ROWID
                     ORDER BY msg_count DESC
                     LIMIT 5
-                """).fetchall()
+                """, params).fetchall()
                 for row in rows:
                     name = row[2] or ""
                     if not name:
@@ -353,9 +369,9 @@ class StatsComputer:
                 # Busiest day of week (strftime %w: 0=Sunday, 6=Saturday)
                 day_row = c.execute(f"""
                     SELECT strftime('%w', {date_expr}, 'unixepoch', 'localtime') AS dow, COUNT(*) AS c
-                    FROM message WHERE date > 0
+                    FROM message m WHERE date > 0 AND {message}
                     GROUP BY dow ORDER BY c DESC LIMIT 1
-                """).fetchone()
+                """, params).fetchone()
                 if day_row:
                     # strftime %w: 0=Sun, 1=Mon, ..., 6=Sat
                     day_idx = int(day_row[0])
@@ -366,9 +382,9 @@ class StatsComputer:
                 # Busiest hour
                 hour_row = c.execute(f"""
                     SELECT strftime('%H', {date_expr}, 'unixepoch', 'localtime') AS hr, COUNT(*) AS c
-                    FROM message WHERE date > 0
+                    FROM message m WHERE date > 0 AND {message}
                     GROUP BY hr ORDER BY c DESC LIMIT 1
-                """).fetchone()
+                """, params).fetchone()
                 if hour_row:
                     busiest_hour = int(hour_row[0])
             except Exception:
@@ -407,16 +423,14 @@ class StatsComputer:
 
     def _photo_stats(self, backup) -> dict:
         # Reuse the same DB open logic as PhotoExtractor
-        db_path = get_database(backup, "Media/PhotoData/Photos.sqlite", domain="CameraRollDomain")
-        if not db_path:
-            db_path = get_database(backup, "PhotoData/Photos.sqlite", domain="CameraRollDomain")
-        conn = _safe_connect(db_path, backup)
+        conn = (_connect(backup, "Media/PhotoData/Photos.sqlite", "CameraRollDomain")
+                or _connect(backup, "PhotoData/Photos.sqlite", "CameraRollDomain"))
         if not conn:
             return self._empty_photo_stats()
 
         try:
             c = conn.cursor()
-            from photos import asset_table, not_hidden_filter
+            from photos import asset_kind, asset_table, not_hidden_filter
             assets = asset_table(c)
 
             # Check which columns exist
@@ -435,18 +449,19 @@ class StatsComputer:
             # None means they couldn't be told apart, and the screen lists every row.
             in_backup = self._photos().ids_in_backup(backup)
 
-            kind_map = {0: "photo", 1: "video", 2: "live_photo", 3: "live_photo"}
             library_kinds = Counter()  # every library row, for total_photos/total_videos
             kinds = Counter()
             total_favorites = 0
             with_location = 0
             dates = []
             total_video_duration = 0.0
-            for pk, kind, favorite, latitude, longitude, created, duration in c.execute(
-                f"SELECT Z_PK, ZKIND, {column('ZFAVORITE')}, {column('ZLATITUDE')}, {column('ZLONGITUDE')}, "
-                f"{column('ZDATECREATED')}, {column('ZDURATION')} FROM {assets} {trash_filter}"
+            for pk, kind, subtype, favorite, latitude, longitude, created, duration in c.execute(
+                f"SELECT Z_PK, ZKIND, {column('ZKINDSUBTYPE')}, {column('ZFAVORITE')}, {column('ZLATITUDE')}, "
+                f"{column('ZLONGITUDE')}, {column('ZDATECREATED')}, {column('ZDURATION')} FROM {assets} {trash_filter}"
             ):
-                label = kind_map.get(kind if kind is not None else 0, "other")
+                label = asset_kind(kind, subtype)
+                if label == "unknown":
+                    label = "other"
                 library_kinds[label] += 1
                 if in_backup is not None and pk not in in_backup:
                     continue
@@ -462,8 +477,9 @@ class StatsComputer:
                 if kind == 1 and duration:
                     total_video_duration += float(duration)
 
-            # In ZKIND order, as the breakdown shows them.
-            by_kind = {label: kinds[label] for label in ("photo", "video", "live_photo", "other") if kinds[label]}
+            # In the order the breakdown shows them.
+            by_kind = {label: kinds[label] for label in ("photo", "live_photo", "screenshot", "video", "other")
+                       if kinds[label]}
             total_videos = library_kinds["video"]
             total_photos = sum(library_kinds.values()) - total_videos
             earliest = _apple_ts_to_iso(min(dates)) if dates else None
@@ -502,12 +518,12 @@ class StatsComputer:
     # ── Contacts ──────────────────────────────────────────────────────────────
 
     def _contact_count(self, backup) -> int:
-        db_path = get_database(backup, "Library/AddressBook/AddressBook.sqlitedb", domain="HomeDomain")
-        conn = _safe_connect(db_path, backup)
+        conn = _connect(backup, "Library/AddressBook/AddressBook.sqlitedb")
         if not conn:
             return 0
         try:
-            return conn.execute("SELECT COUNT(*) FROM ABPerson").fetchone()[0]
+            # Each card, not an index of them: a damaged card is then an error here, as it is on the screen
+            return conn.execute("SELECT COUNT(*) FROM ABPerson NOT INDEXED").fetchone()[0]
         finally:
             conn.close()
 
@@ -518,16 +534,21 @@ class StatsComputer:
         extractor = CallExtractor()
         result = extractor.list_calls(backup, contacts, offset=0, limit=999999)
         calls = result.get("calls", [])
+        if result.get("error") and not result.get("empty_reason"):
+            raise RuntimeError(result["error"])
+        left_out = extractor.history_left_out(backup, result)
         if not calls:
-            return self._empty_call_stats()
+            return {**self._empty_call_stats(), "history_left_out": left_out}
 
         total = result.get("total", len(calls))
         incoming = sum(1 for c in calls if c["direction"] == "incoming")
         outgoing = total - incoming
         answered = sum(1 for c in calls if c["status"] == "answered")
-        missed = total - answered
+        # Only a call that came in can be missed (calls.py call_kind)
+        missed = sum(1 for c in calls if c["status"] != "answered" and c["direction"] != "outgoing")
 
-        durations = [float(c["duration"] or 0) for c in calls if c.get("duration")]
+        # A missed call that left a voicemail comes with the voicemail's length, which nobody spent talking
+        durations = [float(c["duration"]) for c in calls if c["status"] == "answered" and c.get("duration")]
         total_duration = sum(durations)
         avg_duration = total_duration / len(durations) if durations else 0.0
         longest = max(durations) if durations else 0.0
@@ -539,11 +560,14 @@ class StatsComputer:
         top_contacts = [{"name": name, "count": cnt} for name, cnt in name_counts.most_common(5)]
 
         return {
+            "incomplete": result.get("incomplete"),
+            "history_left_out": left_out,
             "total": total,
             "incoming": incoming,
             "outgoing": outgoing,
             "answered": answered,
             "missed": missed,
+            "not_answered": total - answered - missed,
             "total_duration_seconds": total_duration,
             "avg_duration_seconds": round(avg_duration, 1),
             "longest_call_seconds": longest,
@@ -554,7 +578,7 @@ class StatsComputer:
 
     def _empty_call_stats(self) -> dict:
         return {
-            "total": 0, "incoming": 0, "outgoing": 0, "answered": 0, "missed": 0,
+            "total": 0, "incoming": 0, "outgoing": 0, "answered": 0, "missed": 0, "not_answered": 0,
             "total_duration_seconds": 0, "avg_duration_seconds": 0,
             "longest_call_seconds": 0, "facetime_count": 0, "regular_count": 0,
             "top_contacts": [],
@@ -567,14 +591,16 @@ class StatsComputer:
         from notes import NoteExtractor
         extractor = NoteExtractor()
         result = extractor.list_notes(backup)
-        notes = result.get("notes", [])
-
-        if not notes:
-            return {"total": 0, "avg_length_chars": 0, "longest_chars": 0}
+        if result.get("error"):
+            raise RuntimeError(result["error"])
+        listed = result.get("notes", [])
+        notes = [n for n in listed if not n.get("is_deleted")]
 
         lengths = [len(n.get("body", "") or "") for n in notes]
         return {
+            "incomplete": result.get("incomplete"),
             "total": len(notes),
+            "deleted": len(listed) - len(notes),
             "avg_length_chars": round(sum(lengths) / len(lengths)) if lengths else 0,
             "longest_chars": max(lengths) if lengths else 0,
         }
@@ -650,7 +676,8 @@ class StatsComputer:
         Recordings"), seconds their summed duration in whole seconds, deleted
         those in Recently Deleted, which the screen lists too and a save
         writes, with_audio the listed ones (deleted included) whose audio is
-        in the backup, which is what an "Audio files" save can write. status is "ok" when anything is listed (recordings is 0 when
+        in the backup, which is what an "Audio files" save can write, and
+        deleted_with_audio how many of those are in Recently Deleted. status is "ok" when anything is listed (recordings is 0 when
         every recording is in Recently Deleted), or why there is nothing:
         "not_in_backup", "no_records", "unsupported_format", or "error" (in
         the backup but unreadable; only that one also comes back as
@@ -660,7 +687,7 @@ class StatsComputer:
         if extractor is None:
             from voice_memos import VoiceMemoExtractor
             extractor = VoiceMemoExtractor()
-        none = {"recordings": 0, "seconds": 0, "deleted": 0, "with_audio": 0}
+        none = {"recordings": 0, "seconds": 0, "deleted": 0, "with_audio": 0, "deleted_with_audio": 0}
         listed = extractor.list_voice_memos(backup)
         memos = listed.get("voice_memos") or []
         if listed.get("error") and listed.get("empty_reason") != "unsupported_format":
@@ -674,7 +701,8 @@ class StatsComputer:
             if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
                 seconds += value
         return {"recordings": len(kept), "seconds": int(round(seconds)), "deleted": len(memos) - len(kept),
-                "with_audio": sum(1 for m in memos if m.get("audio_available")), "status": "ok"}
+                "with_audio": sum(1 for m in memos if m.get("audio_available")),
+                "deleted_with_audio": sum(1 for m in memos if m.get("audio_available") and m.get("is_deleted")), "status": "ok"}
 
     # ── Calendar ──────────────────────────────────────────────────────────────
 
@@ -713,6 +741,18 @@ class StatsComputer:
         return {"events": len(mine), "other_events": len(events) - len(mine), "calendars": own,
                 "with_events": len({e.get("calendar_id") for e in mine}), "status": "ok"}
 
+    # ── Web history ───────────────────────────────────────────────────────────
+
+    def _web_history(self, backup) -> dict:
+        extractor = self._browser_history_extractor
+        if extractor is None:
+            from browser_history import BrowserHistoryExtractor
+            extractor = BrowserHistoryExtractor()
+        result = extractor.list_browser_history(backup, "all", 0, 1)
+        if result.get("error"):
+            raise RuntimeError(result["error"])
+        return result
+
     # ── Voicemails ────────────────────────────────────────────────────────────
 
     def _voicemail_stats(self, backup) -> dict:
@@ -723,6 +763,7 @@ class StatsComputer:
         rows = [r for r in result["rows"] if r["folder"] != "deleted"]
         read_count = sum(1 for r in rows if r["flags"] & 1)
         return {
+            "incomplete": result.get("incomplete"),
             "total": len(rows),
             "total_duration_seconds": sum(float(r["duration"] or 0) for r in rows),
             "read": read_count,

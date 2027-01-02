@@ -3,7 +3,8 @@
 // Receives in-app feedback reports and files each one as an issue in a private
 // GitHub repo, so users don't need a GitHub account and reports aren't public.
 // Used by api/feedback.js and api/feedback-status.js; Vercel doesn't deploy
-// files in an underscore folder as functions of their own.
+// files in an underscore folder as functions of their own. ask-places.js files
+// the Ask edition's email addresses through fileIssue too.
 //
 // Setup (Vercel project settings → Environment Variables):
 //   GITHUB_FEEDBACK_TOKEN  fine-grained token with Issues: read and write on the feedback repo only
@@ -44,6 +45,7 @@ const AREAS = {
   podcasts: { label: 'Podcasts', labels: ['python-engine'] },
   voice_memos: { label: 'Voice Memos', labels: ['python-engine'] },
   calendar: { label: 'Calendar', labels: ['python-engine'] },
+  files: { label: 'Files', labels: ['python-engine'] },
   browser_history: { label: 'Web history', labels: ['python-engine'] },
   record_recovery: { label: 'Recovering deleted messages', labels: ['messages'] },
   export: { label: 'Exporting', labels: ['export'] },
@@ -70,6 +72,12 @@ function str(value) {
   return typeof value === 'string' ? value : '';
 }
 
+const BAD_EMAIL = "That email address doesn't look right. Check it, or leave it empty.";
+
+function validEmail(email) {
+  return email.length <= LIMITS.email && EMAIL_PATTERN.test(email);
+}
+
 /** Checks a report from the app. Returns { report } or { error } with a message the app shows as is. */
 function validateReport(body) {
   if (!body || typeof body !== 'object') return { error: 'The report was empty.' };
@@ -90,9 +98,7 @@ function validateReport(body) {
   }
 
   const email = str(body.email).trim();
-  if (email && (email.length > LIMITS.email || !EMAIL_PATTERN.test(email))) {
-    return { error: "That email address doesn't look right. Check it, or leave it empty." };
-  }
+  if (email && !validEmail(email)) return { error: BAD_EMAIL };
 
   const token = str(body.token);
   if (!TOKEN_PATTERN.test(token)) return { error: 'Please update OpenExtract and try again.' };
@@ -151,20 +157,23 @@ function issueLabels(report) {
   return [...labels];
 }
 
-/** -1, 0 or 1, comparing dotted version numbers ("0.9.10" is newer than "0.9.2"), as the app does (electron/feedbackReports.ts). */
+/**
+ * -1, 0 or 1, comparing dotted version numbers ("0.9.10" is newer than "0.9.2"), as the app does
+ * (electron/feedbackReports.ts): the Ask edition's 0.28.0-ask.1 is newer than 0.27.4 and older than 0.28.0.
+ */
 function compareVersions(a, b) {
-  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
-  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  const pa = String(a).split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b).split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0);
     if (d) return d > 0 ? 1 : -1;
   }
-  return 0;
+  return Number(String(b).includes('-')) - Number(String(a).includes('-'));
 }
 
 /** The version of the app a report came from ("App: OpenExtract 0.17.0 on …" in its diagnostics), or null if it doesn't say. */
 function reportAppVersion(report) {
-  const m = String(report.diagnostics || '').match(/^App: OpenExtract (\d+(?:\.\d+)*)/m);
+  const m = String(report.diagnostics || '').match(/^App: OpenExtract (\d+(?:\.\d+)*(?:-[\w.]+)?)/m);
   return m ? m[1] : null;
 }
 
@@ -269,6 +278,14 @@ function github(env, fetchFn, path, init = {}) {
   });
 }
 
+/** Files an issue in the private repo ({ title, body, labels }) and returns GitHub's answer. */
+async function fileIssue(env, fetchFn, issue, init = {}) {
+  const post = body => github(env, fetchFn, '/issues', { ...init, method: 'POST', body: JSON.stringify(body) });
+  const res = await post(issue);
+  // A label that can't be applied shouldn't lose the report.
+  return res.status === 422 ? post({ title: issue.title, body: issue.body }) : res;
+}
+
 const NOT_SET_UP = { status: 503, body: { error: "Feedback can't be received right now. Please try again later." } };
 
 function isJson(headers) {
@@ -293,12 +310,7 @@ async function receiveReport(req, env, fetchFn, now = Date.now()) {
     return { status: 429, body: { error: 'Too many reports were sent from your network in a short time. Please try again in a few minutes.' } };
   }
 
-  const issue = { title: issueTitle(report), body: issueBody(report), labels: issueLabels(report) };
-  let res = await github(env, fetchFn, '/issues', { method: 'POST', body: JSON.stringify(issue) });
-  // A label that can't be applied shouldn't lose the report.
-  if (res.status === 422) {
-    res = await github(env, fetchFn, '/issues', { method: 'POST', body: JSON.stringify({ title: issue.title, body: issue.body }) });
-  }
+  const res = await fileIssue(env, fetchFn, { title: issueTitle(report), body: issueBody(report), labels: issueLabels(report) });
   if (!res.ok) {
     console.error(`[feedback] GitHub answered ${res.status} when filing a report`);
     return { status: 502, body: { error: "The report couldn't be saved. Please try again later." } };
@@ -357,6 +369,9 @@ module.exports = {
   KINDS,
   AREAS,
   LIMITS,
+  BAD_EMAIL,
+  validEmail,
+  fileIssue,
   validateReport,
   issueTitle,
   issueBody,

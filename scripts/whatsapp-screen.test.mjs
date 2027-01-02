@@ -12,8 +12,10 @@
 // Run with: node --test scripts/whatsapp-screen.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { FakeNode, fakePage } from './test-helpers/fake-page.mjs';
 import { fakeBridge, loadTs } from './test-helpers/load-ts.mjs';
 
 const wa = loadTs('src/lib/whatsapp.ts');
@@ -23,9 +25,8 @@ const { parseQuery } = loadTs('src/lib/search.ts');
 // Enough to run a component or hook function: state and refs kept between
 // renders, effects run after a render and cleaned up on unmount. Elements are
 // React's own (react/jsx-runtime isn't replaced). Host elements in the output
-// get stand-in DOM nodes (focus, contains, querySelectorAll('button…'), closest,
-// which finds no scrolling pane), and refs on them are filled in before effects
-// run, as React DOM does.
+// get stand-in DOM nodes (test-helpers/fake-page.mjs; closest finds no scrolling
+// pane), and refs on them are filled in before effects run, as React DOM does.
 
 function hooksRuntime() {
   let current = null;
@@ -49,6 +50,9 @@ function hooksRuntime() {
     },
     useMemo: fn => fn(),
     useCallback: fn => fn,
+    memo: component => component,
+    createContext: value => ({ Provider: ({ children }) => children, value }),
+    useContext: ctx => ctx.value,
   };
 
   function mount(Component, props, { strict = false } = {}) {
@@ -57,6 +61,7 @@ function hooksRuntime() {
       current = c;
       c.i = 0;
       try { c.out = Component(c.props); } finally { current = null; }
+      takeAway(c.nodes);
       c.nodes = attach(c.out);
       const queue = c.queue;
       c.queue = [];
@@ -76,7 +81,7 @@ function hooksRuntime() {
       get out() { return c.out; },
       get nodes() { return c.nodes; },
       rerender() { render(); return c.out; },
-      unmount() { for (const s of c.slots) if (s && 'cleanup' in s) s.cleanup?.(); },
+      unmount() { takeAway(c.nodes); for (const s of c.slots) if (s && 'cleanup' in s) s.cleanup?.(); },
     };
   }
   return { R, mount };
@@ -90,7 +95,7 @@ function attach(tree) {
     if (Array.isArray(el)) { el.forEach(x => walk(x, parent)); return; }
     let node = parent;
     if (typeof el.type === 'string') {
-      node = fakeNode(el, parent);
+      node = fakeNode(el, parent, typeof el.ref === 'object' ? el.ref?.current : null);
       all.push(node);
       if (el.ref && typeof el.ref === 'object') el.ref.current = node;
     }
@@ -100,22 +105,20 @@ function attach(tree) {
   return all;
 }
 
-function fakeNode(el, parent) {
-  const node = {
-    tag: el.type, props: el.props, parent, children: [], isConnected: true,
-    focus() { globalThis.document.activeElement = node; },
-    contains(other) { for (let n = other; n; n = n.parent) if (n === node) return true; return false; },
-    closest() { return null; },
-    querySelectorAll() {
-      const out = [];
-      const visit = n => { for (const k of n.children) { if (k.tag === 'button' && !k.props.disabled) out.push(k); visit(k); } };
-      visit(node);
-      return out;
-    },
-  };
-  parent?.children.push(node);
+/** Whichever page the test has (fakePage), if it has one. */
+const PAGE = { get document() { return globalThis.document ?? {}; }, get body() { return globalThis.document?.body; }, tell() {} };
+
+/** `same`: what its ref pointed at, which stays the same element when it's drawn again. */
+function fakeNode(el, parent, same) {
+  const attrs = { ...el.props, class: el.props.className, tabindex: el.props.tabIndex };
+  const node = same instanceof FakeNode ? Object.assign(same, { attrs, children: [], parent: null }) : new FakeNode(PAGE, el.type, attrs);
+  node.props = el.props;
+  node.closest = () => null;
+  (parent ?? PAGE.body)?.add(node);
   return node;
 }
+
+function takeAway(nodes = []) { for (const n of nodes) if (n.parent && n.parent === PAGE.body) n.remove(); }
 
 /** The first element in a tree that passes `test`. */
 function find(tree, test) {
@@ -176,6 +179,8 @@ const chat = (chat_id, display_name, chat_type, handle, chat_identifier) => ({
 const RILEY = chat(3, 'Riley Park', 'individual', '+15035550190', '15035550190@s.whatsapp.net');
 const CLUB = chat(4, 'Book club', 'group', '', '120363000000000001@g.us');
 const CHATS = [RILEY, CLUB];
+/** The date filter with nothing picked. */
+const NO_DATES = { dates: loadTs('src/lib/chatDates.ts').ANY_DATE, counts: null };
 
 test('a group message found by its sender opens in the group and stays there (search result → WhatsApp)', () => {
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
@@ -184,7 +189,7 @@ test('a group message found by its sender opens in the group and stays there (se
   const entries = [waEntry(101, CLUB, { sender: 'Riley Park', messageType: 'image', attachmentLabel: 'Photo' })];
   const query = 'riley';
   const hitsByChat = WHATSAPP_SOURCE.hitsByChat(entries, parseQuery(query));
-  const opts = { query, hitsByChat, listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, activeSince: '' };
+  const opts = { query, hitsByChat, listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, ...NO_DATES };
   const visible = me.visibleChats(CHATS, opts);
   assert.deepEqual(visible.map(c => c.chat_id), [3, 4], 'the group has a match, Riley\'s own chat matches by name');
   assert.equal(me.chatAfterSearch(visible, CLUB.chat_id, query), null, 'opened on the group: stays on the group');
@@ -194,7 +199,7 @@ test('the chat opened from a search result stays in the list until the search ch
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
   const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
   // The index hasn't read the book club yet: no hits anywhere
-  const base = { query: 'riley', hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, minMessageCount: 0, activeSince: '' };
+  const base = { query: 'riley', hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, minMessageCount: 0, ...NO_DATES };
   const kept = me.visibleChats(CHATS, { ...base, keptChat: CLUB.chat_id });
   assert.deepEqual(kept.map(c => c.chat_id), [3, 4]);
   assert.equal(me.chatAfterSearch(kept, CLUB.chat_id, 'riley'), null);
@@ -208,27 +213,103 @@ test('the chat opened from a search result stays in the list until the search ch
   assert.equal(me.chatAfterSearch(kept, CLUB.chat_id, ''), null);
 });
 
-test('the date filter keeps messages from the start of that day on, matches and saves alike', () => {
+test('with dates, the list keeps the chats that have messages from them, by the engine\'s count', () => {
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
   const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
-  const since = '2025-03-01T00:00:00-08:00';
-  assert.equal(me.onOrAfter('2025-03-01T08:00:00+00:00', since), true, 'the first moment of the day counts');
-  assert.equal(me.onOrAfter('2025-03-01T07:59:59+00:00', since), false, 'the night before, in UTC, does not');
-  assert.equal(me.onOrAfter(null, since), false, 'an undated message is not in a dated view');
-  assert.equal(me.onOrAfter(null, null), true, 'no filter keeps everything');
-  // Select mode saves the ticked chats the list still shows for the date, not the ones it hides
-  const old = { ...CLUB, last_message_date: '2024-12-31T10:00:00Z' };
+  const { chatDates } = loadTs('src/lib/chatDates.ts');
+  const ids = list => list.map(c => c.chat_id);
+  const base = { query: '', hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0 };
+  // Both chats go on past the end of the dates; only the book club wrote in them
+  const dates = chatDates('2025-01-01', '2025-01-31');
+  const counts = new Map([[RILEY.chat_id, 0], [CLUB.chat_id, 4]]);
+  assert.deepEqual(ids(me.visibleChats(CHATS, { ...base, dates, counts })), [4]);
+  // Not counted yet: a chat whose last message is from before the dates is left out, the rest stay
+  const old = { ...CLUB, last_message_date: '2024-12-30T10:00:00Z' };
+  assert.deepEqual(ids(me.visibleChats([RILEY, old], { ...base, dates, counts: null })), [3]);
+  assert.deepEqual(ids(me.visibleChats([RILEY, old], { ...base, dates: chatDates('', '2025-01-31'), counts: null })), [3, 4]);
+  // One the engine couldn't count goes by its last date, as if it weren't counted yet
+  assert.deepEqual(ids(me.visibleChats([RILEY, old], { ...base, dates, counts: new Map() })), [3]);
+  // "At least" counts the messages shown
+  assert.deepEqual(ids(me.visibleChats(CHATS, { ...base, dates, counts, minMessageCount: 5 })), []);
+  assert.deepEqual(ids(me.visibleChats(CHATS, { ...base, dates: NO_DATES.dates, counts: null, minMessageCount: 5 })), [3, 4]);
+});
+
+test('a chat with nothing but a reaction or a shared location is still in the list, until dates are set', () => {
+  const me = loadTs('src/components/explore/MessageExplorer.tsx');
+  const bare = { ...RILEY, message_count: 0 };
+  const base = { query: '', hitsByChat: new Map(), listMatchFields: me.MESSAGES_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0 };
+  assert.equal(me.visibleChats([bare], { ...base, ...NO_DATES }).length, 1);
+  const { chatDates } = loadTs('src/lib/chatDates.ts');
+  assert.equal(me.visibleChats([bare], { ...base, dates: chatDates('2025-01-01', ''), counts: new Map([[RILEY.chat_id, 0]]) }).length, 0);
+});
+
+test('Select mode saves the ticked chats the list still shows for the dates', () => {
+  const me = loadTs('src/components/explore/MessageExplorer.tsx');
+  const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
+  const { chatDates } = loadTs('src/lib/chatDates.ts');
   const opts = { listMatchFields: WHATSAPP_SOURCE.listMatchFields, minMessageCount: 0 };
-  const both = new Set([RILEY.chat_id, old.chat_id]);
-  assert.deepEqual(me.chatsToSave([RILEY, old], both, { ...opts, activeSince: '2025-01-01' }).map(c => c.chat_id), [3]);
-  assert.deepEqual(me.chatsToSave([RILEY, old], both, { ...opts, activeSince: '' }).map(c => c.chat_id), [3, 4]);
-  assert.deepEqual(me.chatsToSave([RILEY, old], new Set([3]), { ...opts, activeSince: '' }).map(c => c.chat_id), [3], 'only ticked chats');
+  const both = new Set([RILEY.chat_id, CLUB.chat_id]);
+  const shown = { dates: chatDates('2025-01-01', '2025-01-31'), counts: new Map([[RILEY.chat_id, 7], [CLUB.chat_id, 0]]) };
+  const picked = me.chatsToSave(CHATS, both, { ...opts, ...shown });
+  assert.deepEqual(picked.map(c => c.chat_id), [3]);
+  // No dates: every ticked chat, whole
+  assert.deepEqual(me.chatsToSave(CHATS, both, { ...opts, ...NO_DATES }).map(c => c.chat_id), [3, 4]);
+  assert.deepEqual(me.chatsToSave(CHATS, new Set([3]), { ...opts, ...NO_DATES }).map(c => c.chat_id), [3], 'only ticked chats');
+});
+
+test('with a search on, Save takes what matches, except in a chat found by its name or ticked before', () => {
+  const me = loadTs('src/components/explore/MessageExplorer.tsx');
+  const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
+  const sms = (chat_id, display_name, message_count) => ({ chat_id, display_name, chat_identifier: '+15035550123', service: 'iMessage', message_count, is_group: false });
+  const [hikers, theo, lunch] = [sms(1, 'Switchbacks & Snacks', 1324), sms(2, 'Theo Navarro', 3876), sms(3, 'Lunch crew', 12)];
+  const saves = (query, hits, chats, source = me.MESSAGES_SOURCE) => me.matchesToSave(chats, { query, hitsByChat: new Map(hits), listMatchFields: source.listMatchFields });
+
+  assert.equal(saves('http', [[1, [5, 6, 7]], [2, [90]]], [hikers]), 3, 'the open chat');
+  assert.equal(saves('http', [[1, [5, 6, 7]], [2, [90]]], [hikers, theo]), 4, 'the ticked ones, together');
+  assert.equal(saves('', [], [hikers]), null, 'no search: the whole chat');
+  assert.equal(saves('http', [[1, [5]]], []), null);
+  // Searched for to find the chat: its name or its number is what matches
+  assert.equal(saves('theo', [[2, [90, 91]]], [theo]), null, 'found by its name: whole, though he is mentioned in it');
+  assert.equal(saves('(503) 555-0123', [[2, [90]]], [theo]), null, 'or by its number');
+  assert.equal(saves('lunch', [[1, [5]], [3, [8]]], [hikers, lunch]), null, 'one of several is: all of them whole');
+  // Ticked, then searched for the next one: this search has nothing to do with the first
+  assert.equal(saves('http', [[1, [5]]], [hikers, theo]), null);
+  assert.equal(saves('e', [[3, Array.from({ length: 12 }, (_, i) => i)]], [lunch]), null, 'every message matches: that is the whole chat');
+  // WhatsApp finds messages by who sent them too: only the group has to be found by more than its name
+  assert.equal(saves('riley', [[3, [1, 2]], [4, [101]]], [CLUB], WHATSAPP_SOURCE), 1, 'what Riley sent to the group');
+  assert.equal(saves('riley', [[3, [1, 2]], [4, [101]]], [RILEY], WHATSAPP_SOURCE), null);
+});
+
+test('over the list, the search says what it narrows: the conversations, as an open one still shows every message', () => {
+  const { SCOPED } = loadTs('src/components/explore/sections.ts');
+  assert.deepEqual([SCOPED.messages.items, SCOPED.whatsapp.items], ['conversations', 'WhatsApp chats']);
+});
+
+test('new dates keep the chat being read, and come back to it once they have its messages', () => {
+  const { chatForDates } = loadTs('src/components/explore/MessageExplorer.tsx');
+  assert.equal(chatForDates(CHATS, 4, 4), 4);
+  // Nothing from the book club in these dates: the first chat that has some
+  assert.equal(chatForDates([RILEY], 4, 4), 3);
+  // Then its other end is set, and the club has messages again
+  assert.equal(chatForDates(CHATS, 4, 3), 4);
+  // The chat being read is hidden (by a search, say): the open one stays
+  assert.equal(chatForDates([RILEY], 4, 3), 3);
+  assert.equal(chatForDates([], 4, 4), null);
+});
+
+test('an empty list says it is the dates that leave nothing', () => {
+  const { emptyListText } = loadTs('src/components/explore/MessageExplorer.tsx');
+  const base = { nouns: 'chats', total: 12, query: '', unreadableNote: null };
+  assert.equal(emptyListText({ ...base, dates: 'on Jan 1, 2026' }), 'No chats with messages on Jan 1, 2026');
+  assert.equal(emptyListText({ ...base, dates: '' }), 'No chats match');
+  assert.equal(emptyListText({ ...base, query: 'soup', dates: 'on Jan 1, 2026' }), 'No messages match "soup"');
+  assert.equal(emptyListText({ ...base, total: 0, dates: 'on Jan 1, 2026' }), 'No chats in this backup');
 });
 
 test("WhatsApp's list search ignores the chat's hidden address; Messages still matches its identifier", () => {
   const me = loadTs('src/components/explore/MessageExplorer.tsx');
   const { WHATSAPP_SOURCE } = loadTs('src/components/explore/WhatsAppExplorer.tsx');
-  const opts = q => ({ query: q, hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, activeSince: '' });
+  const opts = q => ({ query: q, hitsByChat: new Map(), listMatchFields: WHATSAPP_SOURCE.listMatchFields, keptChat: null, minMessageCount: 0, ...NO_DATES });
   for (const q of ['what', 'net', 'us', '120363']) assert.deepEqual(me.visibleChats(CHATS, opts(q)), [], q);
   assert.deepEqual(me.visibleChats(CHATS, opts('5550190')).map(c => c.chat_id), [3]);
   const sms = [{ ...RILEY, display_name: '', chat_identifier: 'riley@example.com' }];
@@ -272,6 +353,78 @@ test('Recover deleted says it looks for iMessages and texts, and why deleted Wha
 });
 
 // ── Searching every chat past the index's limit ──────────────────────────────
+
+/** The Messages or WhatsApp screen in the stand-in React, with this list of chats and this index. */
+async function chatScreen(t, { list, index, whatsapp = false, query = '' }) {
+  const bridge = fakeBridge({ call: async method => (/^list_/.test(method) ? list : { success: true, data: { messages: [], total: 0, next_offset: 0 } }) });
+  t.after(bridge.restore);
+  const { R, mount } = hooksRuntime();
+  // No page to put the keyboard's stop on (useListKeys): list-keys.test.mjs has one
+  const react = { ...(await import('react')).default, ...R, useLayoutEffect() {}, useContext: c => c._currentValue, useSyncExternalStore: (_, get) => get(), useDeferredValue: v => v };
+  const me = loadTs('src/components/explore/MessageExplorer.tsx', { stubs: { react } });
+  const source = whatsapp ? loadTs('src/components/explore/WhatsAppExplorer.tsx').WHATSAPP_SOURCE : me.MESSAGES_SOURCE;
+  const full = { entries: [], loading: true, loadingTypes: new Set(['message', 'whatsapp']), errors: {}, slowChats: { message: 0, whatsapp: 0 }, whatsappCap: null, ...index };
+  const screen = mount(me.default, { udid: 'u', index: full, query, source });
+  const settle = async () => { for (let i = 0; i < 5; i++) await tick(); screen.rerender(); };
+  return { screen, settle };
+}
+
+test('what a search found can be saved as soon as its chat is read, and not when some may be missing', async (t) => {
+  const list = { success: true, data: { conversations: [CLUB] } };
+  const entries = [waEntry(101, CLUB, { text: 'see http://example.com' }), waEntry(102, CLUB, { text: 'thanks' })];
+  const buttons = async (index) => {
+    const { screen, settle } = await chatScreen(t, { list, index: { entries, ...index }, whatsapp: true, query: 'http' });
+    await settle();
+    const { label, opening, what, disabled } = find(find(screen.out, el => el.type?.name === 'PageHeader').props.actions, el => el.type?.name === 'SaveButtons').props;
+    return opening ? [label] : [what, disabled ? 'off' : 'on'];
+  };
+  // Other chats are still being read: each comes whole, so this one has all its matches
+  assert.deepEqual(await buttons({}), ['1 message', 'on']);
+  // More messages than the index holds: not before the engine has searched them all
+  assert.deepEqual(await buttons({ whatsappCap: { loaded: 2, total: 9 } }), ['1 message', 'off']);
+  // Reading them stopped partway: some matches may be missing, so it's the whole chat or nothing
+  assert.deepEqual(await buttons({ errors: { whatsapp: 'The engine stopped' } }), ['Save chat']);
+});
+
+test('Messages and WhatsApp show the loading sign until their list is there, then not', async (t) => {
+  // A phone with a long list takes seconds to answer, and a blank screen was taken for an empty one
+  const list = deferred();
+  const both = [await chatScreen(t, { list: list.promise }), await chatScreen(t, { list: list.promise, whatsapp: true })];
+  const screens = both.map(s => s.screen);
+  const loading = screen => !!find(screen.out, el => el.type?.name === 'OrganicLoader');
+  assert.deepEqual(screens.map(loading), [true, true]);
+  assert.ok(screens.every(s => !find(s.out, el => /^No (conversations|chats)/.test(String(el.props?.children)))), 'and nothing says it is empty');
+  list.resolve({ success: true, data: { conversations: [RILEY] } });
+  for (const s of both) await s.settle();
+  assert.deepEqual(screens.map(loading), [false, false]);
+  assert.ok(screens.every(s => find(s.out, el => el.props?.['data-initials'] === 'RP')), 'the list is there');
+});
+
+test('"Save from all" opens its window for every chat and ticks none: Cancel leaves the screen as it was', async (t) => {
+  for (const whatsapp of [false, true]) {
+    const { screen, settle } = await chatScreen(t, { list: { success: true, data: { conversations: CHATS } }, whatsapp });
+    await settle();
+    find(screen.out, el => el.type === 'button' && el.props.children === 'Media').props.onClick();
+    await settle();
+    const header = () => find(screen.out, el => el.type?.name === 'PageHeader').props.actions;
+    const all = () => find(header(), el => /^Save from all/.test(el.props?.label));
+    const dialog = () => find(screen.out, el => el.type?.name === 'ChatSaveDialog')?.props;
+    /** Whether there's a Select, which picks whole chats: not beside Media, where people took it for the pictures. And the chats ticked. */
+    const ticked = () => [!!find(screen.out, el => el.type === 'button' && el.props.children === 'Select'), find(screen.out, el => el.props?.['aria-pressed'] === true && /^\d+$/.test(el.key))];
+    assert.deepEqual(ticked(), [false, null]);
+
+    all().props.onClick();
+    await settle();
+    assert.deepEqual([dialog().chats.map(c => c.chat_id), dialog().title, dialog().initial], [CHATS.map(c => c.chat_id), whatsapp ? 'Save 2 chats' : 'Save 2 conversations', 'pictures']);
+    assert.deepEqual(ticked(), [false, null], 'nothing ticked behind it');
+
+    dialog().onCancel();
+    await settle();
+    assert.equal(dialog(), undefined);
+    assert.ok(all(), 'the button is still there');
+    assert.deepEqual(ticked(), [false, null]);
+  }
+});
 
 test('past the index limit WhatsApp searches the whole store through the engine; Messages is unchanged', async (t) => {
   const asked = [];
@@ -406,13 +559,10 @@ test("a voice message whose bubble goes away while it loads doesn't keep its sou
 
 test('the photo viewer takes focus, keeps Tab inside, and gives focus back to the photo when it closes', async (t) => {
   const bridge = fakeBridge({ call: () => new Promise(() => {}), openPath: async () => '', showInFolder: async () => {} });
-  globalThis.window.addEventListener = () => {};
-  globalThis.window.removeEventListener = () => {};
   t.after(bridge.restore);
-  const thumbnail = { isConnected: true, focus() { globalThis.document.activeElement = thumbnail; } };
-  const hadDocument = 'document' in globalThis;
-  globalThis.document = { activeElement: thumbnail };
-  t.after(() => { if (!hadDocument) delete globalThis.document; });
+  const page = fakePage(t);
+  const thumbnail = page.body.add(page.el('button'));
+  thumbnail.focus();
 
   const { R, mount } = hooksRuntime();
   const { Viewer } = loadTs('src/components/explore/WhatsAppAttachment.tsx', { stubs: { react: R } });
@@ -422,27 +572,24 @@ test('the photo viewer takes focus, keeps Tab inside, and gives focus back to th
   }, { strict: true });
   const buttons = viewer.nodes.filter(n => n.tag === 'button');
   const close = buttons.find(n => n.props['aria-label'] === 'Close');
-  const dialog = viewer.nodes.find(n => n.props.role === 'dialog');
   assert.equal(globalThis.document.activeElement, close, 'focus moves into the dialog, onto Close');
+  assert.equal(buttons[0], close, 'Close comes first, in the top corner');
+  const last = buttons[buttons.length - 1];
 
-  // Tab from the last button goes round to the first, Shift+Tab from the first to the last
-  const press = (shiftKey) => {
-    const e = { key: 'Tab', shiftKey, prevented: false, preventDefault() { this.prevented = true; } };
-    dialog.props.onKeyDown(e);
-    return e;
-  };
-  assert.equal(press(false).prevented, true);
-  assert.equal(globalThis.document.activeElement, buttons[0]);
-  assert.equal(press(true).prevented, true);
+  // Shift+Tab from the first button goes round to the last, Tab from the last to the first
+  const press = shiftKey => page.press('Tab', { shiftKey });
+  assert.equal(press(true), true);
+  assert.equal(globalThis.document.activeElement, last);
+  assert.equal(press(false), true);
   assert.equal(globalThis.document.activeElement, close);
+  assert.equal(press(false), false, 'Tab between the buttons is left alone');
   // Focus that somehow got behind the dialog comes back into it
-  globalThis.document.activeElement = thumbnail;
+  thumbnail.focus();
   press(false);
-  assert.equal(globalThis.document.activeElement, buttons[0]);
-  globalThis.document.activeElement = buttons[0];
-  assert.equal(press(false).prevented, false, 'Tab between the buttons is left alone');
+  assert.ok(buttons.includes(globalThis.document.activeElement));
 
   viewer.unmount();
+  await tick();
   assert.equal(globalThis.document.activeElement, thumbnail, 'closing gives focus back to the photo');
 });
 
@@ -486,13 +633,7 @@ function textOf(tree) {
 }
 
 /** The window and document a viewer needs (focus, Escape) in node. */
-function viewerGlobals(t) {
-  globalThis.window.addEventListener = () => {};
-  globalThis.window.removeEventListener = () => {};
-  const hadDocument = 'document' in globalThis;
-  if (!hadDocument) globalThis.document = { activeElement: null };
-  t.after(() => { if (!hadDocument) delete globalThis.document; });
-}
+const viewerGlobals = fakePage;
 
 test('a file is asked for from its own source: Messages from get_attachment, WhatsApp from get_whatsapp_attachment', async (t) => {
   const bridge = mediaBridge(t, () => ({ path: '/tmp/openextract-messages-1-a/u/5/Lease.pdf', openable: true }));
@@ -539,6 +680,26 @@ test('a Messages photo loads as the thumbnail the engine makes, then full size o
   assert.equal(find(wa.rerender(), el => el.type === 'img')?.props.src, `data:image/jpeg;base64,${Buffer.from('full get_whatsapp_attachment').toString('base64')}`);
   assert.deepEqual(engineCalls(bridge).map(([m, p]) => `${m}${p.thumbnail ? ' thumbnail' : ''}`),
     ['get_attachment thumbnail', 'get_attachment', 'get_whatsapp_attachment']);
+});
+
+test('a WhatsApp photo\'s thumbnail is made from the photo, not WhatsApp\'s small stored one; videos and stickers keep theirs', async (t) => {
+  const bridge = mediaBridge(t, (_m, p) => (p.thumbnail
+    ? { data: JPEG, mime_type: 'image/jpeg', ...(p.from_photo ? { width: 1600, height: 1200 } : {}) }
+    : { data: Buffer.from('full').toString('base64'), mime_type: 'image/jpeg' }));
+  const { R, mount } = hooksRuntime();
+  const { Picture } = loadTs(MEDIA, { stubs: { react: R }, expose: ['Picture'] });
+  const wa = (id, extra) => photo(id, { filename: `Media/x/${id}.jpg`, ...extra });
+  const shown = (props) => mount(Picture, { source: 'whatsapp', udid: 'u', onColour: false, tile: false, ...props });
+  // With a stored thumbnail, and without one (no reason to load the whole photo into the chat)
+  const stored = shown({ attachment: wa(11, { thumbnail_path: 'Media/x/11.thumb' }), kind: 'image' });
+  const bare = shown({ attachment: wa(12), kind: 'image' });
+  // A sticker keeps WhatsApp's stored one: a JPEG made of it would lose its see-through background
+  const sticker = shown({ attachment: wa(13, { mime_type: 'image/webp', thumbnail_path: 'Media/x/13.thumb' }), kind: 'sticker' });
+  await settle(12);
+  for (const tile of [stored, bare, sticker]) assert.equal(find(tile.rerender(), el => el.type === 'img')?.props.src, `data:image/jpeg;base64,${JPEG}`);
+  assert.deepEqual(engineCalls(bridge).map(([m, p]) => [m, p.attachment_id, !!p.thumbnail, !!p.from_photo]),
+    [['get_whatsapp_attachment', 11, true, true], ['get_whatsapp_attachment', 12, true, true],
+      ['get_whatsapp_attachment', 13, true, false]]);
 });
 
 test('a Messages file the engine has no thumbnail for is shown from the file itself; a missing one says so', async (t) => {
@@ -639,6 +800,70 @@ test('a video plays in the app from its copy; one that can\'t play here offers a
   const other = find(out, el => el.type === 'button' && textOf(el).includes('Open in another app'));
   await other.props.onClick();
   assert.deepEqual(bridge.calls.filter(c => c[0] === 'openPath').map(c => c[1]), [copy]);
+});
+
+test('an opened picture is saved from there; another app is offered only for what can\'t be shown', async (t) => {
+  let picture = { data: JPEG, mime_type: 'image/jpeg' }, saved = { exported: 1, already_there: 0, not_in_backup: 0, errors: 0, folder: '/d/Tom media' };
+  const bridge = mediaBridge(t, m => (m === 'save_chat_media' ? saved : picture));
+  bridge.api.saveFolder = async () => '/d';
+  viewerGlobals(t);
+  const { R, mount } = hooksRuntime(), mounted = [];
+  const save = { useSaveAction: () => ({ busy: false, run: fn => fn().catch(() => {}) }) };
+  const { Viewer, VideoViewer, ChatOfFiles } = loadTs(MEDIA, { stubs: { react: R, '../../hooks/useSaveAction': save } });
+  const open = async (Kind, id) => {
+    const viewer = mount(Kind, { source: 'messages', udid: 'u', attachment: Kind === Viewer ? photo(id) : video(id), label: 'Photo', onClose() {} });
+    mounted.push(viewer);
+    await settle();
+    const buttons = () => { const all = []; find(viewer.rerender(), el => { if (el.type === 'button' && textOf(el)) all.push([textOf(el), el.props]); return false; }); return new Map(all); };
+    return { viewer, buttons, says: () => textOf(find(viewer.rerender(), el => el.props?.role === 'status')) };
+  };
+  ChatOfFiles.value = { chat_id: 4, name: 'Tom' };
+  const shown = await open(Viewer, 5);
+  assert.deepEqual([...shown.buttons().keys()], ['Save']);
+  shown.buttons().get('Save').onClick();
+  await settle();
+  assert.deepEqual(engineCalls(bridge).at(-1), ['save_chat_media', { udid: 'u', source: 'messages', chat_id: 4, output_dir: '/d', chat_name: 'Tom', attachment_ids: [5] }]);
+  assert.equal(shown.says(), 'Saved 1 file from Tom', 'the notice is behind it');
+  saved = { ...saved, error: 'The disk is full' };
+  shown.buttons().get('Save').onClick();
+  await settle();
+  assert.equal(shown.says(), "Couldn't save it: The disk is full");
+
+  picture = { error: 'Unknown kind of picture' };
+  assert.deepEqual([...(await open(Viewer, 6)).buttons().keys()], ['Open in another app', 'Save']);
+  const film = await open(VideoViewer, 7);
+  assert.deepEqual([...film.buttons().keys()], ['Open in another app', 'Save']);
+  picture = { path: '/tmp/a.MOV' };
+  const playing = await open(VideoViewer, 8);
+  assert.deepEqual([...playing.buttons().keys()], ['Save']);
+  find(playing.viewer.out, el => el.type === 'video').props.onError();
+  assert.deepEqual([...playing.buttons().keys()], ['Open in another app', 'Save'], 'this computer can\'t play it');
+
+  // Somewhere that doesn't say which chat it's from, there's no Save
+  ChatOfFiles.value = null;
+  picture = { data: JPEG, mime_type: 'image/jpeg' };
+  assert.deepEqual([...(await open(Viewer, 9)).buttons().keys()], ['Open in another app']);
+  for (const viewer of mounted) viewer.unmount();
+  await tick();
+});
+
+test('the payment step over an opened picture has the keys: Escape is not for the picture under it', (t) => {
+  t.after(fakeBridge({ call: () => new Promise(() => {}) }).restore);
+  const page = fakePage(t), { R, mount } = hooksRuntime();
+  const focus = loadTs('src/lib/focus.ts');
+  const { Viewer } = loadTs(MEDIA, { stubs: { react: R, '../shared/Dialog': loadTs('src/components/shared/Dialog.tsx', { stubs: { react: R, '../../lib/focus': focus } }), '../../lib/focus': focus } });
+  const closed = [];
+  const viewer = mount(Viewer, { source: 'messages', udid: 'u', attachment: photo(5), label: 'Photo', onClose: () => closed.push('picture') });
+  const step = page.body.add(page.el('div', { tabindex: -1 }, page.el('button')));
+  const gone = focus.openOnTop(step, []);
+  assert.equal(page.press('Escape'), false);
+  assert.deepEqual(closed, []);
+  gone();
+  page.press('Escape');
+  assert.deepEqual(closed, ['picture']);
+  viewer.unmount();
+  const above = file => Math.max(...[...readFileSync(file, 'utf-8').matchAll(/z-\[(\d+)\]/g)].map(m => Number(m[1])));
+  assert.ok(above('src/components/shared/PriceStepHost.tsx') > above('src/components/explore/MediaAttachment.tsx'), 'and it can be seen');
 });
 
 test('on a card a file is a small square, and clicking it (or Enter on it) doesn\'t open the card; Escape still closes its viewer', () => {
@@ -953,14 +1178,77 @@ test("the People tile's line says what a person's page holds and fits on the til
   assert.ok(PEOPLE_LINE.length <= 32);
 });
 
+test('while a viewer is open the Mac\'s window buttons are hidden, and its Close is where they were', async (t) => {
+  const shownOrHidden = [];
+  const bridge = mediaBridge(t, () => ({ data: JPEG, mime_type: 'image/jpeg' }), { showWindowButtons: v => shownOrHidden.push(v) });
+  viewerGlobals(t);
+  const { R, mount } = hooksRuntime();
+  const { Viewer, VideoViewer } = loadTs(MEDIA, { stubs: { react: R } });
+  let closed = 0;
+  const viewer = mount(Viewer, { source: 'whatsapp', udid: 'u', attachment: photo(5), label: 'Photo', onClose: () => { closed++; } });
+  assert.deepEqual(shownOrHidden, [false], 'the red button would close the window, and the backup with it');
+  const close = find(viewer.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.match(close.props.className, /\babsolute top-3 left-3\b/, 'top left on a Mac, where the window\'s close was');
+  const frame = find(viewer.out, el => el.props?.role === 'dialog');
+  assert.match(frame.props.className, /\bno-drag\b/, 'over the title bar, a click is the viewer\'s, not a window drag');
+  let stopped = false;
+  close.props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.deepEqual({ closed, stopped }, { closed: 1, stopped: true }, 'closed once, not again by the backdrop behind');
+
+  // Stepping from a photo to a video in the Media view: one viewer in place of another, no flash
+  viewer.unmount();
+  const video = mount(VideoViewer, { source: 'whatsapp', udid: 'u', attachment: photo(6), label: 'Video', onClose: () => {} });
+  await settle();
+  assert.deepEqual(shownOrHidden, [false]);
+  video.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(shownOrHidden, [false, true], 'shown again once no viewer is open');
+
+  // Elsewhere the window's buttons are outside the app, top right on Windows: Close goes top right
+  bridge.api.platform = 'win32';
+  const onWindows = mount(Viewer, { source: 'whatsapp', udid: 'u', attachment: photo(5), label: 'Photo', onClose: () => {} });
+  assert.match(find(onWindows.out, el => el.type === 'button' && el.props['aria-label'] === 'Close').props.className, /\bright-3\b/);
+  onWindows.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+});
+
+test("the Photos screen's and the Timeline's photo viewer hides the Mac's window buttons too", async (t) => {
+  // The same red button sat over this dark viewer (TimelinePhotoLightbox), and closed the backup with the window
+  const shownOrHidden = [];
+  const bridge = mediaBridge(t, () => ({ data: JPEG, mime_type: 'image/jpeg' }), { showWindowButtons: v => shownOrHidden.push(v) });
+  viewerGlobals(t);
+  const { R, mount } = hooksRuntime();
+  const AmrPlayer = props => ({ type: 'amr-player', props });
+  const stubs = { react: { ...R, memo: component => component }, '../voicemail/AmrPlayer': { __esModule: true, default: AmrPlayer } };
+  const { TimelinePhotoLightbox } = loadTs('src/components/timeline/TimelineEntryCard.tsx', { stubs });
+  let closed = 0;
+  const viewer = mount(TimelinePhotoLightbox, { fileHash: 'f1', udid: 'u', filename: 'IMG_0001.JPG', onClose: () => { closed++; } });
+  assert.deepEqual(shownOrHidden, [false]);
+  const close = find(viewer.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.deepEqual([close.props.style.left, close.props.style.right], [16, undefined], 'top left on a Mac, where the window\'s close was');
+  const frame = find(viewer.out, el => el.props?.style?.position === 'fixed');
+  assert.match(frame.props.className, /\bno-drag\b/, 'its Close is over the title bar: a click there is the viewer\'s, not a window drag');
+  let stopped = false;
+  close.props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.deepEqual({ closed, stopped }, { closed: 1, stopped: true }, 'closed once, not again by the backdrop behind');
+  viewer.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(shownOrHidden, [false, true], 'shown again once it closes');
+
+  // On Windows the window's buttons are outside the app: Close stays top right
+  bridge.api.platform = 'win32';
+  const onWindows = mount(TimelinePhotoLightbox, { fileHash: 'f1', udid: 'u', filename: 'IMG_0001.JPG', onClose: () => {} });
+  const closeOnWindows = find(onWindows.out, el => el.type === 'button' && el.props['aria-label'] === 'Close');
+  assert.deepEqual([closeOnWindows.props.style.left, closeOnWindows.props.style.right], [undefined, 16]);
+  onWindows.unmount();
+  await new Promise(resolve => setTimeout(resolve, 5));
+});
+
 test('a viewer opened from a message view sits above it, and Escape closes only the viewer', async (t) => {
   mediaBridge(t, () => ({ data: JPEG, mime_type: 'image/jpeg' }));
+  viewerGlobals(t);
   const listeners = [];
   globalThis.window.addEventListener = (type, fn, capture) => listeners.push({ type, fn, capture });
-  globalThis.window.removeEventListener = () => {};
-  const hadDocument = 'document' in globalThis;
-  if (!hadDocument) globalThis.document = { activeElement: null };
-  t.after(() => { if (!hadDocument) delete globalThis.document; });
   const { R, mount } = hooksRuntime();
   const { Viewer } = loadTs(MEDIA, { stubs: { react: R } });
   let closed = 0;
@@ -968,12 +1256,12 @@ test('a viewer opened from a message view sits above it, and Escape closes only 
   await settle();
   const frame = find(viewer.rerender(), el => el.props?.role === 'dialog');
   assert.match(frame.props.className, /z-\[10000\]/, 'above a message view (z-index 9999) it may be opened from');
-  const key = listeners.find(l => l.type === 'keydown');
-  assert.equal(key?.capture, true, 'heard before the message view underneath');
+  const keys = listeners.filter(l => l.type === 'keydown'), press = e => keys.forEach(l => l.fn(e));
+  assert.ok(keys.length > 0 && keys.every(l => l.capture), 'heard before the message view underneath');
   let prevented = false, stopped = false;
-  key.fn({ key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
+  press({ key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
   assert.deepEqual({ closed, prevented, stopped }, { closed: 1, prevented: true, stopped: true },
     'the message view behind ignores an Escape the viewer took (it checks defaultPrevented)');
-  key.fn({ key: 'a', preventDefault: () => assert.fail('other keys pass'), stopPropagation: () => assert.fail('other keys pass') });
+  press({ key: 'a', preventDefault: () => assert.fail('other keys pass'), stopPropagation: () => assert.fail('other keys pass') });
   assert.equal(closed, 1);
 });

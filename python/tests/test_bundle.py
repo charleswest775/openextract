@@ -26,6 +26,7 @@ import bundle  # noqa: E402
 import build_info  # noqa: E402
 from bundle_schema import KEYWORDS, SCHEMAS, check_bundle, errors, load_schema, read_lines  # noqa: E402
 from rpc_contract_support import load_engine_module  # noqa: E402
+from save_files import NO_ROOM  # noqa: E402
 
 # The engine's own copy of main.py: test_backup.py reloads "main" with its classes mocked
 SidecarServer = load_engine_module().SidecarServer
@@ -239,7 +240,8 @@ class BundleTest(unittest.TestCase):
         with mock.patch.object(bundle._Writer, "write_json", full_disk):
             response = self.export()
         self.assertEqual(response["error"]["code"], -32000)
-        self.assertIn("No space", response["error"]["message"])
+        # In plain words, as every save says it (save_files.py), never "[Errno 28] No space left on device"
+        self.assertEqual(response["error"]["message"], NO_ROOM)
         self.assertEqual(os.listdir(self.out), [])  # no half-written bundle left behind
         # The engine carries on
         self.assertEqual(self.server.handle_request({"id": 2, "method": "ping"})["result"]["status"], "ok")

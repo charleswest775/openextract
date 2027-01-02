@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Loader2, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
-import { useTimeline, type BackupIndex } from '../../hooks/useTimeline';
+import { slowChatsNote, useTimeline, type BackupIndex } from '../../hooks/useTimeline';
 import { TimelineEntry, TimelineEntryType, TimelineFilters } from '../../types/timeline';
 import TimelineFilterBar from './TimelineFilterBar';
 import EventStream from './EventStream';
@@ -13,10 +13,10 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import SaveDialog, { RECORD_FORMATS, SaveButtons } from '../shared/SaveDialog';
 import { ChevronRightIcon, ClockIcon, PeopleIcon } from '../shared/Icons';
 import { useSaveAction } from '../../hooks/useSaveAction';
-import { plural, writeTimeline } from '../../lib/saveData';
+import { countKinds, kindsIn, plural, whatsIn, writeTimeline } from '../../lib/saveData';
 
 interface Props {
   udid: string;
@@ -43,6 +43,9 @@ const LOADING_LABELS: Record<TimelineEntryType, string> = {
   browser:   'Web history',
 };
 
+/** The Timeline's file has a photo's name and date; Photos is what copies the pictures themselves. */
+const PHOTOS_LISTED = 'Photos and videos are listed by name. To copy them, use Photos';
+
 const ALL_TYPES: TimelineEntryType[] = ['message', 'whatsapp', 'call', 'photo', 'voicemail', 'note', 'browser'];
 
 export default function TimelineView({ udid, index, startingFilters, query, onOpenPerson, onOpenWhatsApp, onOpenMessage }: Props) {
@@ -65,9 +68,8 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
   const people = useMemo(() => gatherPeople(allEntries, index.addressBook ?? []), [allEntries, index.addressBook]);
   const named = personNamed(people, query);
 
-  // Which Save's dialog is open: the events the filters show, or every event (SaveButtons)
-  const [choosing, setChoosing] = useState<SaveScope | null>(null);
-  const [savingScope, setSavingScope] = useState<SaveScope>('shown');
+  // Save saves the events the filters show (SaveButtons)
+  const [choosing, setChoosing] = useState(false);
   const { busy: exporting, run } = useSaveAction('timeline');
   const narrowed = filteredEntries.length < everyEntry.length;
 
@@ -77,19 +79,26 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
   }, [query, setFilters]);
 
   function handleExport(format: ExportFormat) {
-    const scope = choosing ?? 'shown';
-    setChoosing(null);
-    setSavingScope(scope);
-    const list = scope === 'all' ? everyEntry : filteredEntries;
+    setChoosing(false);
+    const list = filteredEntries;
     if (list.length === 0) return;
     run(async () => {
       const folder = await exportFolder();
       if (!folder) return null;
       // The PDF is the web page, printed by Chromium. No format overwrites a file
       const path = await writeTimeline(list, format, folder, 'timeline-export');
-      return { title: `Saved ${plural(list.length, 'event')} from the Timeline`, path };
+      const photos = toSave.photo ? PHOTOS_LISTED : undefined;
+      return oneKind
+        ? { title: `Saved ${whatsIn(toSave)} from the Timeline`, detail: photos, path }
+        : { title: 'Saved from the Timeline', detail: [whatsIn(toSave), photos].filter(Boolean).join('. '), path };
     });
   }
+
+  // What Save saves, kind by kind: "events" said nothing about whether calls were in it
+  const toSave = useMemo(() => countKinds(filteredEntries), [filteredEntries]);
+  const oneKind = kindsIn(toSave).length === 1;
+  const saveTitle = oneKind ? `Save ${whatsIn(toSave)} from the Timeline`
+    : narrowed ? 'Save what the Timeline shows' : 'Save the whole Timeline';
 
   const anyError = Object.keys(errors).length > 0;
 
@@ -113,10 +122,10 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
             </button>
           )}
           <SaveButtons
-            onSave={setChoosing}
-            narrowed={!loading && narrowed}
+            onSave={() => setChoosing(true)}
+            opening={!narrowed}
+            what={oneKind ? whatsIn(toSave) : plural(totalFiltered, 'event')}
             busy={exporting}
-            busyScope={savingScope}
             disabled={loading || totalFiltered === 0}
           />
         </>}
@@ -127,6 +136,7 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
         filters={filters}
         counts={counts}
         totals={totals}
+        loading={loadingTypes}
         onFiltersChange={setFilters}
       />
 
@@ -162,6 +172,25 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
           </div>
         </div>
       )}
+
+      {/* Conversations left out because reading them ran out of time before (OE-354) */}
+      {(['message', 'whatsapp'] as const).filter(kind => index.slowChats[kind] > 0).map(kind => {
+        const note = `${LOADING_LABELS[kind]}: ${slowChatsNote(kind, index.slowChats[kind])}`;
+        return (
+          <div key={`slow-${kind}`} style={{ flexShrink: 0, padding: '6px 20px' }}>
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              padding: '5px 10px', borderRadius: 6,
+              background: 'var(--bg-surface)', border: '0.5px solid var(--border-default)',
+              fontSize: 14, color: 'var(--text-secondary)',
+            }} role="status">
+              <Info size={16} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+              {note}
+              <ReportProblemButton error={note} area="timeline" className="ml-1" />
+            </div>
+          </div>
+        );
+      })}
 
       {/* Loading progress (shown while any type is still loading AND no entries yet) */}
       {loading && filteredEntries.length === 0 && (
@@ -231,13 +260,17 @@ export default function TimelineView({ udid, index, startingFilters, query, onOp
 
       {choosing && (
         <SaveDialog
-          title={choosing === 'all' && narrowed
-            ? `Save all ${plural(everyEntry.length, 'event')} from the Timeline`
-            : `Save ${plural(totalFiltered, 'event')} from the Timeline`}
+          title={saveTitle}
           formats={RECORD_FORMATS}
           onSave={handleExport}
-          onCancel={() => setChoosing(null)}
-        />
+          onCancel={() => setChoosing(false)}
+        >
+          {(kindsIn(toSave).length > 1 || !!toSave.photo) && (
+            <p className="text-xs text-text-secondary">
+              {[kindsIn(toSave).length > 1 && `${whatsIn(toSave)}, in one file.`, toSave.photo && `${PHOTOS_LISTED}.`].filter(Boolean).join(' ')}
+            </p>
+          )}
+        </SaveDialog>
       )}
     </div>
   );

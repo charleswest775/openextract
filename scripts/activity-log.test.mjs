@@ -106,12 +106,121 @@ test('describeCall reads a save for counts only', () => {
   assert.equal(log.describeEvent(ev), "Saved 2 of 3 conversations as a PDF; 1 wasn't in the backup (took 4 seconds)");
 });
 
+test('Voicemail: a save says which list it held and how many had no recording (OE-342/343)', () => {
+  const deleted = log.describeCall('export_voicemails',
+    { udid: '00008030-001A2B3C4D5E6F70', output_dir: '/Users/jane/Backups', voicemail_ids: ['3', '4', 'A-0B1C2D3E.9'] },
+    { ok: true, result: { status: 'success', exported: 3, path: '/Users/jane/Backups', lists: { voicemail: 0, spam: 0, deleted: 3 }, no_recording: 1 } });
+  assertNoPrivate(deleted);
+  assert.deepEqual(deleted.n, { selected: 3, saved: 3, no_recording: 1, voicemail: 0, spam: 0, deleted: 3 });
+  assert.equal(log.describeEvent(deleted), 'Saved 3 voicemails from Deleted; 1 had no recording in the backup');
+
+  const damaged = log.describeCall('export_voicemails', { udid: 'u', output_dir: '/Users/jane' },
+    { ok: true, result: { status: 'success', exported: 5, lists: { voicemail: 5, spam: 0, deleted: 0 }, no_recording: 0, not_converted: 2 } });
+  assert.equal(log.describeEvent(damaged), "Saved 5 voicemails from Voicemail; 2 couldn't be made into an MP3");
+
+  const all = log.describeCall('export_voicemails', { udid: 'u', output_dir: '/Users/jane' },
+    { ok: true, result: { status: 'success', exported: 1293, lists: { voicemail: 40, spam: 3, deleted: 1250 }, no_recording: 0 } });
+  assert.equal(log.describeEvent(all), 'Saved 1,293 voicemails (40 Voicemail, 3 Spam, 1,250 Deleted)');
+
+  // A save from before the counts (or another kind) reads as it did
+  const plain = log.describeCall('export_voicemails', { udid: 'u' }, { ok: true, result: { exported: 1293 } });
+  assert.equal(log.describeEvent(plain), 'Saved 1,293 voicemails');
+});
+
+test("One person's history: what was saved, not how many ids were sent (OE-396)", () => {
+  const ids = { chat_ids: [4], call_ids: Array.from({ length: 39 }, (_, i) => String(i)), voicemail_ids: [], note_ids: [] };
+  const result = { message_count: 2310, media: { copied: 210, not_in_backup: 3, failed: 1 }, media_folder: '/Users/jane/Jane Appleseed_attachments' };
+  const whole = log.describeCall('pdf:export_person', { udid: 'u', display_name: 'Jane Appleseed', ...ids }, { ok: true, result }, 8000);
+  assertNoPrivate(whole);
+  assert.deepEqual(whole.n, { saved: 2310, files_not_in_backup: 3, files_failed: 1 });
+  assert.equal(log.describeEvent(whole),
+    "Saved a person's history as a PDF, with 2,310 items; 3 files weren't in the backup, 1 file couldn't be read (took 8 seconds)");
+  // With the engine's counts by kind it says what they were: "items" named nothing
+  const kinds = log.describeCall('pdf:export_person', { udid: 'u', display_name: 'Jane Appleseed', ...ids },
+    { ok: true, result: { ...result, message_count: 2316, counts: { message: 2310, whatsapp: 0, call: 5, voicemail: 0, note: 1, 'Jane Appleseed': 4 } } });
+  assertNoPrivate(kinds);
+  assert.equal(log.describeEvent(kinds),
+    "Saved a person's history as a PDF, with 2,310 messages, 5 calls and 1 shared note; 3 files weren't in the backup, 1 file couldn't be read");
+  // Dates, a search or the Photos chip picked some of it out
+  const part = log.describeCall('export_person', { udid: 'u', format: 'csv', ...ids, message_ids: [1, 2], whatsapp_message_ids: [] },
+    { ok: true, result: { message_count: 2 } });
+  assert.equal(log.describeEvent(part), "Saved part of a person's history as a spreadsheet (CSV), with 2 items");
+  // Entries kept from an older version have only the ids' count: say nothing of it
+  assert.equal(log.describeEvent({ t: 1, e: 'saved', kind: 'person', format: 'pdf', ok: true, n: { selected: 40 } }),
+    "Saved a person's history as a PDF");
+  assert.equal(log.describeEvent(log.describeCall('export_person', { udid: 'u', ...ids }, { ok: false, error: 'x' })),
+    "Tried to save people's histories, but it didn't work");
+});
+
+test('A conversation as a PDF: how many messages, and the files it could only label (OE-393)', () => {
+  const ev = log.describeCall('pdf:export_conversation', { udid: 'u', chat_id: 3, display_name: 'Jane Appleseed' },
+    { ok: true, result: { files: ['/Users/jane/Jane Appleseed.pdf'], message_count: 8412, failed_files: 2, files_not_in_backup: 140 } }, 1_630_800);
+  assertNoPrivate(ev);
+  assert.equal(log.describeEvent(ev),
+    "Saved a conversation as a PDF, with 8,412 messages; 140 files weren't in the backup, 2 files couldn't be read (took 27 minutes)");
+  const clean = log.describeCall('export_whatsapp_chat', { udid: 'u', format: 'html' }, { ok: true, result: { file: 'x', message_count: 1, failed_files: 0 } });
+  assert.equal(log.describeEvent(clean), 'Saved a WhatsApp chat as a webpage, with 1 message');
+});
+
+test('Voicemail: counting its lists, and the list tab opened (OE-342/343)', () => {
+  const checked = log.describeCall('check_voicemail', { udid: '00008030-001A2B3C4D5E6F70' }, {
+    ok: true,
+    result: {
+      lists: { voicemail: 318, spam: 14, deleted: 205 }, no_recording: { voicemail: 0, spam: 1, deleted: 11 },
+      recordings: 525, stores: 2, unlisted_stores: 0, deleted_table: 0, other_files: { '.plist': 2 },
+    },
+  }, 300);
+  assertNoPrivate(checked);
+  assert.equal(checked.e, 'voicemail.checked');
+  assert.deepEqual(checked.n, { voicemail: 318, spam: 14, deleted: 205, no_recording: 12 });
+  assert.equal(log.describeEvent(checked),
+    'Counted voicemails: 318 in Voicemail, 14 in Spam and 205 in Deleted; 12 have no recording in the backup');
+  const all = log.describeCall('check_voicemail', { udid: 'u' }, {
+    ok: true, result: { lists: { voicemail: 5, spam: 0, deleted: 1 }, no_recording: { voicemail: 0, spam: 0, deleted: 0 } },
+  });
+  assert.equal(log.describeEvent(all), 'Counted voicemails: 5 in Voicemail, 0 in Spam and 1 in Deleted');
+  const none = log.describeCall('check_voicemail', { udid: 'u' }, {
+    ok: true, result: { empty_reason: 'not_in_backup', lists: { voicemail: 0, spam: 0, deleted: 0 }, no_recording: {} },
+  });
+  assert.equal(log.describeEvent(none), 'Counted voicemails: none in this backup');
+  // An answer that couldn't count is an error entry, as any failed call
+  assert.equal(log.describeCall('check_voicemail', { udid: 'u' }, { ok: true, result: { error: 'Could not read voicemail.db' } }).e, 'error');
+
+  // The list tab: one of Voicemail's three, and only on Voicemail
+  const tab = log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail', list: 'deleted' });
+  assert.equal(tab.list, 'deleted');
+  assert.equal(log.describeEvent(tab), 'Looked at Deleted voicemails');
+  assert.equal(log.describeEvent(log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail', list: 'spam' })), 'Looked at Spam voicemails');
+  assert.equal(log.safeEvent({ t: 1, e: 'screen', screen: 'notes', list: 'deleted' }).list, undefined);
+  for (const text of PRIVATE) assert.equal(log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail', list: text }).list, undefined);
+  assert.equal(log.describeEvent(log.safeEvent({ t: 1, e: 'screen', screen: 'voicemail' })), 'Looked at Voicemail');
+});
+
+test('Save everything: how many kinds, and nothing else of what the window sends', () => {
+  const { everythingSaved } = log;
+  const said = counts => log.describeEvent(everythingSaved(counts));
+  assert.equal(said({ ok: true, ms: 190_000, selected: 9, saved: 9, failed: 0 }), 'Saved everything: 9 kinds of data (took 3 minutes)');
+  assert.equal(said({ ok: true, ms: 10, selected: 9, saved: 8, failed: 1 }), "Saved everything: 8 of 9 kinds of data; 1 couldn't be saved");
+  assert.equal(said({ ok: false, ms: 10, selected: 9, saved: 4, failed: 1 }), 'Started to save everything, and it stopped after 4 of 9 kinds of data');
+  const entry = everythingSaved({ ok: true, ms: 10, selected: 9, saved: 9, failed: 0, folder: '/Users/maren', saved_from: "Maren's iPhone" });
+  assert.doesNotMatch(JSON.stringify(entry), /maren/i);
+  // Beside the entries of each kind's own save, it adds nothing to what was saved in all
+  assert.deepEqual(log.summarizeActivity([entry]).lines, ['Saved everything']);
+});
+
 test('describeCall: photos, PDF handler, a failed save', () => {
   const photos = log.describeCall('export_photos', { output_dir: '/Users/jane' },
     { ok: true, result: { exported: 120, already_there: 4, errors: 0, not_in_backup: 30, missing_from_folder: 2 } });
   assert.equal(photos.format, 'files');
   assert.deepEqual(photos.n, { saved: 120, already_there: 4, failed: 0, not_in_backup: 30, missing_from_folder: 2 });
   assert.equal(log.describeEvent(photos), "Saved 120 photos; 4 were already in the folder, 30 weren't in the backup, 2 were missing from the backup's folder");
+
+  // HEIC photos saved as JPEGs: a report says so, and how many had to stay HEIC.
+  const jpegs = log.describeCall('export_photos', { output_dir: '/Users/jane', options: { format: 'jpeg' } },
+    { ok: true, result: { exported: 120, already_there: 0, errors: 0, not_in_backup: 0, kept_heic: 2 } });
+  assert.equal(jpegs.format, 'jpeg');
+  assert.equal(log.describeEvent(jpegs), "Saved 120 photos as JPEGs; 2 couldn't be made into a JPEG");
+  assert.equal(log.describeCall('export_photos', { options: { format: 'original' } }, { ok: true, result: { exported: 1 } }).format, 'files');
 
   // OE-270: a Voice Memos spreadsheet read like a second save of the recordings themselves.
   const sheet = log.describeCall('export_voice_memos', { format: 'csv', output_dir: '/Users/jane' },
@@ -138,6 +247,15 @@ test('describeCall: photos, PDF handler, a failed save', () => {
     { ok: true, result: { error: "There isn't enough space to save here.", folder: '/Users/jane/Karin media' } });
   assert.equal(stopped.ok, false);
   assert.ok(!JSON.stringify(stopped).includes('Karin'));
+
+  // Only the photos and videos of several chats: how many, never whose, and not "3 of 97", which are chats
+  const pictures = log.describeCall('save_chat_pictures', {
+    udid: 'u', source: 'messages', chat_ids: [1, 2], conversation_names: { 1: 'Karin Lindqvist', 2: 'Theo' }, output_dir: '/Users/jane',
+  }, { ok: true, result: { exported: 460, already_there: 0, not_in_backup: 12, errors: 0, chats: 2, folder: '/Users/jane/Messages photos and videos' } });
+  assertNoPrivate(pictures);
+  assert.ok(!JSON.stringify(pictures).includes('Karin'));
+  assert.deepEqual([pictures.kind, pictures.format, pictures.n], ['chat_pictures', 'files', { saved: 460, already_there: 0, not_in_backup: 12, failed: 0 }]);
+  assert.equal(log.describeEvent(pictures), "Saved 460 photos and videos from chats, without the messages; 12 weren't in the backup");
 
   const pdf = log.describeCall('pdf:export_notes', { note_ids: [1, 2] }, { ok: true, result: { files: ['/x/y.pdf'] } });
   assert.equal(pdf.kind, 'notes');
@@ -257,7 +375,7 @@ test('every part of the app an engine call belongs to has a plain name', () => {
     list_notes: 'Notes', get_messages: 'Messages', list_conversations: 'Messages', open_backup: 'Opening the backup',
     get_backup_stats: 'Backup details', 'backup.start': 'Back up my iPhone', recover_messages: 'Recover deleted',
     list_browser_history: 'Web history', get_year_counts: 'Year and Timeline', 'app:window': 'OpenExtract itself',
-    list_chat_media: 'Chat media', save_chat_media: 'Saving',
+    list_chat_media: 'Chat media', save_chat_media: 'Saving', save_chat_pictures: 'Saving',
   };
   for (const [method, area] of Object.entries(cases)) assert.equal(areas.engineArea(method), area, method);
   // Every method the engine answers has one.

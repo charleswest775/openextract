@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadTs, root } from './test-helpers/load-ts.mjs';
 
-const { gatherPeople, linkCards } = loadTs('src/components/people/gather.ts');
+const { gatherPeople, initials, linkCards } = loadTs('src/components/people/gather.ts');
 const fixture = JSON.parse(fs.readFileSync(path.join(root, 'python', 'tests', 'fixtures', 'people-merge.json'), 'utf-8'));
 
 const plain = p => ({ ...p, ids: [...p.ids].sort(), numbers: [...p.numbers].sort() });
@@ -26,3 +26,7 @@ for (const c of fixture.cases) {
     assert.deepEqual(Object.fromEntries([...cardOf].map(([key, card]) => [key, card.id])), c.cardOf);
   });
 }
+
+test('the letters in someone\'s circle are whole, in fancy letters too', () => {
+  assert.deepEqual(['𝓐na 𝓑ell', 'Theo Blum', '🍕 Da Nonò', '+1 555 0100'].map(initials), ['𝓐𝓑', 'TB', 'DN', '#']);
+});

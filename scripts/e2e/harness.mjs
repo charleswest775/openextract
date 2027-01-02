@@ -50,12 +50,26 @@ export function timing(name, ms) {
   if (budget) check(`${name} within ${budget} ms`, ms <= budget, { ms: Math.round(ms) });
 }
 
+/** Something counted rather than timed (how many cards are drawn), against its budget in budgets.json the same way. */
+export function counted(name, n, unit) {
+  const budget = BUDGETS[name]?.[process.platform] ?? BUDGETS[name]?.default;
+  results.timings.push({ name, count: n, unit, budget });
+  console.log(`COUNT ${name}: ${n} ${unit}${budget ? ` (budget ${budget})` : ''}`);
+  if (budget) check(`${name} within ${budget} ${unit}`, n <= budget, { [unit]: n });
+}
+
 export async function timed(name, fn) {
   const t0 = performance.now();
   const value = await fn();
   timing(name, performance.now() - t0);
   return value;
 }
+
+/**
+ * The Photos screen's title line, right under its title: "205 photos and videos", "40 photos from these dates",
+ * "Portland: 20 photos", "Favorites in Portland: 3 photos".
+ */
+export const PHOTOS_HEADER = /\bPhotos\s*\n+\s*(?:[^\n]*: )?([\d,]+) (?:photos and videos|photo or video|photos?|videos?|Live Photos?|screenshots?)(?: from these dates)?\s*\n/;
 
 // ── Launching ────────────────────────────────────────────────────────────────
 
@@ -65,12 +79,6 @@ function devElectron() {
   return path.join(ROOT, 'node_modules/electron/dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
 }
 
-/**
- * Starts OpenExtract with a throwaway profile (or `profile`, to test what a second launch
- * remembers). With `target.app` it starts that executable (a packaged or installed build);
- * otherwise the development build from this checkout, with the renderer from dist/ and the
- * engine from python/ (OPENEXTRACT_E2E=1, see electron/main.ts).
- */
 /**
  * Whether the packaged app under test carries the OpenExtract AI add-on (resources/ai-addon/*.mcpb,
  * beside the executable, or in Contents/Resources on a Mac), which turns Ask AI on. A development
@@ -88,7 +96,15 @@ export function carriesAddon(target) {
   }
 }
 
-export async function launch(target, { profile, extraArgs = [], env = {} } = {}) {
+/**
+ * Starts OpenExtract with a throwaway profile (or `profile`, to test what a second launch
+ * remembers). With `target.app` it starts that executable (a packaged or installed build);
+ * otherwise the development build from this checkout, with the renderer from dist/ and the
+ * engine from python/ (OPENEXTRACT_E2E=1, see electron/main.ts). `asksAboutUpdates`: "Keep
+ * OpenExtract up to date?" comes up as it does for a person, in the development build too; any
+ * other suite never sees it (openBackup).
+ */
+export async function launch(target, { profile, extraArgs = [], env = {}, asksAboutUpdates = false } = {}) {
   const { _electron: electron } = require('playwright-core');
   const userData = profile ?? fs.mkdtempSync(path.join(os.tmpdir(), 'oe-e2e-profile-'));
   const args = [`--user-data-dir=${userData}`, ...extraArgs];
@@ -107,6 +123,7 @@ export async function launch(target, { profile, extraArgs = [], env = {} } = {})
     options.args.push(ROOT);
     options.cwd = ROOT;
     options.env.OPENEXTRACT_E2E = '1';
+    if (asksAboutUpdates) options.env.OPENEXTRACT_E2E_UPDATES = '1';
   }
   const t0 = performance.now();
   const app = await electron.launch(options);
@@ -129,6 +146,21 @@ export async function launch(target, { profile, extraArgs = [], env = {} } = {})
     }
   }
   const page = await app.firstWindow();
+  // Windows draws no frames for a window that was never shown, and a scroll by a key or the
+  // scroll bar waits for one: a page with nothing on it. Each picture taken of it makes a frame.
+  if (process.platform === 'win32' && target.background) {
+    await app.evaluate(({ BrowserWindow }) => {
+      let busy = false;
+      setInterval(async () => {
+        // The app's own window: not the hidden one that prints a PDF, which may hang over it
+        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && /\/dist\/index\.html/.test(w.webContents.getURL()));
+        if (busy || !win || win.isDestroyed()) return;
+        busy = true;
+        try { await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true }); } catch { /* closing */ }
+        busy = false;
+      }, 30);
+    });
+  }
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 300)); });
@@ -139,7 +171,7 @@ export async function launch(target, { profile, extraArgs = [], env = {} } = {})
   // never fires animation frames.
   await page.waitForFunction(() => /Open a backup folder|All backups|Your backups/.test(document.body.innerText), null, { timeout: 120_000, polling: 250 });
   const launchMs = performance.now() - t0;
-  return new App(app, page, errors, userData, launchMs);
+  return Object.assign(new App(app, page, errors, userData, launchMs), { asksAboutUpdates });
 }
 
 // ── Driving the app ──────────────────────────────────────────────────────────
@@ -187,7 +219,13 @@ export class App {
     });
   }
 
-  text() { return this.page.evaluate(() => document.body.innerText); }
+  text() {
+    // Ask's panel is open beside every screen in a build that carries Ask: its words aren't the screen's.
+    return this.page.evaluate(() => {
+      const ask = document.querySelector('[data-ask-panel]')?.innerText;
+      return ask ? document.body.innerText.replace(ask, () => '') : document.body.innerText;
+    });
+  }
 
   /** Clicks the first button/link/tab whose text is `label` (or starts with it). */
   click(label, { within } = {}) {
@@ -203,6 +241,16 @@ export class App {
     }, [label, within ?? null]);
   }
 
+  /** Clicks the screen's own Save, at the right end of its Save buttons (SaveButtons), whatever number it says. */
+  saveShown() {
+    return this.page.evaluate(() => {
+      const save = [...document.querySelectorAll('[data-save-buttons] button')].at(-1);
+      if (!save || save.disabled) return false;
+      save.click();
+      return true;
+    });
+  }
+
   /** Waits until `fn` (run in the page) returns something truthy; returns it, or null on timeout. */
   async waitFor(fn, arg, ms = 30_000) {
     try {
@@ -211,8 +259,107 @@ export class App {
     } catch { return null; }
   }
 
+  /**
+   * Picks the screen's From and To (DateRange) in the calendar, as a person does, each 'YYYY-MM-DD' or
+   * '' for none; `within`: the Save window's own. Throws when the calendar won't let a day be picked.
+   */
+  pickDates(from, to, { within = '' } = {}) {
+    return this.page.evaluate(async ([from, to, within]) => {
+      const $ = selector => document.querySelector(selector);
+      const when = async (what, found) => {
+        for (const end = Date.now() + 5000; Date.now() < end;) {
+          const got = found();
+          if (got) return got;
+          await new Promise(r => setTimeout(r, 10));
+        }
+        throw new Error(`the calendar: no ${what}`);
+      };
+      const press = async selector => (await when(selector, () => $(selector))).click();
+      const box = side => `${within} [data-date=${side}]`;
+      const pick = async (side, day) => {
+        if (!$(`[data-day-picker=${side}]`)) await press(box(side));
+        await when(`calendar for ${side}`, () => $(`[data-day-picker=${side}]`));
+        if (day) {
+          if ($('[data-pick=months]')) await press('[data-pick=months]');
+          await press(`[data-pick="${day.slice(0, 7)}"]:not(:disabled)`);
+          await press(`[data-pick="${day}"]:not(:disabled)`);
+        } else await press('[data-pick=none]');
+        await when(`${day || 'empty'} in ${side}`, () => $(box(side))?.dataset.day === day);
+      };
+      // Without an end, any day can be the start
+      if ($(box('to')).dataset.day) await pick('to', '');
+      if ($(box('from')).dataset.day !== from) await pick('from', from);
+      if (to || $('[data-day-picker]')) await pick('to', to);
+      await when('closed calendar', () => !$('[data-day-picker]'));
+    }, [from, to, within]);
+  }
+
+  /**
+   * Every message of the open chat, oldest first, as {id, text, plays, starred}: only the ones near the screen
+   * are in the page (ChatThread), so it scrolls through them all. Waits up to `ms` for there to be `want`.
+   */
+  async wholeThread(want, ms = 15_000) {
+    for (const end = Date.now() + ms; ;) {
+      const got = await this.page.evaluate(async () => {
+        const pane = document.querySelector('[data-thread-scroll]');
+        if (!pane?.querySelector('[data-message-id]')) return [];
+        const seen = new Map(), wait = ms => new Promise(r => setTimeout(r, ms));
+        const older = () => pane.dataset.more.includes('older');
+        pane.scrollTop = pane.scrollHeight;
+        for (let n = 0; n < 2000; n++) {
+          await wait(30);
+          for (const e of [...pane.querySelectorAll('[data-message-id]')].reverse()) {
+            if (!seen.has(e.dataset.messageId)) {
+              seen.set(e.dataset.messageId, { id: Number(e.dataset.messageId), text: e.textContent, starred: !!e.querySelector('[aria-label=Starred]'),
+                plays: [...e.querySelectorAll('button')].filter(b => b.textContent.trim().startsWith('Play voice message')).length });
+            }
+          }
+          if (pane.scrollTop <= 0 && !older()) break;
+          pane.scrollTop -= pane.clientHeight;
+        }
+        pane.scrollTop = pane.scrollHeight;
+        await wait(30);
+        return [...seen.values()].reverse();
+      });
+      if (want === undefined || got.length === want || Date.now() > end) return got;
+      await sleep(200);
+    }
+  }
+
+  /** Brings one message of the open chat on screen, wherever it is; false if it isn't there. */
+  showInThread(id) {
+    return this.page.evaluate(async id => {
+      const pane = document.querySelector('[data-thread-scroll]'), find = () => pane.querySelector(`[data-message-id="${id}"]`);
+      pane.scrollTop = pane.scrollHeight;
+      for (let n = 0; n < 2000; n++) {
+        await new Promise(r => setTimeout(r, 30));
+        if (find()) { find().scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 60)); return !!find(); }
+        if (pane.scrollTop <= 0) return false;
+        pane.scrollTop -= pane.clientHeight;
+      }
+      return false;
+    }, id);
+  }
+
+  /**
+   * Scrolls the Photos grid from its top to its end (or back up, `down: false`) as someone looking through
+   * it would, most of a screen at a time: only the photos near the screen are in the page
+   * (src/hooks/usePhotoWindow.ts). Waits at each stop for the pictures on screen, and at the end for the
+   * next page of the list. Returns every photo seen (its place, `of` how many, what the tile shows, whether
+   * it's a favorite or picked) and what went wrong on the way: out of order, moved by more than the scroll,
+   * empty space on screen, pictures that never came. `steps`: no further than that many, from where it is.
+   */
+  async walkPhotos({ down = true, steps = Infinity } = {}) {
+    await this.page.evaluate(installPhotoWalk);
+    return this.page.evaluate(([down, steps]) => window.__photos.walk(down, steps), [down, steps]);
+  }
+
   waitForText(re, ms = 30_000) {
-    return this.waitFor(src => new RegExp(src, 'i').test(document.body.innerText), re.source, ms);
+    return this.waitFor((src) => {
+      const ask = document.querySelector('[data-ask-panel]')?.innerText; // as text()
+      const words = document.body.innerText;
+      return new RegExp(src, 'i').test(ask ? words.replace(ask, () => '') : words);
+    }, re.source, ms);
   }
 
   async home() {
@@ -259,15 +406,16 @@ export class App {
     return true;
   }
 
-  // In-app notices: role=status for "Saved …", role=alert for errors. Successes fade after a
+  // In-app notices: role=status for "Saved …", role=alert for errors. A save's notice is on its own
+  // or at the top of the card that follows the save (no role: the card has it). Successes fade after a
   // few seconds, so trackNotices() records each one as it appears and waitNotice() reads that.
   notices() {
-    return this.page.evaluate(() => [...document.querySelectorAll('[aria-live] > [role=status], [aria-live] > [role=alert]')]
-      .map(n => ({ kind: n.getAttribute('role'), text: n.innerText.trim() })));
+    return this.page.evaluate(() => [...document.querySelectorAll('[data-save-notice]')]
+      .map(n => ({ kind: n.getAttribute('role') ?? 'status', text: n.innerText.trim() })));
   }
 
   clearNotices() {
-    return this.page.evaluate(() => document.querySelectorAll('[aria-live] button[aria-label=Dismiss]').forEach(b => b.click()));
+    return this.page.evaluate(() => document.querySelectorAll('[data-save-notice] button[aria-label=Dismiss]').forEach(b => b.click()));
   }
 
   /** From now on, record every notice that appears (window.__seenNotices). */
@@ -276,10 +424,10 @@ export class App {
       window.__seenNotices = [];
       window.__noticeObserver?.disconnect();
       const seen = new Set();
-      const scan = () => document.querySelectorAll('[aria-live] > [role=status], [aria-live] > [role=alert]').forEach(n => {
+      const scan = () => document.querySelectorAll('[data-save-notice]').forEach(n => {
         if (seen.has(n)) return;
         seen.add(n);
-        window.__seenNotices.push({ kind: n.getAttribute('role'), text: n.innerText.trim() });
+        window.__seenNotices.push({ kind: n.getAttribute('role') ?? 'status', text: n.innerText.trim() });
       });
       window.__noticeObserver = new MutationObserver(scan);
       window.__noticeObserver.observe(document.body, { childList: true, subtree: true });
@@ -333,23 +481,27 @@ export class App {
     return buttons;
   }
 
+  /** Whether the open Save dialog's Save can be clicked: off for a moment while what it will save is counted. */
+  saveReady(ms = 10_000) {
+    return this.waitFor(() => [...document.querySelectorAll('[role=dialog] button')].some(b => b.textContent.trim() === 'Save' && !b.disabled) || null, null, ms);
+  }
+
   async pickAndSave(format, mode) {
     await this.saveFormats();
-    return this.page.evaluate(([format, mode]) => {
+    const picked = await this.page.evaluate(([format, mode]) => {
       const d = document.querySelector('[role=dialog]');
       // No format (or 'only'): take the first, for screens that offer just one.
       const radio = format && format !== 'only' ? d?.querySelector(`input[name=save-format][value=${format}]`) : d?.querySelector('input[name=save-format]');
       if (!radio) return false;
       radio.click();
       if (mode) [...d.querySelectorAll('input[name=save-mode]')][mode === 'merged' ? 1 : 0]?.click();
-      const save = [...d.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save');
-      save.click();
       return true;
     }, [format, mode ?? null]);
+    return picked && !!(await this.saveReady()) && this.click('Save', { within: '[role=dialog]' });
   }
 
   /** Clicks `button`, saves as `format` into a fresh folder (or, with `keep`, the folder as it is), and returns the notice and files. */
-  async exportTo(dir, button, format, { mode, within, timeoutMs, keep } = {}) {
+  async exportTo(dir, button, format, { mode, within, timeoutMs, keep, folders } = {}) {
     if (!keep) fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     await this.stubDialogs(dir);
@@ -368,6 +520,8 @@ export class App {
       await this.passPriceStep();
       next = await waitNext();
     }
+    // "Put them in", when the whole library is saved
+    if (next === 'dialog' && folders) await this.page.selectOption('[role=dialog] select', folders);
     const saved = next === 'dialog' ? await this.saveAs(format, mode) : next === 'notice' ? 'no dialog' : false;
     const { notice } = await this.waitNotice(timeoutMs);
     // Some exports report before the last file is closed; give the folder a moment to settle.
@@ -386,6 +540,15 @@ export class App {
 
   /** Opens the backup in `dir` from the welcome / backups screen; answers the password prompt if one appears. */
   async openBackup(dir, password) {
+    // An installed app asks "Keep OpenExtract up to date?" after a save, in the corner the last photos and
+    // messages are in, until it's answered: "Not now" before it comes up
+    if (!this.asksAboutUpdates) {
+      await this.page.evaluate(async () => {
+        const updates = window.openextract.updates;
+        const state = await updates?.getState().catch(() => null);
+        if (state?.supported && state.autoCheck === null) await updates.askLater();
+      });
+    }
     await this.stubDialogs(dir);
     await this.waitFor(() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Open a backup')), null, 15_000);
     const t0 = performance.now();
@@ -414,6 +577,104 @@ export class App {
     }
     return { ...state, ms: performance.now() - t0, unlockMs: unlockStarted ? performance.now() - unlockStarted : undefined };
   }
+}
+
+// ── The Photos grid ──────────────────────────────────────────────────────────
+
+/** Runs in the page: window.__photos, for looking at the Photos grid and scrolling it. */
+export function installPhotoWalk() {
+  if (window.__photos) return;
+  const GAP = 4; // between the photos
+  const rect = e => e.getBoundingClientRect();
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  const grid = () => document.querySelector('div.grid[role=list]');
+  const pane = () => grid().parentElement;
+  const drawn = () => grid().querySelectorAll('[data-photo]').length;
+  /** The photos in the pane, in the page's order. */
+  const onScreen = () => {
+    const box = rect(pane());
+    return [...grid().querySelectorAll('[data-photo]')].filter(t => rect(t).bottom > box.top + 1 && rect(t).top < box.bottom - 1);
+  };
+  const shows = t => {
+    const img = t.querySelector('img');
+    return img ? (img.complete && img.naturalWidth > 0 ? 'img' : 'spinner')
+      : t.querySelector('.animate-spin') ? 'spinner' : t.querySelector('.bg-gray-800') ? 'video' : 'failed';
+  };
+  const about = t => ({
+    key: t.dataset.photo, name: t.querySelector('button').getAttribute('aria-label').replace('Select ', ''), shows: shows(t),
+    place: Number(t.getAttribute('aria-posinset')), of: Number(t.getAttribute('aria-setsize')),
+    favorite: !!t.querySelector('[role=img][aria-label=Favorite]'), picked: t.querySelector('button').getAttribute('aria-pressed') === 'true',
+  });
+  /** Waits until every photo on screen has its picture (or is known to have none); how long that took, null when it didn't. */
+  const pictures = async (ms = 15_000) => {
+    const t0 = performance.now();
+    while (onScreen().some(t => shows(t) === 'spinner')) {
+      if (performance.now() - t0 > ms) return null;
+      await wait(20);
+    }
+    return Math.round(performance.now() - t0);
+  };
+  /** The tallest stretch of the grid on screen with no photo in it, past the gap between two rows. */
+  const emptiest = () => {
+    const box = rect(pane()), g = rect(grid());
+    let y = Math.max(box.top, g.top), most = 0;
+    for (const r of [...grid().querySelectorAll('[data-photo]')].map(rect).filter(r => r.bottom > box.top && r.top < box.bottom)) { most = Math.max(most, r.top - y); y = Math.max(y, r.bottom); }
+    return Math.max(0, Math.round(Math.max(most, Math.min(box.bottom, g.bottom) - y)) - GAP);
+  };
+  const atEnd = () => pane().scrollTop + pane().clientHeight >= pane().scrollHeight - 2;
+  /** The next scroll event (the app has dealt with it by then), or half a second without one. */
+  const scrolled = () => new Promise(done => {
+    const p = pane();
+    const end = () => { p.removeEventListener('scroll', end); clearTimeout(timer); setTimeout(done); };
+    const timer = setTimeout(end, 500);
+    p.addEventListener('scroll', end);
+  });
+  const go = async to => { pane().scrollTop = to; await scrolled(); };
+  const error = () => document.body.innerText.match(/Couldn't load more photos[^\n]*/)?.[0] ?? null;
+
+  async function walk(down, limit) {
+    const out = { photos: [], steps: 0, most: 0, order: [], moved: [], empty: 0, blank: 0, error: null };
+    // The first page of the list, or the words that say there's nothing
+    for (let n = 0; n < 100 && !document.querySelector('[data-photo]') && !/None of this type here|No photos (in this backup|here)|Nothing from these dates|Couldn't load/.test(document.body.innerText); n++) await wait(100);
+    if (!document.querySelector('[data-photo]')) return { ...out, error: error() };
+    if (limit === Infinity) await go(down ? 0 : pane().scrollHeight);
+    const seen = new Map();
+    for (let last = null; ;) {
+      out.most = Math.max(out.most, drawn());
+      out.empty = Math.max(out.empty, emptiest());
+      if (await pictures() === null) out.blank++;
+      const now = onScreen();
+      for (const t of down ? now : [...now].reverse()) {
+        const photo = about(t);
+        if (seen.has(photo.place)) continue;
+        seen.set(photo.place, photo);
+        if (last && photo.place !== last + (down ? 1 : -1)) out.order.push([last, photo.place]);
+        last = photo.place;
+      }
+      // Side by side from the left, row under row
+      for (let i = 1; i < now.length; i++) {
+        const a = rect(now[i - 1]), b = rect(now[i]);
+        if (!(Math.abs(a.top - b.top) < 1 ? b.left > a.left : b.top > a.top && Math.abs(b.left - rect(now[0]).left) < 1)) out.order.push([now[i - 1].dataset.photo, now[i].dataset.photo]);
+      }
+      if (out.steps >= limit || (!down && pane().scrollTop <= 0)) break;
+      if (down && atEnd()) {
+        // The end, or a page of the list still to come
+        const { place, of } = about(now.at(-1)), tall = pane().scrollHeight;
+        for (let n = 0; n < 100 && place !== of && !error() && pane().scrollHeight <= tall + 200; n++) await wait(100);
+        if (atEnd()) break;
+        continue; // the page came: its first photos fill up the last row, which is looked at again before going on
+      }
+      out.steps++;
+      const step = Math.round(pane().clientHeight * 0.8) * (down ? 1 : -1);
+      const held = down ? now.at(-1) : now[0], y = rect(held).top, from = pane().scrollTop;
+      await go(from + step);
+      // A photo still on screen has moved by the scroll and nothing else
+      if (!held.isConnected) out.moved.push('gone');
+      else if (Math.abs(rect(held).top - (y - (pane().scrollTop - from))) > 1) out.moved.push(Math.round(rect(held).top - (y - (pane().scrollTop - from))));
+    }
+    return { ...out, photos: [...seen.values()], error: error() };
+  }
+  window.__photos = { grid, pane, drawn, onScreen, about, pictures, emptiest, atEnd, go, walk, rect };
 }
 
 // ── Files ────────────────────────────────────────────────────────────────────
@@ -456,6 +717,15 @@ export function looksValid(file) {
 }
 
 /** Rows in a CSV file (excluding the header), counting quoted newlines correctly. */
+/** The answer key's messages (or `list`, some of them) that are messages: it lists the reactions among them, which no screen counts. */
+export const noReactions = list => list.filter(m => !m.is_reaction);
+
+/** The day of an answer key's date on this computer's clock, 'YYYY-MM-DD', as a date field takes it. */
+export function localDay(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function csvRows(file) {
   const s = fs.readFileSync(file, 'utf-8').replace(/^﻿/, '');
   let rows = 0, inQuotes = false, sawContent = false;

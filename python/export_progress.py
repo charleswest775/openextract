@@ -11,6 +11,10 @@ on at most one update per INTERVAL seconds, plus the first and the last.
 ChatSaveProgress does the same for saves of Messages conversations and WhatsApp
 chats. Each update also starts the app's time limit for the save over
 (electron/sidecar.ts), so a slow save that is still moving isn't given up on.
+
+Between two files or messages is also when the engine answers what the screens ask
+for meanwhile (between_steps; main.py _answer_meanwhile): it does one thing at a
+time, and a screen opened during a long save showed nothing until the save was over.
 """
 
 import time
@@ -19,6 +23,19 @@ from typing import Callable, Iterator, Optional, Sequence
 # on_progress(done, total, failed): files handled so far (saved or not), files
 # the save will handle in all, and how many of the handled ones failed.
 ProgressCallback = Callable[[int, int, int], None]
+
+
+def _nothing() -> None:
+    """What's done between two steps when nobody asked for anything."""
+
+
+_meanwhile: Callable[[], None] = _nothing
+
+
+def between_steps(do: Callable[[], None] = _nothing) -> None:
+    """Have ``do`` called between every two steps of any save: as often as that, so it must be quick when there's nothing."""
+    global _meanwhile
+    _meanwhile = do
 
 
 class ExportProgress:
@@ -37,6 +54,7 @@ class ExportProgress:
         The first update always goes out, so the app can show the total
         straight away, and so does the last (done == total).
         """
+        _meanwhile()
         if self._on_progress is None:
             return
         # A file whose copy worked but whose extra step failed counts twice.
@@ -76,17 +94,21 @@ class ChatSaveProgress:
     def read(self, done: int, total: int) -> None:
         self._send("reading", done, total)
 
-    def saving(self, messages: Sequence) -> Iterator:
-        """``messages``, reporting each as it is come to."""
-        for done, message in enumerate(messages):
-            self._send("saving", done, len(messages))
+    def saving(self, messages: Sequence, counts: Callable[[object], bool] = lambda _message: True) -> Iterator:
+        """``messages``, reporting each as it is come to. ``counts`` says which are messages: a
+        reaction is written too, but isn't one of the 1,417 the app says there are."""
+        total, done = sum(map(counts, messages)), 0
+        for message in messages:
+            self._send("saving", done, total)
             yield message
+            done += counts(message)
 
     def one_file(self) -> None:
         """Every chat has been read: what's left is writing the one file they share."""
         self._chat, self._chats = 0, 1
 
     def _send(self, phase: str, done: int, total: int) -> None:
+        _meanwhile()
         if self._on_progress is None or total <= 0:
             return
         now = self._clock()

@@ -56,7 +56,8 @@ from app_copies import AppCopies, is_openable, title_stem
 from export_progress import ExportProgress
 from local_dates import csv_date, local_datetime
 from podcasts import _csv_cell, _unused_name
-from save_files import NO_ROOM_TO_DECRYPT, SaveStopped
+from save_files import NO_ROOM_TO_DECRYPT, SaveStopped, new_page, saving_into
+from save_names import write_new
 
 try:
     from ios_backup_core.extractors.voice_memos import VoiceMemoExtractor as _CoreVoiceMemoExtractor
@@ -435,7 +436,8 @@ class VoiceMemoExtractor:
         ``unreadable`` (files the backup lists that couldn't be had from it,
         which used to be counted as not in the backup) and
         ``recently_deleted`` (how many of those copied are in Recently
-        Deleted). A CSV alone opens no audio file, so its not_in_backup is
+        Deleted), and, when just one isn't in the backup, ``missing_memo``
+        (its ``title`` and ``reason``), so it can be named. A CSV alone opens no audio file, so its not_in_backup is
         what the list says. Nothing to save is an error with ``empty_reason``
         and writes nothing; a library that can't be read passes its error
         through.
@@ -464,8 +466,8 @@ class VoiceMemoExtractor:
             return self._write_folder(reading, memos, output_dir, on_progress)
         except SaveStopped as e:
             return {"error": str(e)}
-        except OSError as e:
-            return {"error": f"Voice memos couldn't be saved there: {e.strerror or e}"}
+        except OSError as e:  # making the folder to save in: no room, not allowed
+            return {"error": str(SaveStopped.because(e))}
 
     def _copy_each(self, reading, memos, folder, deleted_apart: bool, on_progress) -> dict:
         """Copy each recording whose audio is in the backup into ``folder`` (Recently Deleted
@@ -476,12 +478,14 @@ class VoiceMemoExtractor:
         the counts.
         """
         done = {"files": [], "audio": {}, "transcripts": {}, "why": {}, "exported": 0, "not_in_backup": 0,
-                "missing_from_folder": 0, "unreadable": 0, "failed": 0, "recently_deleted": 0, "first_error": None}
+                "missing_from_folder": 0, "unreadable": 0, "failed": 0, "recently_deleted": 0, "first_error": None,
+                "missing_memo": None}
         available = [m for m in memos if m.get("audio_available")]
         for memo in memos:
             if not memo.get("audio_available"):
                 done["audio"][memo["id"]] = _MISSING_WORDS.get(memo.get("audio_missing_reason"), _MISSING_WORDS["not_in_backup"])
                 done["not_in_backup"] += 1
+                done["missing_memo"] = {"title": memo.get("title"), "reason": memo.get("audio_missing_reason")}
         progress = ExportProgress(on_progress, len(available))
         handled = 0
         if available:
@@ -511,24 +515,28 @@ class VoiceMemoExtractor:
             extensions = (ext, ".txt") if transcript else (ext,)
             dest = None
             try:
-                os.makedirs(target, exist_ok=True)
-                stem = _unused_stem(target, self._save_stem(memo), extensions)
-                dest = os.path.join(target, stem + ext)
-                _copy_new(src, dest)
-                _set_file_date(dest, memo.get("date"))
-                done["files"].append(dest)
-                done["exported"] += 1
-                if memo.get("is_deleted"):
-                    done["recently_deleted"] += 1
-                relative = os.path.relpath(dest, folder).replace(os.sep, "/")
-                done["audio"][memo["id"]] = relative
-                if transcript:
-                    done["transcripts"][memo["id"]] = transcript
-                    text_path = os.path.join(target, stem + ".txt")
-                    with open(text_path, "x", encoding="utf-8", errors="replace", newline="\n") as f:
-                        f.write(transcript.rstrip("\n") + "\n")
-                    _set_file_date(text_path, memo.get("date"))
-                    done["files"].append(text_path)
+                # No room, the folder gone or not allowed stops the save; one recording's own problem doesn't
+                with saving_into(folder):
+                    os.makedirs(target, exist_ok=True)
+                    stem = _unused_stem(target, self._save_stem(memo), extensions)
+                    dest = os.path.join(target, stem + ext)
+                    _copy_new(src, dest)
+                    _set_file_date(dest, memo.get("date"))
+                    done["files"].append(dest)
+                    done["exported"] += 1
+                    if memo.get("is_deleted"):
+                        done["recently_deleted"] += 1
+                    relative = os.path.relpath(dest, folder).replace(os.sep, "/")
+                    done["audio"][memo["id"]] = relative
+                    if transcript:
+                        done["transcripts"][memo["id"]] = transcript
+                        text_path = os.path.join(target, stem + ".txt")
+                        # Named once whole, so no room leaves no transcript cut short
+                        write_new(text_path, (transcript.rstrip("\n") + "\n").encode("utf-8", "replace"))
+                        _set_file_date(text_path, memo.get("date"))
+                        done["files"].append(text_path)
+            except SaveStopped as e:
+                raise e.after(done["exported"], "voice memo") from None
             except OSError as e:
                 print(f"[voice_memos] could not save recording {memo['id']}: {e}", file=sys.stderr, flush=True)
                 if dest is None or dest not in done["files"]:
@@ -540,8 +548,9 @@ class VoiceMemoExtractor:
 
     @staticmethod
     def _counts(done) -> dict:
-        return {key: done[key] for key in ("not_in_backup", "missing_from_folder", "unreadable", "failed",
-                                           "recently_deleted")}
+        counts = {key: done[key] for key in ("not_in_backup", "missing_from_folder", "unreadable", "failed",
+                                             "recently_deleted")}
+        return {**counts, "missing_memo": done["missing_memo"]} if done["not_in_backup"] == 1 else counts
 
     def _write_folder(self, reading, memos, output_dir, on_progress) -> dict:
         if not any(m.get("audio_available") for m in memos):
@@ -551,8 +560,11 @@ class VoiceMemoExtractor:
         os.mkdir(folder)
         done = self._copy_each(reading, memos, folder, True, on_progress)
         csv_path = os.path.join(folder, _unused_name(folder, CSV_NAME, ".csv"))
-        self._write_rows(csv_path, (self._row(m, done["audio"].get(m["id"], ""), done["transcripts"].get(m["id"]))
-                                    for m in memos))
+        try:
+            self._write_rows(csv_path, (self._row(m, done["audio"].get(m["id"], ""),
+                                                  done["transcripts"].get(m["id"])) for m in memos))
+        except SaveStopped as e:
+            raise e.after(done["exported"], "voice memo") from None
         return {"status": "success", "count": done["exported"], "path": folder, "files": done["files"] + [csv_path],
                 **self._counts(done)}
 
@@ -595,8 +607,8 @@ class VoiceMemoExtractor:
 
     @staticmethod
     def _write_rows(path, rows) -> None:
-        # utf-8-sig: Excel reads the file as UTF-8 only with the BOM in front.
-        with open(path, "x", newline="", encoding="utf-8-sig", errors="replace") as f:
+        # utf-8-sig: Excel reads the file as UTF-8 only with the BOM in front. Named once whole.
+        with new_page(path, newline="", encoding="utf-8-sig", errors="replace") as f:
             writer = csv.writer(f)
             writer.writerow(CSV_HEADER)
             for row in rows:

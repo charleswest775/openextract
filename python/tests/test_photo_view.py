@@ -73,6 +73,17 @@ class TestPhotoView(unittest.TestCase):
         self.assertEqual(got["mime_type"], "image/jpeg")
         self.assertTrue(base64.b64decode(got["data"]).startswith(b"\xff\xd8\xff"))
 
+    def test_a_photo_taken_upright_isnt_shown_lying_down(self):
+        # An iPhone set to Most Compatible saves the pixels lying down, with a note to turn them
+        held, buf = Image.Exif(), io.BytesIO()
+        held[0x0112] = 6
+        Image.new("RGB", (64, 48), (30, 200, 30)).save(buf, format="JPEG", exif=held)
+        fid = self.backup.add("Media/DCIM/100APPLE/IMG_0006.JPG", data=buf.getvalue())
+
+        self.photos._original_path = self.photos._iphone_thumbnail = lambda *_: None  # the iPhone made no small one
+        for got, size in ((self.photos.get_photo(self.backup, fid), (48, 64)), (self.photos.get_thumbnail(self.backup, fid, 32), (24, 32))):
+            self.assertEqual(Image.open(io.BytesIO(base64.b64decode(got["data"]))).size, size)
+
     def test_a_heic_pillow_cant_decode_says_so_instead_of_going_blank(self):
         fid = self.backup.add("Media/DCIM/100APPLE/IMG_0002.HEIC", data=heic_bytes())
 

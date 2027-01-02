@@ -60,7 +60,7 @@ export default function FirstVisitView({ found, onGetMyData, onBrowseForBackup, 
       </div>
 
       <div className="px-6 py-3 border-t border-rule bg-base">
-        <PrivacyFooter variant="minimal" />
+        <PrivacyFooter />
       </div>
     </div>
   );

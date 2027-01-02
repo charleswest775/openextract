@@ -39,6 +39,7 @@ function load(rel) {
 
 const main = load('electron/feedback.ts');
 const lib = load('src/lib/feedback.ts');
+const { PART_MISSING } = load('electron/sidecar.ts');
 
 const secrets = new Map([
   ['/Users/jane', '~'],
@@ -351,6 +352,69 @@ test('extractLogExcerpt keeps the last four errors and says which are from an ea
   assert.doesNotMatch(main.extractLogExcerpt(text), /START|2026/);
 });
 
+// ── Where the engine was when a call ran out of time (OE-354) ───────────────
+//
+// OE-354's report said a background read of one conversation never answered, for hours,
+// and nothing more. The engine now writes its stack into the log when the app's time
+// limit for a call is up (python/stuck_stack.py), in faulthandler's words.
+
+const STUCK_FRAMES = [
+  '  File "/Users/jane/Applications/OpenExtract.app/Contents/Resources/engine/ios_backup_core/text.py", line 120 in clean_message_text',
+  '  File "ios_backup_core/extractors/messages.py", line 690 in get_messages',
+  '  File "messages.py", line 415 in get_messages',
+  '  File "main.py", line 436 in get_messages',
+  '  File "main.py", line 1238 in handle_request',
+  '  File "main.py", line 1310 in run',
+  '  File "main.py", line 1345 in <module>',
+];
+/** faulthandler's dump: a helper thread first, then the engine's main thread. */
+const stuckStack = (frames = STUCK_FRAMES) => [
+  'Timeout (0:05:00)!',
+  'Thread 0x000000016caab000 (most recent call first):',
+  '  File "threading.py", line 324 in wait',
+  '  File "device_backup.py", line 88 in _keep_alive',
+  '',
+  'Thread 0x00000001f0a96240 (most recent call first):',
+  ...frames,
+  '',
+].join('\n');
+
+test('extractLogExcerpt keeps where the engine was stuck: the main thread, innermost first (OE-354)', () => {
+  const log = '[TIMING 10:00:00] list_conversations total=0.4s\n' + stuckStack() + '[TIMING 13:28:00] get_messages total=12000.1s\n';
+  const expected = ['Timeout (0:05:00)!', 'Thread 0x00000001f0a96240 (most recent call first):', ...STUCK_FRAMES].join('\n');
+  assert.equal(main.extractLogExcerpt(log), expected);
+  // The engine's own text writes end lines with \r\n on Windows.
+  assert.equal(main.extractLogExcerpt(log.replace(/\n/g, '\r\n')), expected);
+});
+
+test('a very deep stack keeps its innermost frames and the call it was on', () => {
+  const frames = Array.from({ length: 60 }, (_, i) => `  File "lib.py", line ${i + 1} in level_${i + 1}`);
+  const out = main.extractLogExcerpt(stuckStack(frames)).split('\n');
+  assert.deepEqual(out.slice(0, 3), ['Timeout (0:05:00)!', 'Thread 0x00000001f0a96240 (most recent call first):', frames[0]]);
+  assert.deepEqual(out.slice(-5), ['  …', ...frames.slice(-4)]);
+  assert.equal(out.length, 2 + 24 + 1);
+});
+
+test('the stack stays in the report when more errors than are sent come after it', () => {
+  const later = [1, 2, 3, 4, 5].map(n => ERR('get_photo_thumbnail', `KeyError: ${n}`)).join('');
+  const out = main.extractLogExcerpt(ERR('list_notes', 'KeyError: before') + stuckStack() + later);
+  assert.match(out, /^Timeout \(0:05:00\)!\n/);
+  assert.deepEqual(outline(out), ['KeyError: 3', 'KeyError: 4', 'KeyError: 5']);
+  // Several: the last one.
+  const twice = stuckStack(['  File "photos.py", line 9 in first_time']) + stuckStack() + later;
+  assert.doesNotMatch(main.extractLogExcerpt(twice), /first_time/);
+});
+
+test('a report sends the stack with the home folder taken out', () => {
+  const log = engineLog();
+  const rec = log.open('0.27.4', '2026-12-21T09:00:00Z');
+  log.write(stuckStack().replace(/\/Users\/jane/g, os.homedir()));
+  const excerpt = rec.diagnostics().logExcerpt;
+  assert.match(excerpt, /^Timeout \(0:05:00\)!$/m);
+  assert.match(excerpt, /line 120 in clean_message_text$/m);
+  assert.ok(!excerpt.includes(os.homedir()), 'the home folder is in the report');
+});
+
 test('a crash\'s exit code is not mistaken for a phone number', () => {
   const out = main.scrubText('[EXIT] code 3221225477\nCall me on 415 555 0132', new Map());
   assert.match(out, /\[EXIT\] code 3221225477/);
@@ -468,6 +532,46 @@ test('files missing from the backup folder are noted in the facts (OE-102)', () 
   assert.equal(rec.diagnostics().backup.missingFiles, undefined);
   assert.doesNotMatch(lib.formatDiagnostics(rec.diagnostics()), /missing from its folder/);
   assert.match(lib.formatDiagnostics({ ...rec.diagnostics(), backup: { missingFiles: 1 } }), /Backup: 1 file missing from its folder/);
+});
+
+test('Voicemail counts go in the facts as numbers and extensions only (OE-342/343)', () => {
+  const rec = new main.FeedbackRecorder(path.join(tmp, 'missing-log.txt'), '0.9.0');
+  const open = { status: 'open', info: { udid: 'abcd1234efgh', product_type: 'iPhone12,1', product_version: '17.6.1', encrypted: false, size_gb: null, backup_dir: '/b' } };
+  rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, { ok: true, result: open });
+  rec.recordCall('check_voicemail', { udid: 'abcd1234efgh' }, {
+    ok: true,
+    result: {
+      lists: { voicemail: 40, spam: 3, deleted: 1250 }, no_recording: { voicemail: 0, spam: 0, deleted: 180 },
+      recordings: 1113, stores: 2, unlisted_stores: 1, deleted_table: 5,
+      recording_only: 62, recording_only_named: 40,
+      // Only short lower-case extensions (and "other") are names the engine gives; anything else is dropped
+      other_files: { '.plist': 2, '.summary': 6, 'Jane Appleseed': 4, '.WAV': 1, '.m4a': -3 },
+    },
+  });
+  const d = rec.diagnostics();
+  assert.deepEqual(d.backup.voicemail, {
+    lists: { voicemail: 40, spam: 3, deleted: 1250 }, noRecording: { voicemail: 0, spam: 0, deleted: 180 },
+    recordings: 1113, stores: 2, unlistedStores: 1, deletedTable: 5,
+    recordingOnly: 62, recordingOnlyNamed: 40, otherFiles: { '.plist': 2, '.summary': 6 },
+  });
+  const text = lib.formatDiagnostics(d);
+  assert.match(text, /^Voicemail: 40 Voicemail, 3 Spam, 1250 Deleted · 180 with no recording in the backup \(Deleted 180\) · 1113 recordings · 2 voicemail\.db \(1 not read\) · 62 of the Deleted are only a recording \(40 with who and when\) · 5 in its deleted table · other files: 2 \.plist, 6 \.summary$/m);
+  assert.doesNotMatch(text, /Jane/);
+  // Left out with the rest of the backup's details
+  assert.doesNotMatch(lib.formatDiagnostics(d, new Set(['backup'])), /Voicemail:/);
+
+  // Every voicemail with its recording, nothing else in the folder
+  rec.recordCall('check_voicemail', { udid: 'abcd1234efgh' }, {
+    ok: true, result: { lists: { voicemail: 318, spam: 14, deleted: 205 }, no_recording: {}, recordings: 537, stores: 1, unlisted_stores: 0, deleted_table: 0, other_files: {} },
+  });
+  assert.match(lib.formatDiagnostics(rec.diagnostics()),
+    /^Voicemail: 318 Voicemail, 14 Spam, 205 Deleted · every one has its recording · 537 recordings · 1 voicemail\.db$/m);
+
+  // A new backup opened starts over; an answer that isn't counts adds nothing
+  rec.recordCall('open_backup', { udid: 'abcd1234efgh' }, { ok: true, result: open });
+  rec.recordCall('check_voicemail', { udid: 'abcd1234efgh' }, { ok: true, result: { error: 'Voicemail is in this backup but could not be read.' } });
+  assert.equal(rec.diagnostics().backup.voicemail, undefined);
+  assert.doesNotMatch(lib.formatDiagnostics(rec.diagnostics()), /Voicemail:/);
 });
 
 const diag = {
@@ -861,6 +965,22 @@ const REAL_ERRORS = [
   },
   // electron/sidecar.ts call(), once the engine has stopped (#169).
   { fix: 'engine-did-not-start', os: WINDOWS, errors: [['list_backups', 'Python sidecar is not running']] },
+  // PyInstaller's launcher, when a file of the engine's isn't there (OE-378), up to 0.27.6 ...
+  {
+    fix: 'engine-files-missing',
+    os: WINDOWS,
+    errors: [['list_backups', 'Python sidecar is not running']],
+    log: "[STDERR] [PYI-4242:ERROR] Failed to load Python DLL 'C:\\Users\\jane\\AppData\\Local\\Programs\\openextract\\resources\\python\\\n[STDERR] _internal\\python311.dll'.\nLoadLibrary: The specified module could not be found.\n[EXIT] code 4294967295",
+  },
+  // ... and as electron/sidecar.ts PART_MISSING says it since.
+  { fix: 'engine-files-missing', os: WINDOWS, errors: [['open_backup', PART_MISSING]] },
+  // Windows refused the file, which is there: installing again wouldn't help.
+  {
+    fix: 'engine-did-not-start',
+    os: WINDOWS,
+    errors: [['list_backups', 'Python sidecar is not running']],
+    log: "[STDERR] [PYI-4242:ERROR] Failed to load Python DLL 'C:\\Users\\jane\\AppData\\Local\\Programs\\openextract\\resources\\python\\_internal\\python311.dll'.\nLoadLibrary: An Application Control policy has blocked this file.\n[EXIT] code 4294967295",
+  },
   // electron/sidecar.ts start(): the launch failed, written to the engine log.
   { fix: 'engine-did-not-start', log: '[ERROR STARTING] spawn /Applications/OpenExtract.app/Contents/Resources/engine/openextract-engine ENOENT' },
   // electron/main.ts: the window ended from Task Manager while Windows' folder picker was open
@@ -927,6 +1047,19 @@ const REAL_ERRORS = [
     fix: 'iphone-full',
     area: 'create_backup',
     errors: [['backup.start', 'Your iPhone is too full to make a backup: it needs some free space of its own to prepare one. Free up space on the iPhone (Settings > General > iPhone Storage shows what takes the most), then try again.']],
+  },
+  // The iPhone filling up partway (OE-377): its own words, as the app showed them up to 0.27.6 ...
+  {
+    fix: 'iphone-full',
+    os: LINUX,
+    area: 'create_backup',
+    errors: [['backup.start', "The device reported an error: {'ErrorCode': 1, 'ErrorDescription': 'The operation couldn’t be completed. (SqliteErrorDomain error 13 - database or disk is full) (SqliteErrorDomain/13). Underlying error: The operation couldn’t be completed. No space left on device (NSPOSIXErrorDomain/28).', 'MessageName': 'Response'}."]],
+  },
+  // ... and python/device_backup.py _IPHONE_FILLED_UP since.
+  {
+    fix: 'iphone-full',
+    area: 'create_backup',
+    errors: [['backup.start', "Your iPhone ran out of free space while it was making the backup. The drive the backup goes to isn't the problem. Free up a few GB on the iPhone (Settings > General > iPhone Storage shows what takes the most), then try again."]],
   },
   // python/device_backup.py _disk_full_message() when the iPhone said how much room it needs.
   {
@@ -1061,6 +1194,34 @@ const REAL_ERRORS = [
     area: 'photos',
     errors: [['export_photos', 'Sidecar call timed out: export_photos'], ['get_photo_thumbnail', 'Sidecar call timed out: get_photo_thumbnail']],
   },
+  // electron/pdfExport.ts in 0.27.3: a Messages "Save all" as PDFs given up on at one conversation
+  // after an hour without progress, five hours in (OE-351).
+  {
+    fix: 'pdf-save-stopped-on-one-conversation',
+    os: WINDOWS,
+    area: 'messages',
+    version: '0.27.3',
+    errors: [['pdf:export_conversations', 'Sidecar call timed out: export_conversation. The first 366 PDFs were saved before this happened.']],
+  },
+  // Later versions: one conversation of a "Save all" given up on, and the save stopped because the
+  // engine was still busy with it, as electron/main.ts records them; and one conversation on its own.
+  {
+    fix: 'pdf-save-stopped-on-one-conversation',
+    os: MAC,
+    area: 'whatsapp',
+    version: '0.28.0',
+    errors: [
+      ['pdf:export_whatsapp_chat', 'Sidecar call timed out: export_whatsapp_chat'],
+      ['pdf:export_whatsapp_chats', "One chat went an hour without getting any further, so OpenExtract stopped waiting for it, but it's still busy with that one. Quit and reopen OpenExtract, then save the chats that weren't saved."],
+    ],
+  },
+  {
+    fix: 'pdf-save-stopped-on-one-conversation',
+    os: WINDOWS,
+    area: 'messages',
+    version: '0.28.0',
+    errors: [['pdf:export_conversation', 'Saving this PDF went an hour without getting any further, so OpenExtract stopped waiting. Quit and reopen OpenExtract, then save less at a time, or save it as a web page instead.']],
+  },
   // electron/sidecar.ts call() giving up on a backup after 2 hours in all, still copying, in 0.12.0
   // (OE-17, OE-18, OE-31).
   {
@@ -1072,6 +1233,22 @@ const REAL_ERRORS = [
   },
   // Photos the backup lists whose files aren't in its folder, as 0.17.0 reported them (OE-102),
   // and the line later diagnostics add (python/backup_files.py via check_backup_files).
+  // SQLite's words reading an open backup whose drive dropped out (OE-337), and what python/backup.py
+  // DRIVE_READ_ERROR says instead once the app has tried again.
+  {
+    fix: 'backup-drive-dropped-out',
+    os: WINDOWS,
+    area: 'messages',
+    version: '0.27.0',
+    details: 'All my messages say disk I/O error',
+    errors: [['get_messages', 'disk I/O error'], ['get_messages', 'disk I/O error'], ['export_conversation', 'disk I/O error']],
+  },
+  {
+    fix: 'backup-drive-dropped-out',
+    os: WINDOWS,
+    area: 'messages',
+    errors: [['get_messages', "Your computer had trouble reading this backup from its drive (an input/output error). This can happen when an external drive is unplugged for a moment or goes to sleep. Check the drive is plugged straight into the computer (not a hub), keep the computer awake, and try again. If it keeps happening, or the backup is on the computer's own drive, restart the computer."]],
+  },
   {
     fix: 'files-missing-from-backup-folder',
     os: WINDOWS,
@@ -1093,6 +1270,12 @@ const REAL_ERRORS = [
     os: WINDOWS,
     area: 'whatsapp',
     details: 'How can I open my encrypted WhatsApp messages?',
+  },
+  {
+    fix: 'whatsapp-files-not-in-backup',
+    os: WINDOWS,
+    area: 'whatsapp',
+    details: 'Most pictures in our WhatsApp group say Photo not in this backup',
   },
   {
     fix: 'deleted-whatsapp-messages',
@@ -1155,6 +1338,18 @@ const REAL_ERRORS = [
     fix: 'voicemails-differ-from-iphone',
     kind: 'missing',
     area: 'voicemail',
+    details: 'I can see around half of my voicemails, where is the rest?',
+  },
+  {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
+    details: 'Voicemail shows only half as many as the phone',
+  },
+  {
+    fix: 'voicemails-differ-from-iphone',
+    kind: 'missing',
+    area: 'voicemail',
     details: 'the latest voicemails on my iPhone are not in here',
   },
   {
@@ -1202,6 +1397,39 @@ const REAL_ERRORS = [
     area: 'general',
     details: 'Can I copy the contacts I saved back onto my new iPhone?',
   },
+  {
+    fix: 'contacts-vcf-first-card-only',
+    os: WINDOWS,
+    kind: 'missing',
+    area: 'contacts',
+    details: 'Only one address was saved as a vCard',
+  },
+  {
+    fix: 'contacts-vcf-first-card-only',
+    os: WINDOWS,
+    kind: 'broken',
+    area: 'contacts',
+    details: 'I saved my contacts but Outlook only imported the first one',
+  },
+  {
+    fix: 'contacts-vcf-first-card-only',
+    kind: 'missing',
+    area: 'contacts',
+    details: 'The vcf file only has 1 contact in it',
+  },
+  {
+    fix: 'contacts-vcf-first-card-only',
+    os: WINDOWS,
+    kind: 'missing',
+    area: 'contacts',
+    details: 'Only 1 of my 500 contacts saved',
+  },
+  {
+    fix: 'contacts-vcf-first-card-only',
+    kind: 'missing',
+    area: 'contacts',
+    details: 'I exported my contacts and only one came through',
+  },
 ];
 
 test('each known fix shows for the app\'s real error, and only that fix', async () => {
@@ -1248,14 +1476,20 @@ test('reports about something else get no known fix', async () => {
     assert.deepEqual(await knownFixesFor({ ...search, version }), [], version);
   }
   // 0.11.0 and later give saving far longer, so a save that times out there (OE-132) has another
-  // cause, and "update" is no answer. Nor is it for a report that doesn't say its version.
+  // cause, and "update" is no answer. Nor is it for a report that doesn't say its version. A PDF of
+  // chats that times out there stopped at one chat, most often a photo (OE-351), which has its own.
   const saveTimedOut = { os: WINDOWS, area: 'whatsapp', errors: [['pdf:export_whatsapp_chats', 'Sidecar call timed out: export_whatsapp_chats']] };
   for (const version of ['0.9.1', '0.10.0', '0.10.2']) {
     assert.deepEqual(await knownFixesFor({ ...saveTimedOut, version }), ['saving-timed-out'], version);
   }
-  for (const version of ['0.11.0', '0.17.0', '0.18.0', '1.0.0']) {
-    assert.deepEqual(await knownFixesFor({ ...saveTimedOut, version }), [], version);
+  for (const version of ['0.11.0', '0.17.0', '0.27.3', '1.0.0']) {
+    assert.deepEqual(await knownFixesFor({ ...saveTimedOut, version }), ['pdf-save-stopped-on-one-conversation'], version);
   }
+  // Not for a web page of them, nor for other saves, that time out
+  const htmlTimedOut = { os: WINDOWS, area: 'messages', version: '0.27.3', errors: [['export_conversations', 'Sidecar call timed out: export_conversations']] };
+  assert.deepEqual(await knownFixesFor(htmlTimedOut), []);
+  assert.deepEqual(await knownFixesFor({ ...htmlTimedOut, errors: [['pdf:export_notes', 'Sidecar call timed out: export_notes']] }), []);
+  assert.deepEqual(await knownFixesFor({ ...htmlTimedOut, errors: [['export_photos', 'Sidecar call timed out: export_photos']] }), []);
   const { matchKnownFixes } = require(path.join(root, 'website/static/api/_lib/feedback.js'));
   const typed = { kind: 'broken', details: 'Sidecar call timed out: export_photos', diagnostics: '' };
   assert.deepEqual(matchKnownFixes(typed).map(f => f.id), []);
@@ -1274,6 +1508,18 @@ test('reports about something else get no known fix', async () => {
   assert.deepEqual(await knownFixesFor({ ...noSpace, details: 'Some of that backup is only online, for example in OneDrive or iCloud Drive' }),
     ['backup-drive-full']);
   assert.deepEqual(await knownFixesFor({ area: 'create_backup', details: 'Can I back up straight to my OneDrive?' }), []);
+  // Only one card in the address book itself, or one photo saved, isn't a multi-card file opened
+  // in a program that adds only the first card.
+  assert.deepEqual(await knownFixesFor({ area: 'contacts', details: 'Only one contact shows in the Address book' }), []);
+  assert.deepEqual(await knownFixesFor({ area: 'photos', details: 'Only one photo was saved' }), []);
+  // A Messages save of one person's chat, or "only one" counting something that isn't a card, isn't
+  // a contacts file either, even with a contact or save word on the line.
+  for (const details of [
+    'Saved messages only from one contact',
+    'I only have one iPhone and want to save contacts',
+    'The address book only shows one contact after saving messages',
+    'I saved messages for only one contact',
+  ]) assert.deepEqual(await knownFixesFor({ area: 'contacts', details }), [], details);
   // People who count their iCloud storage get it too.
   assert.deepEqual(await knownFixesFor({ ...noSpace, details: 'I pay for 2 TB of iCloud storage, why is there not enough space?' }),
     ['backup-folder-in-cloud-storage']);
@@ -1317,16 +1563,25 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
   // An encrypted iPhone backup mentioned beside WhatsApp is the backup's own password, and WhatsApp's
   // photos, videos or documents that aren't in the backup are another problem than its chats left out.
   for (const details of [
-    'Every picture in the book club WhatsApp group says it isn\'t in the backup, and the iPhone backup is encrypted.',
     'I opened an encrypted iPhone backup and the WhatsApp chats have odd names',
+    'My iPhone backup is encrypted\nWhatsApp chats have odd names',
+  ]) {
+    assert.deepEqual(fixes(details), [], details);
+  }
+  for (const details of [
+    'Every picture in the book club WhatsApp group says it isn\'t in the backup, and the iPhone backup is encrypted.',
     'WhatsApp photos and videos are missing from my encrypted backup',
     "Voice notes and PDFs from WhatsApp don't appear anywhere; the backup is encrypted.",
     'WhatsApp documents are marked missing',
     'videos in WhatsApp are missing',
     'The backup is encrypted with a password.\nWhatsApp photos are not showing',
-    'My iPhone backup is encrypted\nWhatsApp chats have odd names',
+    'Every picture in the WhatsApp group is missing',
+    'Dozens of voice notes from the WhatsApp choir group and none of these is in the backup',
+    "I can't find the old spreadsheets and PDF files from our WhatsApp chat",
+    'Photo not in this backup, on every picture in WhatsApp',
+    'The documents are missing in WhatsApp',
   ]) {
-    assert.deepEqual(fixes(details), [], details);
+    assert.deepEqual(fixes(details), ['whatsapp-files-not-in-backup'], details);
   }
   for (const details of ['recover deleted whatsapp messages', 'WhatsApp chat I deleted last week']) {
     assert.deepEqual(fixes(details), ['deleted-whatsapp-messages'], details);
@@ -1337,14 +1592,13 @@ test('WhatsApp questions get the WhatsApp fixes, and WhatsApp in the diagnostics
 
 test('fixes for what isn\'t in a backup show only for that, and stand aside for a known cause', async () => {
   // Things that sound alike but have other causes: a viewer that won't show, part of one day missing
-  // (not a cut-off date), voice memos, a choice of dates to save, WhatsApp's media, a weak signal, an
+  // (not a cut-off date), voice memos, a choice of dates to save, a weak signal, an
   // encrypted backup that opened fine, and getting things back from a backup (not onto the iPhone).
   for (const details of [
     'I am unable to view the photos',
     'A few texts from last Tuesday are missing in one chat',
     'Voice memos are missing',
     'I want to save the conversation only from last week',
-    'Every picture in the WhatsApp group is missing',
     'The USB signal keeps dropping',
     'The backup is encrypted with a password and opened fine',
     'How do I get back my photos from the backup?',
@@ -1358,6 +1612,9 @@ test('fixes for what isn\'t in a backup show only for that, and stand aside for 
   assert.deepEqual(await knownFixesFor({ area: 'photos', details: 'Some photos are missing' }), ['pictures-only-in-icloud']);
   // Python's own I/O error while saving has other causes than a backup's drive.
   assert.deepEqual(await knownFixesFor({ area: 'photos', version: '0.24.0', errors: [['export_photos', '[Errno 5] Input/output error']] }), []);
+  // SQLite's "disk I/O error" while a backup is being made isn't an open backup's drive dropping out.
+  assert.deepEqual(await knownFixesFor({ area: 'create_backup', errors: [['backup.start', 'disk I/O error']] }), []);
+  assert.deepEqual(await knownFixesFor({ area: 'create_backup', errors: [['backup.start', 'disk I/O error'], ['backup.start', 'disk I/O error']] }), []);
 });
 
 test('a report\'s status comes from its labels, then open or closed', () => {
@@ -1436,6 +1693,40 @@ test('compareVersions orders dotted versions numerically', () => {
   assert.equal(reports.compareVersions('0.9.10', '0.9.2'), 1);
   assert.equal(reports.compareVersions('0.9.1', '0.9.1'), 0);
   assert.equal(reports.compareVersions('0.9', '0.9.1'), -1);
+});
+
+test("the Ask edition's version (0.28.0-ask.1) comes after 0.27.x and before 0.28.0", async () => {
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.27.4'), 1);
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.28.0'), -1);
+  assert.equal(reports.compareVersions('0.28.0', '0.28.0-ask.1'), 1);
+  assert.equal(reports.compareVersions('0.28.0-ask.1', '0.28.1'), -1);
+
+  // The app: a report fixed in 0.28.0 isn't fixed in it, one fixed in 0.27.4 is.
+  for (const [fixedIn, inThisVersion] of [['0.28.0', false], ['0.27.4', true]]) {
+    const store = memoryStore();
+    store.set('feedbackReports', [{ number: 1, reference: 'OE-1', token: 'a', summary: 's', sentAt: 't', status: 'fixed', fixedIn }]);
+    const app = new reports.FeedbackReports(store, async () => { throw new Error('not asked'); }, '0.28.0-ask.1');
+    assert.equal(app.fixedToAnnounce()[0].inThisVersion, inThisVersion, `fixed in ${fixedIn}`);
+  }
+
+  // The site: the same for the known fixes it answers with.
+  const report = { kind: 'broken', details: 'it broke', diagnostics: 'App: OpenExtract 0.28.0-ask.1 on macOS 15.1 (arm64)\nPython sidecar is not running' };
+  const fix = (id, fixedIn) => ({ id, title: id, text: id, match: /sidecar/, fixedIn });
+  assert.deepEqual(site.matchKnownFixes(report, [fix('has-it', '0.27.4'), fix('not-yet', '0.28.0')]).map(f => f.id), ['not-yet']);
+});
+
+test("the Ask edition says a fix is in it only up to the regular release it was made from", () => {
+  const { fixesUpTo } = reports;
+  assert.equal(fixesUpTo('0.27.4', { version: '0.27.4' }), '0.27.4');
+  assert.equal(fixesUpTo('0.27.4', null), '0.27.4');
+  assert.equal(fixesUpTo('0.28.0-ask.1', { openextractFixesUpTo: 'soon' }), '0.28.0-ask.1');
+  const made = fixesUpTo('0.28.0-ask.1', { openextractFixesUpTo: '0.27.4' });
+  for (const [fixedIn, inThisVersion] of [['0.27.4', true], ['0.27.5', false], ['0.28.0', false]]) {
+    const store = memoryStore();
+    store.set('feedbackReports', [{ number: 1, reference: 'OE-1', token: 'a', summary: 's', sentAt: 't', status: 'fixed', fixedIn }]);
+    const app = new reports.FeedbackReports(store, async () => { throw new Error('not asked'); }, made);
+    assert.equal(app.fixedToAnnounce()[0].inThisVersion, inThisVersion, `fixed in ${fixedIn}`);
+  }
 });
 
 test('the app turns failures into plain messages and keeps nothing', async () => {

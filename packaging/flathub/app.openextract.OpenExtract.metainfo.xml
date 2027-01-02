@@ -67,6 +67,83 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.27.7" date="2026-12-31">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.7</url>
+      <description>
+        <p>Voicemails now save as MP3s you can play anywhere, in one folder with a page to find and play them on. Saved messages start with the newest, and you can save only some dates of a chat. Any save that takes a while shows how far it has got. Your backups says where each backup is, and keeps every one you've opened, even several of the same iPhone. And when your iPhone doesn't show up, Back up my iPhone gives you steps to try.</p>
+      </description>
+    </release>
+    <release version="0.27.6" date="2026-12-25">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.6</url>
+      <description>
+        <ul>
+          <li>What isn't in a backup, and how to get it: a backup's main page now lists what the iPhone knows of that didn't come with the backup, with the steps to bring each kind into the next one. Voicemails: how many calls left one that isn't there, with who called and when, and how to save them to Files on the iPhone so the next backup has them. Photos and files in Messages and WhatsApp chats, and photos that were only in iCloud. The Voicemail screen says it too, and marks a voicemail that has no recording in the backup. Which calls left a voicemail can only be told from an encrypted backup, as only those have call history.</li>
+          <li>Back up my iPhone has a new screen: a large card each for the iPhone, where to save the backup, and the password, and one Start Backup button that's always in view and says what's left to do. The folder is filled in: the one your last backup went to, or &quot;iPhone Backups&quot; in your home folder the first time. It shows how much room the drive has, and says so when your iPhone holds more than that.</li>
+          <li>Back up my iPhone finds your iPhone by itself. It shows up within a second or two of being plugged in, unlocked or trusted, and goes when it's unplugged, so there's no Refresh to click any more.</li>
+          <li>Back up my iPhone: an iPhone that goes quiet partway through a search, which can happen when it's plugged back in, no longer stops OpenExtract from reading iPhones and backups. Everything then failed with &quot;Python sidecar is not running&quot; until the app was reopened.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.27.5" date="2026-12-24">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.5</url>
+      <description>
+        <ul>
+          <li>Files: the files kept in the iPhone's Files app under On My iPhone, in a section of their own. See them by folder, with their size and date, find one by name, open it, or save them all with the same folders as on the iPhone. Files in Recently Deleted are listed apart. Files in iCloud Drive aren't kept in iPhone backups, and folders that other apps add to On My iPhone aren't shown yet.</li>
+          <li>Nicknames for iPhones: give each one a name of your own, such as whose it is, to tell apart phones that share a name. Choose Nickname… in the ⋯ menu of a backup in Your backups, or &quot;Give it a nickname&quot; on the backup's main page. It shows for every backup of that iPhone, and on Back up my iPhone. Nicknames are kept on this computer; the iPhone, its backups and what you save from them still have the iPhone's own name.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.27.4" date="2026-12-22">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.4</url>
+      <description>
+        <ul>
+          <li>Photos: &quot;How to get them&quot; after the count of photos that are only in iCloud opens the steps to bring them into a backup (Download and Keep Originals on the iPhone, then a new backup), or to download them from iCloud.com. The count said they weren't in the backup but not what to do about it.</li>
+          <li>Messages and WhatsApp: in a chat's Media view, &quot;How to get them&quot; after the count of files that aren't in the backup says why they're missing and how to get one in: tap it in the chat on the iPhone to download it, then back up again. For WhatsApp it also says that WhatsApp can't always download an old file, or one deleted to free up space, and to ask whoever sent it to send it again.</li>
+          <li>Fixes for common problems: WhatsApp photos, videos or documents that aren't in the backup, and how to get them into one.</li>
+          <li>Reporting a problem or sending an idea without an email address now asks for one before it's sent, so Charles can ask a question and check with you that a fix worked. You can still send it without one. An address with a typo in it is caught there too. Saying thanks doesn't ask.</li>
+          <li>A problem report now shows where OpenExtract was stuck when something took longer than it waits for: the file, line and function it was in. These are names in OpenExtract's own code only, nothing from the backup.</li>
+          <li>Back up my iPhone: the log a problem report sends now has the device's own storage figures (its total and free space, as the device reports them), the backup drive's size, free space and file system, whether the backup is encrypted, and, when the device asks for more room than the drive has, why OpenExtract did or didn't try again. It also says how much arrived and how much the drive's free space went down. These are sizes only: no names of the device, the drive or any file.</li>
+          <li>OpenExtract no longer stays stuck each time a backup is opened when reading one conversation never finishes. While a backup is open, OpenExtract reads every conversation in the background for search, the Timeline and People. When reading one took too long, everything else said &quot;OpenExtract is still busy&quot; until the app was quit, and reopening the backup got stuck on the same conversation again (OE-354). Now the background read stops there and says to quit and reopen, and from then on it leaves that conversation out, saying so in the Timeline and in a search on the Messages or WhatsApp screen. A newer version of OpenExtract tries it again. The same goes for WhatsApp chats.</li>
+          <li>Address book: saved contacts now have their street addresses and birthdays. The vCard (.vcf) has each address and birthday as Contacts, Outlook and Google Contacts read them, the spreadsheet (.csv) has Addresses and Birthday columns, and the Address book screen shows each card's addresses. Before, a save had only names, companies, phone numbers, email addresses and notes. A birthday saved without a year is written without one.</li>
+          <li>Back up my iPhone: on Windows, a backup to a folder on a drive that isn't there (unplugged, asleep, or now under a different drive letter) now says so in plain words, with what to do: connect the drive and open it in File Explorer, or choose a folder on a drive you can see. Before, it showed Windows' own &quot;[WinError 433] A device which does not exist was specified&quot;. &quot;The device is not ready&quot; and &quot;The device is not connected&quot; get the same message.</li>
+          <li>Messages and WhatsApp: saving all your conversations or chats as PDFs no longer ends at the first one that can't be saved. Before, one conversation that went an hour without getting any further stopped the whole save with &quot;Sidecar call timed out&quot;, in one case five hours and 366 PDFs in (OE-351). Now each conversation is saved on its own. One that can't be saved is skipped, the rest are saved, and the notice lists the ones that weren't, with what to do. If OpenExtract is still busy with the one it stopped waiting for, the save stops there, says which weren't saved, and says to quit and reopen OpenExtract, then save those. A photo that takes more than a minute to open is now marked in the PDF (&quot;Image couldn't be opened in time&quot;) instead of holding up the save, and in a web page save its photo is still copied without the preview.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.27.3" date="2026-12-19">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.3</url>
+      <description>
+        <ul>
+          <li>Voicemail: after a save, OpenExtract now says how many voicemails had no recording in the backup: &quot;Saved 205 voicemails. Audio files, in a Deleted folder. 12 had no recording in the backup, so they're in voicemails.csv without audio.&quot; A backup can hold a voicemail's details without its recording, and before, &quot;Saved 205 voicemails&quot; read as if every recording came too (in-app reports OE-342 and OE-343).</li>
+          <li>The activity log now says which Voicemail list was opened and saved (&quot;Saved 205 voicemails from Deleted&quot;), how many voicemails each list has, and how many of them have no recording in the backup. A problem report about Voicemail adds the same counts, and how the backup keeps voicemail (how many recordings and voicemail databases it has). These are numbers only: no names, numbers or dates.</li>
+          <li>Back up my iPhone: an iPhone or iPad with many copies of the same files (video and photo editing apps keep them) no longer asks for several times its size in free space. The device counts every copy at full size, so a 1 TB iPad holding 854 GB asked for more than 4 TB free and the backup stopped with &quot;Not enough free space&quot; on a drive with 1.3 TB free (OE-344). When the drive has room for what the device really holds, OpenExtract now tries once more, and stores each repeated file once instead of once per copy, so the backup takes about the room of the data on the device. This works on drives that can give a file a second name (NTFS on Windows, APFS and Mac OS Extended on a Mac, most Linux drives), for backups that aren't encrypted: each file in an encrypted backup has its own key, so copies never match. If the drive does fill up, the backup stops with &quot;Not enough free space&quot; as before and any earlier backup is untouched.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.27.2" date="2026-12-18">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.2</url>
+      <description>
+        <ul>
+          <li>WhatsApp: photos in a chat are sharp now, not blurry. They were drawn from the small preview WhatsApp keeps of each photo, which is too small for the size a chat shows it. OpenExtract now makes the picture from the photo itself, as it already did for Messages, in the chat, its Media view, the Timeline and People.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.27.1" date="2026-12-17">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.1</url>
+      <description>
+        <ul>
+          <li>WhatsApp: group chats from a recent WhatsApp (version 25 or later) now name the people who wrote, instead of showing every member as &quot;Unknown member&quot;, even people the one-to-one chats name. WhatsApp lists group members by a private ID rather than their phone number, and from version 25 it keeps the link from that ID to the number in a different place, which OpenExtract didn't read. Your address book name is used where you have one, as in one-to-one chats. Someone WhatsApp never had a number or name for still shows as &quot;Unknown member&quot;.</li>
+          <li>Messages: a backup on an external drive that drops out for a moment now reads again once the drive is back. Before, every conversation said just &quot;disk I/O error&quot; from then on, until you went back to Your backups and opened the backup again, and a photo opened after the drop could say it wasn't in the backup. OpenExtract now opens the backup's databases again by itself and tries once more. If the drive still can't be read, it says so in plain words, with what to do.</li>
+          <li>Saving: when the drive you're saving to fills up, the save now stops and says so in one message, with how many it saved before that: &quot;There isn't enough space to save here. Free up some space or choose another folder. The 30 photos saved before that are complete.&quot; Nothing cut short is left behind. Before, a Photos save to a full drive went on through the whole library and ended &quot;Saved 30 photos; 3,912 couldn't be saved&quot; (OE-329), and other saves stopped with &quot;[Errno 28] No space left on device&quot; or left a half-written file. This now holds for every save: photos, Messages, WhatsApp, a chat's media, voicemail, voice memos, podcasts, calendars, notes, calls, web history, recovered messages, People, the data bundle, the Timeline, contacts and every PDF. A drive unplugged partway through, or a folder OpenExtract can't save in, stops the save the same way, in plain words.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.27.0" date="2026-12-15">
+      <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.27.0</url>
+      <description>
+        <p>Each Messages and WhatsApp chat now has a Media view: every photo, video, document and voice message sent in it, in one place to look through or save. Message spreadsheets say which number or email each message came from. A Mac backup to an exFAT drive no longer fails at the very end, a very large address book no longer crashes the window, and on Linux OpenExtract says when the folder window can't open.</p>
+      </description>
+    </release>
     <release version="0.26.0" date="2026-12-12">
       <url type="details">https://github.com/charleswest775/openextract/releases/tag/v0.26.0</url>
       <description>

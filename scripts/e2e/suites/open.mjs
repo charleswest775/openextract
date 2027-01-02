@@ -34,6 +34,11 @@ export default {
       // Encrypted: a wrong password is refused clearly and can be retried.
       const wrong = await app.openBackup(enc.dir, 'not-the-password');
       check('wrong password is refused with a message', !wrong.opened && wrong.password && !!wrong.passwordError, wrong);
+      check('and in plain words', /didn't open this backup/.test(wrong.passwordError ?? '') && !/decrypt|passphrase/i.test(wrong.passwordError ?? ''), wrong.passwordError);
+      // Someone who can't remember it finds out what to do, in order (OE-154, OE-292).
+      await app.click("Can't remember it?");
+      const help = await app.waitFor(() => document.querySelector('[data-forgot-password]')?.innerText, null, 5_000);
+      check('a forgotten password: reset the iPhone first, then a new backup', /Reset All Settings[\s\S]*Back up my iPhone/.test(help ?? ''), help);
       await app.page.fill('input[type=password]', enc.password);
       const t0 = performance.now();
       await app.click('Unlock');
@@ -181,6 +186,9 @@ export default {
       if (process.platform === 'linux') {
         check('the menu offers Show in folder and Remove from list, and no Move to Trash on Linux',
           /Show in folder/.test(menu ?? '') && /Remove from list/.test(menu ?? '') && !/Move to/.test(menu ?? ''), menu);
+        // Nothing was picked, so this menu is still open: close it, or the next check clicks in it.
+        await third.page.keyboard.press('Escape');
+        await third.waitFor(() => !document.querySelector('[role=menu]'), null, 5_000);
       } else {
         const bin = process.platform === 'win32' ? 'Recycle Bin' : 'Trash';
         check(`a backup's menu offers Move to ${bin}…`, (menu ?? '').includes(`Move to ${bin}…`) && /Remove from list/.test(menu ?? ''), menu);
@@ -203,6 +211,16 @@ export default {
             process.platform === 'win32' && /Recycle Bin/.test(outcome ?? '') && asked.length === 0 && fs.existsSync(trashDir), { outcome, asked });
         }
       }
+
+      // A nickname from a backup's ⋯ menu (OE-364): the row shows it, with the iPhone's own name below.
+      await third.eval(() => document.querySelector('button[aria-label="More for Maren\'s iPhone"]')?.click());
+      await third.waitFor(() => !!document.querySelector('[role=menu]'), null, 5_000);
+      await third.click('Nickname…', { within: '[role=menu]' });
+      await third.page.fill('input[aria-label="Nickname"]', 'Front desk');
+      await third.page.press('input[aria-label="Nickname"]', 'Enter');
+      const renamed = await third.waitFor(() => !document.querySelector('[role=dialog]')
+        && !!document.querySelector('button[aria-label="More for Front desk"]') && document.body.innerText, null, 10_000);
+      check("a nickname shows in the list, with the iPhone's own name below it", /Front desk[\s\S]*Maren's iPhone · iOS/.test(renamed || ''), renamed);
       check('no renderer errors (third launch)', third.seriousErrors().length === 0, third.seriousErrors().slice(0, 5));
     } finally {
       await third.close();

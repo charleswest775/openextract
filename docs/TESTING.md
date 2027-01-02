@@ -4,6 +4,10 @@ Every pull request is tested on Linux, macOS and Windows, from small unit tests 
 app driven end to end. The packages people download are tested by installing them. This page
 says what each layer covers, how to run it, and how the suite keeps itself up to date.
 
+The exception is a pull request that changes only the website (`website/`). The engine's tests and the
+end-to-end tests read nothing there, so it runs the JavaScript tests, which cover the site, and skips
+those two (`scripts/ci-scope.mjs`). `main` always runs everything.
+
 All test data is fictional or public. The generated backups come from ios-backup-core's
 `backupgen`: **maren** has every kind of data, **einstein** has only messages and contacts (for
 empty states), and encrypted ones use the password `test`. Never test with a real person's
@@ -78,6 +82,14 @@ next time its item is generated, so an `e2e-backups.json` written earlier can go
 `backupgen` under a test run that's still going: it stops with an error the next time it needs
 to generate.
 
+### When a job never got a machine
+
+GitHub is short of macOS machines, and drops a job that waits about 15 minutes for one: it shows
+as cancelled with no steps, and the run as failed. `.github/workflows/retry-dropped-jobs.yml`
+runs such a job again, up to four times, for CI, Installers and Pre-release check. If any job
+really failed it does nothing, so a red run still means something to look at. Release isn't
+included, because it publishes: re-run its dropped jobs by hand (RELEASING.md).
+
 ## Running them
 
 From the repository root, with the engine's Python environment set up as in the README:
@@ -125,7 +137,9 @@ exactly what to add:
 - **A new function on `window.openextract`** → call it in `scripts/e2e/suites/ipc.mjs` and add it to `BRIDGE`.
 - **A new screen** in `ExploreLayout` → visit it in `scripts/e2e/suites/screens.mjs` and add it to `SCREENS`.
 - **A new export kind or format** on "Save to this computer" → export it in `scripts/e2e/suites/exports.mjs` and add it to `PANEL_EXPORTS`.
+- **A new export kind** also belongs in Save everything → add it to `EVERYTHING`, `SAVES` and `SAVE_ORDER` in `src/lib/saveEverything.ts` and to `python/everything_plan.py`; `scripts/save-everything.test.mjs` fails until it's there, and `scripts/e2e/suites/everything.mjs` compares what's saved with the answer key. If its save has more than the main page's number counts (deleted or hidden ones), say so: `also` in `python/everything_plan.py` and the words in `src/lib/alsoSaved.ts`; `plan_everything`'s contract case compares the two numbers.
 - **A new module in `src/lib`** → add a `scripts/<name>.test.mjs` that loads it.
+- **Save and Save all on a screen** → draw them with `SaveButtons` (`src/components/shared/SaveDialog.tsx`), which keeps them in the same places everywhere, and say when the screen is no longer on its first list (`opening`), where Save all goes and Save says its number (`what`). `scripts/save-buttons.test.mjs` fails on a Save all drawn any other way; add the screen to `scripts/save-one-button.test.mjs`.
 - **A new performance budget** → measure it in a suite; `budgets.json` entries nothing measures fail.
 
 When a fix changes what the app shows, update the suite in the same PR.
@@ -165,3 +179,7 @@ export. Budgets are in `python/tests/test_rpc_contract.py` and `scripts/e2e/budg
 at roughly three times what a GitHub-hosted runner measures, so they catch real slowdowns
 rather than noise. Every timing is kept in the run's `results.json` artifact. Raise a budget
 only with a reason in the PR.
+
+Two budgets count cards instead: how many the Timeline and People keep in the page while the
+stream suite scrolls them to their end. Each takes about 200 KB, so if every card were drawn again
+a phone with 13,000 events would take 2.6 GB by the end, and a small test backup would hardly show it.

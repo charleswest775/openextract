@@ -62,6 +62,7 @@ import whatsapp_backup  # noqa: E402
 import podcasts_backup  # noqa: E402
 import voice_memos_backup  # noqa: E402
 import calendar_backup  # noqa: E402
+import files_backup  # noqa: E402
 
 MAREN = "syn-maren-ios26-plain"
 MAREN_ENCRYPTED = "syn-maren-ios26-encrypted"
@@ -564,6 +565,10 @@ class ContractRuntime:
         """An engine with a Calendar backup open (see calendar_backup.py); ``.plan`` says what's in it."""
         return self._library("calendar", calendar_backup, encrypted)
 
+    def files(self, encrypted: bool = False) -> BackupEngine:
+        """An engine with files in the Files app (see files_backup.py)."""
+        return self._library("files", files_backup, encrypted)
+
     def live_engines(self) -> list[Engine]:
         return [e for e in self._engines.values() if not e.broken]
 
@@ -689,7 +694,7 @@ class WhatsAppPlan:
 
 PERSON_UDID = "00008120-0000000000BEEF02"
 PERSON_NUMBER = "+12025550101"  # WhatsApp's Riley Sample, who also calls and leaves voicemail
-AMR_BYTES = AMR_MAGIC + b"\n" + bytes(32)
+AMR_BYTES = AMR_MAGIC + b"\n" + (b"\x3c" + bytes(31)) * 5  # a tenth of a second of silence
 VOICEMAIL_TRANSCRIPT = 'Call me back <b>soon</b> & bring "snacks"'
 _APPLE_EPOCH_UNIX = 978307200
 
@@ -774,7 +779,7 @@ def make_person_copy(source: Path, dest: Path, scenario) -> PersonPlan:
         (1, PERSON_NUMBER, "2024-03-02T09:00:00", 125, True, False, "com.apple.Telephony", 1),
         (2, PERSON_NUMBER, "2024-03-03T18:30:00", 0, False, False, "com.apple.FaceTime", 16),
     ])
-    voicemail_audio = {1: AMR_BYTES + b"\x01", 2: None}
+    voicemail_audio = {1: AMR_BYTES, 2: None}
     files[("HomeDomain", "Library/Voicemail/voicemail.db")] = _voicemail_db([
         (1, "2024-03-04T10:00:00", PERSON_NUMBER, 23),
         (2, "2024-03-05T10:00:00", PERSON_NUMBER, 61),

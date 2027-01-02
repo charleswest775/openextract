@@ -181,13 +181,13 @@ test('Podcasts is a section shown only when the backup has shows or can\'t read 
     total_messages: 1, total_whatsapp_messages: 0, photos_in_backup: 1, total_contacts: 1, total_calls: 1,
     total_notes: 1, total_voicemails: 1,
   };
-  const ids = o => s.availableData(o, true).map(x => x.id);
+  const ids = o => s.availableData(o).map(x => x.id);
   assert.ok(!ids({ ...base, total_podcasts: 0, podcasts_status: 'not_in_backup' }).includes('podcasts'));
   assert.ok(!ids(base).includes('podcasts'), 'an older engine without the numbers: no section');
   assert.ok(ids({ ...base, total_podcasts: 3, podcasts_status: 'ok' }).includes('podcasts'));
   assert.ok(ids({ ...base, total_podcasts: 0, podcasts_status: 'error' }).includes('podcasts'));
   const order = s.DATA_SECTIONS.map(x => x.id);
   assert.equal(order.indexOf('podcasts'), order.indexOf('voicemail') + 1, 'placed after Voicemail');
-  assert.ok(!s.missingKinds({ ...base, total_podcasts: 0 }, true).includes('podcasts'));
+  assert.ok(!s.missingKinds({ ...base, total_podcasts: 0 }).includes('podcasts'));
   assert.deepEqual(s.SCOPED.podcasts, { placeholder: 'Search podcasts', items: 'podcasts' });
 });

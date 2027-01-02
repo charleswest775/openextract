@@ -53,11 +53,29 @@
       },
       {
         "@type": "Question",
+        "name": "Part of OpenExtract is missing from the computer",
+        "url": "https://www.openextract.app/fixes#engine-files-missing",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "One of OpenExtract's own files isn't on the computer, so it can't open or make backups. Up to 0.27.6 it says only \"Python sidecar is not running\". It can happen when the drive fills up while OpenExtract is being installed or updated, or when security software removes a file. Free up a few GB on the drive OpenExtract is on first, because installing again on a full drive can fail the same way. Then download the latest version from openextract.app and install it over this one. If it happens again, check your security software (on Windows: Windows Security > Virus & threat protection > Protection history) for a recent alert about OpenExtract."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "Saving stopped after 5 minutes in 0.10.2 and earlier",
         "url": "https://www.openextract.app/fixes#saving-timed-out",
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "OpenExtract 0.10.2 and earlier stop waiting for a save after 5 minutes. That isn't long enough for a big photo library, especially from an encrypted backup. Install the latest version from openextract.app, which waits much longer and shows how far a save has got. If you can't update yet, the files usually go on saving anyway: open the folder you chose and wait until new files stop appearing, then quit and reopen OpenExtract before you browse again. A save that times out in 0.11.0 or later has a different cause: quit and reopen OpenExtract, save less at a time (one chat, say), and if it happens again tell us with Report this problem."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "A PDF save of conversations stopped after an hour without progress",
+        "url": "https://www.openextract.app/fixes#pdf-save-stopped-on-one-conversation",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Saving conversations or chats as a PDF stops at one that goes an hour without getting any further, for example because a photo in it won't open. The PDFs saved before that are complete, in the folder you chose. OpenExtract stays busy with that conversation until you quit it, so quit and reopen OpenExtract, then save the ones that weren't saved, a few at a time. If the same one stops again, try saving it as a web page, or tell us with Report this problem."
         }
       },
       {
@@ -84,7 +102,7 @@
         "url": "https://www.openextract.app/fixes#backup-password",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "An encrypted backup uses the password set the first time this iPhone made an encrypted backup, in Finder, iTunes or OpenExtract. A password typed for a later backup doesn't replace it: the iPhone keeps the first one. It isn't your iPhone passcode or your Apple Account password. If you can't remember it, it can't be recovered, but you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. Then make a new encrypted backup with a new password."
+          "text": "An encrypted backup uses the password set the first time this iPhone made an encrypted backup, in Finder, iTunes or OpenExtract. A password typed for a later backup doesn't replace it: the iPhone keeps the first one. It isn't your iPhone passcode or your Apple Account password. If you can't remember it, it can't be recovered, but you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords, Apple Pay cards and wallpaper. Then make a new encrypted backup with a new password."
         }
       },
       {
@@ -102,7 +120,7 @@
         "url": "https://www.openextract.app/fixes#iphone-full",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings > General > iPhone Storage, delete or offload what you don't need, then try the backup again."
+          "text": "Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one, and it can run out partway, even near the end. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings > General > iPhone Storage, delete or offload what you don't need, then try the backup again."
         }
       },
       {
@@ -147,7 +165,7 @@
         "url": "https://www.openextract.app/fixes#managed-iphone-needs-backup-password",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again."
+          "text": "Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, choose Encrypt backup and set a password you'll remember (you'll need it to open the backup), then start the backup again."
         }
       },
       {
@@ -156,7 +174,7 @@
         "url": "https://www.openextract.app/fixes#iphone-already-has-backup-password",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. A work or school iPhone can also require a backup password."
+          "text": "Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings > General > Transfer or Reset iPhone > Reset > Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords, Apple Pay cards and wallpaper. A work or school iPhone can also require a backup password."
         }
       },
       {
@@ -165,7 +183,7 @@
         "url": "https://www.openextract.app/fixes#unfinished-backup-folder",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, if the folder was empty, or this keeps happening on an external drive, the drive is probably formatted for Windows (exFAT or FAT): back up to a folder on your Mac's own drive, or to a drive formatted as APFS or Mac OS Extended, until a fix is out."
+          "text": "An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, OpenExtract 0.26.0 and earlier could also say this at the very end of a backup that had finished, when the folder was on a drive formatted for Windows (exFAT or FAT). OpenExtract 0.27.0 fixes it: install the latest version from openextract.app, then back up again."
         }
       },
       {
@@ -219,7 +237,7 @@
         "url": "https://www.openextract.app/fixes#windows-apple-devices",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, tap Trust if it asks, and click Refresh in OpenExtract. You don't need it to open backups you already have."
+          "text": "To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, and tap Trust if it asks. OpenExtract 0.27.5 and earlier find it once you click Refresh. You don't need it to open backups you already have."
         }
       },
       {
@@ -229,6 +247,15 @@
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Choose the backup's own folder (the one with Manifest.db in it) or the folder it's in. If the backup came as a .zip file, extract it first. If a backup you were making with OpenExtract didn't finish, there's nothing to open yet: make the backup again first. On a Mac it's Library/Application Support/MobileSync/Backup in your user folder. On Windows it's usually Apple/MobileSync/Backup in your user folder, or AppData/Roaming/Apple Computer/MobileSync/Backup."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "A backup on a drive that dropped out while it was open",
+        "url": "https://www.openextract.app/fixes#backup-drive-dropped-out",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. OpenExtract 0.27.1 and later read the backup again by themselves once the drive is back. Older versions keep saying \"disk I/O error\" until you go back to Your backups and open the backup again, so install the latest version from openextract.app. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy."
         }
       },
       {
@@ -256,6 +283,15 @@
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as \"This message was deleted\", and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "WhatsApp photos, videos or documents aren't in the backup",
+        "url": "https://www.openextract.app/fixes#whatsapp-files-not-in-backup",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A backup has a WhatsApp photo, video, voice message or document only if it was on the iPhone when the backup was made. WhatsApp shows a preview of a file it hasn't downloaded, so that file isn't in the backup and OpenExtract says \"not in this backup\" in its place. To get one into a backup, open the chat in WhatsApp on the iPhone and tap the file to download it, then back up the iPhone again. WhatsApp can't always download an older file, and never one that was deleted in WhatsApp to free up space: then ask whoever sent it to send it again. If you use OpenExtract 0.24.0 or earlier, install the latest version first: later versions find WhatsApp files that earlier ones missed."
         }
       },
       {
@@ -300,7 +336,7 @@
         "url": "https://www.openextract.app/fixes#voicemails-differ-from-iphone",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself."
+          "text": "OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files, and choose On My iPhone rather than iCloud Drive. Back up the iPhone again, and OpenExtract 0.27.5 or later shows it in the new backup's Files section. You can also send it to yourself from Share."
         }
       },
       {
@@ -319,6 +355,15 @@
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Only one contact came out of my saved contacts",
+        "url": "https://www.openextract.app/fixes#contacts-vcf-first-card-only",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card."
         }
       }
     ]
@@ -368,8 +413,8 @@
       </div>
       <div class="fix" id="iphone-full">
         <h3>Your iPhone needs free space to make a backup</h3>
-        <p class="fix__seen">What you see: <code>Your iPhone is too full to make a backup</code></p>
-        <p>Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings &gt; General &gt; iPhone Storage, delete or offload what you don't need, then try the backup again.</p>
+        <p class="fix__seen">What you see: <code>Your iPhone is too full to make a backup</code> or <code>Your iPhone ran out of free space while it was making the backup</code></p>
+        <p>Your iPhone itself is too full to make a backup, however much space the computer or drive has: it needs some free space of its own to prepare one, and it can run out partway, even near the end. (OpenExtract 0.10.1 and earlier said the drive was too small instead.) On the iPhone, open Settings &gt; General &gt; iPhone Storage, delete or offload what you don't need, then try the backup again.</p>
       </div>
       <div class="fix" id="backup-drive-full">
         <h3>The backup needs more space than the drive has</h3>
@@ -395,17 +440,17 @@
       <div class="fix" id="managed-iphone-needs-backup-password">
         <h3>Backup stops at once: the iPhone needs a backup password</h3>
         <p class="fix__seen">What you see: <code>managed by a work or school</code> or <code>No backup password set when required by device management (MBErrorDomain/207)</code></p>
-        <p>Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, tick Encrypt backup and choose a password you'll remember (you'll need it to open the backup), then start the backup again.</p>
+        <p>Your iPhone is managed by a work or school, and its rules allow only backups with a password. In Back up my iPhone, choose Encrypt backup and set a password you'll remember (you'll need it to open the backup), then start the backup again.</p>
       </div>
       <div class="fix" id="iphone-already-has-backup-password">
         <h3>Encrypt backup can't be turned off</h3>
         <p class="fix__seen">What you see: <code>This iPhone already has a backup password</code></p>
-        <p>Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings &gt; General &gt; Transfer or Reset iPhone &gt; Reset &gt; Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. A work or school iPhone can also require a backup password.</p>
+        <p>Your iPhone decides this, not OpenExtract. Once an iPhone has a backup password, set in Finder, iTunes, Apple Devices, OpenExtract or another backup app, it encrypts every backup it makes on a computer with that password, so Encrypt backup stays ticked. You'll need that password to open the backup. An encrypted backup also holds more, such as call history, Health data and saved passwords. To stop encrypting, untick Encrypt local backup in Finder on a Mac, or in Apple Devices or iTunes on Windows; it asks for the password. If you don't know the password, you can remove it on the iPhone: Settings &gt; General &gt; Transfer or Reset iPhone &gt; Reset &gt; Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords, Apple Pay cards and wallpaper. A work or school iPhone can also require a backup password.</p>
       </div>
       <div class="fix" id="unfinished-backup-folder">
         <h3>An unfinished backup in the folder</h3>
         <p class="fix__seen">What you see: <code>unfinished backup of this iPhone from an earlier try</code> or <code>Error reading backup manifest properties (MBErrorDomain/205)</code></p>
-        <p>An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, if the folder was empty, or this keeps happening on an external drive, the drive is probably formatted for Windows (exFAT or FAT): back up to a folder on your Mac's own drive, or to a drive formatted as APFS or Mac OS Extended, until a fix is out.</p>
+        <p>An earlier backup into this folder stopped partway, and the iPhone can't continue it. Choose a new, empty folder and try again. Once the new backup has finished, you can delete the unfinished one. On a Mac, OpenExtract 0.26.0 and earlier could also say this at the very end of a backup that had finished, when the folder was on a drive formatted for Windows (exFAT or FAT). OpenExtract 0.27.0 fixes it: install the latest version from openextract.app, then back up again.</p>
       </div>
       <div class="fix" id="backup-folder-access-denied">
         <h3>OpenExtract wasn't allowed to change the backup folder</h3>
@@ -437,7 +482,7 @@
       <div class="fix" id="windows-apple-devices">
         <h3>Windows needs Apple Devices to find an iPhone</h3>
         <p class="fix__seen">What you see: <code>OpenExtract needs Apple Devices, Apple's free iPhone app for Windows</code> or <code>Cannot connect to Apple Mobile Device Service</code></p>
-        <p>To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, tap Trust if it asks, and click Refresh in OpenExtract. You don't need it to open backups you already have.</p>
+        <p>To find or back up an iPhone, Windows needs Apple Devices, Apple's free app (iTunes works too). Get Apple Devices from the Microsoft Store, open it once, then restart your PC. Then plug in your iPhone, unlock it, and tap Trust if it asks. OpenExtract 0.27.5 and earlier find it once you click Refresh. You don't need it to open backups you already have.</p>
       </div>
 
       <h2 id="open">Opening a backup</h2>
@@ -450,7 +495,7 @@
       <div class="fix" id="backup-password">
         <h3>The password for an encrypted backup</h3>
         <p class="fix__seen">What you see: <code>Incorrect password. Please try again.</code></p>
-        <p>An encrypted backup uses the password set the first time this iPhone made an encrypted backup, in Finder, iTunes or OpenExtract. A password typed for a later backup doesn't replace it: the iPhone keeps the first one. It isn't your iPhone passcode or your Apple Account password. If you can't remember it, it can't be recovered, but you can remove it on the iPhone: Settings &gt; General &gt; Transfer or Reset iPhone &gt; Reset &gt; Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords and wallpaper. Then make a new encrypted backup with a new password.</p>
+        <p>An encrypted backup uses the password set the first time this iPhone made an encrypted backup, in Finder, iTunes or OpenExtract. A password typed for a later backup doesn't replace it: the iPhone keeps the first one. It isn't your iPhone passcode or your Apple Account password. If you can't remember it, it can't be recovered, but you can remove it on the iPhone: Settings &gt; General &gt; Transfer or Reset iPhone &gt; Reset &gt; Reset All Settings. That keeps your data but resets settings such as Wi-Fi passwords, Apple Pay cards and wallpaper. Then make a new encrypted backup with a new password.</p>
       </div>
       <div class="fix" id="mac-full-disk-access">
         <h3>macOS needs to allow access</h3>
@@ -461,6 +506,11 @@
         <h3>Choosing the backups folder</h3>
         <p class="fix__seen">What you see: <code>No iPhone backups found in</code></p>
         <p>Choose the backup's own folder (the one with Manifest.db in it) or the folder it's in. If the backup came as a .zip file, extract it first. If a backup you were making with OpenExtract didn't finish, there's nothing to open yet: make the backup again first. On a Mac it's Library/Application Support/MobileSync/Backup in your user folder. On Windows it's usually Apple/MobileSync/Backup in your user folder, or AppData/Roaming/Apple Computer/MobileSync/Backup.</p>
+      </div>
+      <div class="fix" id="backup-drive-dropped-out">
+        <h3>A backup on a drive that dropped out while it was open</h3>
+        <p class="fix__seen">What you see: <code>disk I/O error</code> or <code>Your computer had trouble reading this backup from its drive</code></p>
+        <p>The drive the backup is on stopped answering for a moment, as can happen when an external drive is unplugged briefly, goes to sleep or is connected through a hub. OpenExtract 0.27.1 and later read the backup again by themselves once the drive is back. Older versions keep saying &quot;disk I/O error&quot; until you go back to Your backups and open the backup again, so install the latest version from openextract.app. To keep it from happening, plug the drive straight into the computer, use its own power supply if it has one, and keep the computer awake. If it keeps happening, restart the computer. If it still does, the drive may be failing: copy the backup to another drive and open the copy.</p>
       </div>
 
       <h2 id="data">Finding what's in a backup</h2>
@@ -478,6 +528,11 @@
         <h3>Deleted WhatsApp messages</h3>
         <p class="fix__seen">What you see: <code>Recover deleted messages</code> or <code>This message was deleted</code></p>
         <p>Recover deleted messages looks for deleted iMessages and texts only. WhatsApp doesn't keep the messages you delete, so there's nothing for OpenExtract to find: one deleted for everyone shows in the WhatsApp section as &quot;This message was deleted&quot;, and one deleted just for you leaves nothing behind. A backup made before the message was deleted still has it, so open that backup in OpenExtract if you have one.</p>
+      </div>
+      <div class="fix" id="whatsapp-files-not-in-backup">
+        <h3>WhatsApp photos, videos or documents aren't in the backup</h3>
+        <p class="fix__seen">What you see: <code>Photo not in this backup</code> or <code>Document not in this backup</code> or <code>Voice message not in this backup</code> or <code>of these aren't in this backup</code></p>
+        <p>A backup has a WhatsApp photo, video, voice message or document only if it was on the iPhone when the backup was made. WhatsApp shows a preview of a file it hasn't downloaded, so that file isn't in the backup and OpenExtract says &quot;not in this backup&quot; in its place. To get one into a backup, open the chat in WhatsApp on the iPhone and tap the file to download it, then back up the iPhone again. WhatsApp can't always download an older file, and never one that was deleted in WhatsApp to free up space: then ask whoever sent it to send it again. If you use OpenExtract 0.24.0 or earlier, install the latest version first: later versions find WhatsApp files that earlier ones missed.</p>
       </div>
       <div class="fix" id="pictures-only-in-icloud">
         <h3>Older photos and videos aren't in the backup</h3>
@@ -501,7 +556,7 @@
       <div class="fix" id="voicemails-differ-from-iphone">
         <h3>Voicemails don't match the iPhone</h3>
         <p class="fix__seen">What you see: <code>Voicemails the iPhone put in Spam.</code> or <code>Voicemails deleted on the iPhone that are still in this backup.</code></p>
-        <p>OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files or send it to yourself.</p>
+        <p>OpenExtract 0.17.0 and later show voicemails in the same three lists as the Phone app: Voicemail, Spam and Deleted. Earlier versions mixed deleted voicemails in with the rest and could leave some out, so install the latest version first. A backup has only what was on the iPhone when it was made, so a voicemail that came in later needs a new backup. Some iPhones also show voicemails in the Phone app that they don't put in a backup at all. To keep one of those, save it from the iPhone itself: open it in the Phone app, tap Share, then Save to Files, and choose On My iPhone rather than iCloud Drive. Back up the iPhone again, and OpenExtract 0.27.5 or later shows it in the new backup's Files section. You can also send it to yourself from Share.</p>
       </div>
       <div class="fix" id="other-chat-apps">
         <h3>Messenger, Instagram, Telegram and other chat apps</h3>
@@ -511,6 +566,11 @@
         <h3>Putting what you saved back on an iPhone</h3>
         <p>OpenExtract only reads backups: it never changes them or an iPhone, so it can't put anything back. Finder on a Mac, or Apple Devices or iTunes on Windows, can restore a whole backup to an iPhone, which replaces everything on the iPhone with what's in the backup; none of them can restore just part of one. Some things you've saved can be added back on their own: contacts saved as vCard can be imported at iCloud.com in Contacts, or in the Contacts app on a Mac, and photos and videos can be uploaded at iCloud.com in Photos, or added to the Photos app on a Mac with iCloud Photos on. Messages can't be put back into the Messages app except by restoring a whole backup.</p>
       </div>
+      <div class="fix" id="contacts-vcf-first-card-only">
+        <h3>Only one contact came out of my saved contacts</h3>
+        <p class="fix__seen">What you see: <code>Contact cards</code> or <code>Save contacts</code></p>
+        <p>A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card.</p>
+      </div>
 
       <h2 id="app">Starting OpenExtract</h2>
       <div class="fix" id="engine-did-not-start">
@@ -518,11 +578,21 @@
         <p class="fix__seen">What you see: <code>Python sidecar is not running</code></p>
         <p>Quit OpenExtract and open it again. If it still can't open backups, download the latest version from openextract.app and install it over this one. On Windows, security software (Windows Security, Smart App Control or an antivirus) can stop part of OpenExtract from running: check it for a recent alert about OpenExtract.</p>
       </div>
+      <div class="fix" id="engine-files-missing">
+        <h3>Part of OpenExtract is missing from the computer</h3>
+        <p class="fix__seen">What you see: <code>Part of OpenExtract is missing from this computer</code></p>
+        <p>One of OpenExtract's own files isn't on the computer, so it can't open or make backups. Up to 0.27.6 it says only &quot;Python sidecar is not running&quot;. It can happen when the drive fills up while OpenExtract is being installed or updated, or when security software removes a file. Free up a few GB on the drive OpenExtract is on first, because installing again on a full drive can fail the same way. Then download the latest version from openextract.app and install it over this one. If it happens again, check your security software (on Windows: Windows Security &gt; Virus &amp; threat protection &gt; Protection history) for a recent alert about OpenExtract.</p>
+      </div>
       <div class="fix" id="saving-timed-out">
         <h3>Saving stopped after 5 minutes in 0.10.2 and earlier</h3>
         <p class="fix__seen">What you see: <code>Sidecar call timed out: export_photos</code></p>
         <p class="fix__status">Fixed in OpenExtract 0.11.0. <a href="/#download">Get the latest version</a>.</p>
         <p>OpenExtract 0.10.2 and earlier stop waiting for a save after 5 minutes. That isn't long enough for a big photo library, especially from an encrypted backup. Install the latest version from openextract.app, which waits much longer and shows how far a save has got. If you can't update yet, the files usually go on saving anyway: open the folder you chose and wait until new files stop appearing, then quit and reopen OpenExtract before you browse again. A save that times out in 0.11.0 or later has a different cause: quit and reopen OpenExtract, save less at a time (one chat, say), and if it happens again tell us with Report this problem.</p>
+      </div>
+      <div class="fix" id="pdf-save-stopped-on-one-conversation">
+        <h3>A PDF save of conversations stopped after an hour without progress</h3>
+        <p class="fix__seen">What you see: <code>Sidecar call timed out: export_conversation</code> or <code>Saving this PDF went an hour without getting any further</code></p>
+        <p>Saving conversations or chats as a PDF stops at one that goes an hour without getting any further, for example because a photo in it won't open. The PDFs saved before that are complete, in the folder you chose. OpenExtract stays busy with that conversation until you quit it, so quit and reopen OpenExtract, then save the ones that weren't saved, a few at a time. If the same one stops again, try saving it as a web page, or tell us with Report this problem.</p>
       </div>
       <div class="fix" id="windows-folder-window-stops-responding">
         <h3>The window for choosing a folder freezes on Windows</h3>

@@ -1,13 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Heart, MessageSquare, X } from 'lucide-react';
 import {
-  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, SITE_URL, diagnosticsWithActivity, formatDiagnostics, fullReport,
-  githubIssueUrl, newReportToken,
+  FEEDBACK_AREAS, FEEDBACK_KINDS, FIXES_URL, PRIVACY_URL, diagnosticsWithActivity, formatDiagnostics, fullReport,
+  githubIssueUrl, newReportToken, usableEmail,
   type DetailPart, type FeedbackArea, type FeedbackForm, type FeedbackKind, type FeedbackRequest,
 } from '../../lib/feedback';
 import { SUPPORT_PAY_URL, onOpenThanks, showAsk } from '../../lib/payItForward';
 import { activityText, summaryText } from '../../lib/activity';
+import Dialog from './Dialog';
 import { ActivityList, DetailCards, PartCard, SentText } from './ReportPreview';
+import ShareButtons from './ShareButtons';
 import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from '../../types';
 
 /**
@@ -16,6 +18,9 @@ import type { ActivityItem, ActivityState, FeedbackDiagnostics, KnownFix } from 
  * openextract.app (electron/feedbackReports.ts), where it's filed privately; no
  * account is needed. The user sees and can edit every word first. If sending
  * fails, they can copy the report or post it on GitHub instead.
+ *
+ * A report sent without an email stops once to ask for one, because without it Charles
+ * can't ask a question or find out whether a fix worked. It can still be sent without.
  *
  * openFeedback({ kind: 'thanks' }) opens a short "Say thanks" form instead: an
  * optional message and email, no diagnostics, and nothing to follow up on.
@@ -95,11 +100,16 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   // The parts of those facts the person chose to leave out.
   const [omit, setOmit] = useState<ReadonlySet<DetailPart>>(new Set());
   const [email, setEmail] = useState('');
+  // Asking for the email a report was about to go without, and whether they said to send it anyway.
+  const [askEmail, setAskEmail] = useState(false);
+  const [noEmail, setNoEmail] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [copied, setCopied] = useState(false);
   const [quote, setQuote] = useState(false);
+  // On the thank-you screen: start a post with the note they just wrote. Off until they choose it.
+  const [shareNote, setShareNote] = useState(false);
   // The activity log (see the comment above), whether to include it, and lines taken out of it.
   const [log, setLog] = useState<ActivityState | null>(null);
   const [includeActivity, setIncludeActivity] = useState(request.kind !== 'thanks');
@@ -130,11 +140,20 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   }, [request.error, request.kind]);
 
   useEffect(() => {
-    detailsRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    if (!askEmail) detailsRef.current?.focus();
+  }, [askEmail]);
+
+  // Closing the question about the email goes back to the report, which hasn't been sent yet.
+  const close = useCallback(() => {
+    if (!askEmail || done) onClose();
+    else if (!sending) setAskEmail(false);
+  }, [askEmail, done, sending, onClose]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [close]);
 
   // A problem offers what was done just before, included; a thank-you what OpenExtract was
   // used for, not included. Switching between the two offers the other one, afresh.
@@ -172,21 +191,39 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
     }
   };
 
-  const send = async () => {
+  const send = async (address = email.trim()) => {
     if (!ready) return;
     setSending(true);
     setSendError(null);
     try {
-      const result = await window.openextract.feedback.send({ ...form, email: email.trim(), token });
-      if (result.ok) setDone({ via: 'app', reference: result.reference, knownFixes: result.knownFixes });
-      else setSendError(result.error);
+      const result = await window.openextract.feedback.send({ ...form, email: address, token });
+      if (result.ok) {
+        setDone({ via: 'app', reference: result.reference, knownFixes: result.knownFixes });
+        // The thank-you screen has the share buttons, so the share card can wait its month.
+        if (thanks) window.openextract.support?.offerShare?.(true).catch(() => {});
+      } else setSendError(result.error);
     } catch {
       setSendError(thanks
         ? "Your thanks couldn't be sent just now. Please try again in a little while."
         : "Your report couldn't be sent just now. You can copy it, or post it on GitHub instead.");
     } finally {
       setSending(false);
+      // Sent, or back to the report, which shows what went wrong.
+      setAskEmail(false);
     }
+  };
+
+  // Send on the form: a report with no email, or one with a typo in it, asks first.
+  const sendOrAsk = () => {
+    if (!ready) return;
+    if (thanks || usableEmail(email) || (noEmail && !email.trim())) send();
+    else setAskEmail(true);
+  };
+
+  const sendWithoutEmail = () => {
+    setNoEmail(true);
+    setEmail('');
+    send('');
   };
 
   const openOnGitHub = async () => {
@@ -206,26 +243,23 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
           Hearing that OpenExtract helped is what keeps it going. If you know someone who could use it,
           passing on the link helps them find it.
         </p>
+        <div className="mb-4">
+          <ShareButtons note={shareNote ? details : ''} />
+          {details.trim() && (
+            <label className="flex items-start gap-2 mt-2.5 text-[13px] text-text-secondary cursor-pointer">
+              <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={shareNote} onChange={e => setShareNote(e.target.checked)} />
+              <span>Start my post with the note I just wrote</span>
+            </label>
+          )}
+          <p className="text-xs text-text-tertiary leading-relaxed mt-2">
+            These open in your browser with the link filled in. Nothing goes out until you send it.
+          </p>
+        </div>
         <p className="text-sm text-text-secondary leading-relaxed mb-5">
           And if it was worth something to you and you can afford it, pay what it was worth. If you
           can't, your thank-you is plenty. <span className="text-text-primary whitespace-nowrap">— Charles</span>
         </p>
         <div className="flex justify-end gap-2">
-          <button
-            className="hearth-ghost-btn"
-            aria-live="polite"
-            onClick={async () => {
-              try {
-                await window.openextract.copyText(SITE_URL);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2500);
-              } catch {
-                // Clipboard unavailable: leave the button as it was.
-              }
-            }}
-          >
-            {copied ? 'Link copied' : 'Copy link'}
-          </button>
           <button className="hearth-ghost-btn" onClick={onClose}>Done</button>
           <button
             className="hearth-primary-btn"
@@ -252,7 +286,9 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
         </p>
         <p className="text-sm text-text-secondary leading-relaxed mb-4">
           {email.trim()
-            ? "You'll hear back if anything else would help. "
+            ? kind === 'broken' || kind === 'missing'
+              ? 'Charles may write to you with a question, or to check that the fix worked. '
+              : "You'll hear back if anything else would help. "
             : ''}
           OpenExtract will let you know right here when it's fixed. If you write about it again,
           your reference is <span className="font-mono text-text-primary select-text">{done.reference}</span>.
@@ -301,6 +337,56 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   }
 
   const field = 'calm-field w-full text-sm rounded-lg border border-border-default bg-base px-3 py-2 text-text-primary';
+
+  if (askEmail) {
+    const problem = kind === 'broken' || kind === 'missing';
+    return (
+      <Shell onClose={close} title="How can Charles reach you?">
+        <form noValidate onSubmit={e => { e.preventDefault(); if (usableEmail(email)) send(); }}>
+          <p id="feedback-ask-email" className="text-sm text-text-secondary leading-relaxed mb-4">
+            {problem
+              ? 'There\'s no address on your report that Charles can write to yet. With one, Charles can ask you a question if something isn\'t clear, and check with you that the fix really worked.'
+              : 'There\'s no address on your message that Charles can write to yet. With one, Charles can write back to you, and ask a question if something isn\'t clear.'}
+          </p>
+          <label className="block mb-5">
+            <span className="block text-sm font-medium text-text-primary mb-1.5">Your email</span>
+            <input
+              type="email"
+              className={field}
+              placeholder="you@example.com"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              autoComplete="email"
+              autoFocus
+              disabled={sending}
+              aria-describedby="feedback-ask-email"
+            />
+            <span className="block text-xs text-text-tertiary mt-1">
+              {email.trim() && !usableEmail(email)
+                ? 'It needs to be a full address, like you@example.com.'
+                : 'Only used to write to you about this. Never shared, and never added to a mailing list.'}
+            </span>
+          </label>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              className="text-xs text-text-secondary hover:text-text-primary mr-auto"
+              disabled={sending}
+              onClick={close}
+            >
+              Back to the report
+            </button>
+            <button type="button" className="hearth-ghost-btn" disabled={sending} onClick={sendWithoutEmail}>
+              Send without an email
+            </button>
+            <button type="submit" className="hearth-primary-btn" disabled={sending || !usableEmail(email)}>
+              {sending ? 'Sending…' : 'Send to Charles'}
+            </button>
+          </div>
+        </form>
+      </Shell>
+    );
+  }
 
   return (
     <Shell onClose={onClose} thanks={thanks}>
@@ -460,7 +546,7 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
         <input
           type="email"
           className={field}
-          placeholder="If you'd like a reply"
+          placeholder={thanks ? "If you'd like a reply" : 'So Charles can write back to you'}
           value={email}
           onChange={e => setEmail(e.target.value)}
           autoComplete="email"
@@ -514,7 +600,7 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
             {copied ? 'Copied' : 'Copy it instead'}
           </button>
         )}
-        <button className="hearth-primary-btn" disabled={!ready} onClick={() => send()}>
+        <button className="hearth-primary-btn" disabled={!ready} onClick={sendOrAsk}>
           {sending ? 'Sending…' : sendError ? 'Try again' : thanks ? 'Send thanks' : 'Send to Charles'}
         </button>
       </div>
@@ -522,12 +608,15 @@ function FeedbackDialog({ request, onClose }: { request: FeedbackRequest; onClos
   );
 }
 
-function Shell({ onClose, thanks = false, children }: { onClose: () => void; thanks?: boolean; children: ReactNode }) {
+function Shell({ onClose, thanks = false, title, children }: {
+  onClose: () => void;
+  thanks?: boolean;
+  title?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
+      <Dialog
         aria-labelledby="feedback-title"
         className="bg-base rounded-2xl shadow-xl w-[580px] max-w-[94vw] max-h-[92vh] overflow-y-auto p-6"
         onClick={e => e.stopPropagation()}
@@ -537,12 +626,12 @@ function Shell({ onClose, thanks = false, children }: { onClose: () => void; tha
             {thanks ? <Heart className="text-accent" size={18} /> : <MessageSquare className="text-text-secondary" size={18} />}
           </div>
           <div id="feedback-title" className="flex-1 text-xl text-text-primary">
-            {thanks ? 'Say thanks to Charles' : 'Tell Charles what happened'}
+            {title ?? (thanks ? 'Say thanks to Charles' : 'Tell Charles what happened')}
           </div>
           <button onClick={onClose} className="text-text-tertiary hover:text-text-primary text-xl leading-none" aria-label="Close">×</button>
         </div>
         {children}
-      </div>
+      </Dialog>
     </div>
   );
 }
