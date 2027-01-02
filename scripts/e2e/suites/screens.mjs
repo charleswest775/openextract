@@ -179,9 +179,12 @@ export default {
             return rows.length > 0 && !rows.some(b => b.textContent.startsWith('Karin Lindqvist')) || null;
           }, null, 10_000)), without);
         }
-        await app.pickDates('2026-03-30', '2026-03-30');
-        const day = noReactions(of(KARIN)).filter(inDays('2026-03-30', '2026-03-30')).length;
-        check('one day shows that day, in the conversation that was being read', !!(await app.waitForText(new RegExp(`Karin Lindqvist\\s+${day} messages? on Mar 30, 2026`), 10_000)), await header());
+        // One she wrote on, on this computer's clock: which days those are isn't the same everywhere
+        const one = noReactions(of(KARIN)).map(m => localDay(m.date)).sort().find(d => d >= '2026-03-30');
+        const day = noReactions(of(KARIN)).filter(inDays(one, one)).length;
+        const said = new Date(`${one}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        await app.pickDates(one, one);
+        check('one day shows that day, in the conversation that was being read', !!(await app.waitForText(new RegExp(`Karin Lindqvist\\s+${day} messages? on ${said}`), 10_000)), { one, day, header: await header() });
 
         // A message far back in the longest conversation, found while an end date hides many newer ones
         const long = [...key.conversations].sort((a, z) => z.message_count - a.message_count)[0];
@@ -268,6 +271,23 @@ export default {
           seen.push(await spots());
         }
         check(`${screen}: From and to stay put while dates are picked`, new Set(seen).size === 1, seen);
+        // And in narrower windows, where the kinds over them on People take two lines, or one once the numbers are smaller
+        const [full] = await app.app.evaluate(({ BrowserWindow }) => [BrowserWindow.getAllWindows()[0].getSize()]);
+        const moved = [];
+        for (const w of [840, 900, 960]) {
+          await app.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, full[1]]);
+          await sleep(300);
+          const there = [await spots()];
+          for (const [a, z] of [['2026-03-01', '2026-03-31'], ['', '']]) {
+            await app.pickDates(a, z);
+            await sleep(500);
+            there.push(await spots());
+          }
+          if (new Set(there).size !== 1) moved.push([w, ...there]);
+        }
+        check(`${screen}: nor in a narrower window`, moved.length === 0, moved);
+        await app.app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setSize(...s), full);
+        await sleep(300);
       }
       // Picking From goes on to To by itself, and people click To for it: that doesn't close it
       {
@@ -940,9 +960,21 @@ export default {
             await app.waitFor(() => /Save all/.test(document.querySelector('[data-save-buttons]')?.textContent ?? ''), null, 10_000);
           }
         }
+        // The list is drawn a part at a time: in a small window these can be further down than the first
+        const allOfIt = await app.eval(async () => {
+          const rows = () => [...document.querySelectorAll('section button[aria-expanded]')];
+          for (let n = -1; rows().length !== n;) {
+            n = rows().length;
+            rows().at(-1)?.scrollIntoView();
+            await new Promise(r => setTimeout(r, 300));
+          }
+          const text = document.body.innerText;
+          rows()[0]?.scrollIntoView({ block: 'center' });
+          return text;
+        });
         const series = opensOn.find(e => e.repeats);
-        if (series) check('a repeating event says how it repeats', calendarText.includes('Repeats '), series.repeats);
-        if (opensOn.some(e => e.all_day && (e.days ?? 1) <= 1)) check('all-day events say so', /All day/.test(calendarText));
+        if (series) check('a repeating event says how it repeats', allOfIt.includes('Repeats '), series.repeats);
+        if (opensOn.some(e => e.all_day && (e.days ?? 1) <= 1)) check('all-day events say so', /All day/.test(allOfIt));
         const sample = opensOn.find(e => e.title && /^https?:/.test(e.url ?? '') && calendarText.includes(e.title)) ?? opensOn.find(e => e.title && calendarText.includes(e.title));
         if (sample) {
           // An event's row starts with its time, so it's found by the title inside it

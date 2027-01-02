@@ -106,11 +106,14 @@ test('a stream too tall for a page has its empty space shortened to fit, and not
 
 test('100,000 events are laid out in no time', () => {
   const entries = calls(Array(9000).fill(12));
-  const t0 = performance.now();
-  const days = streamDays(entries);
-  const starts = cardStarts(entries, days, FIRST_HEIGHTS, EVENTS);
-  drawnDays(days, starts, [cardsAround(starts, 90_000, 600, 1500)], HEADING, spaceScale(starts));
-  const ms = performance.now() - t0;
+  const once = () => {
+    const t0 = performance.now();
+    const days = streamDays(entries);
+    const starts = cardStarts(entries, days, FIRST_HEIGHTS, EVENTS);
+    drawnDays(days, starts, [cardsAround(starts, 90_000, 600, 1500)], HEADING, spaceScale(starts));
+    return performance.now() - t0;
+  };
+  const ms = Math.min(once(), once(), once()); // the quickest: a computer busy with other tests is slow at anything
   assert.ok(ms < 1500, `${Math.round(ms)} ms`); // about 30 on a laptop
 });
 

@@ -133,7 +133,8 @@ test('one with no recording in the backup is brought into view too, with what it
 test('a circle on each voicemail picks it, and then Save takes those, whatever a search shows', async t => {
   const { render, row, circle, save, search, saves, bridge, given } = await list(t, {}, async () => ({ exported: 2, path: '/out/Voicemails' }));
   assert.deepEqual([save().opening, circle(3).on], [true, false]);
-  assert.match(circle(3).name, /^Riley Okafor, Apr 7, 2026 .+ · 0:20$/, 'he left many: which one it is');
+  const day = new Date('2026-04-07T17:30:00+00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  assert.match(circle(3).name, new RegExp(`^Riley Okafor, ${day} .+ · 0:20$`), 'he left many: which one it is');
   circle(3).onPick(false);
   assert.deepEqual([save().opening, save().what], [false, '1 selected']);
   // Once one is picked, a click on another picks it too; before, and after the last is let go of, it opens it

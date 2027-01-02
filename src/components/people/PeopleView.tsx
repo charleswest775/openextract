@@ -171,6 +171,24 @@ export default function PeopleView({ ctx, query, person, days }: Props) {
   const [bar, setBar] = useState(0);
   useLayoutEffect(() => { if (page.current) setBar(page.current.offsetWidth - page.current.clientWidth); });
   const dated = !!(range.from || range.to);
+  // While dates are picked the row of kinds stays as tall as it was without them: with smaller numbers it can
+  // need a line less, and the date boxes under it moved up between two clicks
+  const kindsRow = useRef<HTMLDivElement>(null), wasTall = useRef({ at: '', height: 0 });
+  const measureKinds = useRef(() => {});
+  measureKinds.current = () => {
+    const row = kindsRow.current;
+    if (!row) return;
+    const at = `${selected?.key} ${row.clientWidth}`;
+    row.style.minHeight = dated && wasTall.current.at === at ? `${wasTall.current.height}px` : '';
+    if (!dated && ready) wasTall.current = { at, height: row.offsetHeight };
+  };
+  useLayoutEffect(() => measureKinds.current());
+  useEffect(() => {
+    if (!kindsRow.current || typeof ResizeObserver === 'undefined') return;
+    const resized = new ResizeObserver(() => measureKinds.current()); // a window made narrower draws nothing again by itself
+    resized.observe(kindsRow.current);
+    return () => resized.disconnect();
+  }, [selected?.key]);
   const narrowed = kinds !== 'all' || dated || !!within.trim();
 
   function pick(p: Person) {
@@ -401,7 +419,7 @@ export default function PeopleView({ ctx, query, person, days }: Props) {
                 </div>
               </div>
               <div className="flex flex-col gap-3">
-                <KindPicker chips={chips} picked={kinds} onPick={setKinds} label="Show" />
+                <div ref={kindsRow}><KindPicker chips={chips} picked={kinds} onPick={setKinds} label="Show" /></div>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <SearchField
                     value={within}

@@ -92,15 +92,18 @@ test('"Show all" counts each kind in the words the saves use', t => {
   assert.equal(all(whatsapp()), 'Show all 6 WhatsApp messages');
 });
 
+/** Noon on a day of 2026 on this computer's clock: noon in London is the next day already in Auckland. */
+const noon = (month, day) => new Date(2026, month - 1, day, 12).toISOString();
+
 test("a note found by a search says which of its dates that is, and the iPhone's folder it's in", t => {
   // It said "Note · Apr 19, 2026" here and "Jun 2, 2026" in Notes, and neither said which was which
   const note = (timestamp, over) => ({ id: 'note:1', type: 'note', timestamp, contactName: null, contactIdentifier: null,
-    note: { noteId: 1, title: 'Oven', bodyPreview: 'Loud fan', body: 'Loud fan', created: timestamp, modified: '2026-06-02T12:00:00+00:00', ...over } });
-  const [card, result] = shown(t, note('2026-04-19T12:00:00+00:00'));
+    note: { noteId: 1, title: 'Oven', bodyPreview: 'Loud fan', body: 'Loud fan', created: timestamp, modified: noon(6, 2), ...over } });
+  const [card, result] = shown(t, note(noon(4, 19)));
   assert.ok(result.includes('|Oven|Loud fan|Created Apr 19, 2026|'), result);
   assert.ok(card.includes('|Modified: Jun 2, 2026|'), card);
-  assert.ok(shown(t, note('2026-06-02T12:00:00+00:00', { created: '' }))[1].includes('|Loud fan|Edited Jun 2, 2026|'));
-  const inFolder = shown(t, note('2026-04-19T12:00:00+00:00', { folder: 'House' }));
+  assert.ok(shown(t, note(noon(6, 2), { created: '' }))[1].includes('|Loud fan|Edited Jun 2, 2026|'));
+  const inFolder = shown(t, note(noon(4, 19), { folder: 'House' }));
   assert.ok(inFolder[1].includes('|Created Apr 19, 2026 · House|'), inFolder[1]);
   assert.ok(inFolder[0].includes('|Modified: Jun 2, 2026 · House|'), inFolder[0]);
   const { matchesTerms, parseQuery, searchText } = loadTs('src/lib/search.ts');

@@ -486,7 +486,8 @@ test('a circle on each recording picks it: not on one whose sound is not in the 
   const { probe } = await opened(t);
   Object.assign(window, { addEventListener() {}, removeEventListener() {} }); // for Escape
   assert.deepEqual([11, 12, 13, 14].map(id => !!circle(probe, id)), [true, true, false, false], 'Save said 10, and the window 9');
-  assert.match(circle(probe, 11).name, /^Site walk, May 13, 2026 .+ · 1:23 · Site visits$/, 'two can have one name');
+  const day = new Date(WALK.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  assert.match(circle(probe, 11).name, new RegExp(`^Site walk, ${day} .+ · 1:23 · Site visits$`), 'two can have one name');
   tick(probe, 11);
   // Once one is picked, a click on another picks it too, and one that can't be picked opens as ever
   row(probe, 12).props.onToggle(SONG, {});

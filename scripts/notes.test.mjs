@@ -120,10 +120,13 @@ test('with none deleted, and with all of them', async t => {
   assert.deepEqual((await screen(t, [NOTES[2], note(4, 'Old', { is_deleted: true })]))(''), [undefined, 2, 'Save all 2 notes, all from Recently Deleted']);
 });
 
+/** Noon on a day of 2026 on this computer's clock: noon in London is the next day already in Auckland. */
+const noon = (month, day) => new Date(2026, month - 1, day, 12).toISOString();
+
 test("the list says the iPhone's folder after the date, and a search finds it and marks it", async t => {
   // The recipes are in a folder called Recipes, and "recipe" found 0 of 394 notes
   const shows = await screen(t, [
-    note(1, 'Meatballs', { folder: 'Recipes', modified: '2026-07-30T12:00:00+00:00' }), note(2, 'Groceries', { folder: null }), note(3, 'Oven notes'),
+    note(1, 'Meatballs', { folder: 'Recipes', modified: noon(7, 30) }), note(2, 'Groceries', { folder: null }), note(3, 'Oven notes'),
     note(4, 'Old pancakes', { is_deleted: true, folder: null }),
   ]);
   assert.deepEqual(shows('recipe').slice(0, 2), ['1 of 3 notes', 1]);
@@ -137,10 +140,10 @@ test("the list says the iPhone's folder after the date, and a search finds it an
 test('the open note says when it was created and when it was last edited', async t => {
   // It gave only the last change, and people asked when a note was begun gave that
   const dates = (created, modified) => lib.noteDates({ created, modified });
-  assert.equal(dates('2026-04-19T12:00:00+00:00', '2026-06-02T12:00:00+00:00'), 'Created Apr 19, 2026 · Edited Jun 2, 2026');
+  assert.equal(dates(noon(4, 19), noon(6, 2)), 'Created Apr 19, 2026 · Edited Jun 2, 2026');
   assert.equal(dates(new Date(2026, 3, 19, 0, 5).toISOString(), new Date(2026, 3, 19, 23, 50).toISOString()), 'Created Apr 19, 2026', 'the same day here, whatever it is in London');
-  assert.equal(dates('', '2026-06-02T12:00:00+00:00'), 'Edited Jun 2, 2026');
-  assert.equal(dates('2026-04-19T12:00:00+00:00', ''), 'Created Apr 19, 2026');
-  const shows = await screen(t, [note(1, 'Oven', { created: '2026-04-19T12:00:00+00:00', modified: '2026-06-02T12:00:00+00:00', folder: 'House' })]);
+  assert.equal(dates('', noon(6, 2)), 'Edited Jun 2, 2026');
+  assert.equal(dates(noon(4, 19), ''), 'Created Apr 19, 2026');
+  const shows = await screen(t, [note(1, 'Oven', { created: noon(4, 19), modified: noon(6, 2), folder: 'House' })]);
   assert.ok(words(shows.html('')).includes('|Created Apr 19, 2026| |· Edited Jun 2, 2026|'), words(shows.html('')));
 });
