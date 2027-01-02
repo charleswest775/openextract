@@ -362,8 +362,12 @@
         "`Calendar.sqlitedb` holds the Calendar app's events. Each event is a row in `CalendarItem`, with its title in `summary` and its times in `start_date` and `end_date`. `Calendar` lists the calendars, and `Location` the places events are at."
       ],
       "encryptedOnly": false,
-      "openextract": null,
-      "notRead": "OpenExtract doesn't have a Calendar screen yet.",
+      "openextract": {
+        "screens": ["Calendar"],
+        "guide": "/use-cases/export-calendar-from-iphone-backup",
+        "guideTitle": "Export your calendar",
+        "note": "OpenExtract lists every event in one calendar or in all of them, and saves them as calendar files (.ics) or a spreadsheet."
+      },
       "keyColumns": {
         "CalendarItem": ["summary", "start_date", "end_date", "calendar_id"],
         "Calendar": ["title"]

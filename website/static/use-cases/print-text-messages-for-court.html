@@ -24,7 +24,7 @@
     "description": "Print a whole iPhone text conversation for court, free, with the date, time and sender of every message. Step by step, with screenshots and a sample PDF.",
     "url": "https://www.openextract.app/use-cases/print-text-messages-for-court",
     "datePublished": "2026-11-03",
-    "dateModified": "2026-11-17",
+    "dateModified": "2027-01-01",
     "image": "https://www.openextract.app/img/screens/court-printout-1200.webp",
     "isPartOf": {
       "@type": "WebSite",
@@ -101,7 +101,7 @@
         "name": "Can I print just part of a conversation?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "OpenExtract saves the whole conversation. To print part of it, choose a page range in the print dialog."
+          "text": "Yes. Set From and To in the Save window, and only the messages from those dates are saved. Or save the whole conversation and choose a page range in the print dialog."
         }
       },
       {
@@ -209,12 +209,12 @@
       <div class="uc-step__num" style="color: var(--coral);">05</div>
       <div>
         <h2>Save it as a PDF</h2>
-        <p>Click <strong>Save conversation</strong> at the top right, choose <strong>Readable document</strong> (PDF), click <strong>Save</strong>, and pick a folder. It saves the whole conversation, even if you searched inside it. The file is named after the person and the dates it covers, like <code>Ray Duarte, Jun 12 2025 - Aug 29 2025.pdf</code>.</p>
+        <p>Click <strong>Save conversation</strong> at the top right, choose <strong>Readable document</strong> (PDF), click <strong>Save</strong>, and pick a folder. Leave the dates empty and you get the whole conversation. If the button says something like <strong>Save 12 messages</strong> instead, a search or a date is still on, and only those would be saved: clear it first. The file is named after the person and the dates it covers, like <code>Ray Duarte, Jun 12 2025 - Aug 29 2025.pdf</code>.</p>
         <figure class="screen">
           <a class="screen__frame" href="/img/screens/court-save-pdf-2000.webp">
             <img src="/img/screens/court-save-pdf-1000.webp" srcset="/img/screens/court-save-pdf-1000.webp 1000w, /img/screens/court-save-pdf-2000.webp 2000w" sizes="(max-width: 720px) calc(100vw - 48px), 736px" width="1000" height="625" loading="lazy" decoding="async" alt="The Save your conversation with Ray Duarte window, with four choices: Web page, Readable document (PDF, selected), Spreadsheet and Plain text, and Cancel and Save buttons." />
           </a>
-          <figcaption><strong>Choose Readable document</strong>The other three formats are covered further down.</figcaption>
+          <figcaption><strong>Choose Readable document</strong>The other formats are covered further down.</figcaption>
         </figure>
       </div>
     </div>
@@ -222,7 +222,7 @@
       <div class="uc-step__num" style="color: var(--butter);">06</div>
       <div>
         <h2>Print it</h2>
-        <p>Open the PDF and print it, or send the file as it is if that's what was asked for. To print part of a long conversation, choose a page range in the print dialog.</p>
+        <p>Open the PDF and print it, or send the file as it is if that's what was asked for. To print part of a long conversation, set <strong>From</strong> and <strong>To</strong> in the Save window, or choose a page range in the print dialog.</p>
       </div>
     </div>
   </section>
@@ -240,7 +240,7 @@
         <li><strong>The conversation's name at the top</strong>, then every message, newest first, from the moment the backup was made back to the oldest it holds. (The sample here was made with an earlier version, which started with the oldest.)</li>
         <li><strong>The date and time of every message.</strong> Each day's date appears once, above its first message, and each message has its time, written like this: "Jun 12, 2025" and "3:30 PM".</li>
         <li><strong>Who sent each message.</strong> Messages from the other person are on the left with their name above them, and yours are on the right. It shows a name if the person was in the phone's contacts when the backup was made, otherwise their phone number or email. In a group chat, every message from someone else has their name above it.</li>
-        <li><strong>Photos sent in the conversation</strong>, if they're in the backup. Videos, voice notes and other files show as a line with their name.</li>
+        <li><strong>Photos sent in the conversation</strong>, if they're in the backup. A video, voice message or document shows as a line with its name, and the file itself is in a folder beside the PDF.</li>
         <li><strong>A small line at the end</strong> saying it was made with OpenExtract.</li>
       </ul>
 
@@ -254,13 +254,12 @@
         <li><strong>Page numbers.</strong> The PDF doesn't number its pages. If the court wants numbered pages or exhibit labels, add them the way your attorney or the clerk asks.</li>
         <li><strong>Messages deleted before the backup was made.</strong> They usually aren't in the backup. See <a href="/use-cases/recover-deleted-text-messages-iphone">recovering deleted texts</a> for what can and can't come back.</li>
         <li><strong>Photos kept only in iCloud.</strong> With Messages in iCloud on, the iPhone can keep older photos only in iCloud, so they aren't in the backup. The printout names them instead.</li>
-        <li><strong>A date range.</strong> It saves the whole conversation. Print a page range to print part of it.</li>
         <li><strong>Any kind of certification.</strong> It's not a forensic tool, and the file isn't signed or notarized.</li>
         <li><strong>iCloud backups.</strong> It reads backups on your computer, not iCloud backups.</li>
       </ul>
 
       <h2>Other ways to save it</h2>
-      <p>The same <strong>Save conversation</strong> window has three other formats:</p>
+      <p>The same <strong>Save conversation</strong> window has other formats too:</p>
       <ul>
         <li><strong>Web page</strong> (HTML) looks like the PDF and opens in any web browser. It keeps photos, videos and other files in a folder beside the page, so keep the two together. Print it from the browser with Ctrl+P (Cmd+P on a Mac).</li>
         <li><strong>Plain text</strong> puts each message on its own line with its date, time and sender, for example <code>[Jun 12, 2025, 3:30 PM] Ray Duarte: Maren this is Ray Duarte, Hollis.</code> Your own messages say "me". It names attachments instead of showing them.</li>
@@ -275,7 +274,7 @@
       <p><strong>Does it show the date and time of each message?</strong> Yes. Each day's date appears once, above its first message, and every message has its time, like Jun 12, 2025 and 3:30 PM, in your computer's time zone. The printout doesn't name the time zone, so note it if a time matters. A spreadsheet (CSV) export gives each exact time, with its offset from UTC.</p>
       <p><strong>Does it show the other person's phone number?</strong> If they were in your contacts when the backup was made, the printout shows their name, not their number. Their number is on their card in OpenExtract's Address book. If they weren't in your contacts, it shows the number or email the messages came from.</p>
       <p><strong>Can I print iMessages and SMS texts, and group chats?</strong> Yes, all three. Group chats show who sent each message.</p>
-      <p><strong>Can I print just part of a conversation?</strong> OpenExtract saves the whole conversation. To print part of it, choose a page range in the print dialog.</p>
+      <p><strong>Can I print just part of a conversation?</strong> Yes. Set From and To in the Save window, and only the messages from those dates are saved. Or save the whole conversation and choose a page range in the print dialog.</p>
       <p><strong>Will the other person know I printed our messages?</strong> No. OpenExtract reads a backup that's already on your computer and contacts no one.</p>
       <p><strong>Does it change the backup?</strong> No. It only reads the backup. Keep the original backup folder as it is, in case someone asks for it later.</p>
       <p><strong>Is it really free?</strong> Yes. OpenExtract is free to use, with no paid tier and no account, and it&#x27;s open source under the MIT license. It runs on an <a href="/support">open value exchange</a>: if it gets you what you came for, the expectation is that you&#x27;ll pay what it was worth to you, and nobody will hold you to it. <a href="https://github.com/charleswest775/openextract">The code is on GitHub</a>.</p>

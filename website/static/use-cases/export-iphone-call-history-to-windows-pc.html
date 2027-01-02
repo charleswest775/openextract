@@ -24,7 +24,7 @@
     "description": "Save your iPhone call history to a Windows PC as a spreadsheet: who, when, how long, missed or answered. Needs an encrypted backup. Free and open source.",
     "url": "https://www.openextract.app/use-cases/export-iphone-call-history-to-windows-pc",
     "datePublished": "2026-11-05",
-    "dateModified": "2026-12-14",
+    "dateModified": "2027-01-01",
     "image": "https://www.openextract.app/img/og-image.png",
     "isPartOf": {
       "@type": "WebSite",
@@ -69,7 +69,7 @@
         "name": "Why does OpenExtract show no calls?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Most likely the backup isn't encrypted. Since iOS 13, Apple leaves call history out of unencrypted backups, so there's nothing for any app to read. Make a new backup with encryption turned on, then open that one."
+          "text": "Most likely the backup isn't encrypted. Since iOS 13, Apple leaves call history out of unencrypted backups. All OpenExtract can find in one is any call that left a voicemail. Make a new backup with encryption turned on, then open that one."
         }
       },
       {
@@ -150,7 +150,7 @@
     <div class="prose__inner">
       <p>The iPhone's Recents list has no export button, and Windows can't read the phone's call log on its own. Most of the tools that come up when you search for this are paid apps. OpenExtract does the same job for free, with no trial, no limit on how much you save and no account, and it reads everything on your own PC.</p>
       <h2>The catch: call history is only in encrypted backups</h2>
-      <p>Since iOS 13, Apple treats the call log as private data and only puts it in a backup when <strong>Encrypt local backup</strong> is turned on. An ordinary backup has your texts and photos but no calls, so no app, free or paid, can get them out of it. If you open one in OpenExtract, the Calls tile says <em>Only in encrypted backups</em>.</p>
+      <p>Since iOS 13, Apple treats the call log as private data and only puts it in a backup when <strong>Encrypt local backup</strong> is turned on. An ordinary backup has your texts and photos but not the call log, so no app, free or paid, can get it out. If you open one in OpenExtract, Calls has only the calls that left a voicemail. With none of those, its tile says <em>Only in encrypted backups</em>.</p>
       <p>Turning encryption on means choosing a backup password. Write it down. The backup can't be opened without it, by OpenExtract or anyone else, and that's also what keeps it safe if the PC is lost. An encrypted backup also holds more than an ordinary one, such as Health data and web history; <a href="/blog/encrypted-backups-are-better">here's why encrypted backups are better</a>.</p>
     </div>
   </section>
@@ -175,7 +175,7 @@
       <div class="uc-step__num" style="color: var(--sage);">03</div>
       <div>
         <h2>Open the backup</h2>
-        <p>A backup made in OpenExtract opens when it finishes; type the password you just set. For one made in Apple Devices or iTunes, choose <strong>Open a backup folder</strong> and pick the <code>Backup</code> folder, usually <code>%USERPROFILE%\Apple\MobileSync\Backup</code> (the Apple Devices app, or iTunes from the Microsoft Store) or <code>%APPDATA%\Apple Computer\MobileSync\Backup</code> (iTunes downloaded from Apple's website), then type the password.</p>
+        <p>A backup made in OpenExtract opens when it finishes, with the password you just set. If it's waiting instead, click <strong>Open the new backup</strong>. For one made in Apple Devices or iTunes, choose <strong>Open a backup folder</strong> and pick the <code>Backup</code> folder, usually <code>%USERPROFILE%\Apple\MobileSync\Backup</code> (the Apple Devices app, or iTunes from the Microsoft Store) or <code>%APPDATA%\Apple Computer\MobileSync\Backup</code> (iTunes downloaded from Apple's website), then type the password.</p>
       </div>
     </div>
     <div class="uc-step">
@@ -189,8 +189,8 @@
       <div class="uc-step__num" style="color: var(--coral);">05</div>
       <div>
         <h2>Save it as a spreadsheet</h2>
-        <p>Click <strong>Save</strong> at the top right, pick <strong>Spreadsheet</strong>, then pick a folder. OpenExtract writes <code>call_history.csv</code>, one row per call, with the date and time in your PC's time zone, contact name, phone number or email, direction, status (answered or missed), duration in seconds and app. It opens in Excel or Google Sheets, where you can sort and filter it.</p>
-        <p>To print the calls or keep a copy that's easy to read, pick <strong>Readable document</strong> for a PDF instead; <strong>Web page</strong> and <strong>Plain text</strong> are there too. With a search in the box, Save writes only the calls it found, and <strong>Save all</strong> beside it writes every call in the backup.</p>
+        <p>Click <strong>Save</strong> at the top right, pick <strong>Spreadsheet</strong>, then pick a folder. OpenExtract writes <code>call_history.csv</code>, one row per call, with the date and time in your PC's time zone, contact name, phone number or email, direction, status (answered, missed or not answered), duration in seconds and app. It opens in Excel or Google Sheets, where you can sort and filter it.</p>
+        <p>To print the calls or keep a copy that's easy to read, pick <strong>Readable document</strong> for a PDF instead; <strong>Web page</strong> and <strong>Plain text</strong> are there too. With a search in the box, the button says how many calls it found, such as <strong>Save 84 calls</strong>, and saves only those. For one year, or any other stretch of time, set <strong>From</strong> and <strong>To</strong> in the Save window.</p>
       </div>
     </div>
   </section>
@@ -206,12 +206,12 @@
       <h2>What it can't do</h2>
       <ul>
         <li><strong>It only gets what the iPhone kept.</strong> The iPhone doesn't keep calls forever, so a backup made today may not reach back very far. An older encrypted backup has the calls from when it was made, so open old backups too if you have them.</li>
-        <li><strong>No unencrypted backups.</strong> Apple leaves calls out of those, so there's nothing to read.</li>
+        <li><strong>No unencrypted backups.</strong> Apple leaves the call log out of those, so only the calls that left a voicemail are there.</li>
         <li><strong>No iCloud.</strong> It works from a backup on the PC, not from iCloud.</li>
         <li><strong>It can't put calls back</strong> on an iPhone or onto another phone. The file is a record for your PC.</li>
       </ul>
       <h2>Common questions</h2>
-      <p><strong>Why does OpenExtract show no calls?</strong> Most likely the backup isn&#x27;t encrypted. Since iOS 13, Apple leaves call history out of unencrypted backups, so there&#x27;s nothing for any app to read. Make a new backup with encryption turned on, then open that one.</p>
+      <p><strong>Why does OpenExtract show no calls?</strong> Most likely the backup isn&#x27;t encrypted. Since iOS 13, Apple leaves call history out of unencrypted backups. All OpenExtract can find in one is any call that left a voicemail. Make a new backup with encryption turned on, then open that one.</p>
       <p><strong>I&#x27;ve forgotten my backup password. What now?</strong> Backups made with that password can&#x27;t be opened by OpenExtract or anyone else. Apple&#x27;s support pages explain how to set a new one: on the iPhone, Reset All Settings clears the backup password without erasing your data, though it does reset things like screen brightness, the Home Screen layout and the wallpaper. Then make a new encrypted backup.</p>
       <p><strong>Does it get FaceTime calls?</strong> Yes. FaceTime calls are listed along with ordinary phone calls, and calls from other apps that show in the iPhone&#x27;s Recents list appear too. The App column says which one each call came from.</p>
       <p><strong>Can I save the calls with one person?</strong> Open People, pick the person, and you&#x27;ll see your calls, messages and voicemails with them on one page, with a button to save everything. Or, on Calls, type their name or number in the search box: Save then writes only the calls it finds.</p>

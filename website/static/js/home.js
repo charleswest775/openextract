@@ -46,7 +46,7 @@
       cap: 'The pages visited in Safari and Firefox, and the sites visited most.', saves: 'PDF · web page · CSV · text',
       alt: 'The Web history screen with total visits and the most visited sites.' },
     { id: 'timeline', name: 'Timeline', rect: [449, 538, 260, 124],
-      cap: 'Everything in the backup in date order, filtered by person or kind.', saves: 'CSV',
+      cap: 'Everything in the backup in date order, filtered by person or kind.', saves: 'PDF · web page · CSV · text',
       alt: 'The Timeline screen listing messages and web visits by date.' },
     { id: 'year', name: 'Year', rect: [725, 538, 260, 124],
       cap: 'A whole year at a glance, one square per day. Click a day to see it.', saves: '',
@@ -109,13 +109,14 @@
         'The saved WhatsApp web page: a photo of Crater Lake and a voice message with a play button.')
     ],
     photos: [
-      press('photos', 'Save all', 'Or pick an album first to save just that one. You choose the folder; nothing is uploaded.'),
-      file('The originals', 'photos', 'The original photos, in folders by year and month',
-        'All 170 photos and videos, copied as the original files. This folder is August 2025.',
+      press('photos', 'Save', 'Keep the original files or make them JPEGs, and have them in one folder, by album or by month. Or pick an album first to save just that one.',
+        'Click Save, pick a format, then choose a folder'),
+      file('The originals', 'photos', 'The original photos, here in folders by year and month',
+        'All 170 photos and videos, copied as the original files. This folder is August 2025. One folder for them all, or one for each album, works too.',
         'A folder of the saved photos: 2025, then 08, with 24 of its 45 photos shown by file name, from IMG_0068.JPG on.')
     ],
     'people-list': [
-      pick('people-list', 'Save everything', { cap: 'Everything with one person, as a web page, a spreadsheet or Markdown.',
+      pick('people-list', 'Save everything', { cap: 'Everything with one person, as a PDF, a web page, a spreadsheet or plain text.',
         alt: 'The Save window for everything with Theo Navarro: web page, spreadsheet (CSV) or Markdown.' }),
       file('Get the page', 'people-web', 'Everything with Theo, on one page',
         'Texts, WhatsApp, calls and voicemails with one person, in date order: 301 entries.',
@@ -140,7 +141,7 @@
         alt: 'The Save window for the note "Groceries": readable document (PDF) or plain text.' })
     ],
     voicemail: [
-      press('voicemail', 'Save all', 'You choose the folder. Or save one voicemail from its own row.'),
+      press('voicemail', 'Save all', 'You choose the folder. To save only some, click the circle beside each one first.'),
       file('The audio files', 'voicemail', 'One audio file per voicemail',
         'Named by who called and when, plus a spreadsheet of them all.',
         'The saved Voicemail folder: nine audio files named by caller and date, with lengths and sizes, and a spreadsheet.')
@@ -153,7 +154,7 @@
         'browser_history_export.csv: rows of visits with date, browser, address, page title, site and visit count.')
     ],
     timeline: [
-      pick('timeline', 'Save', { cap: 'Everything in the timeline, filtered the way you had it, as a web page, a spreadsheet or Markdown.',
+      pick('timeline', 'Save', { cap: 'Everything in the timeline, filtered the way you had it, as a PDF, a web page, a spreadsheet or plain text.',
         alt: 'The Save window for 2,028 events from the Timeline: web page, spreadsheet (CSV) or Markdown.' }),
       file('Get the page', 'timeline-web', 'The timeline, on one page',
         'Messages, calls and web visits in date order, grouped by day.',
