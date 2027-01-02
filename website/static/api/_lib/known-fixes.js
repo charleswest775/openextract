@@ -157,7 +157,7 @@ const KNOWN_FIXES = [
     id: 'backup-password',
     title: 'The password for an encrypted backup',
     area: 'open',
-    seen: ['Incorrect password. Please try again.'],
+    seen: ["That password didn't open this backup", 'Incorrect password. Please try again.'],
     // The engine says "Failed to decrypt backup: Failed to decrypt keys: incorrect passphrase?";
     // the rest is how people put it. Not "passcode": that's the iPhone's own lock. "Forgot" only
     // counts right before "my/the (backup) password", so a forgotten Wi-Fi or Apple ID password doesn't.
@@ -495,17 +495,17 @@ const KNOWN_FIXES = [
     id: 'heic-photos-wont-open',
     title: "Saved HEIC photos won't open",
     area: 'data',
-    // Photos are saved byte for byte as the iPhone stored them (python/photos.py), and the app
+    // Original files are saved byte for byte as the iPhone stored them (python/photos.py), and the app
     // shows HEIC with its own libheif, so a photo that shows in OpenExtract is a good file. Other
     // apps may have no HEIC support, or too old a libheif for newer iPhones' files (OE-289, Linux).
     match: /\bhei[cf]\b[^\n]{0,80}?(?:\b(?:won['’]?t|can['’]?t|cannot|can not|couldn['’]?t|doesn['’]?t|don['’]?t|aren['’]?t able to|not able to|unable to|fails? to)(?: be)? open|\bnot open(?:ing)?\b|\bopen(?:s|ing)? (?:as )?(?:black|blank|grey|gray)\b|\bcorrupt)|\b(?:can['’]?t|cannot|won['’]?t|unable to) open\b[^\n]{0,60}?\bhei[cf]\b/i,
-    text: "OpenExtract saves photos exactly as the iPhone stored them, and recent iPhones take photos as HEIC. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. Macs open them. On Windows, install Microsoft's HEIF Image Extensions from the Microsoft Store. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP.",
+    text: "Photos from recent iPhones are HEIC files. If a photo shows in OpenExtract but not in another app, the file is fine: that app can't open HEIC, or can't open the kind newer iPhones make. The easiest answer is to save the photos again as JPEGs, which open on any computer: click Save on Photos, or beside Photos & videos in Save to computer, and pick JPEG photos. If you don't see that choice, install the latest version first. Pictures saved from a chat's Media are always the files that were sent. To open the HEIC files themselves, a Mac needs nothing extra. On Windows, install both HEIF Image Extensions (free) and HEVC Video Extensions ($0.99) from the Microsoft Store; the first isn't enough for iPhone photos. On Linux, install or update your distribution's HEIF support (libheif, plus the HEIF plugin for your image viewer, such as heif-gdk-pixbuf for GNOME's), or open them in a recent GIMP.",
   },
   {
     id: 'hidden-photos',
     title: 'Hidden photos and videos',
     area: 'data',
-    seen: ['Hidden', 'Save hidden'],
+    seen: ['Hidden', 'hidden too'],
     // From 0.16.0 Photos lists hidden photos under Hidden in its sidebar, and All Photos and Favorites
     // leave them out, as the iPhone's Library does (#215; ios-backup-core extractors/photos.py). Save
     // all on Photos saves them too. Hidden photos are in a backup like any other, so iCloud-only
@@ -513,7 +513,7 @@ const KNOWN_FIXES = [
     // "fotos" as some people write it. Only on a line without WhatsApp.
     match: new RegExp(String.raw`^${PERSONS_LINE}(?:\bhidden\b[^\n]{0,30}?\b(?:${MEDIA}|fotos?|album)\b|\b(?:${MEDIA}|fotos?)\b[^\n]{0,40}?\b(?:i |that i |which i )?hid(?:den)?\b)`, 'im'),
     hides: ['pictures-only-in-icloud'],
-    text: "OpenExtract keeps hidden photos and videos where the iPhone does: out of All Photos and Favorites, in their own album. On Photos, click Hidden in the list of albums beside the photos to see them; Save hidden saves them, and Save all saves every photo and video, hidden ones included. If Hidden isn't there, install the latest version. Like any photo, a hidden one is in a backup only if its full-size file was on the iPhone when the backup was made: with iCloud Photos and Optimize iPhone Storage turned on, older ones can be only in iCloud. To get them into a backup, set the iPhone to Download and Keep Originals (Settings > your name > iCloud > Photos), wait for them to download, then back up again.",
+    text: "OpenExtract keeps hidden photos and videos where the iPhone does: out of All Photos and Favorites, in their own album. On Photos, click Hidden in the list of albums beside the photos to see them; the Save button then saves only those. With All Photos open, the button that ends in \"hidden too\" saves every photo and video, hidden ones included. If Hidden isn't there, install the latest version. Like any photo, a hidden one is in a backup only if its full-size file was on the iPhone when the backup was made: with iCloud Photos and Optimize iPhone Storage turned on, older ones can be only in iCloud. To get them into a backup, set the iPhone to Download and Keep Originals (Settings > your name > iCloud > Photos), wait for them to download, then back up again.",
   },
   {
     id: 'messages-start-later',
@@ -579,7 +579,7 @@ const KNOWN_FIXES = [
     // card or vCard (or "one", or a verb like "came through"). Lines about Messages, chats or one
     // card showing in the Address book are other problems ("saved messages only from one contact").
     match: new RegExp(String.raw`^(?=[^\n]*(?:\bv ?cards?\b|\bvcf\b|\bcontact cards?\b|\b(?:contacts?|address(?:es)?)\b[^\n]*\b(?:sav|export|import|outlook)|\b(?:sav|export|import|outlook)\w*\b[^\n]*\b(?:contacts?|address(?:es)?)\b))(?=[^\n]*\b(?:v ?cards?|vcf)\b|(?![^\n]*\b(?:messages?|chats?|conversations?|texts?|whatsapp)\b))[^\n]*(?<!\b(?:for|from|with|to|by) )\bonly\b(?: (?:has|had|got|gets|imported|imports|exported|exports|saved|saves|added|adds|came|contains|contained|includes|included|kept|keeps|opened|opens|took|takes))? (?:one|1|a single|the first)(?: of(?: my| the| all)?(?: [\d,]+)?)?(?: (?:contacts?|cards?|v ?cards?|address(?:es)?|entr(?:y|ies)|names?|persons?|people|one)\b| (?:was|were|came|got|is|went|made|showed|appeared|imported|exported|saved|added|in)\b|[.,!?]|$)`, 'im'),
-    text: "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, type in the search box at the top first: Save contacts then saves only the cards it shows, and Save all saves every card.",
+    text: "A contacts save puts every card in one file, Contacts.vcf. Some programs, Outlook on Windows among them, add only the first card when you open a file that has many, so it looks as if only one was saved. To add them all, import the file at icloud.com/contacts or contacts.google.com, or open it in the Contacts app on a Mac. To save fewer cards, click the circle on each one you want, or type in the search box at the top first: the Save button then says how many it saves.",
   },
 ];
 

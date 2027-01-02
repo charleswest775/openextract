@@ -24,7 +24,7 @@
     "description": "Save every contact from your iPhone to your computer as a spreadsheet for Excel or as vCard cards for Google Contacts. No iCloud needed. Free and open source.",
     "url": "https://www.openextract.app/use-cases/export-iphone-contacts",
     "datePublished": "2026-11-11",
-    "dateModified": "2026-11-11",
+    "dateModified": "2027-01-01",
     "image": "https://www.openextract.app/img/og-image.png",
     "isPartOf": {
       "@type": "WebSite",
@@ -85,7 +85,7 @@
         "name": "Which details are saved?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "First name, last name, the full name, company, every phone number, every email address and the note on each card. Postal addresses, birthdays and contact photos aren't included in the file."
+          "text": "First name, last name, the full name, company, every phone number, every email and street address, the birthday and the note on each card. Contact photos aren't included in the file."
         }
       },
       {
@@ -93,7 +93,7 @@
         "name": "Can I save only some contacts?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. Type a name, number, email or company in the search box on the Address book screen, then click Save contacts. Only the cards that match are saved, and the save window says how many."
+          "text": "Yes. On the Address book screen, click the circle on each card you want. Or search for a name, number, email or company, and only the cards that match are saved. Either way, the Save button says how many."
         }
       },
       {
@@ -193,7 +193,7 @@
       <div class="uc-step__num" style="color: var(--plum);">04</div>
       <div>
         <h2>Save the contacts</h2>
-        <p>Click <strong>Save contacts</strong> at the top right, pick <strong>Spreadsheet</strong> or <strong>Contact cards</strong>, and choose where to save. OpenExtract writes <code>Contacts.csv</code> or <code>Contacts.vcf</code>. To save only some contacts, type a name, number, email or company in the search box first; then only the matching cards are saved.</p>
+        <p>Click <strong>Save contacts</strong> at the top right, pick <strong>Spreadsheet</strong> or <strong>Contact cards</strong>, and choose where to save. OpenExtract writes <code>Contacts.csv</code> or <code>Contacts.vcf</code>. To save only some contacts, click the circle on each card you want, or type a name, number, email or company in the search box first. The button then says how many it saves.</p>
         <p>The same files are also under <strong>Save to this computer</strong> on the backup's home page, next to messages, photos and the rest.</p>
       </div>
     </div>
@@ -201,7 +201,7 @@
       <div class="uc-step__num" style="color: var(--coral);">05</div>
       <div>
         <h2>Use the file</h2>
-        <p><strong>Excel or Google Sheets:</strong> open <code>Contacts.csv</code>. The columns are first name, last name, full name, company, phone numbers, email addresses and notes. A contact with several numbers or emails has them in one cell, separated by semicolons.</p>
+        <p><strong>Excel or Google Sheets:</strong> open <code>Contacts.csv</code>. The columns are first name, last name, full name, company, phone numbers, email addresses, street addresses, birthday and notes. A contact with several numbers or emails has them in one cell, separated by semicolons.</p>
         <p><strong>Google Contacts or Android:</strong> at Google Contacts, choose Import and pick <code>Contacts.vcf</code>. An Android phone signed in to the same Google account then shows them.</p>
         <p><strong>Mac Contacts app:</strong> choose File, then Import, and pick <code>Contacts.vcf</code>.</p>
       </div>
@@ -212,7 +212,7 @@
     <div class="prose__inner">
       <h2>What it can't do</h2>
       <ul>
-        <li><strong>Some details stay behind.</strong> The file has names, company, phone numbers, email addresses and notes. Postal addresses, birthdays and contact photos aren't included.</li>
+        <li><strong>Contact photos stay behind.</strong> The file has names, company, phone numbers, email and street addresses, birthdays and notes, but no pictures.</li>
         <li><strong>It only has what the backup has.</strong> Contacts added after the backup was made aren't in it. Make a new backup first if you want today's list.</li>
         <li><strong>No iCloud.</strong> It works from a backup on your computer, not from iCloud or an iCloud backup.</li>
         <li><strong>It can't put contacts back</strong> on an iPhone by itself. Import the .vcf file into Contacts, Google or another phone instead.</li>
@@ -220,8 +220,8 @@
       <h2>Common questions</h2>
       <p><strong>Do I need an encrypted backup for contacts?</strong> No. Contacts are in ordinary backups as well as encrypted ones. If the backup is encrypted, OpenExtract asks for its password when you open it.</p>
       <p><strong>Can I get my contacts into Google Contacts or onto an Android phone?</strong> Yes. Save them as contact cards (a .vcf file) and import that file at Google Contacts. Once the contacts are in your Google account, an Android phone signed in to the same account shows them.</p>
-      <p><strong>Which details are saved?</strong> First name, last name, the full name, company, every phone number, every email address and the note on each card. Postal addresses, birthdays and contact photos aren&#x27;t included in the file.</p>
-      <p><strong>Can I save only some contacts?</strong> Yes. Type a name, number, email or company in the search box on the Address book screen, then click Save contacts. Only the cards that match are saved, and the save window says how many.</p>
+      <p><strong>Which details are saved?</strong> First name, last name, the full name, company, every phone number, every email and street address, the birthday and the note on each card. Contact photos aren&#x27;t included in the file.</p>
+      <p><strong>Can I save only some contacts?</strong> Yes. On the Address book screen, click the circle on each card you want. Or search for a name, number, email or company, and only the cards that match are saved. Either way, the Save button says how many.</p>
       <p><strong>Does it work without iCloud?</strong> Yes. OpenExtract reads a backup saved on your own Mac or PC, so you don&#x27;t need iCloud, an Apple ID sign-in or the phone itself once the backup exists. It can&#x27;t read an iCloud backup.</p>
       <p><strong>Does anything get uploaded?</strong> No. OpenExtract reads the backup on your own computer and doesn&#x27;t send it anywhere. It goes online only when you let it: to check for a new version, if you allow it (you can turn that off in Settings); to send a problem report or a thank-you, when you click Send; and on Windows, to install Apple's free Apple Devices app from Microsoft, if you ask it to, for backing up an iPhone. Nothing from inside your backup goes with any of them.</p>
       <p><strong>Is it really free?</strong> Yes. OpenExtract is free to use, with no paid tier and no account, and it&#x27;s open source under the MIT license. It runs on an <a href="/support">open value exchange</a>: if it gets you what you came for, the expectation is that you&#x27;ll pay what it was worth to you, and nobody will hold you to it. <a href="https://github.com/charleswest775/openextract">The code is on GitHub</a>.</p>

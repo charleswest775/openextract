@@ -40,10 +40,10 @@ Open **People**, pick a person and review your shared history. The Save button s
 
 | What you want to do | Where to start |
 | --- | --- |
-| Find a word or name | Search across messages, WhatsApp, notes, people, calls, voicemail and web history. Open a match in context. |
+| Find a word or name | Search across messages, WhatsApp, notes, people, calls, voicemail, calendar and web history. Open a match in context. |
 | Preserve a conversation | Save iMessage, SMS or [WhatsApp](https://www.openextract.app/use-cases/export-whatsapp-chats-from-iphone-backup?ref=gh-readme) as PDF, HTML, CSV or plain text. |
 | Collect one person's history | People brings messages, WhatsApp, calls, voicemail and their attachments together by date. |
-| Save photos and audio | Copy original photos and videos, play voicemails or save [Voice Memos](https://www.openextract.app/use-cases/export-voice-memos-from-iphone-backup?ref=gh-readme). |
+| Save photos and audio | Copy photos and videos, as the originals or as JPEG photos, play voicemails or save [Voice Memos](https://www.openextract.app/use-cases/export-voice-memos-from-iphone-backup?ref=gh-readme). |
 | Revisit a date | Open a day in Year to explore the Timeline, including notes and web history. |
 | Move data to another app | Export contacts as vCard or CSV, [calendars](https://www.openextract.app/use-cases/export-calendar-from-iphone-backup?ref=gh-readme) as ICS and [podcast subscriptions](https://www.openextract.app/use-cases/export-podcasts-from-iphone-backup?ref=gh-readme) as OPML. |
 
@@ -118,7 +118,7 @@ All examples use a fictional backup. Expand a collection and select any image to
     </td>
     <td width="50%" valign="top">
       <a href="website/static/img/screens/album-2000.webp"><img src="website/static/img/screens/album-1000.webp" width="100%" alt="An album inside a folder, open with Save album at the top: photos of hot springs, bison and waterfalls."></a>
-      <br><b>Albums</b> — Each album in the folder you made for it. Choose Save album to copy just that one.
+      <br><b>Albums</b> — Each album in the folder you made for it. Its Save button copies just that one.
     </td>
   </tr>
   <tr>
